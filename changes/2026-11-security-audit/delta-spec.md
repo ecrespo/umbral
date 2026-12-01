@@ -36,13 +36,19 @@
 3. **A confirmed lead is fixed in the same task**, at the last trusted decision point and with
    the smallest change that enforces the invariant the task states. A fix that needs a
    decision this delta does not hold gets its own delta before any code.
-4. **Open, the Tech Lead's (L08, T-HRD-31):** whether REQ-SEC-006 covers the tool descriptions
-   and input schemas an untrusted MCP server supplies, as it covers that server's results, or
-   whether they are an accepted exception like the skill catalog. The task measures; it does
-   not decide.
-5. **Open, the Tech Lead's (L11, T-HRD-34):** whether a layout's `env` falls inside the consent
-   REQ-TERM-011 describes. REQ-WS-005 asks that a layout's environment be reproduced;
-   REQ-TERM-011 says applying a layout is not consent to run.
+4. **Answered by the Tech Lead on 2026-12-01 (L08, T-HRD-31): only trusted MCP servers reach
+   the model.** An untrusted server's tools, descriptions and schemas are not offered to any
+   turn. The user is alerted and validates the server once, through `umb mcp trust`, the TUI or
+   the desktop and never from an agent's terminal, after being shown its tools' descriptions.
+   The trust is pinned to the digest of those descriptions and schemas. A server that changes
+   them goes back to untrusted, with a new alert. If the test is red, T-HRD-31 implements this,
+   with its own delta for the API and PRD text.
+5. **Answered by the Tech Lead on 2026-12-01 (L11, T-HRD-34): a layout's `env` is inside
+   REQ-TERM-011's consent.** `layout.apply` applies a layout's `env` only when asked explicitly
+   (`umb layout apply --with-env`, `apply_env: true` in the API). Without that, the `env` is
+   dropped and a warning says so. A restart restoring the user's own panes, whose `env` came
+   from their own `pane.split`, is unchanged. If the test is red, T-HRD-34 implements this,
+   with its own delta for the API and PRD text.
 6. **Severity is assigned when a lead is confirmed**, not before, and with it whether the task
    gates release 0.1. Until then none of the fifteen is a release gate.
 7. **Nothing leaves the machine before the Tech Lead says so.** `SECURITY.md` keeps unfixed

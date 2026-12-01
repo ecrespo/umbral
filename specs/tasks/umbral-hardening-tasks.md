@@ -658,9 +658,10 @@ its matrix lists commands.
 ### [ ] T-HRD-31 · An untrusted MCP server's tool metadata reaches the model untainted
 - **What:** lead L08 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
   reproduced. An untrusted server's results taint the thread; its tool descriptions and input
-  schemas are put in every turn's tool list and never do. The test measures that; whether
-  REQ-SEC-006 covers this metadata is decision 4 of the delta and the Tech Lead's. No fix before
-  that answer.
+  schemas are put in every turn's tool list and never do. The test measures that; decision 4
+  of the delta, answered by the Tech Lead on 2026-12-01: only trusted servers reach the model. An
+  untrusted one is validated once by the user, alerted and shown its tools' descriptions, and that
+  trust is pinned to their digest.
 - **REQ:** Art. 5; REQ-SEC-006
 - **Files:** `internal/tools/adapters/mcptools/mcptools.go`, `internal/agents/turn.go`
 - **Depends on:** —
@@ -711,8 +712,9 @@ its matrix lists commands.
 - **What:** lead L11 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
   reproduced. `layout.apply` starts every pane's shell at once with the environment the layout
   declares, dropping only `UMBRAL_*`. `PROMPT_COMMAND`, `ENV` or `LD_PRELOAD` would run at start,
-  before any Enter. The test measures that; whether a layout's `env` is inside REQ-TERM-011's
-  consent is decision 5 of the delta and the Tech Lead's. No fix before that answer.
+  before any Enter. The test measures that; decision 5 of the delta, answered by the Tech
+  Lead on 2026-12-01: a layout's `env` is applied only on an explicit opt-in (`--with-env`,
+  `apply_env: true`), and otherwise dropped with a warning.
 - **REQ:** Art. 5; REQ-TERM-011, REQ-WS-005
 - **Files:** `internal/workspaces/domain/layout.go`, `internal/sessions/lifecycle.go`
 - **Depends on:** —
