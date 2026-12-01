@@ -182,8 +182,12 @@ func treeFamilies() map[string]map[string]treeCommand {
 					from := fs.String("from", "", "the layout to apply: a file, or - for stdin")
 					tabLabel := fs.String("tab-label", "", "the new tab's label")
 					noFocus := fs.Bool("no-focus", false, "do not focus the new tab")
+					withEnv := fs.Bool("with-env", false, "set each pane's env from the layout; its variables can run code as the shell starts")
 					return func() (map[string]any, error) {
 						p := optional(map[string]any{"tab_label": *tabLabel}, *noFocus)
+						if *withEnv {
+							p["apply_env"] = true
+						}
 						p[fromKey] = *from
 						return p, nil
 					}

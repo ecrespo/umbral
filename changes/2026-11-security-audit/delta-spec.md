@@ -48,7 +48,8 @@
    (`umb layout apply --with-env`, `apply_env: true` in the API). Without that, the `env` is
    dropped and a warning says so. A restart restoring the user's own panes, whose `env` came
    from their own `pane.split`, is unchanged. If the test is red, T-HRD-34 implements this,
-   with its own delta for the API and PRD text.
+   with its own delta for the API and PRD text. Confirmed and implemented on 2026-12-01: delta
+   `2026-12-layout-env-consent`.
 6. **Severity is assigned when a lead is confirmed**, not before, and with it whether the task
    gates release 0.1. Until then none of the fifteen is a release gate.
 7. **Nothing leaves the machine before the Tech Lead says so.** `SECURITY.md` keeps unfixed

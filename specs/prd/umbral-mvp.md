@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.25 |
+| **Version** | 1.26 |
 | **Date** | 2026-09-11 |
 | **Reviewers** | pending |
 | **Last updated** | 2026-12-01 |
@@ -153,7 +153,7 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 - **REQ-TERM-008** · MUST · unwanted — IF a client sends input to a session whose input lock belongs to the agent, THEN THE SYSTEM SHALL reject it with `INPUT_LOCKED` without writing it to the PTY.
 - **REQ-TERM-009** · MUST · event — WHEN the daemon starts after a shutdown, THE SYSTEM SHALL restore the saved workspace, tab and pane structure with their labels and cwd, launch a fresh shell in each restored pane, and mark the sessions of the previous run as `exited`.
 - **REQ-TERM-010** · MUST · optional — WHERE `[experimental] pane_history = true` in `$XDG_CONFIG_HOME/umbral/config.toml`, THE SYSTEM SHALL replay the stored recent screen of each restored pane before its new shell output; the setting SHALL be disabled by default because pane output can contain secrets. Capture happens every 10 s and on clean shutdown, so a crash loses at most the last window.
-- **REQ-TERM-011** · MUST · unwanted — IF a restored pane has a stored launch command, THEN THE SYSTEM SHALL leave it visible in the pane without running it, and SHALL run it only after the user confirms, so that a restart never re-executes commands on its own. `layout.apply` behaves the same way: it returns the commands as pending, never as launched.
+- **REQ-TERM-011** · MUST · unwanted — IF a restored pane has a stored launch command, THEN THE SYSTEM SHALL leave it visible in the pane without running it, and SHALL run it only after the user confirms, so that a restart never re-executes commands on its own. `layout.apply` behaves the same way: it returns the commands as pending, never as launched. IF a client invokes `layout.apply` without asking explicitly for the layout's `env` (`apply_env`), THEN THE SYSTEM SHALL drop every pane's `env`, which the shell reads as it starts, and say so in the response.
 - **REQ-TERM-012** · MUST · event — WHEN the daemon starts, THE SYSTEM SHALL delete the shell bootstrap directories left in its runtime directory by previous runs, before it restores the workspace tree, so that a daemon killed without a chance to clean up does not leave files that nothing will ever remove. THE SYSTEM SHALL create those directories inside its own runtime directory rather than the shared temporary directory, and SHALL log and continue when one cannot be removed.
 - **REQ-TERM-013** · MUST · ubiquitous — THE SYSTEM SHALL set `TERM=xterm-256color` and `COLORTERM=truecolor` in the environment of every process it launches in a pane, replacing the values the daemon itself inherited, so that a program in a pane addresses the emulator that renders it rather than whatever terminal — or none — the daemon was started from; a value the pane's own `env` declares (REQ-WS-005) SHALL take precedence.
 
@@ -258,7 +258,7 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 - **REQ-WS-002** · MUST · ubiquitous — THE SYSTEM SHALL address workspaces, tabs and panes with public identifiers of the form `w<n>`, `w<n>:t<m>` and `w<n>:p<m>`, unique and stable within a session while the object exists.
 - **REQ-WS-003** · MUST · event — WHEN a client invokes `pane.split` with a direction and a ratio, THE SYSTEM SHALL create the new pane in that position, attach a terminal session to it and return the resulting pane and layout.
 - **REQ-WS-004** · MUST · event — WHEN a client invokes `layout.export`, THE SYSTEM SHALL return the tab layout as a binary tree of pane and split nodes including each pane's label, cwd and launch command.
-- **REQ-WS-005** · MUST · event — WHEN a client invokes `layout.apply` with such a tree, THE SYSTEM SHALL create a tab that reproduces the structure, labels, cwd, env and commands, and SHALL state in the response that live processes and scrollback are not reproduced.
+- **REQ-WS-005** · MUST · event — WHEN a client invokes `layout.apply` with such a tree, THE SYSTEM SHALL create a tab that reproduces the structure, labels, cwd and commands, and the env when the client asks for it (REQ-TERM-011), and SHALL state in the response that live processes and scrollback are not reproduced, and that the env was not applied when it was dropped.
 - **REQ-WS-006** · MUST · state — WHILE a workspace contains panes or threads, THE SYSTEM SHALL expose a rollup state equal to the most urgent state among them, in the order `blocked` > `working` > `done` > `idle` > `unknown`. A workspace with no panes or threads reports `idle`, and `unknown` propagates only when every child is `unknown` — so `unknown` is one of the five values a client must render, not an internal placeholder.
 - **REQ-WS-007** · MUST · unwanted — IF a pane is moved to another workspace, THEN THE SYSTEM SHALL assign it a new public identifier, keep the previous identifier resolvable as an alias for the life of that terminal, and emit `pane.moved` instead of a close/create pair.
 
@@ -504,6 +504,7 @@ TUI as text:
 | 1.23 | 2026-10-24 | E. Crespo (assisted draft) | Delta `2026-10-shell-parser` (T-HRD-06): REQ-SEC-005 counts a command line the system cannot read statically as matching the destructive list |
 | 1.24 | 2026-11-18 | E. Crespo (assisted draft) | Ratifies delta `2026-11-signed-releases` (T-REL-03): REQ-PKG-009, a tagged release publishes each package with a checksum, a Sigstore attestation and an SBOM |
 | 1.25 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27, lead L04 of the 2026-11-30 audit): REQ-SEC-010 — the override directory's rules are added and never remove a built-in or bundled rule; REQ-SEC-005 — a `WriteFS` action into Umbral's configuration directory asks as a destructive action |
+| 1.26 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34, lead L11 of the 2026-11-30 audit): REQ-TERM-011 and REQ-WS-005 — `layout.apply` applies a layout's `env` only with `apply_env`, and says when it dropped it |
 
 ## Approvals
 

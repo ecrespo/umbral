@@ -130,6 +130,8 @@ A command a layout or a restart leaves pending is typed at the prompt with no En
 
 [[internal/workspaces/restore.go#quoteForShell]] writes an argument holding a rune [[internal/workspaces/restore.go#typedUnsafe]] names — a control, format or line-separator character — through [[internal/workspaces/restore.go#ansiCQuote]] as `$'…'`, the rune's UTF-8 bytes as `\xHH`, which bash and zsh read as the same word in any locale. The layout is accepted, since `layout.export` writes such a pane, and the restart path renders the same way (T-HRD-33).
 
+A layout's `env` runs as each shell starts, before any Enter, so [[internal/workspaces/service.go#Service#ApplyLayout]] drops it through [[internal/workspaces/domain/layout.go#Node#WithoutEnv]] unless the request carries `apply_env` (`umb layout apply --with-env`), and warns with [[internal/workspaces/domain/layout.go#EnvDroppedWarning]] (T-HRD-34).
+
 ## The runtime directory is checked after it is made
 
 Without `XDG_RUNTIME_DIR`, Linux puts the socket and token under a world-writable `/tmp`, so the directory is checked when resolved and again once it exists.

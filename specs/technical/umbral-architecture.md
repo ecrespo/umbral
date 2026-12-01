@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.118 |
+| **Version** | 1.119 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -2328,7 +2328,7 @@ Positionals may come before or after the flags.
 | `umb pane split <p> [--direction right\|down] [--ratio R] [--cwd D] [--no-focus] [-- cmd args…]` | `direction` defaults to `right`; `ratio` only when given, zero included; `cwd` made absolute; everything after `--` is `command`, verbatim |
 | `umb pane list <t>` · `get <p>` · `focus <p>` · `rename <p> <label>` · `close <p>` | `tab_id` / `pane_id`, `label` |
 | `umb layout export [t]` | `tab_id`; without one the daemon's focused tab (API Spec §5.7) |
-| `umb layout apply <w> --from FILE\|- [--tab-label L] [--no-focus]` | `workspace_id`, and `root` read from the file or stdin |
+| `umb layout apply <w> --from FILE\|- [--tab-label L] [--no-focus] [--with-env]` | `workspace_id`, and `root` read from the file or stdin; `--with-env` sends `apply_env: true` (T-HRD-34) |
 | `umb pane report_state <state> [p] --source S [--agent A] [--message M] [--seq N]` | `pane_id` (default `$UMBRAL_PANE_ID`), `state`, `source`; `agent`, `message` when non-empty; `seq` only when given (API Spec §5.31) |
 | `umb pane release_state [p] --source S` | `pane_id` (default `$UMBRAL_PANE_ID`), `source` |
 
@@ -2638,3 +2638,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.116 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-32 (delta `2026-11-security-audit`, lead L09, addendum D): §5.3b — a `fetch_url` that fails once its request is made is a tainted error |
 | 1.117 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-36 (delta `2026-11-security-audit`, lead L13, addendum H): §5.3 — a thread's exited shell is an agent's terminal while its POSIX session holds a live process, on Linux |
 | 1.118 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-38 (delta `2026-11-security-audit`, lead L15, addendum I): §5.3e — the block list's commands and the status line are drawn as one sanitized line, the commands cut by runes; §9.4 — `umb block last` prints a block's command and cwd escaped |
+| 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |

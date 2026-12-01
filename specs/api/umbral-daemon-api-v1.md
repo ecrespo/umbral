@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.71 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.72 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -670,8 +670,8 @@ Bootstrap without gaps, for clients that keep their own cache:
 **Params:** `{tab_id?}` (default: the focused tab). **Result:** `Layout`.
 
 ### 5.8 `layout.apply` — REQ-WS-005, REQ-TERM-011
-**Params:** `{workspace_id, tab_label?, root, focus?: true}`.
-**Result:** `{tab: Tab, panes: Pane[], warnings: ["live processes and scrollback are not reproduced", "commands are pending: they are typed at each pane's prompt and run when you press Enter"]}`.
+**Params:** `{workspace_id, tab_label?, root, focus?: true, apply_env?: false}`.
+**Result:** `{tab: Tab, panes: Pane[], warnings: ["live processes and scrollback are not reproduced", "commands are pending: they are typed at each pane's prompt and run when you press Enter", "the layout's env was not applied: …"]}`; the second and third only when they apply.
 
 Every pane it creates runs a **shell**. A node carrying a `command` gets that command stored and
 `command_pending` set, typed at the pane's prompt without a newline — REQ-TERM-011: "it returns the
@@ -679,6 +679,12 @@ commands as pending, never as launched". A layout is an intention from another t
 another machine, so applying one is not consent to run what it carries; `pane.split`, where a
 client asks for a command now, is unaffected. The second warning is present only when the tree
 carried at least one command.
+
+A node's `env` reaches its shell as the shell starts, before any Enter (`PROMPT_COMMAND`, `ENV`,
+`LD_PRELOAD`), so it is inside REQ-TERM-011's consent: it is applied only when `apply_env` is
+`true`. Otherwise every pane's `env` is dropped, the tab records none, and `warnings` carries
+"the layout's env was not applied: its variables could run code as each shell starts; apply it
+again with apply_env (umb layout apply --with-env) to set them" (delta `2026-12-layout-env-consent`, T-HRD-34).
 
 The line editor acts on a control character even inside quotes, so a Ctrl-U and a carriage return
 in an argument would erase the typed line and submit one of the layout's choosing. An argument
@@ -1954,3 +1960,4 @@ printf '%s\n' \
 | 1.69 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum F (T-HRD-37): §2 *Runtime directory* — the directory of the lock, socket and token is checked again once it exists: a link, another user's or a world-writable one is refused |
 | 1.70 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum G (T-HRD-35): §5.44 *The link* — a remote `socket` holding a control or format character, `%`, `$`, `{`, `}` or a backslash is refused before it reaches `ssh -L` |
 | 1.71 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum H (T-HRD-36): §2 *An agent's terminal* — a thread's exited shell counts while its POSIX session holds a live process, on Linux |
+| 1.72 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-layout-env-consent` (T-HRD-34): §5.8 — `apply_env`; without it a layout's `env` is dropped with a warning |
