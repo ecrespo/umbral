@@ -6,8 +6,8 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.108 |
-| **Date** | 2026-11-21 |
+| **Version** | 1.109 |
+| **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
 | **Reference architecture** | `docs/ARCHITECTURE.md` · `docs/adr/ADR-0001-architectural-style.md` |
@@ -1468,7 +1468,9 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
     `decision` too.
   - *Files* need an absolute path. A read is `ReadOnly` and asks outside the write root in every
     mode; a write is `WriteFS`, its approval showing `write_file`'s diff, and is not asked again
-    when an allowed permission of the same turn listed its path. Both are performed by Umbral on
+    when an allowed permission of the same turn listed its path and that path was either the one
+    the permission's approval showed or allowed by its own decision; another listed path is
+    decided again (delta `2026-12-acp-permission-coverage`). Both are performed by Umbral on
     the decided target, reached from the write root the turn decided against when it is inside
     it, with `read_file`'s and `write_file`'s guards (16 MiB, non-blocking open,
     atomic rename), a read returning at most 4 MiB; each is a row of its own,
@@ -2570,3 +2572,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.106 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece a2), measured on the macOS runner: §5.3f, macOS cannot enforce the rule on listening; the limit, accepted by the Tech Lead, is measured |
 | 1.107 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece b): §5.3f, the model relay — a loopback listener per thread, its token, the provider's key added, the `egress_log` row written before a request leaves, the answer streamed |
 | 1.108 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece c): §5.3f, the relay's wiring — the entry's `relay`, two loopback ports, the agent pointed at its relay without its key, the network profile where it is enforced, `network_profile` and `confined` |
+| 1.109 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26): §5.3f — a permission's approval covers what it showed and what its own decision allowed, not every listed location |
