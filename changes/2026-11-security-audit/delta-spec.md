@@ -60,6 +60,22 @@
   Tech Lead picks it.
 - The halves two leads leave to a person: L12's loopback `sshd` run and L14's two-account
   race. T-HRD-35 and T-HRD-37 cover what a test can hold.
+- **Open question for the Tech Lead, raised by T-HRD-29's review (2026-12-01).** Landing runs,
+  in the main copy, files the approved diff added or changed when the user's configuration
+  names them by a relative path: under `core.hooksPath=.hooks` the cherry-pick runs the
+  reviewed `post-index-change` and the commit the reviewed `pre-commit` — a conflicted
+  cherry-pick rolled back included — and a relative `core.fsmonitor` is run by the commit.
+  That is what the user's `git commit` would do with that content (REQ-WT-004), and the
+  content was in the reviewed diff, but no spec says that approving a merge may execute it,
+  and a per-hunk reviewer may not see it. Options: flag a reviewed path under a relative
+  hooks or fsmonitor path in the review; run landing hooks from the pre-merge `HEAD`'s tree;
+  or record it as accepted. T-HRD-29 closes only the run **from the worktree**, before review.
+- **Same class, not reproduced.** The landing snapshot keeps the user's filter drivers
+  (REQ-WT-004); a driver whose command is a relative path (`filter.x.clean = ./scripts/clean`)
+  runs with the agent's worktree as its cwd, before the reviewed revision is checked. Options:
+  refuse a filter command that is neither absolute nor a bare `PATH` name on the landing
+  snapshot, or record it as accepted. Inferred from how git starts a filter; a test comes with
+  whichever answer is chosen.
 
 ## Spec changes
 
