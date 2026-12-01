@@ -159,6 +159,15 @@ Lead's review.
   submodule below the thread's directory) is not looked for and stays writable; and an agent
   in a subdirectory may plant a `.git` there, which a git run in that subdirectory — a prompt
   that runs `git status` on `cd` included — then reads; the superproject's own git does not.
+- **C3b. The residual's weight (the commit's automated review, 2026-12-01):** the first case
+  of C3 is L07's commonest form — a thread made in `~/code` writes `~/code/<repo>/.git/hooks`
+  of every repository below it. Closing it needs either a downward scan of each write entry,
+  without following links (costly on a large tree, and blind to a repository made after
+  launch), or a rule that a hosted thread without a worktree must not hold any repository.
+  The same class covers a `.git` the agent plants later and the daemon's worktree's own
+  `.git` file, which stays writable (T-HRD-15's design: no git of the daemon's believes it):
+  a directory a confined agent writes is untrusted for any git the user runs there by hand.
+  Left for the Tech Lead with C4.
 - **C4. Open for the Tech Lead:** a `[sandbox] write` entry that is some repository's root
   stops every hosted thread and full-auto shell at launch, not the daemon at start. Moving
   that check to start would extend REQ-SBX-004; it is left as it is until decided.
