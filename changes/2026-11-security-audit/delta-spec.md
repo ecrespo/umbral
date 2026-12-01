@@ -279,6 +279,32 @@ Lead's review.
   resolved. `AcquireDatabaseLock`'s directory is the data directory or the operator's `--db`,
   never under a world-writable parent by default, and is not checked.
 
+## Addendum G — T-HRD-35, a remote socket path ssh expands (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **G1. Confirmed, with the installed OpenSSH (10.2p1).** `ssh -G` resolves a forward's remote
+  path `/tmp/${UMBRAL_CANARY}/%u/x.sock` as `/tmp/leaked/ernesto/x.sock`: `${VAR}` from the
+  client's environment and `%` tokens are expanded; a bare `$VAR` is not. The resolved path is
+  what ssh asks the remote sshd to open, so a remote daemon printing `/tmp/${OPENAI_API_KEY}`
+  would read a variable of the local daemon's environment in its sshd's logs or its own
+  socket's path. `ValidateEndpoint` refused only a colon, a line ending and a NUL.
+- **G2. Refused whole.** A socket path holding `%`, `$`, `{` or `}` is refused, and so is any
+  control or format character, and a backslash, which ssh takes as an escape and strips (the
+  review measured `/tmp/a\b` opened as `/tmp/ab`): an accepted path reaches the remote sshd as
+  printed. A daemon's socket path has no need of them; an escape (`%%`) would keep
+  the path but trust OpenSSH's escaping rules across versions.
+- **G3. The environment is not trimmed.** The task proposed starting ssh with a minimal
+  environment too. With the expanding characters refused, nothing the remote side chooses
+  reaches an expansion, and a trimmed environment would break the `ProxyCommand`, agent and
+  `ssh_config` setups that read it. Left as is.
+- **G4. Residuals, stated:** the run against a loopback `sshd` with a canary is the Tech Lead's;
+  `ssh -G` shows the expansion without connecting. The local side of the forward is expanded
+  too, but it is the daemon's own runtime path or the operator's `--socket`, expanded from the
+  daemon's own environment, so nothing leaves; a runtime directory holding `%` or `${` would
+  only make the forward fail to come up. It is not checked.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -295,6 +321,8 @@ Lead's review.
   thread with a worktree.
 - Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
   is a tainted error.
+- Addendum G (T-HRD-35): API 1.70 §5.44 — a remote socket path holding a control character,
+  `%`, `$`, `{` or `}` is refused.
 - Addendum F (T-HRD-37): API 1.69 §2 *Runtime directory* — the directory of the lock, socket and
   token is checked again once it exists.
 - Addendum E (T-HRD-33): API 1.68 §5.8 and Data Model 1.30 §6 step 5 — a pending command's

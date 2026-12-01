@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.69 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.70 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -1581,7 +1581,12 @@ agent's terminal (§2).
 `remove` params: `{name}`. **Result:** `{}`.
 
 - **The link.** For each host the daemon runs `ssh … -- [user@]host umb remote endpoint`, which
-  starts the remote daemon if need be and prints `{"socket", "token"}`, then
+  starts the remote daemon if need be and prints `{"socket", "token"}`. A `socket` that is not an
+  absolute path, or holds a colon, a control or format character, `%`, `$`, `{`, `}` or a
+  backslash, is refused: OpenSSH expands `%` tokens and `${VAR}` in a forward's path, strips a
+  backslash, and sends the result to the remote sshd, so a hostile remote daemon could read this
+  daemon's environment through it (T-HRD-35, delta
+  `2026-11-security-audit` addendum G). Then
   `ssh -N -L <local>:<socket>` with `BatchMode`, `ExitOnForwardFailure`, `StreamLocalBindUnlink`
   and `StreamLocalBindMask=0177`: the remote daemon's Unix socket is forwarded to
   `remotes/<name>.<pid>.sock` beside this one's, 0600. Both calls take `ControlMaster=no` and
@@ -1942,3 +1947,4 @@ printf '%s\n' \
 | 1.67 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-local-rules-add-only` (T-HRD-27): §5.36 — the destructive step's `detail` may be `umbral_config`, for a `WriteFS` target in Umbral's configuration directory, a name a rule file may not use |
 | 1.68 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum E (T-HRD-33): §5.8 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted, its bytes escaped, by `layout.apply` and on a restart |
 | 1.69 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum F (T-HRD-37): §2 *Runtime directory* — the directory of the lock, socket and token is checked again once it exists: a link, another user's or a world-writable one is refused |
+| 1.70 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum G (T-HRD-35): §5.44 *The link* — a remote `socket` holding a control or format character, `%`, `$`, `{`, `}` or a backslash is refused before it reaches `ssh -L` |

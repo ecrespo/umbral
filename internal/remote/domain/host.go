@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Errors the module returns; internal/api maps them onto API §3.
@@ -130,8 +131,17 @@ func ParseURL(raw string) (Target, error) {
 
 // ValidateEndpoint checks what the remote side printed before any of it reaches ssh's `-L`.
 func ValidateEndpoint(ep Endpoint) error {
-	if !strings.HasPrefix(ep.Socket, "/") || strings.ContainsAny(ep.Socket, ":\n\r\x00") {
+	if !strings.HasPrefix(ep.Socket, "/") || strings.ContainsAny(ep.Socket, ":") ||
+		strings.IndexFunc(ep.Socket, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
 		return fmt.Errorf("%w: the remote daemon's socket is not an absolute path ssh can forward", ErrValidation)
+	}
+	// OpenSSH expands `%` tokens and `${VAR}` in a forward's path and sends the result to the
+	// remote sshd as the path to open: a remote daemon printing `/tmp/${OPENAI_API_KEY}` would
+	// read the local daemon's environment (L12 of the 2026-11-30 audit, T-HRD-35). `$` and
+	// the braces are refused whole, since a path has no need of them, and so is a backslash,
+	// which ssh takes as an escape and strips: the path it opened would not be the one printed.
+	if strings.ContainsAny(ep.Socket, "%${}\\") {
+		return fmt.Errorf("%w: the remote daemon's socket holds %%, $, {, } or a backslash, which ssh would rewrite", ErrValidation)
 	}
 	if ep.Token == "" {
 		return fmt.Errorf("%w: the remote daemon gave no token", ErrValidation)
