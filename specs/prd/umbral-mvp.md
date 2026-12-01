@@ -6,10 +6,10 @@
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.24 |
+| **Version** | 1.25 |
 | **Date** | 2026-09-11 |
 | **Reviewers** | pending |
-| **Last updated** | 2026-11-18 |
+| **Last updated** | 2026-12-01 |
 | **Source** | `docs/ARCHITECTURE.md` v0.1 |
 
 ---
@@ -214,12 +214,12 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 - **REQ-SEC-002** · MUST · event — WHEN a request is sent to a remote provider, or a tool sends one off the machine (`fetch_url`), THE SYSTEM SHALL record in `egress_log` the destination host, bytes sent, SHA-256 of the payload, provider and thread.
 - **REQ-SEC-003** · MUST · unwanted — IF a socket connection does not present the valid local token in `system.hello`, THEN THE SYSTEM SHALL reply `UNAUTHORIZED` and close the connection.
 - **REQ-SEC-004** · MUST · unwanted — IF the configuration contains a plaintext API key, THEN THE SYSTEM SHALL reject that provider entry and indicate that `keyring:<path>` must be used.
-- **REQ-SEC-005** · MUST · ubiquitous — THE SYSTEM SHALL require approval for commands matching the destructive-pattern list (`rm -rf`, `git push --force`, `mkfs`, `dd of=`, `kubectl delete`, …), regardless of `allow` rules and the thread mode. A command line the system cannot read statically — a word built at run time, a script read from stdin, or a line it cannot parse — SHALL count as matching the list (delta `2026-10-shell-parser`).
+- **REQ-SEC-005** · MUST · ubiquitous — THE SYSTEM SHALL require approval for commands matching the destructive-pattern list (`rm -rf`, `git push --force`, `mkfs`, `dd of=`, `kubectl delete`, …), regardless of `allow` rules and the thread mode. A command line the system cannot read statically — a word built at run time, a script read from stdin, or a line it cannot parse — SHALL count as matching the list (delta `2026-10-shell-parser`). A file write the agent asks for — a `WriteFS` tool action, Umbral's own or a hosted agent's — into Umbral's configuration directory, the one holding `config.toml`, `models.toml` and the rule overrides, SHALL count as a match too; what a command writes there is bounded by the command's own decision and, for a hosted agent, by the sandbox.
 - **REQ-SEC-006** · MUST · state — WHILE a turn's context contains content marked as untrusted (results from `fetch_url`, from MCP servers with `trust = untrusted`, or from `skill_load` — the skill descriptions in the catalog are not in this list, because they are capped at 256 characters, shown to the user at install and listed by `umb skill list`; delta `2026-09-skills-cli`), THE SYSTEM SHALL require approval for tools with risk `Exec` and `Network`.
 - **REQ-SEC-007** · MUST · ubiquitous — THE SYSTEM SHALL create the socket with permissions `0600` in `$XDG_RUNTIME_DIR/umbral/`.
 - **REQ-SEC-008** · MUST · unwanted — IF the operating system keyring is unavailable when the daemon starts (headless Linux without Secret Service, locked keychain), THEN THE SYSTEM SHALL start without aborting, disable the providers whose credential is `keyring:<path>`, mark their models `health = down` with reason `keyring_unavailable`, and show that reason in `umb status`.
 - **REQ-SEC-009** · MUST · event — WHEN a client invokes `policy.explain` with a candidate action, THE SYSTEM SHALL return the resulting decision and the ordered trace of the rules evaluated (destructive pattern, `deny` rule, taint, thread mode, `allow` rule, mode default), naming the rule that decided.
-- **REQ-SEC-010** · MUST · optional — WHERE the rule override directory `$XDG_CONFIG_HOME/umbral/rules/` contains valid files, THE SYSTEM SHALL load the redaction rules and destructive patterns from it, SHALL give it precedence over the rules built into the binary, and SHALL ignore invalid files with a warning without falling back to an empty rule set.
+- **REQ-SEC-010** · MUST · optional — WHERE the rule override directory `$XDG_CONFIG_HOME/umbral/rules/` contains valid files, THE SYSTEM SHALL load the redaction rules and destructive patterns from it, SHALL add them to the rules in force and apply them first, SHALL never let them remove a rule built into the binary or carried by a verified bundle — not even one of the same name — and SHALL ignore invalid files with a warning without falling back to an empty rule set.
 - **REQ-SEC-011** · MUST · optional — WHERE `[update] rules_check = true` (disabled by default), THE SYSTEM SHALL fetch the rule bundle from the configured URL, verify its Ed25519 signature against a key in the trust store, verify that its version is strictly greater than the installed one, record the request in `egress_log`, and apply it only when every check passes; it SHALL never override the local rule directory.
 - **REQ-SEC-012** · MUST · optional — WHERE the keyring is unavailable and `[secrets] allow_env = true`, THE SYSTEM SHALL accept `env:<VAR>` as a credential source, SHALL report the affected providers as `degraded` with reason `env_secret` in `umb status`, and SHALL never write the value to logs, traces or `egress_log`.
 - **REQ-SEC-013** · MUST · unwanted — IF a bundle arrives unsigned, with an unknown key, with an invalid signature or with a version lower than or equal to the installed one, THEN THE SYSTEM SHALL discard it, keep the rules in force, record the reason in `egress_log` and notify the user; it SHALL NOT retry that bundle.
@@ -503,6 +503,7 @@ TUI as text:
 | 1.22 | 2026-10-23 | E. Crespo (assisted draft) | Ratifies delta `2026-10-slow-client-queue` (T-HRD-04): REQ-API-006, a client that stops reading holds up no other and is closed past the queue limit |
 | 1.23 | 2026-10-24 | E. Crespo (assisted draft) | Delta `2026-10-shell-parser` (T-HRD-06): REQ-SEC-005 counts a command line the system cannot read statically as matching the destructive list |
 | 1.24 | 2026-11-18 | E. Crespo (assisted draft) | Ratifies delta `2026-11-signed-releases` (T-REL-03): REQ-PKG-009, a tagged release publishes each package with a checksum, a Sigstore attestation and an SBOM |
+| 1.25 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27, lead L04 of the 2026-11-30 audit): REQ-SEC-010 — the override directory's rules are added and never remove a built-in or bundled rule; REQ-SEC-005 — a `WriteFS` action into Umbral's configuration directory asks as a destructive action |
 
 ## Approvals
 

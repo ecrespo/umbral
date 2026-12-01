@@ -54,7 +54,7 @@ A second implementation could drift from the real policy and explain decisions t
 
 [[cmd/umbrald/rules.go#loadRules]] builds the rules in force once at start: the built-in ones with the files of `rules/` beside `config.toml` on top (delta `2026-10-rule-overrides`).
 
-Layers stack by name in [[internal/security/domain/ruleset.go#Layer]]: a same-named entry replaces the base's and a new one adds to it, so an override can replace a rule but never remove one. The base is the built-in set, or a verified bundle that replaces it whole. An invalid file is skipped whole with a warning naming it.
+Layers stack in [[internal/security/domain/ruleset.go#Layer]]: local entries run first and the base is kept whole, so an entry with a base rule's name applies beside it and no unsigned file can remove or disable a built-in or bundled rule (delta `2026-12-local-rules-add-only`); between local files a later entry replaces an earlier one of the same name. The base is the built-in set, or a verified bundle that replaces it whole. [[cmd/umbrald/rules.go#loadRules]] also hands [[internal/security/adapters/rules/active.go#NewActive]] the directory holding `config.toml`, resolved, and every WriteFS action into it asks at the destructive step as [[internal/security/domain/policy.go#UmbralConfig]], in every mode. An invalid file is skipped whole with a warning naming it.
 
 The agent runtime and `policy.explain` read the policy from the same [[internal/security/adapters/rules/active.go#Active]], and every redaction reads its redactor, so an explanation cannot describe a policy the daemon does not apply. [[internal/security/adapters/rules/active.go#Active#SetBase]] swaps that base and keeps the local layer on top.
 

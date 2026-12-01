@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.66 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.67 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -1249,9 +1249,9 @@ Delta `2026-10-policy-explain` (T-F1-28):
   - `tainted` is the caller's: the thread's current taint belongs to a running turn, not to the thread.
 - **The trace.**
   - It has seven entries in DD-006's order, preceded by `exposure` (delta `2026-09-policy-precedence`). Every entry is evaluated, and exactly one is `decided`.
-  - `detail` names what matched: the destructive pattern, the rule as `tool pattern`, or the mode. When no pattern matched but the line cannot be read statically, the destructive step's `detail` is `dynamic_word`, `stdin_script` or `unparseable` (Tech Design §5.3); a rule file may not name a pattern with one of these (delta `2026-10-shell-parser`).
+  - `detail` names what matched: the destructive pattern, the rule as `tool pattern`, or the mode. When no pattern matched but the line cannot be read statically, the destructive step's `detail` is `dynamic_word`, `stdin_script` or `unparseable` (Tech Design §5.3). For a `WriteFS` action whose target lies in Umbral's configuration directory it is `umbral_config` (delta `2026-12-local-rules-add-only`). A rule file may not name a pattern with any of these four (delta `2026-10-shell-parser`).
   - A step that matched and did not decide carries `note: "overridden by <step>"`. `mode_default` always matches.
-  - `reason` is absent for an allow. `allow_always: false` means an approval of this action is never remembered as `always`, which is the case for a destructive command.
+  - `reason` is absent for an allow. `allow_always: false` means an approval of this action is never remembered as `always`, which is the case for a destructive command and for a write into Umbral's configuration directory.
 - **Callers.** Every client kind may call it, under `policy_explain`. On the CLI it is `umb policy explain --tool T --risk R (--mode M | --thread ID) [--tainted] [--] TARGET…`. The positionals are joined into the target with single spaces, and after `--` they may look like flags. A command that relies on shell quoting is passed as one quoted argument.
 
 ### 5.37 `api.schema` — REQ-API-004
@@ -1923,3 +1923,4 @@ printf '%s\n' \
 | 1.64 | 2026-11-19 | Additive within `protocol_version = 1`. Delta `2026-11-sandbox-macos` (T-HRD-16, ratified 2026-11-20): §5.1 `sandbox.mechanism` may be `seatbelt` and `sandbox.reason` `seatbelt_unavailable` |
 | 1.65 | 2026-11-19 | Additive within `protocol_version = 1`. Delta `2026-11-full-auto-sandbox` (T-HRD-17, ratified 2026-11-20): §4 a `Thread`'s `sandbox` is set for Umbral's own thread in `full-auto` |
 | 1.66 | 2026-11-21 | Additive within `protocol_version = 1`. Delta `2026-11-model-relay` (T-HRD-20 piece c): §4 a `Thread`'s `egress_visibility` may be `confined`; §5.19 `thread.create` refuses an entry its relay cannot serve with `data.reason = relay`. The header's version, left at 1.63 by 1.64 and 1.65, is brought up to date |
+| 1.67 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-local-rules-add-only` (T-HRD-27): §5.36 — the destructive step's `detail` may be `umbral_config`, for a `WriteFS` target in Umbral's configuration directory, a name a rule file may not use |

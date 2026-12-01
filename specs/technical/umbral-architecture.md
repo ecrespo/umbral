@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.114 |
+| **Version** | 1.115 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -497,7 +497,9 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Key loss is the case that had to be designed for:** `rules.rollback` returns to the previous
   verified bundle and `rules.reset` returns to the rules built into the binary. Both work offline
   and need no key, so losing the signing key degrades the update channel but never the product.
-  The local override directory is never touched by any of this.
+  The local override directory is never touched by any of this, and it can only add rules: a
+  built-in or bundled rule is replaced or dropped by a signed bundle alone. `umbral_config` is
+  reserved beside the three `unknown` names (delta `2026-12-local-rules-add-only`).
 - **Rejected:** TLS alone. The threat is a compromised endpoint, and TLS does not address it.
 - **Cost accepted:** key management (creation, rotation, revocation) and the release process that
   signs each bundle. `docs/runbooks/rule-signing.md` carries it: the Tech Lead is the sole signer,
@@ -526,9 +528,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
     unknown member (a `group` on a destructive entry included) or trailing content is invalid.
 - **Layers (delta `2026-10-rule-overrides`):** the base is the built-in rules, or the active
   bundle, which replaces them whole. Each file of `$XDG_CONFIG_HOME/umbral/rules/` is layered on
-  the base in lexical order: an entry replaces the entry of the same name and otherwise adds to
-  it, so a local file can replace a rule, even with one that matches nothing, but never remove
-  one. Only regular `*.json` files of at most 1 MiB are read, never through a link, once at
+  the base in lexical order and runs before it, and the base is kept whole: an entry with a
+  base rule's name applies beside it, never in its place, so no unsigned local file removes or
+  disables a built-in or bundled rule — only a signed bundle may (delta
+  `2026-12-local-rules-add-only`, T-HRD-27). Between local files, a later entry replaces an
+  earlier one of the same name. Only regular `*.json` files of at most 1 MiB are read, never through a link, once at
   start. An invalid file is skipped whole with a warning naming it and the reason.
   `cmd/umbrald` holds one active set whose policy the agent runtime and `policy.explain` both
   read, and whose redactor every redaction uses.
@@ -1083,7 +1087,7 @@ allows it as in `normal`.
   count on any statement, a block, subshell or loop included. The floor is not a sandbox: a
   program that runs a command it is given and is not in the lists, or a renamed binary, still
   escapes it, which is why the daemon's peer check, not a pattern, refuses an agent's
-  terminal the `userOnly` methods. Lines are parsed as bash even in a zsh or fish thread, and also read as those dialects may read them where they part (T-HRD-25): each comment bash finds is read again with its `#` as a word, as an interactive zsh without `interactive_comments` reads it — and a thread's own zsh session turns that option on after the user's rc and before every prompt — while a single-quoted string ending in a backslash, which fish continues past its quote, asks as a word built at run time; a comment zsh cannot read (an apostrophe in it) asks so too. fish's `and`, `or`, `not` and zsh's `-` and `repeat N` are read as wrappers. A word the line spells statically is read as the shell reads it, so
+  terminal the `userOnly` methods. A write into Umbral's configuration directory — the one holding `config.toml`, `models.toml` and the rule overrides, resolved at start through its nearest existing ancestor — is a floor at the same step: every WriteFS action into it asks with the detail `umbral_config`, never as `always`, in every mode and whatever the `allow` rules say, so no file tool of the agent's writes the rule overrides (delta `2026-12-local-rules-add-only`, T-HRD-27). A relative target is placed against the action's cwd, never against the directory itself, and the match ignores case on macOS and Windows. A command's own writes there (`run_command`, `terminal_interact`, a hosted agent's process) are not this floor's: they are decided as commands and bounded by the sandbox, and the data directory, which holds the remembered rules but also every thread's worktree, is not protected by it (the delta's residuals). Lines are parsed as bash even in a zsh or fish thread, and also read as those dialects may read them where they part (T-HRD-25): each comment bash finds is read again with its `#` as a word, as an interactive zsh without `interactive_comments` reads it — and a thread's own zsh session turns that option on after the user's rc and before every prompt — while a single-quoted string ending in a backslash, which fish continues past its quote, asks as a word built at run time; a comment zsh cannot read (an apostrophe in it) asks so too. fish's `and`, `or`, `not` and zsh's `-` and `repeat N` are read as wrappers. A word the line spells statically is read as the shell reads it, so
   `env 'A=x y' rm -rf /` is `rm`. The rules' split above is unchanged. The built-in list: recursive `rm`; `git push` with
   `--force`, `-f` (alone or in a
   short-option cluster, `-uf`), `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
@@ -2615,3 +2619,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |
 | 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |
 | 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it, or holds a repository below it, is not launched |
+| 1.115 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27): §4 *Layers* — a local override adds and never removes a built-in or bundled rule; DD-016 — only a signed bundle may, and `umbral_config` is reserved; §5.3 — a write into Umbral's configuration directory is a destructive floor |
