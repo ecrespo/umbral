@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.116 |
+| **Version** | 1.117 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1025,7 +1025,10 @@ allows it as in `normal`.
   from `sessions.Service.AgentShellPIDs`, the ACP host's `AgentPIDs` (delta
   `2026-10-hosted-agent-peer`), `proctree.Ancestors` and `getsid`; the verdict taken
   as the connection starts holds for it, and a peer that cannot be read while an agent's
-  terminal is open is refused. Only Linux and macOS report a peer's pid. A process that calls
+  terminal is open is refused. A thread's shell that has exited counts while its POSIX session
+  holds a live process, read from `/proc` on Linux, whose kernel keeps the session id allocated
+  meanwhile; on macOS a process an exited shell left behind is not recognised (T-HRD-36). Only
+  Linux and macOS report a peer's pid. A process that calls
   `setsid` and then forks away from its parents escapes it, and so does a command handed to a
   launcher outside the terminal (`systemd-run --user`, `at`, `ssh localhost`).
 - **An Exec with no cwd asks** under `full-auto`: it is not known to start inside the worktree.
@@ -2626,3 +2629,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it, or holds a repository below it, is not launched |
 | 1.115 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27): §4 *Layers* — a local override adds and never removes a built-in or bundled rule; DD-016 — only a signed bundle may, and `umbral_config` is reserved; §5.3 — a write into Umbral's configuration directory is a destructive floor |
 | 1.116 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-32 (delta `2026-11-security-audit`, lead L09, addendum D): §5.3b — a `fetch_url` that fails once its request is made is a tainted error |
+| 1.117 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-36 (delta `2026-11-security-audit`, lead L13, addendum H): §5.3 — a thread's exited shell is an agent's terminal while its POSIX session holds a live process, on Linux |

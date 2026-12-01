@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.70 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.71 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -176,6 +176,11 @@ own terminal back to itself), and every method that starts a process — `sessio
   find and dial the daemon: the refusal is what stops it.
 - The verdict taken when the connection starts holds for the connection, so a process that
   connects and leaves the socket to a child is still refused.
+- A thread's shell that has exited still counts while its POSIX session holds a live process: on
+  Linux a process it left behind, which ignored the hang-up and holds nothing of the terminal, is
+  still the agent's, and the shell stops counting once its session is empty. On macOS such a
+  process is not recognised once the shell has exited (delta `2026-11-security-audit`,
+  addendum H).
 - On Windows, which has no POSIX session, the pid comes from `GetNamedPipeClientProcessId`, and a
   peer is inside an agent's terminal when it or a parent runs in the Job Object of a thread's
   shell or of a hosted agent; a process the agent's children left behind stays in that job until
@@ -1948,3 +1953,4 @@ printf '%s\n' \
 | 1.68 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum E (T-HRD-33): §5.8 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted, its bytes escaped, by `layout.apply` and on a restart |
 | 1.69 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum F (T-HRD-37): §2 *Runtime directory* — the directory of the lock, socket and token is checked again once it exists: a link, another user's or a world-writable one is refused |
 | 1.70 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum G (T-HRD-35): §5.44 *The link* — a remote `socket` holding a control or format character, `%`, `$`, `{`, `}` or a backslash is refused before it reaches `ssh -L` |
+| 1.71 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum H (T-HRD-36): §2 *An agent's terminal* — a thread's exited shell counts while its POSIX session holds a live process, on Linux |

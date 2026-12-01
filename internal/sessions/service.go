@@ -139,6 +139,9 @@ type liveSession struct {
 	// terminal marks an ACP terminal's session (StartTerminal): the thread owns it, but it is
 	// not the thread's PTY, which RunForThread must neither reuse nor close.
 	terminal bool
+	// membersGone is set once an exited thread shell's POSIX session was seen holding no live
+	// process: nothing can join a session whose members are all gone, so it is not read again.
+	membersGone atomic.Bool
 
 	seq     uint64
 	cleanup func() error
@@ -428,9 +431,15 @@ func (s *Service) ShellPID(id string) (int, bool) {
 	return pid, pid > 0
 }
 
-// AgentShellPIDs lists the shells of the live sessions a thread owns: the agent's terminals.
-// The API refuses a client running inside one what an agent may not ask for its own work
-// (REQ-ORC-004).
+// AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API
+// refuses a client running inside one what an agent may not ask for its own work (REQ-ORC-004).
+//
+// An exited shell still counts while what it left behind can run. On Windows that is while its
+// Job Object is open, until the session is closed (delta `2026-10-windows-port`, decision 4). On
+// Linux it is while the shell's POSIX session holds a live process: a survivor that ignored the
+// hang-up and holds no descriptor on the PTY is still the agent's, found by its session id,
+// which the kernel keeps allocated to it (T-HRD-36). /proc is read only while such a session
+// has not yet been seen empty, or its pid live again under another process.
 func (s *Service) AgentShellPIDs() []int {
 	s.mu.RLock()
 	lives := make([]*liveSession, 0, len(s.live))
@@ -439,21 +448,61 @@ func (s *Service) AgentShellPIDs() []int {
 	}
 	s.mu.RUnlock()
 	var out []int
+	// Up to two passes over /proc, each read once per call and only when needed.
+	var scans []procScan
+	scan := func(i int) procScan {
+		for len(scans) <= i {
+			sids, pids, ok := readSessions()
+			scans = append(scans, procScan{sids: sids, pids: pids, ok: ok})
+		}
+		return scans[i]
+	}
 	for _, live := range lives {
 		session := live.snapshotState()
-		// An exited shell still counts while its process tree is open: on Windows its Job
-		// Object outlives it until the session is closed, holding what it left behind
-		// (delta `2026-10-windows-port`, decision 4). Unix PTYs keep no such tree.
-		tree, hasTree := live.pty.(interface{ TreeOpen() bool })
-		if session.OwnerThreadID == "" || (session.State == domain.StateExited && (!hasTree || !tree.TreeOpen())) {
+		if session.OwnerThreadID == "" {
 			continue
 		}
-		if pid := live.pty.Pid(); pid > 0 {
-			out = append(out, pid)
+		pid := live.pty.Pid()
+		if pid <= 0 {
+			continue
 		}
+		if session.State == domain.StateExited {
+			if tree, ok := live.pty.(interface{ TreeOpen() bool }); ok {
+				if !tree.TreeOpen() {
+					continue
+				}
+			} else {
+				if live.membersGone.Load() {
+					continue
+				}
+				// Over only when two passes agree: one pass is not atomic, and a survivor that
+				// forks and exits while it is read would be missed for good, since the verdict
+				// is kept. Unreadable, the shell stays listed: failing closed refuses a client
+				// the methods an agent may not call, never grants them.
+				if scan(0).over(pid) && scan(1).over(pid) {
+					live.membersGone.Store(true)
+					continue
+				}
+			}
+		}
+		out = append(out, pid)
 	}
 	return out
 }
+
+// procScan is one pass over the processes: the sessions holding a live member, the live pids,
+// and whether they could be read.
+type procScan struct {
+	sids, pids map[int]bool
+	ok         bool
+}
+
+// over says whether the session of an exited, reaped shell is over in this pass: no live process
+// is in it, or its pid is live again, which only an emptied session allows (the pid was reused).
+func (p procScan) over(pid int) bool { return p.ok && (!p.sids[pid] || p.pids[pid]) }
+
+// readSessions is liveSessionIDs; a test replaces it.
+var readSessions = liveSessionIDs
 
 // AgentTreeHolding is the pid of the agent-owned shell whose process tree holds pid, or 0.
 // It is the agent's-terminal check where the platform keeps a shell's tree in an object of its

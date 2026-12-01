@@ -305,6 +305,34 @@ Lead's review.
   daemon's own environment, so nothing leaves; a runtime directory holding `%` or `${` would
   only make the forward fail to come up. It is not checked.
 
+## Addendum H — T-HRD-36, a process an exited thread shell left behind (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **H1. Confirmed.** `TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004` was red:
+  a thread shell started `( trap '' HUP; exec sleep 120 ) </dev/null >/dev/null 2>&1 255>&- &`,
+  the shell was killed, its session was recorded exited, and the survivor — parent the user's
+  subreaper, session id the dead shell's pid — was answered as the user's, with no other agent
+  live and with one.
+- **H2. Listed while its session lives, not killed.** On Linux `AgentShellPIDs` keeps an exited
+  thread shell while `/proc` shows a live process whose session id is the shell's pid; the
+  kernel keeps that id allocated while any process is in the session, so the pid cannot be
+  reused while a survivor lives. Once the session has emptied it can be: a pid found live again
+  is another process's, and the shell stops counting then too (the review's M1). Once seen
+  empty the session is not read again, since nothing can join it; `/proc` unreadable keeps the
+  shell listed (fail closed). Chosen over ending the session as a
+  hosted agent's is: a process the agent started with `nohup` keeps running, as it would after
+  any shell's exit, and is still refused what an agent's terminal is.
+- **H3. Residuals, stated.** On macOS, which has no `/proc`, a process an exited thread shell
+  left behind is still not recognised: listing the shell until its session is closed would let
+  its reaped pid, once reused, mark a process of the user's, and an exited thread session is
+  never closed while the daemon runs. Windows keeps such a process in the shell's Job Object,
+  as before. A process that leaves the session with `setsid` escapes, as API §2 records. The
+  `/proc` pass is not atomic: a survivor that forks and exits while it is read can be missed.
+  The session is taken as over for good only when two passes agree, so the race has to be won
+  twice in a row; it is a deliberate act, and `setsid` escapes more simply.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -321,6 +349,8 @@ Lead's review.
   thread with a worktree.
 - Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
   is a tainted error.
+- Addendum H (T-HRD-36): API 1.71 §2 *An agent's terminal* and Tech 1.117 §5.3 — a thread's
+  exited shell counts while its POSIX session holds a live process, on Linux.
 - Addendum G (T-HRD-35): API 1.70 §5.44 — a remote socket path holding a control character,
   `%`, `$`, `{` or `}` is refused.
 - Addendum F (T-HRD-37): API 1.69 §2 *Runtime directory* — the directory of the lock, socket and
