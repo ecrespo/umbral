@@ -234,7 +234,7 @@ The rollback is exact because [[internal/worktrees/worktrees.go#Service#Merge]] 
 
 Before the cherry-pick, a path the squash adds where the main copy already has a file is refused as a conflict. git would overwrite an ignored file such as `.env`, and the rollback would then delete it. A commit that moved `HEAD` before its timeout has landed and is not rolled back.
 
-Showing a worktree runs git with fsmonitor, filters, external diff and textconv off. Landing it runs the user's hooks and signing, in a session of its own with no terminal, and the process group is killed at `[worktrees] commit_timeout`.
+Showing a worktree runs git with fsmonitor, filters, external diff and textconv off, and with no remote reachable: a promisor remote's lazy fetch would run its `uploadpack`, and `GIT_ALLOW_PROTOCOL=none` is the guard a repository's own `protocol.<name>.allow` cannot override. The `NoRemoteArgs` and `NoRemoteEnv` guards of [[internal/gitenv/gitenv.go]] carry it, and [[internal/gitenv/gitenv.go#Environ]] drops the daemon's own `GIT_*` variables, for these reads and for the turn's git context ([[internal/context/adapters/local/local.go#Local#Git]]) alike. Landing it runs the user's hooks and signing, in a session of its own with no terminal, and the process group is killed at `[worktrees] commit_timeout`.
 
 The worktree's own `.git` file is never read, because the agent can rewrite it. [[internal/worktrees/adapters/gitcli/gitcli.go#CLI#pinned]] pins `GIT_DIR` and `GIT_WORK_TREE` from the main repository's record of the worktree, and removal deletes the recorded directory, then prunes. The filter drivers turned off while showing are listed through the same pinned directory.
 

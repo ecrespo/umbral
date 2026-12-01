@@ -598,7 +598,7 @@ its matrix lists commands.
   trace and the test plan are L04 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
   this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
 
-### [ ] T-HRD-28 · The turn's git context can run a command a promisor remote names
+### [x] 2026-12-01 T-HRD-28 · The turn's git context can run a command a promisor remote names
 - **What:** lead L05 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
   reproduced. The context adapter turns off fsmonitor, filter drivers, external diff and textconv,
   and leaves lazy fetching from a promisor remote on. Under `auto-edit` the agent may write
@@ -606,7 +606,7 @@ its matrix lists commands.
   --stat` would then run that remote's `uploadpack` with no policy decision. First the test with a
   temporary repository, a promisor remote and an `uploadpack` that touches a marker; if it is red,
   disable lazy fetch for these calls and share one environment builder with `gitcli`.
-- **REQ:** Art. 5; REQ-CTX-003
+- **REQ:** Art. 5; REQ-CTX-003; REQ-WT-003 (the worktree engine's sanitized reads, exercised through `Dirty`)
 - **Files:** `internal/context/adapters/local/local.go`,
   `internal/worktrees/adapters/gitcli/gitcli.go`
 - **Depends on:** —
@@ -824,7 +824,8 @@ its matrix lists commands.
 | REQ-SEC-005 | T-HRD-25 (L02) | TestDestructiveShellDialectAsks_REQ_SEC_005 |
 | REQ-ACP-004 | T-HRD-26 (L03) | TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004, TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004 |
 | REQ-SEC-010 | T-HRD-27 (L04) | TestALocalOverrideCannotDropABuiltInFloor_REQ_SEC_010 |
-| REQ-CTX-003 | T-HRD-28 (L05) | TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003 |
+| REQ-CTX-003 | T-HRD-28 (L05) | TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003, TestGitContextReadsTheRepositoryItIsGiven_REQ_CTX_003, TestEnvironDropsInheritedGitVariables_REQ_CTX_003, TestNoRemoteHoldsWithoutLazyFetchOff_REQ_CTX_003 |
+| REQ-WT-003 | T-HRD-28 (L05) | TestAWorktreeReadRunsNoCommandFromAPromisorRemote_REQ_WT_003 |
 | REQ-WT-003 | T-HRD-29 (L06) | TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003 |
 | REQ-SBX-001 | T-HRD-30 (L07) | TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001 |
 | REQ-SEC-006 | T-HRD-31 (L08) | TestUntrustedMcpToolMetadataTaintsTheTurn_REQ_SEC_006 |
@@ -891,3 +892,4 @@ its matrix lists commands.
 | 2026-11-21 | T-HRD-20 | ratified | The Tech Lead approved the decisions of delta `2026-11-model-relay` ("apruebo las decisiones del delta 2026-11-model-relay") and constitution 1.7's Art. 4 amendment ("Apruebo la enmienda del art 4 en la constitución 1.7"). The delta is archived. |
 | 2026-11-30 | T-HRD-24 … T-HRD-38 | added | Delta `2026-11-security-audit`, proposed: the fifteen leads of the source-only security audit of `666e6d1` (`docs/security/audit-2026-11-30/`), one task each in the audit's priority order. None is reproduced: every task writes its test first, and the test decides whether the lead is confirmed and fixed here or refuted. Decisions 4 and 5 (REQ-SEC-006 over MCP tool metadata, REQ-TERM-011 over a layout's `env`) and where these files may be published are the Tech Lead's. |
 | 2026-12-01 | T-HRD-26 | done | Lead L03 confirmed: `TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004`, written first, was red — an approval that showed one path covered a second, unshown one outside the write root, and the daemon performed the write to it unasked. An approved permission now covers the location its approval showed and those its own decision allowed; any other is decided again (delta `2026-12-acp-permission-coverage`, PRD F2 0.26 REQ-ACP-004, Tech 1.109 §5.3f). A second test, `TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004`, holds that a location the thread's remembered `acp:edit` rule allowed stays covered. Mutations: covering every location again, dropping the shown one, or dropping the allowed-on-their-own half each redden a test. spec-guardian's review found that last half untested and the delta's claim that it was equivalent false (rules match on the tool), and asked for the residual — the agent's own actions on unshown locations, bounded only by the sandbox — to be stated; all fixed. |
+| 2026-12-01 | T-HRD-28 | done | Lead L05 confirmed: `TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003`, written first, was red in both cases — a dangling ref under `git status` and a missing blob under `git diff --stat` each ran the `uploadpack` a promisor remote in `.git/config` names. Writing it found a second defect: the context's git kept the daemon's own `GIT_DIR`/`GIT_WORK_TREE`, so it read another repository than the cwd's (`TestGitContextReadsTheRepositoryItIsGiven_REQ_CTX_003`, red too). The new standard-library leaf `internal/gitenv` builds every git's environment, the daemon's `GIT_*` variables dropped, and gives a read `GIT_NO_LAZY_FETCH=1` and `protocol.allow=never`; the context adapter and the worktree engine's sanitized reads both use it (`TestAWorktreeReadRunsNoCommandFromAPromisorRemote_REQ_WT_003`). spec-guardian's review ran git's precedence and found `protocol.allow=never` does not hold against a repository's own `protocol.file.allow=always` or an `ext::` URL with `protocol.ext.allow=always`, which left `GIT_NO_LAZY_FETCH` (git 2.45 and later) the only guard on the 2.34–2.44 the project supports; `GIT_ALLOW_PROTOCOL=none`, checked before any `protocol.*` setting on every version, was added. Two subtests set those repository keys, and `TestNoRemoteHoldsWithoutLazyFetchOff_REQ_CTX_003` runs git without `GIT_NO_LAZY_FETCH`, as an older git reads it. Mutations: the `-c` guard alone reddens both subtests; dropping `GIT_ALLOW_PROTOCOL` reddens the pre-2.45 test; dropping every guard reddens the promisor tests; going back to `os.Environ` reddens the repository test. Decisions recorded here under delta `2026-11-security-audit`: the daemon's `GIT_*` variables are dropped for the context's git, as they already were for the worktree engine's; and in a blobless or partial clone a read no longer fetches a missing blob, an accepted consequence stated in Tech §5.3c. Landing a worktree still runs as the user's `git commit` would. Tech 1.110 §5.2, §5.3c. |

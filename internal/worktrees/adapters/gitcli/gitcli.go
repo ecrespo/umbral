@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ecrespo/umbral/internal/gitenv"
 	"github.com/ecrespo/umbral/internal/worktrees/domain"
 	"github.com/ecrespo/umbral/internal/worktrees/ports"
 )
@@ -98,31 +99,11 @@ func (r result) failure(what string) error {
 	return fmt.Errorf("git %s: %w: %s", what, r.err, strings.TrimSpace(r.stderr))
 }
 
-// inheritedGitVars would point every command at another repository, index or object store than
-// the one named, or carry configuration past the overrides the read path sets.
-var inheritedGitVars = []string{
-	"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_COMMON_DIR=", "GIT_OBJECT_DIRECTORY=",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES=", "GIT_CONFIG_PARAMETERS=", "GIT_CONFIG_COUNT=",
-	"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_",
-}
-
 func (c *CLI) environ(extra []string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		drop := false
-		for _, p := range inheritedGitVars {
-			if strings.HasPrefix(kv, p) {
-				drop = true
-				break
-			}
-		}
-		if !drop {
-			env = append(env, kv)
-		}
-	}
 	// No replacement is read: a `refs/replace/<id>` would make every command read another
-	// object for the one named, and what lands must be the object that was reviewed.
-	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C", "GIT_EDITOR=false", "GIT_NO_REPLACE_OBJECTS=1")
+	// object for the one named, and what lands must be the object that was reviewed. The
+	// daemon's own GIT_* variables are dropped by gitenv, as the context adapter's are.
+	env := gitenv.Environ("GIT_EDITOR=false", "GIT_NO_REPLACE_OBJECTS=1")
 	env = append(env, c.env...)
 	return append(env, extra...)
 }
@@ -140,6 +121,9 @@ func (c *CLI) run(ctx context.Context, k call) result {
 		if err != nil {
 			return result{err: err}
 		}
+		// A read reaches no remote either: a promisor remote's lazy fetch would run the
+		// `uploadpack` its configuration names (T-HRD-28).
+		args = append(args, gitenv.NoRemoteArgs...)
 		args = append(args, "--no-optional-locks",
 			"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
 			"-c", "diff.external=", "-c", "color.ui=false", "-c", "core.quotePath=false")
@@ -148,6 +132,9 @@ func (c *CLI) run(ctx context.Context, k call) result {
 	args = append(args, k.args...)
 	cmd := exec.CommandContext(ctx, c.bin, args...) //nolint:gosec // fixed git subcommands over the daemon's own paths
 	cmd.Env = c.environ(k.env)
+	if k.sanitized {
+		cmd.Env = append(cmd.Env, gitenv.NoRemoteEnv...)
+	}
 	cmd.Stdin = nil // standard input is /dev/null: nothing may wait on a person
 	if k.stdin != nil {
 		cmd.Stdin = bytes.NewReader(k.stdin)

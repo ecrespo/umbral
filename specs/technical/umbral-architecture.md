@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.109 |
+| **Version** | 1.110 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -914,12 +914,13 @@ num_ctx = 4096
 | `notify` | `bus` and stdlib only; it is a sink and imports no other module. `api` implements its `Deliverer` port — the foreground client of API §5.35 — and is handed to it by `cmd/umbrald` once the server exists; `cmd/umbrald` adapts `integrations`' `Notifier` port to it for an external `blocked`. Both modules deliver outside their locks, and `api` through a per-connection queue, so a client that stops reading stalls no source (delta `2026-10-notifications`) |
 | `acp` | its own `ports` and `domain`, and `security/domain` for a kind's risk; its adapters use `acp-go-sdk`. It imports no other module. The agents runtime reaches it through a port of its own, `agents/ports.ExternalAgents`, which `cmd/umbrald` adapts, as it does `Worktrees`; `config` reads its entries into `acp/domain.Entry` (delta `2026-10-acp-client`) |
 | `sandbox` | its own `ports` and `domain`; its adapters use `golang.org/x/sys/unix`. It imports no other module, and none imports it: `acp` declares a port of its own, `Confiner`, which `cmd/umbrald` adapts to the sandbox, building each agent's profile from the data and runtime directories only it knows (T-HRD-15) |
-| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store`. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off. Landing it runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
+| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store` and the `gitenv` leaf. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off, and reaches no remote (T-HRD-28). Landing it runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
 | `security` | stdlib, `go-keyring` in its adapter, `bus` in its ports (to name `rules.update_rejected`) and the root `llmgw/domain` (for the egress record a rejection writes). Its root holds policy.explain, which reads a thread's mode, directory and rules through its own `ExplainSource` port and asks the same pure `Decide` a turn uses; `cmd/umbrald` adapts the agent thread store to that port and hands both the runtime and the explainer one `isRepo`, so an explanation and a turn agree about the write root (delta `2026-10-policy-explain`). Its root also holds the `Rules` manager of signed bundles (DD-016), which reaches storage through its own `RuleStore` port and replaces the active set's base through `RuleBase`. `tools/rulesign` depends on `security/domain` only (delta `2026-10-signed-rule-bundles`) |
-| `context` | its own `ports` and `domain`, `store` and `bus` in its adapters, and `bus` in its ports, to name `skill.changed` (delta `2026-10-skill-store`) |
+| `context` | its own `ports` and `domain`, `store`, `bus` and the `gitenv` leaf in its adapters, and `bus` in its ports, to name `skill.changed` (delta `2026-10-skill-store`) |
 | `mcp` | its own `ports` and `domain`, plus `bus`. `tools/adapters` may use `mcp/domain`, for `mcptools`, which offers a server's tools; `api` the `ports` and `domain` of `mcp`; only `cmd/*` wires the manager to the registry (delta `2026-10-mcp-client`) |
 | `activeai` | its own `ports` and `domain`, `ports` and `domain` of `sessions` (for `block.closed` and the escape-sequence stripper), plus `bus`, which its `ports` import to name `block.suggestion`; never `llmgw`, `agents` or `api`. `cmd/umbrald` implements its `Model` port over the router, always `LocalOnly`, and its `Blocks` port over the block reader (delta `2026-10-active-ai`) |
 | `hunks` | stdlib only: a leaf that `worktrees/domain`, the agents runtime, `tools/adapters` and `api` read diffs through, so a worktree's diff and an approval's give the same id to the same hunk (delta `2026-10-hunks-file-tree`) |
+| `gitenv` | stdlib only: a leaf the `context` and `worktrees` adapters build every `git`'s environment through — the daemon's own `GIT_*` variables dropped, and for a read no lazy fetch and no transport (T-HRD-28) |
 | `handoff` | stdlib and `golang.org/x/sys` only: a leaf that moves frames and descriptors and knows nothing of what they are. Only `cmd/umbrald` imports it, which owns the steps and every module a handoff touches (delta `2026-10-pty-handoff`) |
 | `remote` | its own `ports` and `domain`, plus `bus`, which its `ports` import to name `remote.state_changed`; its adapters run the `ssh` binary and use `store`. It imports no other module. `api` imports the `ports` and `domain` of `remote`: the relay — routing by `host/` ids, a connection per client and host, ids prefixed back — lives in `api`, the only package that knows the wire format, and `cmd/umbrald` probes a host's daemon through `client` (delta `2026-10-remote-hosts`) |
 | `plugins` | its own `ports` and `domain`, `context/domain` (the bundle builder and digest a plugin shares with a skill) and `mcp/domain` (the server shape `mcp.server.add` checks); `bus` in its ports, to name `plugin.changed`; its adapters parse TOML and use `store`. It imports no other module: `cmd/umbrald` hands it the MCP manager, the skill store, the bundle reader and the detection parser through its outbound ports, and `api` serves its inbound port as `plugin.*` (delta `2026-10-plugins`) |
@@ -1219,7 +1220,18 @@ runtime (T-F1-13).
   agent may write `.git/config`, and reading context is not a tool call the policy decides on. Git
   runs with `core.fsmonitor=false`, every configured filter driver overridden empty and not
   required, no external diff or textconv, `--ignore-submodules=dirty`, no optional locks and no
-  prompt; a filter name no `-c` override can carry stops git reading the worktree. "Not a
+  prompt; a filter name no `-c` override can carry stops git reading the worktree. Nor does it
+  reach a remote: a promisor remote's lazy fetch would run the `uploadpack` the configuration
+  names. `GIT_ALLOW_PROTOCOL=none` is the guard that holds on every supported git, since git
+  checks that allow-list before any `protocol.*` setting; `protocol.allow=never` alone does not,
+  because a repository's own `protocol.<name>.allow` is read before it. `GIT_NO_LAZY_FETCH=1`
+  (git 2.45 and later) stops the fetch before a transport is chosen. The daemon's own `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE`, object-store and `GIT_CONFIG_*` variables are dropped, so
+  the cwd's repository is the one read. `internal/gitenv`, a standard-library leaf, builds this
+  environment for the worktree engine's reads too (T-HRD-28). Accepted consequence: in a
+  blobless or partial clone a read never fetches a blob that was never fetched, so a section or
+  a worktree diff needing one says it could not be read; status and diff over checked-out
+  content are unaffected. "Not a
   repository", or no git, means no section; any other failure — a timeout, a `safe.directory`
   refusal — is a section saying the state could not be read, and why.
 - **Budget and compaction** (REQ-CTX-004, T-F1-12, `domain/budget.go`; delta
@@ -2573,3 +2585,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.107 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece b): §5.3f, the model relay — a loopback listener per thread, its token, the provider's key added, the `egress_log` row written before a request leaves, the answer streamed |
 | 1.108 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece c): §5.3f, the relay's wiring — the entry's `relay`, two loopback ports, the agent pointed at its relay without its key, the network profile where it is enforced, `network_profile` and `confined` |
 | 1.109 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26): §5.3f — a permission's approval covers what it showed and what its own decision allowed, not every listed location |
+| 1.110 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-28 (delta `2026-11-security-audit`, lead L05): §5.3c — the git context reaches no remote (`GIT_ALLOW_PROTOCOL=none`, which a repository's `protocol.<name>.allow` cannot override, plus `GIT_NO_LAZY_FETCH` and `protocol.allow=never`), never fetches a partial clone's missing blob, and drops the daemon's own `GIT_*` variables; the leaf `internal/gitenv` shared with the worktree engine's reads |
