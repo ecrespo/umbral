@@ -579,7 +579,9 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 			_ = t.finishTool(context.WithoutCancel(ctx), c, domain.ToolError, "cancelled", "", false)
 			return ctx.Err()
 		}
-		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", false)
+		// A failure whose text came from outside taints the turn as its result would have
+		// (T-HRD-32): the model reads the error.
+		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", toolsdomain.IsTainted(err))
 	}
 	return t.finishTool(ctx, c, domain.ToolOK, res.Text, res.Summary, res.Tainted)
 }

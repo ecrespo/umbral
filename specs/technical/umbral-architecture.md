@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.115 |
+| **Version** | 1.116 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1144,7 +1144,12 @@ with `run_command` from T-F1-10. Delta `2026-09-builtin-tools`:
   payload) before it is sent, failing closed. It connects to no loopback, private, link-local,
   shared or multicast address, checked at dial time after resolution, redirected or not, with
   no proxy; `http`/`https` only, five redirects, 10 s, 2 MiB (REQ-AGT-018). Its result is
-  tainted (REQ-SEC-006).
+  tainted (REQ-SEC-006), and so is a failure once the request is made: Go's client quotes a
+  redirect hop's URL, which the server chose, in the error the model reads. The call is
+  recorded as an error that is tainted, through the tools domain's `TaintedError`, its text cut
+  at 4 KiB since the client quotes a `Location` it cannot parse whole; a URL refused before
+  anything is sent is the model's own and is not (T-HRD-32, delta
+  `2026-11-security-audit` addendum D).
 - **`skill_load` reads an installed skill** (REQ-SKL-004, delta `2026-10-skill-catalog`):
   `{name, file?}`, ReadOnly, its target `name` or `name/file`. It serves an enabled skill only —
   `SKILL.md` whole, or one file of the stored bundle checked as a bundle entry — cut at
@@ -2620,3 +2625,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |
 | 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it, or holds a repository below it, is not launched |
 | 1.115 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27): §4 *Layers* — a local override adds and never removes a built-in or bundled rule; DD-016 — only a signed bundle may, and `umbral_config` is reserved; §5.3 — a write into Umbral's configuration directory is a destructive floor |
+| 1.116 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-32 (delta `2026-11-security-audit`, lead L09, addendum D): §5.3b — a `fetch_url` that fails once its request is made is a tainted error |

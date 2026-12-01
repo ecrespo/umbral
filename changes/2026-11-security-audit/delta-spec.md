@@ -182,6 +182,35 @@ Lead's review.
   stops every hosted thread and full-auto shell at launch, not the daemon at start. Moving
   that check to start would extend REQ-SBX-004; it is left as it is until decided.
 
+## Addendum D — T-HRD-32, a failed fetch's text (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **D1. Confirmed.** A `fetch_url` whose server redirected to a URL of its choosing and then
+  dropped the connection, sent a scheme other than `http`/`https`, or sent a `Location` that
+  does not parse, failed with an error quoting that URL. The model read the error untainted,
+  and a following `run_command` ran unasked in `full-auto`.
+- **D2. A tainted error, not a successful result.** The tools domain's `TaintedError` marks a
+  failure whose text came from outside. `fetch_url` wraps every error from the moment its
+  request is made — the client's and the body's — and the turn records the call as `error`
+  and as tainted. The MCP adapter answers such a case with a successful result instead; a
+  tainted error keeps the call's failure as it is.
+- **D3. Conservative by design.** A failure before contact, such as a refused dial, is tainted
+  too, since nothing tells the two apart cheaply and the taint only makes Exec and Network
+  ask. A thread's taint is read from every stored row, so such a failure keeps the thread
+  tainted for good, as a successful fetch does; the fetch itself was asked for, since Network
+  asks in every mode. A URL refused before anything is sent (scheme, a secret in it) is the model's own text
+  and is not tainted.
+- **D4. Scope.** No other built-in tool's errors carry a remote side's text (the review read
+  the registry, every built-in, MCP, the router, repair and ACP). A future tool that does
+  should use `Taint`.
+- **D5. Bounded.** Go's client quotes a `Location` it cannot parse whole — twice — so a server
+  could hand the model megabytes in an error, past the 2 MiB a page is cut to. A failed
+  fetch's error text is cut at 4 KiB.
+- **D6. Residual, stated:** that a tainted `error` row is read back as tainted after a restart
+  holds by the code path ok rows use, not by a test of its own.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -194,7 +223,10 @@ Lead's review.
   `interactive_comments`.
 - Addendum C (T-HRD-30): PRD F2 0.27 REQ-SBX-001 and Tech 1.114 §5.3 — an agent whose
   directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it, or
-  holds a repository below it, is not launched; `docs/user/full-auto.md` says to make the thread with a worktree.
+  holds a repository below it, is not launched; `docs/user/full-auto.md` says to make the
+  thread with a worktree.
+- Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
+  is a tainted error.
 
 ## Verification
 

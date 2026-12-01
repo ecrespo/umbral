@@ -118,6 +118,12 @@ The agent sees skills through [[internal/context/adapters/skills/skills.go#Servi
 
 The panel never patches its lists from a notification: `mcp.server_state` and `skill.changed` make it list again ([[internal/tui/commands.go#Model#loadServersCmd]]), relying on persist-before-notify, and opening the panel lists too because removing a server publishes nothing. [[internal/tui/agent.go#Model#extensionLines]] draws the two lists, each made one line per item and capped at two rows by [[internal/tui/agent.go#wrapItems]] so remote text cannot break the layout. A turn's `mcp_*` calls that reached the server and its successful `skill_load` names are summed into one row at its end.
 
+## Outside text taints the turn, failures included
+
+A tool result from outside the user's control — a fetched page, an MCP server's answer, a loaded skill — taints its turn, so Exec and Network ask after it (REQ-SEC-006), and so does a failure whose text came from there.
+
+[[internal/tools/domain/tool.go#TaintedError]] marks such a failure: [[internal/tools/adapters/builtin/fetch.go#fetchURL#Run]] wraps every error of the request and of reading its body with [[internal/tools/domain/tool.go#Taint]], its text cut at [[internal/tools/adapters/builtin/fetch.go#maxFetchErrorBytes]], since Go's client quotes a redirect hop's URL, which the server chose, and the turn records the call as an error that is tainted ([[internal/tools/domain/tool.go#IsTainted]]). A URL refused before anything is sent is the model's own text and is not (T-HRD-32).
+
 ## The embedded provider runs llama.cpp in process
 
 A `yzma` provider serves a GGUF model from inside the daemon, with no server and no socket (REQ-LLM-009, delta `2026-10-yzma-provider`).

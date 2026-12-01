@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
@@ -233,14 +234,17 @@ func (f fetchURL) Run(ctx context.Context, env domain.Env, input json.RawMessage
 		return domain.Result{}, fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
 	}
 	req.Header.Set("User-Agent", "umbral-fetch/1")
+	// From here the remote side has been reached, or may have been: the client's error quotes
+	// a redirect hop's URL, which the server chose, and the model reads it as the call's
+	// result. It is tainted as a fetched page is (REQ-SEC-006, T-HRD-32).
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return domain.Result{}, err
+		return domain.Result{}, domain.Taint(cutError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
 	if err != nil {
-		return domain.Result{}, err
+		return domain.Result{}, domain.Taint(cutError(err))
 	}
 	truncated := int64(len(body)) > f.maxBytes
 	if truncated {
@@ -262,6 +266,31 @@ func (f fetchURL) Run(ctx context.Context, env domain.Env, input json.RawMessage
 	}
 	return domain.Result{Summary: summary, Text: text.String(), Tainted: true}, nil
 }
+
+// maxFetchErrorBytes bounds a failed fetch's error text: Go's client quotes a `Location` it
+// cannot parse whole, and a server may send megabytes of one.
+const maxFetchErrorBytes = 4096
+
+// cutError is err with its text cut to maxFetchErrorBytes, still wrapping err.
+func cutError(err error) error {
+	if len(err.Error()) <= maxFetchErrorBytes {
+		return err
+	}
+	return cutErr{err: err}
+}
+
+type cutErr struct{ err error }
+
+func (c cutErr) Error() string {
+	text := c.err.Error()
+	cut := maxFetchErrorBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + " [cut]"
+}
+
+func (c cutErr) Unwrap() error { return c.err }
 
 // carriesSecret reports whether the redaction rules would change the URL, as written or with
 // its percent-encoding undone. A URL whose encoding cannot be undone is treated as carrying
