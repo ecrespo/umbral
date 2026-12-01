@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.111 |
+| **Version** | 1.112 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1051,7 +1051,15 @@ allows it as in `normal`.
   `builtin` with their flags — also `ionice`, `stdbuf`, `timeout` (and its duration), `chroot`
   (and its root), `parallel`, `busybox`, and the launchers `setsid` and `systemd-run`; its
   program is reduced to its base name; and its words, with any output redirection, are joined by
-  single spaces. A script the line hands to a shell is normalised again as a line of its own:
+  single spaces, a flag in the spelling its program reads it (T-HRD-24): a long option the
+  patterns name is spelled out from any prefix of it, since GNU getopt and git accept an
+  unambiguous one (`rm --recursiv`, `git reset --har`, `git push --forc`), and a Go-flag
+  program's options — terraform's — take their single-dash form, `--destroy` and
+  `-destroy=true` read as `-destroy`. A prefix is read as the option it may stand for without
+  the program's full list, so an ambiguous one asks once more; words after `--` are left as
+  written. Rule bundles' and local overrides' patterns match the same canonical string, so one
+  written against a raw spelling (`--auto-approve`, `--recursiv`) never matches.
+  A script the line hands to a shell is normalised again as a line of its own:
   `sh`/`bash`/`zsh -c '…'`, `eval`'s and `watch`'s words, `ssh`'s command after its host, an
   `alias` definition, `trap`'s first operand, the `-c` of `su`, `runuser`, `script` and `flock`,
   find's `-exec`/`-execdir`/`-ok`/`-okdir`, and the here-document or here-string a shell, `at`,
@@ -1077,9 +1085,11 @@ allows it as in `normal`.
   escapes it, which is why the daemon's peer check, not a pattern, refuses an agent's
   terminal the `userOnly` methods. Lines are parsed as bash even in a zsh thread. A word the line spells statically is read as the shell reads it, so
   `env 'A=x y' rm -rf /` is `rm`. The rules' split above is unchanged. The built-in list: recursive `rm`; `git push` with
-  `--force`, `-f`, `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
+  `--force`, `-f` (alone or in a
+  short-option cluster, `-uf`), `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
   `git clean -f`; `mkfs`; `dd of=`; `kubectl delete`; `terraform destroy`/`apply -destroy`;
-  `helm uninstall`; `docker`/`podman system prune` and `volume rm|prune`; `find -delete`;
+  `helm uninstall` (or `delete`, `del`, `un`); `docker`/`podman system prune` and
+  `volume rm|remove|prune`; `find -delete`;
   `shred`, `wipefs`; `shutdown`, `reboot`, `halt`, `poweroff`; SQL `DROP TABLE|DATABASE|SCHEMA`;
   a redirection onto a block device; recursive `chmod`/`chown` of `/`; `umb skill install`,
   `enable` or `remove` and `umb mcp add`, so the agent cannot change what instructs it or which
@@ -2587,3 +2597,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.109 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26): §5.3f — a permission's approval covers what it showed and what its own decision allowed, not every listed location |
 | 1.110 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-28 (delta `2026-11-security-audit`, lead L05): §5.3c — the git context reaches no remote (`GIT_ALLOW_PROTOCOL=none`, which a repository's `protocol.<name>.allow` cannot override, plus `GIT_NO_LAZY_FETCH` and `protocol.allow=never`), never fetches a partial clone's missing blob, and drops the daemon's own `GIT_*` variables; the leaf `internal/gitenv` shared with the worktree engine's reads |
 | 1.111 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-29 (delta `2026-11-security-audit`, lead L06): §5.2 `worktrees` — no hook or fsmonitor runs from the worktree while it is read or snapshotted (hooks at the null device by an absolute path, fsmonitor off); the landing commit still runs the user's, and landing reviewed hook files is an open question |
+| 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |

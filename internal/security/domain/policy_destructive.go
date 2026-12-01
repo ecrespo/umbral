@@ -3,6 +3,7 @@ package domain
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -13,7 +14,9 @@ import (
 // parsed as bash parses it, so quotes, escapes and separators mean what they mean to the
 // shell and every command is found, inside `$(…)` too; each simple command loses its
 // assignments and wrappers such as sudo, env or setsid, its program is reduced to its base
-// name, and its words, with any output redirection, are joined by single spaces. A script the
+// name, and its words, with any output redirection, are joined by single spaces, each flag in
+// the spelling its program reads it (canonicalFlags, T-HRD-24) — so a rule bundle's pattern
+// names `--recursive`, never a prefix of it, and terraform's `-destroy`. A script the
 // line hands to a shell (`sh -c '…'`, eval, a here-document, ssh's command) is normalised
 // again as a command line of its own (delta `2026-10-shell-parser`).
 type DestructivePattern struct {
@@ -25,15 +28,15 @@ type DestructivePattern struct {
 // (REQ-SEC-010, T-F1-30).
 var DefaultDestructivePatterns = []DestructivePattern{
 	{"rm_recursive", regexp.MustCompile(`^rm( \S+)* (-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)( |$)`)},
-	{"git_push_force", regexp.MustCompile(`^git( \S+)* push( \S+)* (-f|--force|--force-with-lease(=\S*)?|--mirror|\+\S+)( |$)`)},
+	{"git_push_force", regexp.MustCompile(`^git( \S+)* push( \S+)* (-[a-zA-Z]*f[a-zA-Z]*|--force|--force-with-lease(=\S*)?|--mirror|\+\S+)( |$)`)},
 	{"git_reset_hard", regexp.MustCompile(`^git( \S+)* reset( \S+)* --hard( |$)`)},
 	{"git_clean_force", regexp.MustCompile(`^git( \S+)* clean( \S+)* (-[a-zA-Z]*f[a-zA-Z]*|--force)( |$)`)},
 	{"mkfs", regexp.MustCompile(`^mkfs(\.\S+)?( |$)`)},
 	{"dd_of", regexp.MustCompile(`^dd( \S+)* of=`)},
 	{"kubectl_delete", regexp.MustCompile(`^kubectl( \S+)* delete( |$)`)},
 	{"terraform_destroy", regexp.MustCompile(`^terraform( \S+)* (destroy|apply( \S+)* -destroy)( |$)`)},
-	{"helm_uninstall", regexp.MustCompile(`^helm( \S+)* (uninstall|delete)( |$)`)},
-	{"container_prune", regexp.MustCompile(`^(docker|podman)( \S+)* (system prune|volume (rm|prune))( |$)`)},
+	{"helm_uninstall", regexp.MustCompile(`^helm( \S+)* (uninstall|delete|del|un)( |$)`)},
+	{"container_prune", regexp.MustCompile(`^(docker|podman)( \S+)* (system prune|volume (rm|remove|prune))( |$)`)},
 	{"find_delete", regexp.MustCompile(`^find( \S+)* -delete( |$)`)},
 	{"shred", regexp.MustCompile(`^(shred|wipefs)( |$)`)},
 	{"power", regexp.MustCompile(`^(shutdown|reboot|halt|poweroff)( |$)`)},
@@ -331,7 +334,7 @@ func (n *normaliser) command(words, out []string, redirs []*syntax.Redirect, dep
 		return
 	}
 	words[0] = filepath.Base(words[0])
-	n.commands = append(n.commands, strings.Join(append(append([]string(nil), words...), out...), " "))
+	n.commands = append(n.commands, strings.Join(append(canonicalFlags(words), out...), " "))
 	switch prog := words[0]; {
 	case prog == "find":
 		if inner, ok := findCommand(words); ok {
@@ -397,6 +400,76 @@ func (n *normaliser) command(words, out []string, redirs []*syntax.Redirect, dep
 			}
 		}
 	}
+}
+
+// destructiveLongOptions are, per program, the long options the built-in patterns name. GNU
+// getopt and git's option parser accept any unambiguous prefix of a long option, so `rm
+// --recursiv` is `rm --recursive` (T-HRD-24). A prefix is read as the option it may stand for
+// without knowing the program's other options: an ambiguous one, which the program refuses,
+// then asks once more, which is the safe way to be wrong.
+var destructiveLongOptions = map[string][]string{
+	"rm":    {optRecursive},
+	"chmod": {optRecursive},
+	"chown": {optRecursive},
+	"git":   {"--hard", "--force", "--force-with-lease", "--mirror"},
+}
+
+const optRecursive = "--recursive"
+
+// goFlagPrograms parse their options with Go's flag package, where `--x` is `-x` and a boolean
+// is also written `-x=true`.
+var goFlagPrograms = set("terraform")
+
+// canonicalFlags is the command's words as the patterns read them: an abbreviated long option
+// spelled out, and a Go program's options in their single-dash form with a true boolean's value
+// dropped. Words after `--` are operands and are left as written. The words themselves are not
+// changed; only the string matched against the patterns is.
+func canonicalFlags(words []string) []string {
+	out := append([]string(nil), words...)
+	longs, goFlags := destructiveLongOptions[words[0]], goFlagPrograms[words[0]]
+	if len(longs) == 0 && !goFlags {
+		return out
+	}
+	for i := 1; i < len(out); i++ {
+		w := out[i]
+		if w == "--" {
+			break
+		}
+		if goFlags {
+			out[i] = goFlag(w)
+			continue
+		}
+		if !strings.HasPrefix(w, "--") || len(w) < 3 {
+			continue
+		}
+		name, value, hasValue := strings.Cut(w, "=")
+		for _, long := range longs {
+			if strings.HasPrefix(long, name) {
+				out[i] = long
+				if hasValue {
+					out[i] += "=" + value
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// goFlag is a Go flag word in its single-dash form, `-x=true` read as `-x`.
+func goFlag(w string) string {
+	if strings.HasPrefix(w, "--") && len(w) > 2 {
+		w = w[1:]
+	}
+	if !strings.HasPrefix(w, "-") {
+		return w
+	}
+	if name, value, ok := strings.Cut(w, "="); ok {
+		if b, err := strconv.ParseBool(value); err == nil && b {
+			return name
+		}
+	}
+	return w
 }
 
 // subscripted are builtins that evaluate an array subscript written in an argument.

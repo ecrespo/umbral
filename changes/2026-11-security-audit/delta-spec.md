@@ -77,12 +77,41 @@
   snapshot, or record it as accepted. Inferred from how git starts a filter; a test comes with
   whichever answer is chosen.
 
+## Addendum A — T-HRD-24, the destructive floor's flag spellings (2026-12-01)
+
+Approved by the implementing agent under the Tech Lead's standing Hardening instruction
+(2026-11-20) and pending the Tech Lead's review; recorded here, per decision 3, because the fix
+takes decisions this delta did not hold.
+
+- **A1. Every pattern, a rule bundle's and a local override's included (REQ-SEC-010, DD-016),
+  is matched against the canonical string.** A flag reaches a pattern in the spelling its
+  program reads it, so a bundle pattern written against a raw spelling — `--auto-approve` for
+  terraform, a prefix such as `--recursiv` — never matches. No shipped bundle or example is
+  affected. Chosen over matching both the raw and the canonical string because the canonical
+  one is what the program runs; a raw match would only add a second spelling to keep in step.
+- **A2. Any prefix of a listed long option is read as that option**, not only an unambiguous
+  one: the normaliser does not hold each program's full option list, and an ambiguous prefix,
+  which the program refuses, then asks once more. That is wrong only towards asking.
+- **A3. Go-flag folding (`--x` → `-x`, `-x=true` → `-x`) applies to terraform**, the one
+  listed program that parses its flags with Go's `flag` package.
+- **A4. Two siblings of the lead, fixed in the same task:** `git push`'s `-f` inside a
+  short-option cluster (`-uf`, `-vf`), which git's parser accepts, and the aliases of listed
+  commands — helm's `del` and `un` for `uninstall`, docker's and podman's `volume remove` for
+  `volume rm`.
+- **A5. Not closed, found by T-HRD-24's review, each a lead for a later task:** a recursive
+  `chmod`/`chown` of `/` written `//`, `/.` or `/./`, which `recursive_chmod_root`'s `/$`
+  misses; and git configuration changing what runs — `git -c alias.x='reset --hard' x`,
+  `git -c clean.requireForce=false clean -dx`, or the same settings persisted with
+  `git config`.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
   execution-log row.
 - None to the PRD, the API or the technical design until a lead is confirmed; decisions 4
   and 5 name the two requirements that may be reworded.
+- Addendum A (T-HRD-24): Tech 1.112 §5.3 — the canonical spelling a pattern reads, and the
+  built-in list's `-f` clusters, helm aliases and `volume remove`.
 
 ## Verification
 
