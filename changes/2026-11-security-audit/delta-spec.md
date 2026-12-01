@@ -333,6 +333,34 @@ Lead's review.
   The session is taken as over for good only when two passes agree, so the race has to be won
   twice in a row; it is a deliberate act, and `setsid` escapes more simply.
 
+## Addendum I — T-HRD-38, a block's command in the TUI (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **I1. Confirmed at the view string.** `TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001`
+  was red on all three cases: `ls\x1b[2J\x1b[1;1HOK\nX` put an ESC in the row and a 31st line in
+  a 30-line frame; a right-to-left override and a zero-width space were drawn as given; and the
+  byte cut split a rune into invalid UTF-8. What Bubble Tea's renderer does with such bytes was
+  not observed, and need not be: none reach it now.
+- **I2. Sanitised in the client, as every other untrusted string.** The block list makes the
+  command one line through `oneLine` (escape, control and format characters dropped,
+  whitespace collapsed) and cuts it by runes. The status line, the weaker instance the lead
+  notes (a daemon's error, a plugin's name and command), is made one line too
+  (`TestTheStatusLineDrawsNoControlCharacter_REQ_TUI_001`).
+- **I2b. `umb block last` too (the review's finding).** It printed the command and cwd raw to
+  the user's own terminal, where no emulator stands between the bytes and the host terminal: an
+  OSC 52 clipboard write or a title change in a forged command would act. It was red first
+  (`TestBlockLastPrintsNoControlCharacter_REQ_CLI_002`); both are now printed through
+  `printable`, which writes every control and format rune as a Go escape, as `umb skill`
+  already does. `--json` keeps the daemon's text, JSON-encoded.
+- **I3. Not changed:** the scanner, the recorder and `block.list` keep the command as the
+  shell reported it, since `block.get` and search serve the user's own commands, tabs and
+  Unicode included, and the desktop draws with `textContent`. Restricting OSC 633;E at the
+  scanner would change what is stored for every client; each client sanitises what it draws:
+  the TUI, `umb block last` and the desktop. `umb ai` and `umb thread` print the model's text,
+  not the PTY's, as they always have; whether they should escape it is left to the Tech Lead.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -349,6 +377,9 @@ Lead's review.
   thread with a worktree.
 - Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
   is a tainted error.
+- Addendum I (T-HRD-38): Tech 1.118 §5.3e — the block list's commands and the status line are
+  drawn as one sanitized line; §9.4 — `umb block last` prints a block's command and cwd
+  escaped.
 - Addendum H (T-HRD-36): API 1.71 §2 *An agent's terminal* and Tech 1.117 §5.3 — a thread's
   exited shell counts while its POSIX session holds a live process, on Linux.
 - Addendum G (T-HRD-35): API 1.70 §5.44 — a remote socket path holding a control character,

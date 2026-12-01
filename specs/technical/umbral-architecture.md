@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.117 |
+| **Version** | 1.118 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1401,6 +1401,9 @@ and the column that separates it, and do the same for the block list.
     refused in the client.
   - Model text, approval summaries and diffs are drawn without escape, control or format
     characters (bidi overrides, zero-width spaces), with tabs expanded.
+  - A block's command in the block list, the OSC 633;E text any program's output can forge, and
+    the status line, which can carry a daemon's error or a plugin's command, are made one line
+    the same way, and the block list cuts the command by runes (T-HRD-38).
   - A long approval keeps its head, and it and its diff are cut to the panel's height with
     `… n more lines`, so the keys and the input stay visible.
   - Rows are measured in runes, not terminal cells: wide characters can overflow a row.
@@ -2166,6 +2169,10 @@ Commands: `umb status`, `umb block last`, `umb ai`, `umb api schema`, `umb limit
 directory of API Spec §2), `--daemon-path PATH` (default: `PATH`, then the directory holding
 `umb`), `--no-autostart`, and `--json`, which every command but `umb ai` takes.
 
+**`umb block last`** prints a block's command and cwd with every control and format rune
+written as a Go escape: both come from the PTY stream, which any output can forge, and go
+straight to the user's terminal (T-HRD-38). `--json` carries them as the daemon sent them.
+
 **`umb ai`** (REQ-CLI-001; delta `2026-10-umb-ai`). `umb ai PROMPT… [--model M] [--timeout D]`;
 positionals are joined with spaces and may come before or after the flags, and an empty prompt
 is exit 1 before anything is read or sent. There is no `--json`: the output is the answer.
@@ -2630,3 +2637,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.115 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27): §4 *Layers* — a local override adds and never removes a built-in or bundled rule; DD-016 — only a signed bundle may, and `umbral_config` is reserved; §5.3 — a write into Umbral's configuration directory is a destructive floor |
 | 1.116 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-32 (delta `2026-11-security-audit`, lead L09, addendum D): §5.3b — a `fetch_url` that fails once its request is made is a tainted error |
 | 1.117 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-36 (delta `2026-11-security-audit`, lead L13, addendum H): §5.3 — a thread's exited shell is an agent's terminal while its POSIX session holds a live process, on Linux |
+| 1.118 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-38 (delta `2026-11-security-audit`, lead L15, addendum I): §5.3e — the block list's commands and the status line are drawn as one sanitized line, the commands cut by runes; §9.4 — `umb block last` prints a block's command and cwd escaped |

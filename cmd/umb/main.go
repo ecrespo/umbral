@@ -413,8 +413,10 @@ func cmdBlockLast(ctx context.Context, args []string, stdout, stderr *printer) i
 	if result.DurationMS != nil {
 		dur = (time.Duration(*result.DurationMS) * time.Millisecond).String()
 	}
+	// The command and cwd come from the PTY stream, which any program's output can forge, and
+	// go to the user's own terminal: escaped, so nothing in them acts there (T-HRD-38).
 	stdout.printf("%s\nexit %s in %s · %s · %s\n",
-		result.Command, exit, dur, result.State, result.CWD)
+		printable(result.Command), exit, dur, printable(result.State), printable(result.CWD))
 	return exitOK
 }
 

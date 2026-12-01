@@ -459,10 +459,10 @@ func (m *Model) renderBlockList() []string {
 		if blk.ExitCode != nil {
 			exit = fmt.Sprintf("%3d", *blk.ExitCode)
 		}
-		cmd := blk.Command
-		if len(cmd) > blockListWidth-8 {
-			cmd = cmd[:blockListWidth-9] + "…"
-		}
+		// A block's command is the OSC 633;E text, which any program's output can forge: it is
+		// made one printable line, as every other untrusted string the TUI draws, and cut by
+		// runes (REQ-TUI-001, T-HRD-38).
+		cmd := truncate(oneLine(blk.Command), blockListWidth-8)
 		rows = append(rows, fmt.Sprintf("%s%s %s", marker, exit, cmd))
 	}
 	return rows
@@ -470,7 +470,8 @@ func (m *Model) renderBlockList() []string {
 
 func (m *Model) renderStatus() string {
 	if m.status != "" {
-		return m.status
+		// A status can carry a daemon's error text or a plugin's name and command.
+		return oneLine(m.status)
 	}
 	if m.held != nil {
 		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
