@@ -28,6 +28,9 @@ func TestDestructiveFlagSpellingsAsk_REQ_SEC_005(t *testing.T) {
 		"helm del release",
 		"docker volume remove data",
 		"podman volume remove data",
+		// `--` taken as an option's value does not end the options.
+		"git push -o -- --forc origin main",
+		"terraform apply -var -- --destroy",
 	}
 	p := Policy{Destructive: DefaultDestructivePatterns}
 	for _, line := range lines {

@@ -422,8 +422,9 @@ var goFlagPrograms = set("terraform")
 
 // canonicalFlags is the command's words as the patterns read them: an abbreviated long option
 // spelled out, and a Go program's options in their single-dash form with a true boolean's value
-// dropped. Words after `--` are operands and are left as written. The words themselves are not
-// changed; only the string matched against the patterns is.
+// dropped. Every word is read so, those after a `--` included: a `--` may be the value of an
+// option that takes one (`git push -o -- --forc`), and an operand read as a flag only asks once
+// more. The words themselves are not changed; only the string matched against the patterns is.
 func canonicalFlags(words []string) []string {
 	out := append([]string(nil), words...)
 	longs, goFlags := destructiveLongOptions[words[0]], goFlagPrograms[words[0]]
@@ -432,9 +433,6 @@ func canonicalFlags(words []string) []string {
 	}
 	for i := 1; i < len(out); i++ {
 		w := out[i]
-		if w == "--" {
-			break
-		}
 		if goFlags {
 			out[i] = goFlag(w)
 			continue

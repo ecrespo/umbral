@@ -1056,8 +1056,8 @@ allows it as in `normal`.
   unambiguous one (`rm --recursiv`, `git reset --har`, `git push --forc`), and a Go-flag
   program's options — terraform's — take their single-dash form, `--destroy` and
   `-destroy=true` read as `-destroy`. A prefix is read as the option it may stand for without
-  the program's full list, so an ambiguous one asks once more; words after `--` are left as
-  written. Rule bundles' and local overrides' patterns match the same canonical string, so one
+  the program's full list, so an ambiguous one asks once more; words after `--` are read so
+  too, since a `--` may be an option's value (`git push -o -- --forc`). Rule bundles' and local overrides' patterns match the same canonical string, so one
   written against a raw spelling (`--auto-approve`, `--recursiv`) never matches.
   A script the line hands to a shell is normalised again as a line of its own:
   `sh`/`bash`/`zsh -c '…'`, `eval`'s and `watch`'s words, `ssh`'s command after its host, an
