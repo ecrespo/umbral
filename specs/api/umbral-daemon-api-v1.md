@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.72 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.73 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -159,7 +159,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `worktree.merge`, `worktree.discard`, `worktree.close_group`, `worktree.reject_hunks`,
 `worktree.write_file`, `approval.respond`, `thread.update`,
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
-`plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
+`mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
@@ -517,10 +517,13 @@ method and the ordering that produced it, so one handed to a different method is
 ### McpServer
 ```json
 {"id":"mcp_…","name":"gitlab","transport":"stdio","trust":"trusted","state":"connected",
- "tools":["get_issue","list_mrs"],"last_error":null}
+ "tools":["get_issue","list_mrs"],"held":[],"last_error":null}
 ```
 - `transport`: `stdio` | `http`
-- `trust`: `trusted` | `untrusted`
+- `trust`: `trusted` | `untrusted`. Only a trusted server's tools are offered to the model, and only
+  while they are the ones the user trusted (§5.27, REQ-SEC-006)
+- `tools`: the tools offered; `held`: the tools the connected server offers that are not, until the
+  user trusts it
 - `state`: `connecting` | `connected` | `unavailable` | `disabled`
 
 ### RemoteHost
@@ -1007,14 +1010,15 @@ loopback is recorded in `egress_log` before it is sent, like a model call (REQ-S
 that was never discovered has no models to list. Open to `umb` (§2). A daemon with no gateway
 answers `NOT_IMPLEMENTED`. How the router would order a class is `model.route` (§5.40).
 
-### 5.27 `mcp.server.list` / `mcp.server.add` / `mcp.server.remove` — REQ-MCP-001, REQ-MCP-002
+### 5.27 `mcp.server.list` / `mcp.server.add` / `mcp.server.remove` / `mcp.server.tools` / `mcp.server.trust` — REQ-MCP-001, REQ-MCP-002, REQ-SEC-006
 `mcp.server.list` params: `{}`. **Result:** `{items: McpServer[]}`, by name, each with its live
 state and the tools it offers, by the server's own names.
 
 `mcp.server.add` params: `{name, transport, command?, args?, url?, env_refs?, trust?:"untrusted"}`.
-**Result:** the `McpServer`, `connecting`. The server is persisted, then connected in the
-background; its tools reach the registry once it is `connected`, and a thread offers them from
-its next turn (REQ-MCP-002). `name` is 1-32 characters of `a-z` and `0-9`, so that
+**Result:** the `McpServer`, `connecting`. The server is persisted untrusted, whatever `trust`
+says, then connected in the background. Its tools are `held` until the user trusts it through
+`mcp.server.trust`; from then on they reach the registry while it is `connected`, and a thread
+offers them from its next turn (REQ-MCP-002, REQ-SEC-006). `name` is 1-32 characters of `a-z` and `0-9`, so that
 `mcp_<name>_*` names one server's tools only. A `stdio` server needs `command` (with `args`) and
 takes no `url`; an `http` server needs an `http` or `https` `url` and takes no `command`, `args`
 or `env_refs`. A `url` with credentials in it, or one the redaction rules would change, is
@@ -1022,9 +1026,25 @@ or `env_refs`. A `url` with credentials in it, or one the redaction rules would 
 
 `mcp.server.remove` params: `{name}`. **Result:** `{}`. The server is disconnected, its tools
 leave the registry, and its row is deleted.
+
+`mcp.server.tools` params: `{name}`. **Result:** `{name, digest, tools: [{name, description,
+input_schema}]}`: every tool the connected server offers, as the model would read it, and
+`digest`, `sha256:` over the canonical JSON of those tools sorted by name (two of one name by
+the rest of their encoding), a nil schema encoded as `null`. It is a read, held tools
+included, so the user can see them before trusting the server. A server not connected has no
+tools to show: `CONFLICT`.
+
+`mcp.server.trust` params: `{name, digest}`. **Result:** the `McpServer`, trusted. The trust is
+pinned to `digest`, which must be the server's current one, the digest `mcp.server.tools` showed;
+another is `CONFLICT` and nothing changes. Its tools are then offered from every thread's next
+turn. When a trusted server connects with tools whose digest is not the pinned one, it is set back
+to untrusted and stored so, its tools are held, and the foreground client is notified, as it is
+when an untrusted server connects with tools held (`umbral:mcp`, §5.35). An agent's terminal is
+refused `mcp.server.trust` (§2).
 `env_refs` maps environment variable names to `keyring:<path>` references (column `mcp_servers.env_refs_json`); plaintext values are rejected with `CONFIG_INVALID` (REQ-SEC-004). When the keyring is unavailable and the fallback is enabled, an `env:<VAR>` reference is accepted instead and the daemon reports the degraded mode (REQ-SEC-012, Art. 5 amendment of 2026-09-20).
-Errors: `VALIDATION_ERROR`, `CONFIG_INVALID`, `CONFLICT` (a name already taken, at `add`),
-`NOT_FOUND` (an unknown name, at `remove`). Interactive clients and the `cli` kind, which is
+Errors: `VALIDATION_ERROR`, `CONFIG_INVALID`, `CONFLICT` (a name already taken, at `add`; a
+server not connected, at `tools` and `trust`; a digest that is not the current one, at `trust`),
+`NOT_FOUND` (an unknown name, at `remove`, `tools` and `trust`). Interactive clients and the `cli` kind, which is
 `umb mcp` (§2, REQ-CLI-008). A server a `cli` client adds is always untrusted: `umb mcp add`
 sends `trust: "untrusted"`, and the daemon answers any other `trust` from a `cli` connection
 with `VALIDATION_ERROR`, adding nothing.
@@ -1961,3 +1981,4 @@ printf '%s\n' \
 | 1.70 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum G (T-HRD-35): §5.44 *The link* — a remote `socket` holding a control or format character, `%`, `$`, `{`, `}` or a backslash is refused before it reaches `ssh -L` |
 | 1.71 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum H (T-HRD-36): §2 *An agent's terminal* — a thread's exited shell counts while its POSIX session holds a live process, on Linux |
 | 1.72 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-layout-env-consent` (T-HRD-34): §5.8 — `apply_env`; without it a layout's `env` is dropped with a warning |
+| 1.73 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.27 — `mcp.server.tools` and `mcp.server.trust`; a server is added untrusted and its tools are held until trusted, pinned to a digest; `McpServer.held`; §2 — both for `cli`, `trust` refused to an agent's terminal |

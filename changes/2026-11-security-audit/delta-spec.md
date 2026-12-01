@@ -42,7 +42,9 @@
    the desktop and never from an agent's terminal, after being shown its tools' descriptions.
    The trust is pinned to the digest of those descriptions and schemas. A server that changes
    them goes back to untrusted, with a new alert. If the test is red, T-HRD-31 implements this,
-   with its own delta for the API and PRD text.
+   with its own delta for the API and PRD text. It was red, and delta `2026-12-mcp-trust-pin`
+   implements it (2026-12-01). `umb mcp trust` is the only trust surface so far; the TUI and the
+   desktop are a stated residual there.
 5. **Answered by the Tech Lead on 2026-12-01 (L11, T-HRD-34): a layout's `env` is inside
    REQ-TERM-011's consent.** `layout.apply` applies a layout's `env` only when asked explicitly
    (`umb layout apply --with-env`, `apply_env: true` in the API). Without that, the `env` is

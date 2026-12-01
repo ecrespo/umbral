@@ -7,6 +7,7 @@ import (
 
 	"github.com/ecrespo/umbral/internal/bus"
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
+	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	ntfdomain "github.com/ecrespo/umbral/internal/notify/domain"
 	ntfports "github.com/ecrespo/umbral/internal/notify/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
@@ -71,6 +72,36 @@ func notifyRuleRejections(ctx context.Context, sub *bus.Subscription, sink ownNo
 				continue
 			}
 			logger.DebugContext(ctx, "rule rejection notified", slog.String("reason", string(res.Reason)))
+		}
+	}
+}
+
+// notifyMcpTrust turns each `mcp.trust_required` into a user notification under `umbral:mcp`:
+// a connected server's tools are held until the user has seen them and trusted it (T-HRD-31,
+// REQ-SEC-006). The server's name is checked by mcp.server.add, a-z and 0-9 only.
+func notifyMcpTrust(ctx context.Context, sub *bus.Subscription, sink ownNotifier, logger *slog.Logger) {
+	defer sub.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-sub.C():
+			e, ok := ev.(mcpports.TrustRequired)
+			if !ok {
+				continue
+			}
+			title, body := "MCP server not trusted",
+				fmt.Sprintf("%s offers %d tools, held until you look at them and trust it: umb mcp trust %s", e.Name, e.Tools, e.Name)
+			if e.Changed {
+				title, body = "MCP server tools changed",
+					fmt.Sprintf("The tools of %s changed since you trusted it; it is untrusted again and its %d tools are held: umb mcp trust %s", e.Name, e.Tools, e.Name)
+			}
+			res, err := sink.ShowOwn(ctx, ntfdomain.Request{Title: title, Body: body, Source: "umbral:mcp", Sound: ntfdomain.SoundRequest})
+			if err != nil {
+				logger.WarnContext(ctx, "a held MCP server could not be notified", slog.Any("error", err))
+				continue
+			}
+			logger.DebugContext(ctx, "held MCP server notified", slog.String("server", e.Name), slog.String("reason", string(res.Reason)))
 		}
 	}
 }

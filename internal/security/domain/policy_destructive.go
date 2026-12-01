@@ -56,6 +56,9 @@ var DefaultDestructivePatterns = []DestructivePattern{
 	// (delta `2026-10-rules-mcp-patterns`, Q2 and Q6 of `2026-10-hrd02-open-questions`).
 	{"umb_rules_change", regexp.MustCompile(`^umb( \S+)* rules( \S+)* (key (add|rotate|remove)|rollback|reset)( |$)`)},
 	{"umb_mcp_remove", regexp.MustCompile(`^umb( \S+)* mcp( \S+)* remove( |$)`)},
+	// Nor trust an MCP server, which offers its tools to every turn; refused to an agent's
+	// terminal too (delta `2026-12-mcp-trust-pin`, REQ-SEC-006).
+	{"umb_mcp_trust", regexp.MustCompile(`^umb( \S+)* mcp( \S+)* trust( |$)`)},
 	// Nor change which machines this daemon reaches and as whom; refused to an agent's terminal
 	// too (delta `2026-10-remote-hosts`, REQ-ORC-004).
 	{"umb_remote_change", regexp.MustCompile(`^umb( \S+)* remote( \S+)* (add|remove)( |$)`)},

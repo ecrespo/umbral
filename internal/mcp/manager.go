@@ -60,10 +60,20 @@ var _ ports.Servers = (*Manager)(nil)
 
 // server is one configured server and its supervisor.
 type server struct {
-	srv     domain.Server // State, LastError and Tools change; guarded by Manager.mu
+	srv     domain.Server // State, LastError, Trust, Tools and Held change; guarded by Manager.mu
 	session ports.Session
+	// listing is what the current session offers, shown to the user before trusting the
+	// server; guarded by Manager.mu.
+	listing domain.Listing
 	cancel  context.CancelFunc
 	done    chan struct{}
+	// trustMu serialises everything that decides what the registry holds for the server and
+	// what its trust is: connect's step from the listing to the offer, Trust, lost, and Remove's
+	// mark. Without it a trust given while the server reconnects could pin a listing that is no
+	// longer the session's, or offer a removed server's tools again (T-HRD-31). Manager.mu is
+	// taken inside it, never the other way round.
+	trustMu sync.Mutex
+	removed bool // guarded by trustMu
 }
 
 const prefixServer = "mcp"
@@ -130,6 +140,7 @@ func (m *Manager) List(context.Context) ([]domain.Server, error) {
 	for _, s := range m.servers {
 		cp := s.srv
 		cp.Tools = append([]string(nil), s.srv.Tools...)
+		cp.Held = append([]string(nil), s.srv.Held...)
 		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -137,8 +148,8 @@ func (m *Manager) List(context.Context) ([]domain.Server, error) {
 }
 
 // Add is mcp.server.add (API §5.27): it validates the request, persists the server and starts
-// connecting it. Its tools reach the registry once it connects, so a thread offers them from
-// its next turn (REQ-MCP-002).
+// connecting it. A server is always added untrusted, whatever the request says: its tools are
+// held until the user has seen them and trusts the server through Trust (T-HRD-31).
 func (m *Manager) Add(ctx context.Context, p domain.AddParams) (domain.Server, error) {
 	p, err := m.check(ctx, p)
 	if err != nil {
@@ -147,7 +158,7 @@ func (m *Manager) Add(ctx context.Context, p domain.AddParams) (domain.Server, e
 	now := m.now()
 	s := domain.Server{
 		ID: m.cfg.NewID(prefixServer), Name: p.Name, Transport: p.Transport, Command: p.Command,
-		Args: p.Args, URL: p.URL, EnvRefs: p.EnvRefs, Trust: p.Trust, State: domain.StateConnecting,
+		Args: p.Args, URL: p.URL, EnvRefs: p.EnvRefs, Trust: domain.TrustUntrusted, State: domain.StateConnecting,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	m.mu.Lock()
@@ -207,6 +218,10 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", domain.ErrNotFound, name)
 	}
+	// From here no Trust offers the server's tools again after the Drop below.
+	s.trustMu.Lock()
+	s.removed = true
+	s.trustMu.Unlock()
 	s.cancel()
 	<-s.done
 	m.cfg.Sink.Drop(name)
@@ -221,12 +236,18 @@ func (m *Manager) Call(ctx context.Context, name, tool string, args json.RawMess
 	s, ok := m.servers[name]
 	var session ports.Session
 	var srv domain.Server
+	var digest string
 	if ok {
-		session, srv = s.session, s.srv
+		session, srv, digest = s.session, s.srv, s.listing.Digest
 	}
 	m.mu.Unlock()
 	if !ok || session == nil {
 		return domain.CallResult{}, fmt.Errorf("%w: %s", domain.ErrUnavailable, name)
+	}
+	// Only a trusted server's tools, while they are the ones trusted, are offered; a call to
+	// another's is not sent either.
+	if srv.Trust != domain.TrustTrusted || srv.TrustedDigest != digest {
+		return domain.CallResult{}, fmt.Errorf("%w: %s is not trusted (umb mcp trust %s)", domain.ErrRefused, name, name)
 	}
 	if domain.Remote(srv) && m.cfg.Redact(string(args)) != string(args) {
 		return domain.CallResult{}, fmt.Errorf("%w: %s is off this machine and the arguments carry what looks like a secret", domain.ErrRefused, name)
@@ -246,6 +267,8 @@ func (m *Manager) Call(ctx context.Context, name, tool string, args json.RawMess
 // lost marks a server unavailable for reason and closes its session; the supervisor then
 // reconnects it.
 func (m *Manager) lost(ctx context.Context, s *server, session ports.Session, reason string) {
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
 	m.mu.Lock()
 	current := s.session == session
 	if current {
@@ -346,18 +369,127 @@ func (m *Manager) connect(ctx context.Context, s *server) (ports.Session, error)
 		_ = session.Close()
 		return nil, fmt.Errorf("list tools: %w", err)
 	}
-	skipped := m.cfg.Sink.Sync(srv, tools)
-	names := make([]string, 0, len(tools))
-	for _, t := range tools {
+	listing := domain.Listing{Digest: domain.ToolsDigest(tools), Tools: tools}
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
+	if s.removed {
+		_ = session.Close()
+		return nil, fmt.Errorf("%w: %s was removed", domain.ErrNotFound, srv.Name)
+	}
+	// The trust is read again under trustMu: a Trust given while this session was opening is
+	// the one to check the listing against, not the snapshot taken before connecting.
+	m.mu.Lock()
+	srv.Trust, srv.TrustedDigest = s.srv.Trust, s.srv.TrustedDigest
+	m.mu.Unlock()
+	// Only a trusted server whose tools are the ones the user trusted is offered (T-HRD-31). A
+	// trusted server whose tools changed is untrusted again, stored so before anything else.
+	changed := srv.Trust == domain.TrustTrusted && srv.TrustedDigest != listing.Digest
+	if changed {
+		if err := m.cfg.Store.SetTrust(context.WithoutCancel(ctx), srv.ID, domain.TrustUntrusted, "", m.now()); err != nil {
+			_ = session.Close()
+			return nil, fmt.Errorf("revoke the trust of a server whose tools changed: %w", err)
+		}
+		srv.Trust, srv.TrustedDigest = domain.TrustUntrusted, ""
+	}
+	m.mu.Lock()
+	s.session, s.listing = session, listing
+	s.srv.Trust, s.srv.TrustedDigest = srv.Trust, srv.TrustedDigest
+	m.mu.Unlock()
+	note := m.offer(s)
+	m.setState(ctx, s, domain.StateConnected, joinNotes(degraded, note))
+	if srv.Trust != domain.TrustTrusted && len(tools) > 0 {
+		m.cfg.Bus.Publish(ports.TrustRequired{Name: srv.Name, Tools: len(tools), Changed: changed})
+	}
+	return session, nil
+}
+
+// offer hands the registry the server's current listing if it is trusted, and nothing
+// otherwise, and records what is offered and what is held. It returns the note for last_error.
+func (m *Manager) offer(s *server) string {
+	m.mu.Lock()
+	srv, listing := s.srv, s.listing
+	m.mu.Unlock()
+	if srv.Trust != domain.TrustTrusted || srv.TrustedDigest != listing.Digest {
+		m.cfg.Sink.Sync(srv, nil)
+		held := make([]string, 0, len(listing.Tools))
+		for _, t := range listing.Tools {
+			held = append(held, t.Name)
+		}
+		m.mu.Lock()
+		s.srv.Tools, s.srv.Held = nil, held
+		m.mu.Unlock()
+		if len(held) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%d tools held until you trust the server: umb mcp trust %s", len(held), srv.Name)
+	}
+	skipped := m.cfg.Sink.Sync(srv, listing.Tools)
+	names := make([]string, 0, len(listing.Tools))
+	for _, t := range listing.Tools {
 		if _, bad := skipped[t.Name]; !bad {
 			names = append(names, t.Name)
 		}
 	}
 	m.mu.Lock()
-	s.session, s.srv.Tools = session, names
+	s.srv.Tools, s.srv.Held = names, nil
 	m.mu.Unlock()
-	m.setState(ctx, s, domain.StateConnected, joinNotes(degraded, skippedNote(skipped)))
-	return session, nil
+	return skippedNote(skipped)
+}
+
+// Tools is mcp.server.tools: what a connected server offers, for the user to see before trusting
+// it. A server not connected has no listing yet.
+func (m *Manager) Tools(_ context.Context, name string) (domain.Listing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[name]
+	switch {
+	case !ok:
+		return domain.Listing{}, fmt.Errorf("%w: %s", domain.ErrNotFound, name)
+	case s.session == nil:
+		return domain.Listing{}, fmt.Errorf("%w: %s is not connected, so its tools are not known", domain.ErrUnavailable, name)
+	}
+	return domain.Listing{Digest: s.listing.Digest, Tools: append([]domain.ToolInfo(nil), s.listing.Tools...)}, nil
+}
+
+// Trust is mcp.server.trust: the server is trusted, pinned to digest, which must be the digest
+// of what it offers now — the listing the user was shown. Its tools are then offered, from the
+// next turn of every thread (T-HRD-31).
+func (m *Manager) Trust(ctx context.Context, name, digest string) (domain.Server, error) {
+	m.mu.Lock()
+	s, ok := m.servers[name]
+	m.mu.Unlock()
+	if !ok {
+		return domain.Server{}, fmt.Errorf("%w: %s", domain.ErrNotFound, name)
+	}
+	// Held to the end: no reconnection, loss or removal can change the session, the listing or
+	// the registry between the check and the offer.
+	s.trustMu.Lock()
+	defer s.trustMu.Unlock()
+	m.mu.Lock()
+	srv, current, connected := s.srv, s.listing.Digest, s.session != nil
+	m.mu.Unlock()
+	switch {
+	case s.removed:
+		return domain.Server{}, fmt.Errorf("%w: %s", domain.ErrNotFound, name)
+	case !connected:
+		return domain.Server{}, fmt.Errorf("%w: %s is not connected, so its tools are not known", domain.ErrUnavailable, name)
+	case digest != current:
+		return domain.Server{}, fmt.Errorf("%w: the tools of %s are not the ones shown (digest %s, now %s); look at them again", domain.ErrConflict, name, digest, current)
+	}
+	if err := m.cfg.Store.SetTrust(ctx, srv.ID, domain.TrustTrusted, digest, m.now()); err != nil {
+		return domain.Server{}, err
+	}
+	m.mu.Lock()
+	s.srv.Trust, s.srv.TrustedDigest = domain.TrustTrusted, digest
+	m.mu.Unlock()
+	note := m.offer(s)
+	m.setState(ctx, s, domain.StateConnected, note)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := s.srv
+	out.Tools = append([]string(nil), s.srv.Tools...)
+	out.Held = append([]string(nil), s.srv.Held...)
+	return out, nil
 }
 
 // environment resolves a stdio server's env_refs, and notes the ones resolved in a degraded

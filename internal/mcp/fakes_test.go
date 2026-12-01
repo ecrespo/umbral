@@ -67,6 +67,25 @@ func (s *memStore) SetState(_ context.Context, id string, state domain.State, la
 	return domain.ErrNotFound
 }
 
+func (s *memStore) SetTrust(_ context.Context, id string, trust domain.Trust, digest string, now int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.servers {
+		if v.ID == id {
+			v.Trust, v.TrustedDigest, v.UpdatedAt = trust, digest, now
+			s.servers[k] = v
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (s *memStore) get(name string) domain.Server {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.servers[name]
+}
+
 func (s *memStore) state(name string) domain.State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,6 +220,12 @@ func (s *fakeSink) Drop(server string) {
 	delete(s.tools, server)
 }
 
+func (s *fakeSink) offered(server string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.tools[server]...)
+}
+
 func (s *fakeSink) has(server string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -214,10 +239,29 @@ type stateBus struct {
 	store  *memStore
 	mu     sync.Mutex
 	events []ports.ServerState
+	alerts []ports.TrustRequired
 	ch     chan ports.ServerState
 }
 
+// alerted says whether a TrustRequired for name, changed or not, was published.
+func (b *stateBus) alerted(name string, changed bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.alerts {
+		if a.Name == name && a.Changed == changed {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *stateBus) Publish(ev bus.Event) {
+	if a, ok := ev.(ports.TrustRequired); ok {
+		b.mu.Lock()
+		b.alerts = append(b.alerts, a)
+		b.mu.Unlock()
+		return
+	}
 	e, ok := ev.(ports.ServerState)
 	if !ok {
 		return
@@ -264,6 +308,19 @@ func newRig(t *testing.T, conn *fakeConnector, secrets fakeSecrets, seed ...doma
 	}
 	t.Cleanup(m.Close)
 	return &rig{m: m, store: store, conn: conn, sink: sink, bus: b}
+}
+
+// trust trusts a connected server with the tools it offers now, as the user would after seeing
+// them (T-HRD-31).
+func (r *rig) trust(t *testing.T, name string) {
+	t.Helper()
+	listing, err := r.m.Tools(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Trust(t.Context(), name, listing.Digest); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // await waits for the server to reach state.

@@ -96,7 +96,7 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "skill":
 		return finish(cmdSkill(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "mcp":
-		return finish(cmdMcp(ctx, args[1:], out, errOut), out, stderr)
+		return finish(cmdMcp(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "plugin":
 		return finish(cmdPlugin(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "remote":

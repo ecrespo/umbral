@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.119 |
+| **Version** | 1.120 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1104,7 +1104,8 @@ allows it as in `normal`.
   `2026-10-skill-catalog`); `umb worktree merge` or `discard`, so it cannot land or drop its own
   work without the user's review (delta `2026-10-worktree-methods`); `umb rules key add`, `rotate`
   or `remove`, `rollback` or `reset`, and `umb mcp remove`, so it cannot change the rules that
-  decide for it or drop a server the user added; `umb remote add` or `remove`, so it cannot change
+  decide for it or drop a server the user added; `umb mcp trust`, so it cannot offer itself a
+  server's tools (`umb_mcp_trust`, delta `2026-12-mcp-trust-pin`); `umb remote add` or `remove`, so it cannot change
   which machines the daemon reaches (delta `2026-10-remote-hosts`); `umb plugin install`, `remove`
   or `run`, so it cannot add tools or instructions through a plugin, or launch a plugin's command
   as the user (`umb_plugin_change`, delta `2026-10-plugins`). The daemon refuses all of these `umb` methods to
@@ -2282,7 +2283,15 @@ is exit 1 before anything is read or sent. There is no `--json`: the output is t
 
 **`umb mcp`** (REQ-CLI-008; deltas `2026-09-cli-mcp` and `2026-10-umb-mcp-panel`).
 `umb mcp add NAME --stdio [--env NAME=REF]… -- COMMAND [ARGS…]`, `umb mcp add NAME --http URL`,
-`list` and `remove NAME`, each one `mcp.server.*` method of API Spec §5.27.
+`list`, `remove NAME` and `trust NAME [--yes]`, each one or two `mcp.server.*` methods of API
+Spec §5.27.
+
+- **`trust`** calls `mcp.server.tools` and prints every tool the server offers, with its name,
+  description and input schema escaped by `printable`/`printableText`, because they are the
+  server's text, and the digest after them. It then calls `mcp.server.trust` with that digest
+  once the user types `y` on a terminal or passed `--yes`. With no terminal and no `--yes`
+  nothing is trusted. With `--json` the tools go to stderr and stdout carries the trusted
+  `McpServer` (delta `2026-12-mcp-trust-pin`).
 
 - **Always untrusted.** `add` sends `trust: "untrusted"` explicitly and has no flag to change
   it: trusting a server is a policy decision, not a line in a copied script. The daemon holds
@@ -2639,3 +2648,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.117 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-36 (delta `2026-11-security-audit`, lead L13, addendum H): §5.3 — a thread's exited shell is an agent's terminal while its POSIX session holds a live process, on Linux |
 | 1.118 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-38 (delta `2026-11-security-audit`, lead L15, addendum I): §5.3e — the block list's commands and the status line are drawn as one sanitized line, the commands cut by runes; §9.4 — `umb block last` prints a block's command and cwd escaped |
 | 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |
+| 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |

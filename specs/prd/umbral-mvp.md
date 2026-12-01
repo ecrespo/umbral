@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.26 |
+| **Version** | 1.27 |
 | **Date** | 2026-09-11 |
 | **Reviewers** | pending |
 | **Last updated** | 2026-12-01 |
@@ -215,7 +215,7 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 - **REQ-SEC-003** · MUST · unwanted — IF a socket connection does not present the valid local token in `system.hello`, THEN THE SYSTEM SHALL reply `UNAUTHORIZED` and close the connection.
 - **REQ-SEC-004** · MUST · unwanted — IF the configuration contains a plaintext API key, THEN THE SYSTEM SHALL reject that provider entry and indicate that `keyring:<path>` must be used.
 - **REQ-SEC-005** · MUST · ubiquitous — THE SYSTEM SHALL require approval for commands matching the destructive-pattern list (`rm -rf`, `git push --force`, `mkfs`, `dd of=`, `kubectl delete`, …), regardless of `allow` rules and the thread mode. A command line the system cannot read statically — a word built at run time, a script read from stdin, or a line it cannot parse — SHALL count as matching the list (delta `2026-10-shell-parser`). A file write the agent asks for — a `WriteFS` tool action, Umbral's own or a hosted agent's — into Umbral's configuration directory, the one holding `config.toml`, `models.toml` and the rule overrides, SHALL count as a match too; what a command writes there is bounded by the command's own decision and, for a hosted agent, by the sandbox.
-- **REQ-SEC-006** · MUST · state — WHILE a turn's context contains content marked as untrusted (results from `fetch_url`, from MCP servers with `trust = untrusted`, or from `skill_load` — the skill descriptions in the catalog are not in this list, because they are capped at 256 characters, shown to the user at install and listed by `umb skill list`; delta `2026-09-skills-cli`), THE SYSTEM SHALL require approval for tools with risk `Exec` and `Network`.
+- **REQ-SEC-006** · MUST · state — WHILE a turn's context contains content marked as untrusted (results from `fetch_url`, from MCP servers with `trust = untrusted`, or from `skill_load` — the skill descriptions in the catalog are not in this list, because they are capped at 256 characters, shown to the user at install and listed by `umb skill list`; delta `2026-09-skills-cli`), THE SYSTEM SHALL require approval for tools with risk `Exec` and `Network`. An MCP server's tool names, descriptions and input schemas never reach a turn while the server is untrusted: its tools are offered only once the user has seen them and trusted the server, and only while their digest is the one the user trusted. A trusted server whose tools change is untrusted again, and the user is alerted (delta `2026-12-mcp-trust-pin`).
 - **REQ-SEC-007** · MUST · ubiquitous — THE SYSTEM SHALL create the socket with permissions `0600` in `$XDG_RUNTIME_DIR/umbral/`.
 - **REQ-SEC-008** · MUST · unwanted — IF the operating system keyring is unavailable when the daemon starts (headless Linux without Secret Service, locked keychain), THEN THE SYSTEM SHALL start without aborting, disable the providers whose credential is `keyring:<path>`, mark their models `health = down` with reason `keyring_unavailable`, and show that reason in `umb status`.
 - **REQ-SEC-009** · MUST · event — WHEN a client invokes `policy.explain` with a candidate action, THE SYSTEM SHALL return the resulting decision and the ordered trace of the rules evaluated (destructive pattern, `deny` rule, taint, thread mode, `allow` rule, mode default), naming the rule that decided.
@@ -232,9 +232,9 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 ### 6.7 MCP
 
 - **REQ-MCP-001** · MUST · event — WHEN an MCP server is configured (stdio or streamable HTTP), THE SYSTEM SHALL connect it and expose its tools to the model with the prefix `mcp_<server>_<tool>`.
-- **REQ-MCP-002** · MUST · event — WHEN a server is added with `mcp.server.add` during a thread, THE SYSTEM SHALL offer its tools from the next turn on without restarting the thread.
+- **REQ-MCP-002** · MUST · event — WHEN a server added with `mcp.server.add` during a thread is trusted by the user (`mcp.server.trust`, REQ-SEC-006), THE SYSTEM SHALL offer its tools from the next turn on without restarting the thread.
 - **REQ-MCP-003** · MUST · unwanted — IF an MCP server crashes or does not respond within 10 s, THEN THE SYSTEM SHALL mark it `unavailable`, return an error to pending tool calls and retry the connection with exponential backoff (1, 2, 4, 8 and 16 s, at most 5 attempts; only a connection up for a minute resets the count — delta `2026-10-mcp-client`).
-- **REQ-MCP-004** · MUST · ubiquitous — THE SYSTEM SHALL apply the `ask` policy to MCP tools by default, unless there are explicit per-server or per-tool rules.
+- **REQ-MCP-004** · MUST · ubiquitous — THE SYSTEM SHALL apply the `ask` policy to MCP tools by default, unless there are explicit per-server or per-tool rules. Only a trusted server's tools are offered at all (REQ-SEC-006).
 
 ### 6.8 CLI and TUI
 
@@ -505,6 +505,7 @@ TUI as text:
 | 1.24 | 2026-11-18 | E. Crespo (assisted draft) | Ratifies delta `2026-11-signed-releases` (T-REL-03): REQ-PKG-009, a tagged release publishes each package with a checksum, a Sigstore attestation and an SBOM |
 | 1.25 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27, lead L04 of the 2026-11-30 audit): REQ-SEC-010 — the override directory's rules are added and never remove a built-in or bundled rule; REQ-SEC-005 — a `WriteFS` action into Umbral's configuration directory asks as a destructive action |
 | 1.26 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34, lead L11 of the 2026-11-30 audit): REQ-TERM-011 and REQ-WS-005 — `layout.apply` applies a layout's `env` only with `apply_env`, and says when it dropped it |
+| 1.27 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31, lead L08 of the 2026-11-30 audit): REQ-SEC-006 — an untrusted MCP server's tool metadata never reaches a turn, and the trust is pinned to the tools' digest; REQ-MCP-002 offers a server's tools once it is trusted; REQ-MCP-004 says so |
 
 ## Approvals
 

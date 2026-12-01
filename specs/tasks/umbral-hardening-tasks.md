@@ -655,7 +655,7 @@ its matrix lists commands.
   log. The trace and the test plan are L07 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
   Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
 
-### [ ] T-HRD-31 · An untrusted MCP server's tool metadata reaches the model untainted
+### [x] 2026-12-01 T-HRD-31 · An untrusted MCP server's tool metadata reaches the model untainted
 - **What:** lead L08 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
   reproduced. An untrusted server's results taint the thread; its tool descriptions and input
   schemas are put in every turn's tool list and never do. The test measures that; decision 4
@@ -663,10 +663,16 @@ its matrix lists commands.
   untrusted one is validated once by the user, alerted and shown its tools' descriptions, and that
   trust is pinned to their digest.
 - **REQ:** Art. 5; REQ-SEC-006
-- **Files:** `internal/tools/adapters/mcptools/mcptools.go`, `internal/agents/turn.go`
+- **Files:** `internal/mcp/manager.go`, `internal/mcp/domain/server.go`, `internal/mcp/ports/ports.go`,
+  `internal/mcp/adapters/serverstore/serverstore.go`, `internal/store/migrations/0012_mcp_trust_digest.sql`,
+  `internal/api/mcp.go`, `cmd/umb/mcp.go`, `cmd/umb/main.go`, `cmd/umbrald/notify.go`, `cmd/umbrald/main.go`,
+  `internal/plugins/adapters/pluginstore/pluginstore.go` (a comment),
+  `internal/security/domain/policy_destructive.go` (delta `2026-12-mcp-trust-pin`: the fix is in the
+  `mcp` module, which decides what reaches the registry, rather than in the files first named)
 - **Depends on:** —
 - **Done:** `TestUntrustedMcpToolMetadataTaintsTheTurn_REQ_SEC_006` is written first and asserts the
-  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  secure invariant. Under decision 4 the tools are not offered at all, so the test is
+  `TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006` (delta `2026-12-mcp-trust-pin`). Red: the lead is confirmed, the fix lands in this task and the test goes green.
   Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
   trace and the test plan are L08 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
   this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
@@ -844,7 +850,7 @@ its matrix lists commands.
 | REQ-WT-003 | T-HRD-28 (L05) | TestAWorktreeReadRunsNoCommandFromAPromisorRemote_REQ_WT_003 |
 | REQ-WT-003 | T-HRD-29 (L06) | TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003, TestTheSnapshotHooksPathIsOutsideTheWorktree_REQ_WT_003 |
 | REQ-SBX-001 | T-HRD-30 (L07) | TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001, TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001, TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001, TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001 |
-| REQ-SEC-006 | T-HRD-31 (L08) | TestUntrustedMcpToolMetadataTaintsTheTurn_REQ_SEC_006 |
+| REQ-SEC-006 | T-HRD-31 (L08) | TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006, TestAChangedToolListGoesBackToUntrusted_REQ_SEC_006, TestATrustedServerWithItsPinnedToolsIsOffered_REQ_SEC_006, TestTheDigestCoversNamesDescriptionsAndSchemas_REQ_SEC_006, TestAServerIsAddedUntrustedWhateverItAsks_REQ_SEC_006, TestATrustIsStoredWithItsDigest_REQ_SEC_006, TestMcpTrustMethodsReachTheWire_REQ_SEC_006, TestAHeldMcpServerAlertsTheUser_REQ_SEC_006, TestMcpTrustShowsTheToolsAndTrustsTheirDigest_REQ_SEC_006 |
 | REQ-SEC-006 | T-HRD-32 (L09) | TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006, TestAFailedFetchsErrorIsTainted_REQ_SEC_006 |
 | REQ-TERM-011 | T-HRD-33 (L10) | TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011 |
 | REQ-TERM-011 | T-HRD-34 (L11) | TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011, TestLayoutApplySendsApplyEnvOnlyWithWithEnv_REQ_TERM_011, TestLayoutApplyForwardsApplyEnv_REQ_TERM_011 |
@@ -922,3 +928,4 @@ its matrix lists commands.
 | 2026-12-01 | T-HRD-36 | done | Lead L13 confirmed (delta `2026-11-security-audit`, addendum H; API 1.71 §2, Tech 1.117 §5.3). `TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004`, written first, was red: a background job of a thread's shell that ignored the hang-up and held nothing of the PTY was answered as the user's once the shell exited, with and without another agent live. On Linux an exited thread shell now stays in `AgentShellPIDs` while `/proc` shows a live process in its session, and leaves it once the session is empty; the test kills the survivor and checks that too. Never counting the survivor, always counting an exited shell, and caching the session as empty too early each redden it. After spec-guardian's review a pid found live again is taken as reused (`TestAnExitedShellsReusedPidIsNotAnAgent_REQ_ORC_004`, red without the check), and a session is taken as over only when two passes over `/proc` agree (`TestOnePassDoesNotEndAnExitedShellsSession_REQ_ORC_004`, red on one pass). macOS, with no `/proc`, stays a residual (H3). |
 | 2026-12-01 | T-HRD-38 | done | Lead L15 confirmed at the view string (delta `2026-11-security-audit`, addendum I; Tech 1.118 §5.3e). `TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001`, written first, was red: an ESC and a newline from a forged OSC 633;E reached the block list's row and added a line to the frame, a bidi override and a zero-width space were drawn, and the byte cut split a rune. The command now goes through `oneLine` and is cut by runes; the status line is made one line too. Dropping `oneLine`, cutting by bytes again or drawing the status raw each redden a test. spec-guardian found the same text printed raw by `umb block last` to the user's own terminal; it now goes through `printable` (`TestBlockLastPrintsNoControlCharacter_REQ_CLI_002`, red first, and red again without the escape on the command or the cwd). The stored command and the scanner are unchanged (I3), so the Files line names the CLI instead of the scanner. |
 | 2026-12-01 | T-HRD-34 | done | Lead L11 confirmed; delta `2026-12-layout-env-consent` (PRD 1.26 REQ-TERM-011 and REQ-WS-005, API 1.72 §5.8, Tech 1.119 §9.4) implements the Tech Lead's decision 5. `TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011`, written first, was red: a layout's `PROMPT_COMMAND` ran with no input on apply, with a pending command, and on the restart that restored it. `layout.apply` now drops every pane's env unless `apply_env` is true, with a warning; `umb layout apply --with-env` sends it. The round-trip test applies with consent; `TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005` checks the drop and the warning, and `TestLayoutApplyForwardsApplyEnv_REQ_TERM_011` the API's forwarding (both added after spec-guardian's review). Never dropping, always dropping, an API that drops the field and a CLI that never sends the flag each redden a test. The restart is unchanged; the sessions module was not touched, so the Files line names the API and CLI instead. |
+| 2026-12-01 | T-HRD-31 | done | Lead L08 confirmed: an untrusted server's tool names, descriptions and schemas reached every turn's tool list once it connected, and `TestAddConnectsAndSyncsTools_REQ_MCP_002` asserted it. Delta `2026-12-mcp-trust-pin` (PRD 1.27 REQ-SEC-006, REQ-MCP-002 and REQ-MCP-004, API 1.73 §2 and §5.27, Tech 1.120 §5.3 and §9.4, Data Model 1.31 and migration `0012_mcp_trust_digest`) implements the Tech Lead's decision 4. A server is added untrusted, and its tools are held until `mcp.server.trust` pins the digest `mcp.server.tools` showed. A changed listing revokes the trust, and `umbral:mcp` notifies the user. `umb mcp trust` shows the tools escaped and confirms with y or `--yes`. `trust` is refused to an agent's terminal and is the destructive pattern `umb_mcp_trust`. The Done test was renamed to `TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006`, since nothing is offered to taint. Thirteen mutations each redden a test. Residual: no trust step in the TUI or the desktop yet. |

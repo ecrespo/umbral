@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.30 |
+| **Version** | 1.31 |
 | **Date** | 2026-11-21 |
 | **Database** | SQLite 3 (`modernc.org/sqlite`), WAL, FTS5 |
 | **Location** | `$XDG_DATA_HOME/umbral/umbral.db` (native disk; never on FUSE/network mounts) |
@@ -748,12 +748,25 @@ CREATE TABLE mcp_servers (
   url           TEXT,
   env_refs_json TEXT NOT NULL DEFAULT '{}',   -- {"TOKEN":"keyring:umbral/gitlab"}
   trust         TEXT NOT NULL DEFAULT 'untrusted' CHECK (trust IN ('trusted','untrusted')),
+  -- trusted_digest TEXT, added by migration 0012 below
   state         TEXT NOT NULL DEFAULT 'connecting' CHECK (state IN ('connecting','connected','unavailable','disabled')),
   last_error    TEXT,
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   CHECK ((transport = 'stdio' AND command IS NOT NULL) OR (transport = 'http' AND url IS NOT NULL))
 );
+```
+
+Migration **0012** (Hardening, T-HRD-31, delta `2026-12-mcp-trust-pin`) pins a server's trust to
+the digest of the tools the user saw when trusting it: names, descriptions and input schemas. A
+trusted server whose tools no longer match is set back to untrusted, its digest cleared. A server
+trusted before the migration was trusted without seeing its tools, so the migration makes it
+untrusted.
+
+```sql
+-- migration 0012 (T-HRD-31)
+ALTER TABLE mcp_servers ADD COLUMN trusted_digest TEXT;
+UPDATE mcp_servers SET trust = 'untrusted' WHERE trust = 'trusted';
 ```
 
 ### 2.14 `remotes` (migration 0009)
@@ -887,6 +900,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0009_remotes.sql` | F2 | `remotes` (§2.14): the remote hosts reached over ssh (T-F2-41) |
 | `0010_plugins.sql` | F2 | `plugins` (§2.15): the plugins installed by digest (T-F2-60) |
 | `0011_network_profile.sql` | Hardening | `threads.network_profile` (§2.5): whether a hosted agent's network was confined at its last launch (T-HRD-20c) |
+| `0012_mcp_trust_digest.sql` | Hardening | `mcp_servers.trusted_digest` (§2.13): the digest of the tools a server's trust is pinned to; every server trusted before it starts untrusted (T-HRD-31) |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -983,3 +997,4 @@ earlier drafts named.
 | 1.28 | 2026-10-31 | delta `2026-10-plugins` (T-F2-60): migration `0010_plugins` — §2.15 `plugins`, §5's 0010 row, §6 step 10 |
 | 1.29 | 2026-11-21 | delta `2026-11-model-relay` (T-HRD-20c): migration `0011_network_profile` — §2.5 `threads.network_profile`, §5's 0011 row, §6 step 3 opens every profile |
 | 1.30 | 2026-12-01 | T-HRD-33 (delta `2026-11-security-audit` addendum E): §6 step 5 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted |
+| 1.31 | 2026-12-01 | delta `2026-12-mcp-trust-pin` (T-HRD-31): migration `0012_mcp_trust_digest` — §2.13 `mcp_servers.trusted_digest`, §5's 0012 row |
