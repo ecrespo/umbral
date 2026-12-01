@@ -40,6 +40,10 @@ worktree run without asking, each runs in a shell confined the same way. In any 
 a terminal runs unconfined, and each one is allowed by your rules or asks you first.
 
 Where the sandbox enforces, a hosted agent whose directory is a repository's root, a
-submodule's checkout or anything inside a `.git` is not started: its rule would cover the
+submodule's checkout, anything inside a `.git`, or a directory holding a repository anywhere
+below it (`~/code` with your projects in it) is not started, and so is one too large to check
+(over 100 000 files) or with a directory it cannot read: its rule would cover the
 repository's hooks and configuration. Make the thread with a worktree
-(`umb thread create --agent <name> --worktree`), or in a subdirectory of the repository.
+(`umb thread create --agent <name> --worktree`), or in a subdirectory of the repository, and
+keep repositories out of `[sandbox] write`. The check runs when the agent starts: do not
+clone or move a repository into a hosted agent's directory while it runs.

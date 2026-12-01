@@ -1565,8 +1565,15 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
     a plain file. That is a hosted thread made without a worktree in a repository's root,
     whose rule would cover `.git/hooks` and `.git/config` since a rule has no exception
     beneath it, or in a submodule's checkout, whose `.git` file it could point at a git
-    directory of its own (T-HRD-30); no git runs, and the full-auto shell's confiner reads
-    the same entries:
+    directory of its own (T-HRD-30). Each write entry but the daemon's own worktree — git
+    checks out no `.git` — and the isolation root is also read down before launch, links not
+    followed: a `.git` of any kind and any case, or a directory git reads as a git directory
+    (a `HEAD` with `objects` and `refs`, or with `commondir`, links counted), below it refuses
+    it, as does a tree past 100 000 entries (GOROOT's 13 500 take 85 ms, so about 0.6 s
+    extrapolated) or one that cannot be read, since what is not checked is not confined. The
+    scan sees what exists at launch: a repository put beneath a write entry while the agent
+    runs is writable until its relaunch (delta `2026-11-security-audit` C3b). No git runs, and
+    the full-auto shell's confiner reads the same entries:
     `agent_unavailable` says it cannot be confined.
   - *Local sockets:* Landlock does not mediate a connection to a Unix-domain socket, and
     through the user's D-Bus a process confined by it alone ran a command outside the sandbox.
@@ -2607,4 +2614,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.111 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-29 (delta `2026-11-security-audit`, lead L06): §5.2 `worktrees` — no hook or fsmonitor runs from the worktree while it is read or snapshotted (hooks at the null device by an absolute path, fsmonitor off); the landing commit still runs the user's, and landing reviewed hook files is an open question |
 | 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |
 | 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |
-| 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it is not launched |
+| 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it, or holds a repository below it, is not launched |

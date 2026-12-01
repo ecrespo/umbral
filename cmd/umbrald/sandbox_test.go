@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -250,6 +251,15 @@ func TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001(t *testing.T
 		t.Fatalf("thread.create in the repository's root = %+v, want the agent not launched because its directory holds .git", thread)
 	}
 
+	var above acpThread
+	if err := stream.Call(ctx, "thread.create", map[string]any{"cwd": filepath.Dir(repo), "agent": "fake"}, &above); err != nil {
+		t.Fatalf("thread.create above the repository: %v, want the thread kept", err)
+	}
+	if above.AgentUnavailable == nil || !strings.Contains(above.AgentUnavailable.Message, "cannot be confined") ||
+		!strings.Contains(above.AgentUnavailable.Message, filepath.Join(repo, ".git")) {
+		t.Fatalf("thread.create in the directory above the repository = %+v, want the agent not launched", above)
+	}
+
 	sub := filepath.Join(repo, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -354,6 +364,137 @@ func TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001(t *testing.T) {
 	}
 	if _, _, _, err := shell.Confine(t.Context(), thread.ID, nil, []string{"/bin/sh"}); !errors.Is(err, sandboxdomain.ErrProfile) {
 		t.Errorf("a full-auto shell whose worktree holds a .git directory: %v, want ErrProfile", err)
+	}
+}
+
+// TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001: a rule on a directory covers every
+// repository beneath it, so a hosted thread made in `~/code` would write each
+// `~/code/<repo>/.git/hooks`. Each write entry but the daemon's own worktree and the agent's
+// isolation root is scanned down before launch, links never followed: a `.git` of any kind
+// or a bare repository anywhere below refuses it, and so does a tree too large to scan
+// within the budget or one that cannot be read (T-HRD-30, option a of the review).
+func TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, run := filepath.Join(base, "data"), filepath.Join(base, "run")
+	root := filepath.Join(run, "acp", "thr_1")
+	mkdir := func(dirs ...string) {
+		t.Helper()
+		for _, d := range dirs {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mkdir(root, filepath.Join(base, "elsewhere", "repo", ".git", "hooks"))
+	c := acpConfiner{
+		sandbox: stubSandbox{state: sandboxdomain.StateEnforcing}, protected: []string{data, run},
+		helper: "/usr/bin/umbrald", worktrees: filepath.Join(data, "worktrees"), homes: filepath.Join(run, "acp"),
+	}
+	ask := func(c acpConfiner, dir string) error {
+		_, err := c.Confine(acpdomainConfinement("thr_1", dir, root), []string{"agent"})
+		return err
+	}
+	tree := func(name string) string {
+		d := filepath.Join(base, name)
+		mkdir(filepath.Join(d, "src", "deep"))
+		writeFile(t, filepath.Join(d, "src", "deep", "main.go"), "package main\n")
+		return d
+	}
+
+	clean := tree("clean")
+	if err := os.Symlink(filepath.Join(base, "elsewhere", "repo"), filepath.Join(clean, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(c, clean); err != nil {
+		t.Errorf("a tree holding no repository, a link to one aside: %v", err)
+	}
+
+	dirRepo := tree("dirrepo")
+	mkdir(filepath.Join(dirRepo, "src", "deep", "a", ".git", "hooks"))
+	fileRepo := tree("filerepo")
+	mkdir(filepath.Join(fileRepo, "src", "b"))
+	writeFile(t, filepath.Join(fileRepo, "src", "b", ".git"), "gitdir: /elsewhere\n")
+	linkRepo := tree("linkrepo")
+	if err := os.Symlink(filepath.Join(base, "elsewhere", "repo", ".git"), filepath.Join(linkRepo, "src", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	bare := tree("bare")
+	mkdir(filepath.Join(bare, "src", "c.git", "objects"), filepath.Join(bare, "src", "c.git", "refs"))
+	writeFile(t, filepath.Join(bare, "src", "c.git", "HEAD"), "ref: refs/heads/main\n")
+	// Git directories git itself accepts though they are not laid out plainly: a HEAD that is
+	// a link (git's legacy symbolic HEAD), a shared object store linked in, a linked git
+	// directory (HEAD and commondir), and a `.git` spelt in another case, which a
+	// case-insensitive filesystem reads as `.git`.
+	linkHead := tree("linkhead")
+	mkdir(filepath.Join(linkHead, "src", "d.git", "objects"), filepath.Join(linkHead, "src", "d.git", "refs", "heads"))
+	if err := os.Symlink("refs/heads/main", filepath.Join(linkHead, "src", "d.git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	linkObjects := tree("linkobjects")
+	mkdir(filepath.Join(linkObjects, "src", "e.git", "refs"))
+	writeFile(t, filepath.Join(linkObjects, "src", "e.git", "HEAD"), "ref: refs/heads/main\n")
+	if err := os.Symlink(filepath.Join(base, "elsewhere"), filepath.Join(linkObjects, "src", "e.git", "objects")); err != nil {
+		t.Fatal(err)
+	}
+	common := tree("commondir")
+	mkdir(filepath.Join(common, "src", "f"))
+	writeFile(t, filepath.Join(common, "src", "f", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(common, "src", "f", "commondir"), "../../elsewhere\n")
+	upper := tree("upper")
+	mkdir(filepath.Join(upper, "src", "g", ".GIT"))
+	for name, dir := range map[string]string{
+		"a bare repository with a linked HEAD":  linkHead,
+		"a bare repository with linked objects": linkObjects,
+		"a linked git directory":                common,
+		"a .GIT below":                          upper,
+		"a .git directory below":                dirRepo,
+		"a .git file below":                     fileRepo,
+		"a .git link below":                     linkRepo,
+		"a bare repository below":               bare,
+	} {
+		if err := ask(c, dir); !errors.Is(err, sandboxdomain.ErrProfile) {
+			t.Errorf("%s: %v, want ErrProfile", name, err)
+		}
+	}
+	withExtra := c
+	withExtra.extra = []string{dirRepo}
+	if err := ask(withExtra, clean); !errors.Is(err, sandboxdomain.ErrProfile) {
+		t.Errorf("a [sandbox] write holding a repository below: %v, want ErrProfile", err)
+	}
+
+	unreadable := tree("unreadable")
+	locked := filepath.Join(unreadable, "src", "locked")
+	mkdir(locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if os.Geteuid() != 0 {
+		if err := ask(c, unreadable); !errors.Is(err, sandboxdomain.ErrProfile) {
+			t.Errorf("a directory below that cannot be read: %v, want ErrProfile", err)
+		}
+	}
+
+	large := tree("large")
+	for i := range 20 {
+		writeFile(t, filepath.Join(large, "src", "f"+strconv.Itoa(i)), "")
+	}
+	small := c
+	small.scanLimit = 20
+	if err := ask(small, large); !errors.Is(err, sandboxdomain.ErrProfile) {
+		t.Errorf("a tree past the scan's budget: %v, want ErrProfile", err)
+	}
+
+	// A full-auto shell is confined to the daemon's own worktree, which is not scanned; its
+	// [sandbox] write is.
+	thread := agentsdomain.Thread{ID: "thr_1", Cwd: t.TempDir(), Mode: "normal", FullAuto: true}
+	shell, _, _, _ := shellBench(t, thread, nil, fakeWorktrees{active: true})
+	shell.bound.Load().extra = []string{dirRepo}
+	if _, _, _, err := shell.Confine(t.Context(), thread.ID, nil, []string{"/bin/sh"}); !errors.Is(err, sandboxdomain.ErrProfile) {
+		t.Errorf("a full-auto shell whose [sandbox] write holds a repository below: %v, want ErrProfile", err)
 	}
 }
 

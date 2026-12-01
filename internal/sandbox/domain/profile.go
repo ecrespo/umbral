@@ -213,8 +213,9 @@ type Agent struct {
 	// Protected are Umbral's data and runtime directories.
 	Protected []string
 	// Git are the `.git` entries — directories, files naming one, links — found walking up
-	// from each write entry, the daemon's own worktree's `.git` file aside (T-HRD-30). No
-	// write entry may be or hold one, nor lie inside one.
+	// from each write entry, the daemon's own worktree's `.git` file aside, and the first git
+	// directory found below one (T-HRD-30). No write entry may be or hold one, nor lie inside
+	// one.
 	Git []string
 }
 
@@ -235,8 +236,9 @@ var ErrProfile = errors.New("sandbox: the agent cannot be confined")
 // A rule on a directory covers everything beneath it, so a thread whose directory holds one of
 // Umbral's — the user's home, the root — cannot be confined, and neither can one working
 // inside Umbral's data unless that is its own worktree, nor one whose directory or
-// `[sandbox] write` holds or lies inside a `.git` of Git: a hosted thread made without a
-// worktree in a repository's root or a submodule's checkout (T-HRD-30).
+// `[sandbox] write` holds or lies inside a git directory of Git: a hosted thread made without
+// a worktree in a repository's root, a submodule's checkout or a directory of repositories
+// (T-HRD-30).
 func AgentProfile(a Agent) (Profile, error) {
 	for _, p := range a.Protected {
 		switch {
@@ -261,7 +263,7 @@ func AgentProfile(a Agent) (Profile, error) {
 				// A rule covers its whole tree and has no exception: writing this directory
 				// would write `.git/hooks` and `.git/config` too, or a `.git` file the next
 				// git believes (T-HRD-30).
-				return Profile{}, fmt.Errorf("%w: %s, which it would write, reaches the repository's .git %s; make the thread with a worktree", ErrProfile, w, g)
+				return Profile{}, fmt.Errorf("%w: %s, which it would write, reaches the git directory %s; make the thread with a worktree, and keep repositories out of [sandbox] write", ErrProfile, w, g)
 			}
 		}
 	}

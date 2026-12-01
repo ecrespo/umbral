@@ -155,19 +155,29 @@ Lead's review.
   The daemon's own worktree's `.git` file is left out while it is a plain file: no git of the
   daemon's believes it (Tech §5.3). No git runs (T-HRD-28). The full-auto shell's confiner
   reads the same entries.
-- **C3. Residual, stated:** a repository nested below a write entry (a vendored checkout, a
-  submodule below the thread's directory) is not looked for and stays writable; and an agent
-  in a subdirectory may plant a `.git` there, which a git run in that subdirectory — a prompt
-  that runs `git status` on `cd` included — then reads; the superproject's own git does not.
-- **C3b. The residual's weight (the commit's automated review, 2026-12-01):** the first case
-  of C3 is L07's commonest form — a thread made in `~/code` writes `~/code/<repo>/.git/hooks`
-  of every repository below it. Closing it needs either a downward scan of each write entry,
-  without following links (costly on a large tree, and blind to a repository made after
-  launch), or a rule that a hosted thread without a worktree must not hold any repository.
-  The same class covers a `.git` the agent plants later and the daemon's worktree's own
-  `.git` file, which stays writable (T-HRD-15's design: no git of the daemon's believes it):
-  a directory a confined agent writes is untrusted for any git the user runs there by hand.
-  Left for the Tech Lead with C4.
+- **C3. Repositories below a write entry (the Tech Lead's choice, 2026-12-01: option a of
+  the commit's automated review).** A rule covers every repository beneath its directory, so
+  a thread made in `~/code` would write each `~/code/<repo>/.git/hooks`. Each write entry but
+  the daemon's own worktree and the isolation root is read down before every launch — a
+  hosted agent's and each confined terminal's or full-auto shell's — never following a link:
+  a `.git` of any kind, in any case (a case-insensitive filesystem reads `.GIT` as `.git`),
+  or a directory git reads as a git directory refuses it. That is a `HEAD`, file or link, with
+  `objects` and `refs` (directories or links: a shared object store, git's legacy symbolic
+  HEAD) or with a `commondir` (a linked record); matching more only refuses more. A tree past
+  100 000 entries, or with a directory that cannot be read, is refused too — what was not
+  checked is not confined — and the user makes its thread with a worktree. Weighed and kept:
+  a directory the daemon's uid cannot search is one the agent cannot write below either,
+  unless it owns it and changes its mode back, so refusing it rather than telling the two
+  apart by owner keeps one rule on every system; the message says the tree could not be
+  checked for a repository. The daemon's own worktree is not read down: git checks out no
+  `.git`, so one there is the agent's own. A `[sandbox] write` entry must hold no repository.
+- **C3b. Residual, stated:** the scan sees what exists at launch, and the rule covers what
+  appears beneath it afterwards. A repository cloned or moved under a write entry while the
+  agent runs — by the agent or by the user — is writable until the next relaunch, and so is
+  one made in the moment between the scan and the rule. A `.git` the agent makes is read by a
+  git the user runs there by hand, and so is the daemon's worktree's own `.git` file, which
+  stays writable (T-HRD-15's design: no git of the daemon's believes it). A directory a
+  confined agent writes is untrusted for a git run there by hand.
 - **C4. Open for the Tech Lead:** a `[sandbox] write` entry that is some repository's root
   stops every hosted thread and full-auto shell at launch, not the daemon at start. Moving
   that check to start would extend REQ-SBX-004; it is left as it is until decided.
@@ -183,8 +193,8 @@ Lead's review.
 - Addendum B (T-HRD-25): Tech 1.113 §5.3 — the zsh and fish readings, and the thread's zsh
   `interactive_comments`.
 - Addendum C (T-HRD-30): PRD F2 0.27 REQ-SBX-001 and Tech 1.114 §5.3 — an agent whose
-  directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it is not
-  launched; `docs/user/full-auto.md` says to make the thread with a worktree.
+  directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it, or
+  holds a repository below it, is not launched; `docs/user/full-auto.md` says to make the thread with a worktree.
 
 ## Verification
 
