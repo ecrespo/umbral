@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.67 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.68 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -666,6 +666,14 @@ commands as pending, never as launched". A layout is an intention from another t
 another machine, so applying one is not consent to run what it carries; `pane.split`, where a
 client asks for a command now, is unaffected. The second warning is present only when the tree
 carried at least one command.
+
+The line editor acts on a control character even inside quotes, so a Ctrl-U and a carriage return
+in an argument would erase the typed line and submit one of the layout's choosing. An argument
+holding a control (C0, DEL, C1), format or line-separator character is therefore typed as `$'…'`,
+that character's UTF-8 bytes written `\xHH`: the pane types printable text only, and bash and zsh
+read the same argv when the user presses Enter, in any locale. Such a node is accepted, since
+`layout.export` writes it for a pane `pane.split` started with it (REQ-CLI-006); the same
+rendering applies on a restart (T-HRD-33, delta `2026-11-security-audit` addendum E).
 
 ### 5.9 `session.create` — REQ-TERM-001, REQ-BLK-005
 **Params:**
@@ -1924,3 +1932,4 @@ printf '%s\n' \
 | 1.65 | 2026-11-19 | Additive within `protocol_version = 1`. Delta `2026-11-full-auto-sandbox` (T-HRD-17, ratified 2026-11-20): §4 a `Thread`'s `sandbox` is set for Umbral's own thread in `full-auto` |
 | 1.66 | 2026-11-21 | Additive within `protocol_version = 1`. Delta `2026-11-model-relay` (T-HRD-20 piece c): §4 a `Thread`'s `egress_visibility` may be `confined`; §5.19 `thread.create` refuses an entry its relay cannot serve with `data.reason = relay`. The header's version, left at 1.63 by 1.64 and 1.65, is brought up to date |
 | 1.67 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-local-rules-add-only` (T-HRD-27): §5.36 — the destructive step's `detail` may be `umbral_config`, for a `WriteFS` target in Umbral's configuration directory, a name a rule file may not use |
+| 1.68 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum E (T-HRD-33): §5.8 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted, its bytes escaped, by `layout.apply` and on a restart |

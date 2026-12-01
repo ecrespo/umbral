@@ -124,6 +124,12 @@ A tool result from outside the user's control — a fetched page, an MCP server'
 
 [[internal/tools/domain/tool.go#TaintedError]] marks such a failure: [[internal/tools/adapters/builtin/fetch.go#fetchURL#Run]] wraps every error of the request and of reading its body with [[internal/tools/domain/tool.go#Taint]], its text cut at [[internal/tools/adapters/builtin/fetch.go#maxFetchErrorBytes]], since Go's client quotes a redirect hop's URL, which the server chose, and the turn records the call as an error that is tainted ([[internal/tools/domain/tool.go#IsTainted]]). A URL refused before anything is sent is the model's own text and is not (T-HRD-32).
 
+## A pending command is typed as printable text
+
+A command a layout or a restart leaves pending is typed at the prompt with no Enter (REQ-TERM-011), and the line editor acts on a control byte even inside quotes, so no control byte is typed.
+
+[[internal/workspaces/restore.go#quoteForShell]] writes an argument holding a rune [[internal/workspaces/restore.go#typedUnsafe]] names — a control, format or line-separator character — through [[internal/workspaces/restore.go#ansiCQuote]] as `$'…'`, the rune's UTF-8 bytes as `\xHH`, which bash and zsh read as the same word in any locale. The layout is accepted, since `layout.export` writes such a pane, and the restart path renders the same way (T-HRD-33).
+
 ## The embedded provider runs llama.cpp in process
 
 A `yzma` provider serves a GGUF model from inside the daemon, with no server and no socket (REQ-LLM-009, delta `2026-10-yzma-provider`).

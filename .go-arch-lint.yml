@@ -824,6 +824,12 @@ deps:
       - workspaces-domain
       - workspaces-adapters
       - sessions-domain
+      # A test package that composes the real sessions module under the workspaces
+      # service, as cmd/umbrald does, to type a pending command into a real bash
+      # (T-HRD-33, REQ-TERM-011). It holds tests only, so nothing ships wired here.
+      - sessions-service
+      - sessions-ports
+      - sessions-adapters
       - store
       - bus
 

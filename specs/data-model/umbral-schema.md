@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.29 |
+| **Version** | 1.30 |
 | **Date** | 2026-11-21 |
 | **Database** | SQLite 3 (`modernc.org/sqlite`), WAL, FTS5 |
 | **Location** | `$XDG_DATA_HOME/umbral/umbral.db` (native disk; never on FUSE/network mounts) |
@@ -923,7 +923,9 @@ earlier drafts named.
    (REQ-TERM-009). `panes.session_id` is cleared before relaunching. A pane with a `command_json`
    keeps it, `command_pending` is set, and the command is typed at the new shell's prompt without a
    newline — visible, waiting for the user to press Enter, never executed by the restart
-   (REQ-TERM-011). `workspaces.focused_tab_id` and `focused_at` restore which tab and which
+   (REQ-TERM-011). An argument holding a control, format or line-separator character is typed
+   as `$'…'` with that character's bytes escaped, so the line editor receives printable text only
+   (T-HRD-33). `workspaces.focused_tab_id` and `focused_at` restore which tab and which
    workspace were focused.
 6. Screen: if `[experimental] pane_history = true`, the stored screen of each pane is replayed
    before the new shell's output (REQ-TERM-010).
@@ -980,3 +982,4 @@ earlier drafts named.
 | 1.27 | 2026-10-31 | delta `2026-10-remote-hosts` (T-F2-41): migration `0009_remotes` — §2.14 `remotes`, §5's 0009 row |
 | 1.28 | 2026-10-31 | delta `2026-10-plugins` (T-F2-60): migration `0010_plugins` — §2.15 `plugins`, §5's 0010 row, §6 step 10 |
 | 1.29 | 2026-11-21 | delta `2026-11-model-relay` (T-HRD-20c): migration `0011_network_profile` — §2.5 `threads.network_profile`, §5's 0011 row, §6 step 3 opens every profile |
+| 1.30 | 2026-12-01 | T-HRD-33 (delta `2026-11-security-audit` addendum E): §6 step 5 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted |

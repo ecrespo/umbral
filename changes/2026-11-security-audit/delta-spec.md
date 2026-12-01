@@ -211,6 +211,36 @@ Lead's review.
 - **D6. Residual, stated:** that a tainted `error` row is read back as tainted after a restart
   holds by the code path ok rows use, not by a test of its own.
 
+## Addendum E — T-HRD-33, a pending command's control characters (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **E1. Confirmed.** `TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011`, against a
+  real bash with shell integration, was red: a layout whose pane command was
+  `true $'\x15touch MARKER\r'` created the marker with no Enter, both through `layout.apply`
+  (whose answer said the command was pending) and through a restart restoring such a pane.
+- **E2. One layer, at the rendering.** Every pending line — `layout.apply`'s and a restart's —
+  writes an argument holding a control (C0, DEL, C1), format or line-separator character as
+  `$'…'`, that character's UTF-8 bytes as `\xHH`, so the pane types printable text only and
+  keeps its pending command. Format and line-separator characters act on nothing in readline or
+  ZLE, but would disguise the line the user reads before pressing Enter.
+- **E3. Not a refusal at `layout.apply`.** A first cut refused such a node, as the agent's
+  command is refused. The review found that it breaks REQ-CLI-006's round trip: `pane.split` runs
+  its argv directly, where the character is only a byte, and `layout.export` writes it, so the
+  exported tree would be refused whole. The rendering alone kept the marker from being created
+  with the refusal disabled, so the round trip is kept.
+- **E4. Chosen over stripping**, which would silently change what the user runs on Enter. The
+  rendering is read as the same argv by bash and zsh under `LC_ALL=C` and `C.UTF-8`
+  (`TestAPendingLineIsTheSameArgvInTheShell`); `\uHHHH`, which a shell decodes through the locale,
+  is not used. POSIX `sh` before the 2024 edition, fish and Windows PowerShell do not read `$'…'`:
+  there the pending line shows a wrong command for the user to read, and still runs nothing.
+- **E5. A live handoff** passes the text the previous daemon rendered; a daemon older than this
+  change hands over its own rendering, once.
+- **E6. Test composition.** The real-bash test composes the sessions module under the workspaces
+  service, so `.go-arch-lint.yml` lets `workspaces-integration`, a package of tests only, depend
+  on `sessions-service`, `-ports` and `-adapters`.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -227,6 +257,9 @@ Lead's review.
   thread with a worktree.
 - Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
   is a tainted error.
+- Addendum E (T-HRD-33): API 1.68 §5.8 and Data Model 1.30 §6 step 5 — a pending command's
+  argument holding a control, format or line-separator character is typed ANSI-C quoted, its
+  bytes escaped.
 
 ## Verification
 
