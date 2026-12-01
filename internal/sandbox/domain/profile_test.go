@@ -198,3 +198,55 @@ func TestAProfilesNetworkIsCarriedToTheHelper_REQ_SBX_008(t *testing.T) {
 		t.Error("port 0 was decoded")
 	}
 }
+
+// TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001: a thread whose directory holds
+// its repository's git directory — a hosted thread made without a worktree in a repository's
+// root — cannot be confined, since a rule on its directory would cover `.git/hooks` and
+// `.git/config`, and Landlock grants a whole tree; nor can one whose `[sandbox] write` holds it.
+// A worktree's directory, whose git directories lie in the main repository, still can
+// (T-HRD-30, lead L07 of the 2026-11-30 audit).
+func TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001(t *testing.T) {
+	posixPaths(t)
+	base := domain.Agent{
+		Root:      "/run/user/1000/umbral/acp/thr_1",
+		Protected: []string{"/home/u/.local/share/umbral", "/run/user/1000/umbral"},
+	}
+
+	inRoot := base
+	inRoot.WorkDir, inRoot.Git = "/home/u/proj", []string{"/home/u/proj/.git"}
+	if p, err := domain.AgentProfile(inRoot); !errors.Is(err, domain.ErrProfile) {
+		t.Errorf("a thread in its repository's root: profile %+v, %v; want ErrProfile", p, err)
+	}
+
+	extra := base
+	extra.WorkDir, extra.Git, extra.Extra = "/home/u/proj/sub", []string{"/home/u/proj/.git"}, []string{"/home/u/proj"}
+	if p, err := domain.AgentProfile(extra); !errors.Is(err, domain.ErrProfile) {
+		t.Errorf("a [sandbox] write holding the git directory: profile %+v, %v; want ErrProfile", p, err)
+	}
+
+	sub := base
+	sub.WorkDir, sub.Git = "/home/u/proj/sub", []string{"/home/u/proj/.git"}
+	if _, err := domain.AgentProfile(sub); err != nil {
+		t.Errorf("a thread in a subdirectory of its repository: %v, want a profile", err)
+	}
+
+	// A write entry inside the git directory: its walk up finds the `.git` above it.
+	inside := base
+	inside.WorkDir, inside.Git = "/home/u/proj/.git/hooks", []string{"/home/u/proj/.git"}
+	if p, err := domain.AgentProfile(inside); !errors.Is(err, domain.ErrProfile) {
+		t.Errorf("a thread inside the git directory: profile %+v, %v; want ErrProfile", p, err)
+	}
+	extraInside := base
+	extraInside.WorkDir, extraInside.Git, extraInside.Extra = "/home/u/other", []string{"/home/u/proj/.git"}, []string{"/home/u/proj/.git/hooks"}
+	if p, err := domain.AgentProfile(extraInside); !errors.Is(err, domain.ErrProfile) {
+		t.Errorf("a [sandbox] write inside the git directory: profile %+v, %v; want ErrProfile", p, err)
+	}
+
+	wt := base
+	wt.WorkDir = "/home/u/.local/share/umbral/worktrees/proj/thr_1"
+	wt.OwnWorktree = true
+	wt.Git = []string{"/home/u/proj/.git/worktrees/thr_1", "/home/u/proj/.git"}
+	if _, err := domain.AgentProfile(wt); err != nil {
+		t.Errorf("a thread in its own worktree: %v, want a profile", err)
+	}
+}

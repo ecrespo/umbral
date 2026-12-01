@@ -133,6 +133,36 @@ Lead's review.
   beyond B3, is not known to the floor. `$SHELL` naming a shell outside bash, zsh and fish
   (nushell, xonsh, elvish) is read as bash too.
 
+## Addendum C — T-HRD-30, a hosted agent in its repository's root (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **C1. Not launched, rather than confined without `.git`.** Observed before the fix: a hosted
+  agent whose thread was made without a worktree in a repository's root wrote `.git/hooks/
+  pre-commit` and `.git/config` from inside the sandbox. Landlock grants a whole tree and has
+  no exception beneath a rule, so no profile can give the directory and withhold its `.git`;
+  the agent is refused confinement and not launched, as one whose directory holds Umbral's
+  data is (REQ-SBX-001, PRD F2 0.27). The user makes the thread with a worktree, or in a
+  subdirectory, whose `.git` above stays unwritten. `sandbox-exec` could deny a subpath, but
+  one rule on both systems was preferred.
+- **C2. What counts:** every `.git` entry — a directory, a file naming one, a link — found
+  walking up from the thread's directory and from each `[sandbox] write` entry, named where it
+  is and never followed or read; a write entry that holds one or lies inside one is refused.
+  A `.git` file counts because the agent could point it at a git directory of its own whose
+  configuration names a command (`core.fsmonitor`), and the user's next `git status` there —
+  or, for a submodule, in the superproject — would run it (spec-guardian's probe, git 2.53).
+  The daemon's own worktree's `.git` file is left out while it is a plain file: no git of the
+  daemon's believes it (Tech §5.3). No git runs (T-HRD-28). The full-auto shell's confiner
+  reads the same entries.
+- **C3. Residual, stated:** a repository nested below a write entry (a vendored checkout, a
+  submodule below the thread's directory) is not looked for and stays writable; and an agent
+  in a subdirectory may plant a `.git` there, which a git run in that subdirectory — a prompt
+  that runs `git status` on `cd` included — then reads; the superproject's own git does not.
+- **C4. Open for the Tech Lead:** a `[sandbox] write` entry that is some repository's root
+  stops every hosted thread and full-auto shell at launch, not the daemon at start. Moving
+  that check to start would extend REQ-SBX-004; it is left as it is until decided.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -143,6 +173,9 @@ Lead's review.
   built-in list's `-f` clusters, helm aliases and `volume remove`.
 - Addendum B (T-HRD-25): Tech 1.113 §5.3 — the zsh and fish readings, and the thread's zsh
   `interactive_comments`.
+- Addendum C (T-HRD-30): PRD F2 0.27 REQ-SBX-001 and Tech 1.114 §5.3 — an agent whose
+  directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it is not
+  launched; `docs/user/full-auto.md` says to make the thread with a worktree.
 
 ## Verification
 

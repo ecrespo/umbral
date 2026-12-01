@@ -81,6 +81,42 @@ func resolved(path string) string {
 	return filepath.Clean(path)
 }
 
+// gitDirs are the `.git` entries found walking up from each of dirs to the root (T-HRD-30):
+// a directory, a file naming one — a submodule's checkout, a separate git directory, which an
+// agent could point at a git directory of its own whose configuration names a command — or a
+// link, each named where it is and never followed or read. No git runs either: dirs are the
+// agent's, and a git run there runs what its configuration names (T-HRD-28). own is the
+// daemon's worktree's `.git`, left out while it is a plain file: no git of the daemon's
+// believes it (Tech §5.3); made a directory or a link, it counts.
+func gitDirs(own string, dirs ...string) []string {
+	var found []string
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		for d := dir; d != ""; {
+			dotgit := filepath.Join(d, ".git")
+			info, err := os.Lstat(dotgit)
+			if err == nil && (dotgit != own || !info.Mode().IsRegular()) && !seen[dotgit] {
+				seen[dotgit] = true
+				found = append(found, dotgit)
+			}
+			parent := filepath.Dir(d)
+			if parent == d {
+				break
+			}
+			d = parent
+		}
+	}
+	return found
+}
+
+// ownGit is the `.git` file of the daemon's worktree dir, when dir is one.
+func ownGit(dir string, own bool) string {
+	if !own {
+		return ""
+	}
+	return filepath.Join(dir, ".git")
+}
+
 // newSandbox builds the sandbox of this system and the confiner of hosted agents, and checks
 // `[sandbox] write` against the directories the daemon protects: its data and runtime
 // directories, and the code cache. An entry that reaches one — itself or through a symbolic
@@ -163,6 +199,7 @@ func (c acpConfiner) Confine(req acpdomain.Confinement, argv []string) ([]string
 		// daemon made for it, `<worktrees>/<repository>/<thread>`.
 		OwnWorktree: filepath.Dir(filepath.Dir(dir)) == c.worktrees && filepath.Base(dir) == req.ThreadID,
 	}
+	agent.Git = gitDirs(ownGit(dir, agent.OwnWorktree), append([]string{dir}, c.extra...)...)
 	profile, err := sandboxdomain.AgentProfile(agent)
 	if err != nil {
 		return nil, err

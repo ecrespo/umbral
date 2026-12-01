@@ -38,3 +38,8 @@ A thread hosted by another agent (`umb thread create --agent`) is confined as a 
 terminals it opens are started by Umbral: in `full-auto`, where those started inside the
 worktree run without asking, each runs in a shell confined the same way. In any other mode
 a terminal runs unconfined, and each one is allowed by your rules or asks you first.
+
+Where the sandbox enforces, a hosted agent whose directory is a repository's root, a
+submodule's checkout or anything inside a `.git` is not started: its rule would cover the
+repository's hooks and configuration. Make the thread with a worktree
+(`umb thread create --agent <name> --worktree`), or in a subdirectory of the repository.

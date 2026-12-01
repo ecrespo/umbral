@@ -164,6 +164,7 @@ func (c *shellConfiner) confine(ctx context.Context, threadID string, read, argv
 		WorkDir: root, Root: resolved(own), Extra: b.extra, Protected: b.protected,
 		OwnWorktree: filepath.Dir(filepath.Dir(root)) == b.acpConfiner.worktrees && filepath.Base(root) == threadID,
 	}
+	agent.Git = gitDirs(ownGit(root, agent.OwnWorktree), append([]string{root}, b.extra...)...)
 	for _, r := range read {
 		agent.Read = append(agent.Read, resolved(r))
 	}

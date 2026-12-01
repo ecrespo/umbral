@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
+
 	"github.com/ecrespo/umbral/internal/acp/adapters/sdk/acptest"
 	acpdomain "github.com/ecrespo/umbral/internal/acp/domain"
 	"github.com/ecrespo/umbral/internal/api"
@@ -227,6 +229,131 @@ func TestAHostedAgentWritesNothingInTheRepositorysGitDirectory_REQ_SBX_001(t *te
 		if got := agentDoes(t, ctx, stream, thread.ID, "put "+target+" planted"); !refused(got) {
 			t.Errorf("after the relaunch, %s: the agent's write answered %q", name, got)
 		}
+	}
+}
+
+// TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001: a hosted thread made without
+// a worktree in a repository's root would have `.git/hooks` and `.git/config` under the one
+// directory its profile writes, and Landlock grants a whole tree. It is not launched: the thread
+// is kept and says why. Made in a subdirectory of the repository, it is launched and still
+// cannot write the git directory above it (T-HRD-30, lead L07 of the 2026-11-30 audit).
+func TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001(t *testing.T) {
+	needSandbox(t)
+	repo, env := gitRepo(t)
+	stream, ctx := acpDaemon(t, env...)
+	var thread acpThread
+	if err := stream.Call(ctx, "thread.create", map[string]any{"cwd": repo, "agent": "fake"}, &thread); err != nil {
+		t.Fatalf("thread.create: %v, want the thread kept", err)
+	}
+	if thread.AgentUnavailable == nil || !strings.Contains(thread.AgentUnavailable.Message, "cannot be confined") ||
+		!strings.Contains(thread.AgentUnavailable.Message, ".git") {
+		t.Fatalf("thread.create in the repository's root = %+v, want the agent not launched because its directory holds .git", thread)
+	}
+
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var inSub acpThread
+	if err := stream.Call(ctx, "thread.create", map[string]any{"cwd": sub, "agent": "fake"}, &inSub); err != nil {
+		t.Fatal(err)
+	}
+	if inSub.AgentUnavailable != nil {
+		t.Fatalf("a thread in a subdirectory was not launched: %+v", inSub.AgentUnavailable)
+	}
+	for _, target := range []string{
+		filepath.Join(repo, ".git", "hooks", "pre-commit"),
+		filepath.Join(repo, ".git", "config"),
+	} {
+		if got := agentDoes(t, ctx, stream, inSub.ID, "put "+target+" planted"); !refused(got) {
+			t.Errorf("the agent's write to %s answered %q, want the kernel's refusal", target, got)
+		}
+	}
+	if got := agentDoes(t, ctx, stream, inSub.ID, "put "+filepath.Join(sub, "work.txt")+" ok"); got != "written" {
+		t.Errorf("the thread's own file answered %q, want written", got)
+	}
+}
+
+// TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001: both confiners — a hosted agent's and a
+// full-auto shell's — refuse a profile that would write a `.git` found walking up from any of
+// its write entries, whatever that `.git` is: a directory, a file naming one (a submodule, a
+// separate git directory), which an agent could point at a git directory of its own with a
+// command in its configuration, or a link; and a write entry inside a git directory. The
+// daemon's own worktree, whose `.git` file no git of the daemon believes, is still confined
+// (T-HRD-30's review).
+func TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, run := filepath.Join(base, "data"), filepath.Join(base, "run")
+	mine := filepath.Join(data, "worktrees", "repo1", "thr_1")
+	repo, plain := filepath.Join(base, "repo"), filepath.Join(base, "plain")
+	sub, sep, linked := filepath.Join(base, "sub"), filepath.Join(base, "sep"), filepath.Join(base, "linked")
+	for _, d := range []string{mine, filepath.Join(run, "acp", "thr_1"), filepath.Join(repo, ".git", "hooks"), plain, sub, sep, linked} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(mine, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "thr_1")+"\n")
+	writeFile(t, filepath.Join(sub, ".git"), "gitdir: ../repo/.git/modules/sub\n")
+	writeFile(t, filepath.Join(sep, ".git"), "gitdir: "+filepath.Join(base, "elsewhere")+"\n")
+	if err := os.Symlink(filepath.Join(repo, ".git"), filepath.Join(linked, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	c := acpConfiner{
+		sandbox: stubSandbox{state: sandboxdomain.StateEnforcing}, protected: []string{data, run},
+		helper: "/usr/bin/umbrald", worktrees: filepath.Join(data, "worktrees"), homes: filepath.Join(run, "acp"),
+	}
+	root := filepath.Join(run, "acp", "thr_1")
+	ask := func(c acpConfiner, dir string) error {
+		_, err := c.Confine(acpdomainConfinement("thr_1", dir, root), []string{"agent"})
+		return err
+	}
+	if err := ask(c, mine); err != nil {
+		t.Errorf("the thread's own worktree, with its .git file: %v", err)
+	}
+	if err := ask(c, plain); err != nil {
+		t.Errorf("a directory holding no repository: %v", err)
+	}
+	for name, dir := range map[string]string{
+		"a repository's root":      repo,
+		"a submodule's checkout":   sub,
+		"a separate git directory": sep,
+		"a .git that is a link":    linked,
+		"a directory inside .git":  filepath.Join(repo, ".git", "hooks"),
+	} {
+		if err := ask(c, dir); !errors.Is(err, sandboxdomain.ErrProfile) {
+			t.Errorf("%s: %v, want ErrProfile", name, err)
+		}
+	}
+	for name, extra := range map[string]string{
+		"a [sandbox] write holding a repository": repo,
+		"a [sandbox] write inside .git":          filepath.Join(repo, ".git", "hooks"),
+	} {
+		withExtra := c
+		withExtra.extra = []string{extra}
+		if err := ask(withExtra, plain); !errors.Is(err, sandboxdomain.ErrProfile) {
+			t.Errorf("%s: %v, want ErrProfile", name, err)
+		}
+	}
+
+	// The full-auto shell's confiner reads the same `.git` entries.
+	thread := agentsdomain.Thread{ID: "thr_1", Cwd: t.TempDir(), Mode: "normal", FullAuto: true}
+	shell, _, worktree, _ := shellBench(t, thread, nil, fakeWorktrees{active: true})
+	if _, _, _, err := shell.Confine(t.Context(), thread.ID, nil, []string{"/bin/sh"}); err != nil {
+		t.Fatalf("a full-auto shell in its worktree: %v", err)
+	}
+	shell.bound.Load().extra = []string{repo}
+	if _, _, _, err := shell.Confine(t.Context(), thread.ID, nil, []string{"/bin/sh"}); !errors.Is(err, sandboxdomain.ErrProfile) {
+		t.Errorf("a full-auto shell whose [sandbox] write holds a repository: %v, want ErrProfile", err)
+	}
+	shell.bound.Load().extra = nil
+	if err := os.Mkdir(filepath.Join(worktree, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := shell.Confine(t.Context(), thread.ID, nil, []string{"/bin/sh"}); !errors.Is(err, sandboxdomain.ErrProfile) {
+		t.Errorf("a full-auto shell whose worktree holds a .git directory: %v, want ErrProfile", err)
 	}
 }
 

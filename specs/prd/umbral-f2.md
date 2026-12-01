@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Status** | `RATIFIED` 2026-10-22 by the Tech Lead (PR #32), with Q-F2-01…05, 08 and 09 and the Analyze decisions on Art. 4, Art. 5 and `full-auto`. Slice F2a implemented and closed on 2026-10-24 (delta `2026-10-f2a-close`); F2b started on 2026-10-26 |
-| **Version** | 0.26 |
+| **Version** | 0.27 |
 | **Date** | 2026-12-01 |
 | **Reviewers** | spec-guardian (Analyze and two verify passes); Tech Lead, ratified 2026-10-22 |
 | **Source** | `docs/ARCHITECTURE.md` §5.4–5.8 and §10 (F2 ADE row); `specs/prd/umbral-mvp.md` §5.2–5.3; Plan 1.14 §4 |
@@ -243,7 +243,7 @@ so its verification is a manual QA step.
 Delta `2026-11-sandbox-linux` (T-HRD-15), proposed. Linux first; macOS is T-HRD-16, `full-auto`
 shells T-HRD-17.
 
-- **REQ-SBX-001** · MUST · state — WHILE the sandbox enforces, THE SYSTEM SHALL launch every hosted ACP agent confined before any of the agent's code runs, so that the kernel refuses it a write outside its thread's directory, its isolation root, the device files a shell needs and `[sandbox] write` — nothing of the repository's `.git`, its worktree's own record there included — and refuses it a connection to another process's Unix-domain socket. IF the agent cannot be confined — its directory holds Umbral's data or runtime directory, or lies inside one and is not its own worktree — THEN THE SYSTEM SHALL not launch it.
+- **REQ-SBX-001** · MUST · state — WHILE the sandbox enforces, THE SYSTEM SHALL launch every hosted ACP agent confined before any of the agent's code runs, so that the kernel refuses it a write outside its thread's directory, its isolation root, the device files a shell needs and `[sandbox] write` — nothing of the repository's `.git`, its worktree's own record there included — and refuses it a connection to another process's Unix-domain socket. IF the agent cannot be confined — its directory holds Umbral's data or runtime directory, or lies inside one and is not its own worktree, or its directory or a `[sandbox] write` entry holds or lies inside a `.git` — directory, file or link — found walking up from it, as a thread made without a worktree in a repository's root or a submodule's checkout does, its own worktree's `.git` file aside — THEN THE SYSTEM SHALL not launch it.
 - **REQ-SBX-002** · MUST · state — WHILE the sandbox enforces, THE SYSTEM SHALL have the kernel refuse a hosted ACP agent reading or listing Umbral's data directory and runtime directory — the database, the token, the trust store, every other thread's worktree and every other agent's home — and SHALL leave it able to read the repository's main copy.
 - **REQ-SBX-003** · MUST · unwanted — IF the system cannot confine a process or `[sandbox] mode = "off"`, THEN THE SYSTEM SHALL launch hosted agents unconfined, report the sandbox's state and the reason in `system.status`, and say on each hosted thread that its agent is unconfined.
 - **REQ-SBX-004** · MUST · unwanted — IF a `[sandbox] write` entry is not a clean absolute path, or is, holds or lies inside Umbral's data directory, its runtime directory or a directory the daemon loads code from, THEN THE SYSTEM SHALL refuse to start.
@@ -388,3 +388,4 @@ Still open, with the draft's default:
 | 0.24 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20), piece b, under the Tech Lead's instruction of 2026-11-20: REQ-SBX-009, the model relay. No hosted thread is given one until piece c |
 | 0.25 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20), piece c: REQ-ACP-007's `confined` and its disclosure, REQ-ACP-009's `relay` entry |
 | 0.26 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26, lead L03 of the 2026-11-30 audit): REQ-ACP-004 — an approved permission covers the location its approval showed and those its own decision allowed; any other listed location is decided again |
+| 0.27 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (lead L07 of the 2026-11-30 audit, addendum C of delta `2026-11-security-audit`): REQ-SBX-001 — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it cannot be confined and is not launched |

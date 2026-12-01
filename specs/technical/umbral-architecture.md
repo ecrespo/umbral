@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.113 |
+| **Version** | 1.114 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1559,7 +1559,15 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
     (`GIT_COMMON_DIR`) on every call through a worktree's record, reads only the record named
     after the worktree and reads no replacement object (`GIT_NO_REPLACE_OBJECTS`). A thread whose directory holds the data or runtime directory, or
     lies inside one without being its own worktree, is not launched, and neither is one that
-    could write the daemon's executable: `agent_unavailable` says it cannot be confined.
+    could write the daemon's executable, nor one whose directory or a `[sandbox] write` entry
+    holds or lies inside a `.git` found walking up from it — a directory, a file naming one or
+    a link, never followed or read, the daemon's own worktree's `.git` file aside while it is
+    a plain file. That is a hosted thread made without a worktree in a repository's root,
+    whose rule would cover `.git/hooks` and `.git/config` since a rule has no exception
+    beneath it, or in a submodule's checkout, whose `.git` file it could point at a git
+    directory of its own (T-HRD-30); no git runs, and the full-auto shell's confiner reads
+    the same entries:
+    `agent_unavailable` says it cannot be confined.
   - *Local sockets:* Landlock does not mediate a connection to a Unix-domain socket, and
     through the user's D-Bus a process confined by it alone ran a command outside the sandbox.
     A seccomp filter refuses `socket(AF_UNIX)` and `io_uring_setup`; on Landlock 6 and later
@@ -2599,3 +2607,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.111 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-29 (delta `2026-11-security-audit`, lead L06): §5.2 `worktrees` — no hook or fsmonitor runs from the worktree while it is read or snapshotted (hooks at the null device by an absolute path, fsmonitor off); the landing commit still runs the user's, and landing reviewed hook files is an open question |
 | 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |
 | 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |
+| 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it is not launched |
