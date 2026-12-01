@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.68 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.69 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -119,6 +119,14 @@ The third parent is world-writable, so THE SYSTEM SHALL refuse to use that direc
 already exists and is not a directory owned by the current user with permissions exactly `0700`.
 Without the check another local user could pre-create it and read the token, defeating REQ-SEC-003
 before the daemon starts.
+
+The check runs again once the directory exists, because one missing at resolution may be made by
+someone else before the daemon creates it. Wherever the daemon or a client's autostart creates the
+directory of the lock, socket, token or daemon log — the runtime directory, or one an operator named
+with `--socket` — it refuses one that is not a directory (a link included), is owned by another user
+or is writable by every user; `--takeover` checks it before dialling the handoff socket (T-HRD-37,
+delta `2026-11-security-audit` addendum F). An operator's directory need not be exactly `0700`: a
+group-writable one is the operator's trust in that group.
 
 On **Windows** (F2, REQ-WIN-001) the runtime directory is `%LOCALAPPDATA%\Umbral\run` unless
 `XDG_RUNTIME_DIR` is set. It must be owned by the current user's SID, and its access list may allow
@@ -1933,3 +1941,4 @@ printf '%s\n' \
 | 1.66 | 2026-11-21 | Additive within `protocol_version = 1`. Delta `2026-11-model-relay` (T-HRD-20 piece c): §4 a `Thread`'s `egress_visibility` may be `confined`; §5.19 `thread.create` refuses an entry its relay cannot serve with `data.reason = relay`. The header's version, left at 1.63 by 1.64 and 1.65, is brought up to date |
 | 1.67 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-local-rules-add-only` (T-HRD-27): §5.36 — the destructive step's `detail` may be `umbral_config`, for a `WriteFS` target in Umbral's configuration directory, a name a rule file may not use |
 | 1.68 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum E (T-HRD-33): §5.8 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted, its bytes escaped, by `layout.apply` and on a restart |
+| 1.69 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum F (T-HRD-37): §2 *Runtime directory* — the directory of the lock, socket and token is checked again once it exists: a link, another user's or a world-writable one is refused |

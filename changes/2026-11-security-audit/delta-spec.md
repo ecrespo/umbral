@@ -247,6 +247,38 @@ Lead's review.
   service, so `.go-arch-lint.yml` lets `workspaces-integration`, a package of tests only, depend
   on `sessions-service`, `-ports` and `-adapters`.
 
+## Addendum F — T-HRD-37, the runtime directory made after its check (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **F1. Confirmed (unit half).** With `XDG_RUNTIME_DIR` unset, `RuntimeDir` accepted the missing
+  `<tmp>/umbral-<uid>`; a `0777` directory made there afterwards was then taken by
+  `AcquireInstanceLock`, and `LoadOrCreateToken` wrote the token into it.
+- **F2. Checked again once it exists.** `config.MakePrivateDir` creates the directory and reads
+  it back with `Lstat`: a link, a directory another user owns, or one writable by every user is
+  refused. Every place that creates it goes through it: the instance lock, the token, the
+  socket's bind (Unix and Windows), the client's autostart before it opens the daemon's log
+  there — which spec-guardian's review found still unchecked, so that a planted directory
+  would have held the log and the socket the client then dials — and `--takeover` before it
+  dials the handoff socket, since that path skips the lock and the bind.
+- **F3. Not exactly `0700` there, and group-writable accepted.** `RuntimeDir` keeps asking the
+  fallback for exactly `0700`. The check after creation also covers an operator's `--socket`
+  directory, which may be `0775`, so it asks what the attack needs: the user's own directory,
+  not open to everyone. A group-writable `--socket` directory is the operator's trust in that
+  group, whose members could replace the socket and the token. The default directories are
+  made `0700`.
+- **F4. Residuals, stated.** The two-account race is the Tech Lead's to run; the owner check is
+  run against a directory root owns. The fallback relies on `/tmp`'s sticky bit to keep the
+  checked directory from being renamed away; a `TMPDIR` that is world-writable without it is
+  not checked. A client does not check the peer's uid on the socket it dials, nor
+  `handoff.Dial` the old daemon's, so either would trust a socket planted in a directory that
+  passed these checks. That needs the directory to be the user's own, so it is left as a
+  follow-up for the Tech Lead. On Windows nothing is checked after creation, since the
+  directory is under the user's own `LOCALAPPDATA` and its access list is checked as it is
+  resolved. `AcquireDatabaseLock`'s directory is the data directory or the operator's `--db`,
+  never under a world-writable parent by default, and is not checked.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -263,6 +295,8 @@ Lead's review.
   thread with a worktree.
 - Addendum D (T-HRD-32): Tech 1.116 §5.3b — a `fetch_url` that fails once its request is made
   is a tainted error.
+- Addendum F (T-HRD-37): API 1.69 §2 *Runtime directory* — the directory of the lock, socket and
+  token is checked again once it exists.
 - Addendum E (T-HRD-33): API 1.68 §5.8 and Data Model 1.30 §6 step 5 — a pending command's
   argument holding a control, format or line-separator character is typed ANSI-C quoted, its
   bytes escaped.

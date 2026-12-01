@@ -281,6 +281,11 @@ func takeOver(ctx context.Context, socketDir string, logger *slog.Logger) (*take
 	if handoffFailAt == stepConnect {
 		return nil, failed(stepConnect, errInjected)
 	}
+	// The takeover skips the instance lock and the bind, so the directory is checked here
+	// before its handoff socket is dialled (T-HRD-37).
+	if err := config.MakePrivateDir(socketDir); err != nil {
+		return nil, failed(stepConnect, err)
+	}
 	dial, cancel := context.WithTimeout(ctx, handoffTimeout)
 	defer cancel()
 	c, err := handoff.Dial(dial, filepath.Join(socketDir, handoff.SocketName))

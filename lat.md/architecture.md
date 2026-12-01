@@ -130,6 +130,12 @@ A command a layout or a restart leaves pending is typed at the prompt with no En
 
 [[internal/workspaces/restore.go#quoteForShell]] writes an argument holding a rune [[internal/workspaces/restore.go#typedUnsafe]] names — a control, format or line-separator character — through [[internal/workspaces/restore.go#ansiCQuote]] as `$'…'`, the rune's UTF-8 bytes as `\xHH`, which bash and zsh read as the same word in any locale. The layout is accepted, since `layout.export` writes such a pane, and the restart path renders the same way (T-HRD-33).
 
+## The runtime directory is checked after it is made
+
+Without `XDG_RUNTIME_DIR`, Linux puts the socket and token under a world-writable `/tmp`, so the directory is checked when resolved and again once it exists.
+
+[[internal/config/paths.go#RuntimeDir]] refuses an existing fallback directory that is not the user's own `0700` one. [[internal/config/paths.go#MakePrivateDir]] creates the directory of the lock, socket or token and refuses what is there if it is a link, another user's or writable by every user, for [[internal/config/instancelock.go#AcquireInstanceLock]], [[internal/api/paths.go#LoadOrCreateToken]], the socket's bind, the client's [[internal/client/autostart.go#launchDaemon]] before it opens the daemon's log there, and `--takeover` before it dials the handoff socket (T-HRD-37).
+
 ## The embedded provider runs llama.cpp in process
 
 A `yzma` provider serves a GGUF model from inside the daemon, with no server and no socket (REQ-LLM-009, delta `2026-10-yzma-provider`).

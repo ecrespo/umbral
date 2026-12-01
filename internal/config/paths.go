@@ -56,6 +56,23 @@ func RuntimeDir() (string, error) {
 	return dir, nil
 }
 
+// MakePrivateDir creates the runtime directory, or the directory a configured socket or token
+// sits in, and then checks what is there: a directory and not a link, owned by the current
+// user, not writable by every user.
+//
+// RuntimeDir checks an existing directory as it resolves the path, but a missing one passes,
+// and MkdirAll accepts a directory another local user made in the world-writable /tmp in the
+// meantime — the parent of the socket, the token and the shell bootstrap files (L14 of the
+// 2026-11-30 audit, T-HRD-37). So the check runs again after the directory exists. /tmp's
+// sticky bit keeps the checked directory from being renamed away by anyone else.
+func MakePrivateDir(dir string) error {
+	//nolint:gosec // dir is the runtime directory or the operator's -socket directory, never a peer's input
+	if err := os.MkdirAll(dir, RuntimeDirMode); err != nil {
+		return fmt.Errorf("config: create the runtime directory: %w", err)
+	}
+	return verifyCreatedDir(dir)
+}
+
 // DefaultSocketPath is the socket the daemon binds, and the one a client dials, when no
 // path is configured.
 func DefaultSocketPath() (string, error) { return runtimePath(SocketFileName) }
