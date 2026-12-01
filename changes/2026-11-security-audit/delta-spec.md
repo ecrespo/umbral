@@ -104,6 +104,35 @@ takes decisions this delta did not hold.
   `git -c clean.requireForce=false clean -dx`, or the same settings persisted with
   `git config`.
 
+## Addendum B — T-HRD-25, the thread's shell dialect (2026-12-01)
+
+Approved by the implementing agent under the same standing instruction, pending the Tech
+Lead's review.
+
+- **B1. Both readings, whatever the thread's shell.** The floor is pure and does not know the
+  thread's shell, so every line is read as bash parses it and as the dialects that part from
+  it there may: the strictest verdict stands. Observed before the fix: an interactive zsh
+  without `interactive_comments` (on stdin and on a PTY) and fish each ran the marker the
+  audit's lines hide, and a thread's own zsh session ran `true # ; echo ran-hash`'s second
+  command.
+- **B2. zsh:** each comment bash finds is read again with its `#` escaped, at the same
+  nesting depth. A comment holding an apostrophe then leaves an open quote, and the line asks
+  as a word built at run time (`dynamic_word`), as zsh itself would wait for more input; a
+  common agent line such as `npm test # it's fine` asks so.
+  The thread's zsh session also turns `interactive_comments` on, after the user's rc and in
+  `precmd` — not `preexec`, which runs after the line is parsed — as defence in depth.
+- **B3. fish:** a single-quoted string whose value ends in a backslash asks as a word built
+  at run time (`UnknownDynamicWord`), since fish reads `\'` as an escaped quote and the
+  string goes on. No new unknown reason is added, so rule files' reserved names are unchanged.
+- **B4. Other shells' keywords bash reads as a program name** are wrappers, so the command
+  after them is read: fish's `and`, `or` and `not`, zsh's `-` precommand modifier and
+  `repeat N`, whose brace group bash reads as a `{` word. Each ran its marker in a real fish or
+  zsh (T-HRD-25's review).
+- **B5. Residual, stated:** the rest of fish's and zsh's grammar is read as bash's. A fish-only form
+  bash cannot parse (`echo (cmd)`) is unparseable and asks; one both parse but read apart,
+  beyond B3, is not known to the floor. `$SHELL` naming a shell outside bash, zsh and fish
+  (nushell, xonsh, elvish) is read as bash too.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -112,6 +141,8 @@ takes decisions this delta did not hold.
   and 5 name the two requirements that may be reworded.
 - Addendum A (T-HRD-24): Tech 1.112 §5.3 — the canonical spelling a pattern reads, and the
   built-in list's `-f` clusters, helm aliases and `volume remove`.
+- Addendum B (T-HRD-25): Tech 1.113 §5.3 — the zsh and fish readings, and the thread's zsh
+  `interactive_comments`.
 
 ## Verification
 

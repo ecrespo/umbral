@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.112 |
+| **Version** | 1.113 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1083,7 +1083,7 @@ allows it as in `normal`.
   count on any statement, a block, subshell or loop included. The floor is not a sandbox: a
   program that runs a command it is given and is not in the lists, or a renamed binary, still
   escapes it, which is why the daemon's peer check, not a pattern, refuses an agent's
-  terminal the `userOnly` methods. Lines are parsed as bash even in a zsh thread. A word the line spells statically is read as the shell reads it, so
+  terminal the `userOnly` methods. Lines are parsed as bash even in a zsh or fish thread, and also read as those dialects may read them where they part (T-HRD-25): each comment bash finds is read again with its `#` as a word, as an interactive zsh without `interactive_comments` reads it — and a thread's own zsh session turns that option on after the user's rc and before every prompt — while a single-quoted string ending in a backslash, which fish continues past its quote, asks as a word built at run time; a comment zsh cannot read (an apostrophe in it) asks so too. fish's `and`, `or`, `not` and zsh's `-` and `repeat N` are read as wrappers. A word the line spells statically is read as the shell reads it, so
   `env 'A=x y' rm -rf /` is `rm`. The rules' split above is unchanged. The built-in list: recursive `rm`; `git push` with
   `--force`, `-f` (alone or in a
   short-option cluster, `-uf`), `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
@@ -2598,3 +2598,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.110 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-28 (delta `2026-11-security-audit`, lead L05): §5.3c — the git context reaches no remote (`GIT_ALLOW_PROTOCOL=none`, which a repository's `protocol.<name>.allow` cannot override, plus `GIT_NO_LAZY_FETCH` and `protocol.allow=never`), never fetches a partial clone's missing blob, and drops the daemon's own `GIT_*` variables; the leaf `internal/gitenv` shared with the worktree engine's reads |
 | 1.111 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-29 (delta `2026-11-security-audit`, lead L06): §5.2 `worktrees` — no hook or fsmonitor runs from the worktree while it is read or snapshotted (hooks at the null device by an absolute path, fsmonitor off); the landing commit still runs the user's, and landing reviewed hook files is an open question |
 | 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |
+| 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |

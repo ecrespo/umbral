@@ -512,3 +512,34 @@ func zshFrameworkRun(t *testing.T, zsh, rcText string) {
 		}
 	}
 }
+
+// TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005: a session the daemon owns for a thread turns
+// zsh's interactive_comments on after the user's rc, so a line reads there as the destructive
+// floor's bash parser reads it: `true # ; echo ran-hash` runs no second command (T-HRD-25, lead
+// L02 of the 2026-11-30 audit; the floor also reads the line as a zsh without the option would).
+func TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skipf("zsh is not installed: %v", err)
+	}
+	h := newHarnessForShell(t, "zsh", func(c *sessions.Config) { c.DefaultShell = zsh })
+	cwd := t.TempDir()
+	threadID := thread(t, h, cwd)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	run, err := h.RunForThread(ctx, threadID, cwd, "true # ; echo ran-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(run.Output, "ran-hash") {
+		t.Errorf("the thread's zsh ran what bash reads as a comment: %q", run.Output)
+	}
+	opt, err := h.RunForThread(ctx, threadID, cwd, "echo ic=$options[interactivecomments]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(opt.Output, "ic=on") {
+		t.Errorf("the thread's zsh reports %q, want interactive_comments on", opt.Output)
+	}
+}
