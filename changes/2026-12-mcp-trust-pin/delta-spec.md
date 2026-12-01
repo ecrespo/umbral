@@ -50,12 +50,17 @@
 6. **Migration `0012_mcp_trust_digest`** adds the column and makes every server trusted before it
    untrusted: that trust was given without the tools being shown. Such a server's tools are held
    after the upgrade until the user trusts it again.
+7. **The TUI and the desktop trust too** (the Tech Lead, 2026-12-01). Each shows a held server's
+   tools and their digest as `umb mcp trust` does, and sends `mcp.server.trust` with that digest
+   on an explicit act of the user: a control chord in the TUI, a button in the desktop. The
+   daemon's side is unchanged, since §2 already serves both methods to `tui` and `desktop`. The
+   work is T-HRD-39 (TUI) and T-HRD-40 (desktop).
 
 ## Residuals, stated (Art. 9)
 
-- **The TUI and the desktop have no trust step yet.** Decision 4 named them, but `umb mcp trust`
-  is the only surface. Both clients show the notification, and the agent panel's `mcp:` row
-  lists the server; trusting from them is left to a later task.
+- **The TUI and the desktop have no trust step yet.** `umb mcp trust` is the only surface in this
+  task. Both clients show the notification, and the agent panel's `mcp:` row lists the server.
+  Decision 7 makes trusting from them T-HRD-39 and T-HRD-40.
 - **A server whose tools change during a session** is not re-checked until it reconnects: the
   listing is read at connection, as before. MCP's `tools/list_changed` is not followed.
 - **The results of a trusted server** are still trusted content, as before: the digest covers

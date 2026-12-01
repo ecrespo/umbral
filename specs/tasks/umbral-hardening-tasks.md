@@ -807,6 +807,36 @@ its matrix lists commands.
   trace and the test plan are L15 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
   this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
 
+### [ ] T-HRD-39 · The TUI trusts an MCP server after showing its tools
+- **What:** the Tech Lead's decision of 2026-12-01 on the first residual of delta
+  `2026-12-mcp-trust-pin`: an MCP server may be trusted from the TUI and the desktop as well as
+  from `umb mcp trust`. In the agent panel's extensions view, a server with held tools is marked
+  as such (`McpServer.held`), never drawn as if its tools were offered. The user selects it and
+  the panel shows what `mcp.server.tools` returns: each tool's name, description and input schema,
+  every string drawn through `sanitize`/`oneLine`, and the digest. A control chord, never a
+  letter (the panel's approval rule), sends `mcp.server.trust {name, digest}` with that digest;
+  `CONFLICT` says the tools changed and shows them again; anything else trusts nothing.
+- **REQ:** REQ-SEC-006, REQ-TUI-004, REQ-MCP-002
+- **Files:** `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go` and their tests
+- **Depends on:** T-HRD-31
+- **Done:** `TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006` and
+  `TestTheExtensionsViewMarksHeldTools_REQ_TUI_004` are written first and red; a letter trusts
+  nothing, a changed digest trusts nothing, and a tool's description carrying control
+  characters draws none.
+
+### [ ] T-HRD-40 · The desktop lists MCP servers and trusts one after showing its tools
+- **What:** the same decision for the desktop client, which has no MCP view yet. The bridge's
+  fixed method list gains `mcp.server.list`, `mcp.server.tools` and `mcp.server.trust`, and
+  follows `mcp.server_state`; the frontend lists every server with its state and held tools,
+  shows a held server's tools with their digest as text (`textContent`, never markup), and
+  trusts that digest on an explicit button press. A `CONFLICT` shows the new listing.
+- **REQ:** REQ-SEC-006, REQ-DSK-001, REQ-MCP-002
+- **Files:** `internal/desktop/bridge.go`, `internal/desktop/bridge_test.go`,
+  `cmd/umbral-desktop/frontend/**`
+- **Depends on:** T-HRD-31
+- **Done:** `TestTheDesktopTrustsTheDigestItShowed_REQ_SEC_006` (bridge) is written first and
+  red; the desktop smoke under xvfb lists a held server against a real daemon.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -851,6 +881,8 @@ its matrix lists commands.
 | REQ-WT-003 | T-HRD-29 (L06) | TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003, TestTheSnapshotHooksPathIsOutsideTheWorktree_REQ_WT_003 |
 | REQ-SBX-001 | T-HRD-30 (L07) | TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001, TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001, TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001, TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001 |
 | REQ-SEC-006 | T-HRD-31 (L08) | TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006, TestAChangedToolListGoesBackToUntrusted_REQ_SEC_006, TestATrustedServerWithItsPinnedToolsIsOffered_REQ_SEC_006, TestTheDigestCoversNamesDescriptionsAndSchemas_REQ_SEC_006, TestAServerIsAddedUntrustedWhateverItAsks_REQ_SEC_006, TestATrustIsStoredWithItsDigest_REQ_SEC_006, TestMcpTrustMethodsReachTheWire_REQ_SEC_006, TestAHeldMcpServerAlertsTheUser_REQ_SEC_006, TestMcpTrustShowsTheToolsAndTrustsTheirDigest_REQ_SEC_006 |
+| REQ-SEC-006, REQ-TUI-004 | T-HRD-39 | TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006, TestTheExtensionsViewMarksHeldTools_REQ_TUI_004 |
+| REQ-SEC-006, REQ-DSK-001 | T-HRD-40 | TestTheDesktopTrustsTheDigestItShowed_REQ_SEC_006; the desktop smoke lists a held server |
 | REQ-SEC-006 | T-HRD-32 (L09) | TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006, TestAFailedFetchsErrorIsTainted_REQ_SEC_006 |
 | REQ-TERM-011 | T-HRD-33 (L10) | TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011 |
 | REQ-TERM-011 | T-HRD-34 (L11) | TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011, TestLayoutApplySendsApplyEnvOnlyWithWithEnv_REQ_TERM_011, TestLayoutApplyForwardsApplyEnv_REQ_TERM_011 |
@@ -929,3 +961,4 @@ its matrix lists commands.
 | 2026-12-01 | T-HRD-38 | done | Lead L15 confirmed at the view string (delta `2026-11-security-audit`, addendum I; Tech 1.118 §5.3e). `TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001`, written first, was red: an ESC and a newline from a forged OSC 633;E reached the block list's row and added a line to the frame, a bidi override and a zero-width space were drawn, and the byte cut split a rune. The command now goes through `oneLine` and is cut by runes; the status line is made one line too. Dropping `oneLine`, cutting by bytes again or drawing the status raw each redden a test. spec-guardian found the same text printed raw by `umb block last` to the user's own terminal; it now goes through `printable` (`TestBlockLastPrintsNoControlCharacter_REQ_CLI_002`, red first, and red again without the escape on the command or the cwd). The stored command and the scanner are unchanged (I3), so the Files line names the CLI instead of the scanner. |
 | 2026-12-01 | T-HRD-34 | done | Lead L11 confirmed; delta `2026-12-layout-env-consent` (PRD 1.26 REQ-TERM-011 and REQ-WS-005, API 1.72 §5.8, Tech 1.119 §9.4) implements the Tech Lead's decision 5. `TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011`, written first, was red: a layout's `PROMPT_COMMAND` ran with no input on apply, with a pending command, and on the restart that restored it. `layout.apply` now drops every pane's env unless `apply_env` is true, with a warning; `umb layout apply --with-env` sends it. The round-trip test applies with consent; `TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005` checks the drop and the warning, and `TestLayoutApplyForwardsApplyEnv_REQ_TERM_011` the API's forwarding (both added after spec-guardian's review). Never dropping, always dropping, an API that drops the field and a CLI that never sends the flag each redden a test. The restart is unchanged; the sessions module was not touched, so the Files line names the API and CLI instead. |
 | 2026-12-01 | T-HRD-31 | done | Lead L08 confirmed: an untrusted server's tool names, descriptions and schemas reached every turn's tool list once it connected, and `TestAddConnectsAndSyncsTools_REQ_MCP_002` asserted it. Delta `2026-12-mcp-trust-pin` (PRD 1.27 REQ-SEC-006, REQ-MCP-002 and REQ-MCP-004, API 1.73 §2 and §5.27, Tech 1.120 §5.3 and §9.4, Data Model 1.31 and migration `0012_mcp_trust_digest`) implements the Tech Lead's decision 4. A server is added untrusted, and its tools are held until `mcp.server.trust` pins the digest `mcp.server.tools` showed. A changed listing revokes the trust, and `umbral:mcp` notifies the user. `umb mcp trust` shows the tools escaped and confirms with y or `--yes`. `trust` is refused to an agent's terminal and is the destructive pattern `umb_mcp_trust`. The Done test was renamed to `TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006`, since nothing is offered to taint. Thirteen mutations each redden a test. Residual: no trust step in the TUI or the desktop yet. |
+| 2026-12-01 | T-HRD-39, T-HRD-40 | added | The Tech Lead decided on 2026-12-01 that an MCP server may be trusted from the TUI and the desktop as well as from `umb mcp trust` (decision 7 of delta `2026-12-mcp-trust-pin`), which turns its first residual into these two tasks. The daemon already serves `mcp.server.tools` and `mcp.server.trust` to both client kinds. |
