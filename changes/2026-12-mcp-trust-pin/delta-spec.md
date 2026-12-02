@@ -54,13 +54,17 @@
    tools and their digest as `umb mcp trust` does, and sends `mcp.server.trust` with that digest
    on an explicit act of the user: a control chord in the TUI, a button in the desktop. The
    daemon's side is unchanged, since §2 already serves both methods to `tui` and `desktop`. The
-   work is T-HRD-39 (TUI) and T-HRD-40 (desktop).
+   work is T-HRD-39 (TUI) and T-HRD-40 (desktop). What is trusted is what was shown whole:
+   - **The TUI** (T-HRD-39, Tech 1.121 §5.3e): ctrl+w shows, ctrl+v trusts. Neither chord is
+     beside an approval's, and a repeat is ignored. Trust goes only for a frame that drew every
+     tool within the panel's cells. A cut listing names `umb mcp trust`. After a `CONFLICT` the
+     listing is read again but not trustable until ctrl+w shows it afresh. A held server's row
+     shows the held count instead of its last error.
 
 ## Residuals, stated (Art. 9)
 
-- **The TUI and the desktop have no trust step yet.** `umb mcp trust` is the only surface in this
-  task. Both clients show the notification, and the agent panel's `mcp:` row lists the server.
-  Decision 7 makes trusting from them T-HRD-39 and T-HRD-40.
+- **The TUI and the desktop had no trust step in T-HRD-31.** Decision 7 made trusting from them
+  T-HRD-39 (done) and T-HRD-40.
 - **A server whose tools change during a session** is not re-checked until it reconnects: the
   listing is read at connection, as before. MCP's `tools/list_changed` is not followed.
 - **The results of a trusted server** are still trusted content, as before: the digest covers

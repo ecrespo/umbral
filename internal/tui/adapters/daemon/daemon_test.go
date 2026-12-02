@@ -316,3 +316,20 @@ func TestTheThreadListReadsAHostedThread_REQ_ACP_007(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// TestTheMcpListingReadsTheWiresNames_REQ_SEC_006: `mcp.server.tools`'s result of API §5.27's
+// shape becomes the listing the trust view shows, the schema as the JSON text sent; a wrong
+// field name would decode as empty and every fake-daemon test would pass through it.
+func TestTheMcpListingReadsTheWiresNames_REQ_SEC_006(t *testing.T) {
+	t.Parallel()
+	var w wireMcpListing
+	raw := `{"name":"gitlab","digest":"sha256:ab","tools":[{"name":"get_issue","description":"Reads.","input_schema":{"type":"object"}}]}`
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		t.Fatal(err)
+	}
+	got := w.listing()
+	if got.Name != "gitlab" || got.Digest != "sha256:ab" || len(got.Tools) != 1 ||
+		got.Tools[0] != (ports.McpTool{Name: "get_issue", Description: "Reads.", InputSchema: `{"type":"object"}`}) {
+		t.Fatalf("got %+v", got)
+	}
+}

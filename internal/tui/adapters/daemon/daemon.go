@@ -7,6 +7,7 @@ package daemon
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -365,9 +366,10 @@ func (d *Daemon) Approvals(ctx context.Context) ([]ports.Approval, error) {
 func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	var out struct {
 		Items []struct {
-			Name      string  `json:"name"`
-			State     string  `json:"state"`
-			LastError *string `json:"last_error"`
+			Name      string   `json:"name"`
+			State     string   `json:"state"`
+			LastError *string  `json:"last_error"`
+			Held      []string `json:"held"`
 		} `json:"items"`
 	}
 	if err := d.current().Call(ctx, "mcp.server.list", map[string]any{}, &out); err != nil {
@@ -375,13 +377,52 @@ func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	}
 	list := make([]ports.McpServer, 0, len(out.Items))
 	for _, s := range out.Items {
-		srv := ports.McpServer{Name: s.Name, State: s.State}
+		srv := ports.McpServer{Name: s.Name, State: s.State, Held: s.Held}
 		if s.LastError != nil {
 			srv.LastError = *s.LastError
 		}
 		list = append(list, srv)
 	}
 	return list, nil
+}
+
+// McpTools reads a server's live tool listing and its digest (API Spec §5.27).
+func (d *Daemon) McpTools(ctx context.Context, name string) (ports.McpListing, error) {
+	var out wireMcpListing
+	if err := d.current().Call(ctx, "mcp.server.tools", map[string]any{"name": name}, &out); err != nil {
+		return ports.McpListing{}, err
+	}
+	return out.listing(), nil
+}
+
+// TrustMcp trusts a server pinned to the digest the user was shown (API Spec §5.27). A
+// CONFLICT is a digest that is no longer the server's or a server no longer connected:
+// ports.ErrMcpToolsChanged, so the panel shows the listing again.
+func (d *Daemon) TrustMcp(ctx context.Context, name, digest string) error {
+	err := d.current().Call(ctx, "mcp.server.trust", map[string]any{"name": name, "digest": digest}, nil)
+	if client.DomainCode(err) == "CONFLICT" {
+		return fmt.Errorf("%w: %w", ports.ErrMcpToolsChanged, err)
+	}
+	return err
+}
+
+// wireMcpListing is `mcp.server.tools`'s result.
+type wireMcpListing struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Tools  []struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		InputSchema json.RawMessage `json:"input_schema"`
+	} `json:"tools"`
+}
+
+func (w wireMcpListing) listing() ports.McpListing {
+	l := ports.McpListing{Name: w.Name, Digest: w.Digest, Tools: make([]ports.McpTool, 0, len(w.Tools))}
+	for _, t := range w.Tools {
+		l.Tools = append(l.Tools, ports.McpTool{Name: t.Name, Description: t.Description, InputSchema: string(t.InputSchema)})
+	}
+	return l
 }
 
 // PluginKeys lists the installed plugins' key bindings with their commands (API Spec §5.45).

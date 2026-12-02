@@ -199,6 +199,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.serversLoaded(msg)
 		return m, nil
 
+	case mcpToolsLoadedMsg:
+		m.mcpToolsLoaded(msg)
+		return m, nil
+
+	case mcpTrustedMsg:
+		return m, m.mcpTrusted(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil

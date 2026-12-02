@@ -45,6 +45,11 @@ type fakeDaemon struct {
 	servers []ports.McpServer
 	skills  []ports.Skill
 	listed  int
+	// listing is what mcp.server.tools answers for any server; trusts are mcp.server.trust's
+	// calls as name=digest, and a trust of any digest but trustable is ErrMcpToolsChanged.
+	listing   ports.McpListing
+	trusts    []string
+	trustable string
 	// pluginKeys are what plugin.list's bindings answer.
 	pluginKeys []ports.PluginKey
 	// list is what the thread listing answers; workspaces are the workspace each
@@ -440,7 +445,7 @@ func keyPress(t *testing.T, s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyDown}
 	case keyEsc:
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "ctrl+b", "ctrl+p", "ctrl+g", "ctrl+t", "ctrl+n", "ctrl+s", "ctrl+o", "ctrl+c", "ctrl+q":
+	case "ctrl+b", "ctrl+p", "ctrl+g", "ctrl+t", "ctrl+n", "ctrl+s", "ctrl+o", "ctrl+c", "ctrl+q", "ctrl+w", "ctrl+v":
 		return tea.KeyPressMsg{Code: rune(s[len(s)-1]), Mod: tea.ModCtrl}
 	default:
 		return tea.KeyPressMsg{Code: rune(s[0]), Text: s}

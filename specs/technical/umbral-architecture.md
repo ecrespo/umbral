@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.120 |
+| **Version** | 1.121 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1419,8 +1419,23 @@ and the column that separates it, and do the same for the block list.
     than patching from the payload; the daemon stores before it publishes (DD-007), so the
     listing sees the change. Removing a server publishes nothing, which is why every opening of
     the panel lists too: ctrl+space, attaching a block, or an approval arriving. A daemon without the module answers `NOT_IMPLEMENTED`, drawn as `none`.
-  - The view is read-only: servers are added and removed with `umb mcp`, skills with
-    `umb skill`.
+  - The view is read-only but for one step: servers are added and removed with `umb mcp`,
+    skills with `umb skill`. A server with tools held (`McpServer.held`, REQ-SEC-006) is drawn
+    `NAME STATE, N tools held (ctrl+w)` instead of with its last error, which says the same;
+    `(ctrl+space, ctrl+w)` while the keyboard is the shell's.
+  - **Trusting a server** (T-HRD-39, delta `2026-12-mcp-trust-pin` decision 7). In agent mode,
+    ctrl+w opens the trust view on the next server with tools held, in the list's order, and
+    reads `mcp.server.tools`. The view takes the transcript's room: what is asked, the digest
+    and the keys first, then each tool's name, description and input schema, every one made
+    one line. ctrl+v sends `mcp.server.trust` with the digest the last frame drew, and only
+    when that frame drew every tool, measured in terminal cells, not runes; a cut listing names
+    `umb mcp trust NAME`, which prints it whole. Both keys are chords and neither sits beside
+    an approval's (ctrl+y, r, l, x), so neither a letter typed into the input, nor enter, nor
+    a slip toward an approval trusts anything; a ctrl+v the terminal reports as a repeat is
+    ignored. A `CONFLICT` (the tools changed, or the server is no longer connected) trusts
+    nothing, says so and reads the listing again, which no ctrl+v trusts until ctrl+w shows it
+    afresh: a second press aimed at the old tools must not trust the new ones. esc closes the
+    view.
   - For each thread's view, a turn's MCP tools (`mcp_*` calls that ended `ok` or `error`,
     not refused or malformed ones) and the skills its successful `skill_load` calls named
     (`args.name`) are gathered once each, and its end adds one row,
@@ -2649,3 +2664,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.118 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-38 (delta `2026-11-security-audit`, lead L15, addendum I): §5.3e — the block list's commands and the status line are drawn as one sanitized line, the commands cut by runes; §9.4 — `umb block last` prints a block's command and cwd escaped |
 | 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |
 | 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |
+| 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
