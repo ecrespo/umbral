@@ -60,6 +60,14 @@ func (u *Umbral) Threads(workspaceID string) ([]desktop.ThreadRow, error) {
 	return u.bridge.Threads(workspaceID)
 }
 
+// McpTools hands the page a server's tools and records their digest; TrustMcp trusts the
+// digest the page drew, only when it is that one (REQ-SEC-006).
+func (u *Umbral) McpTools(name string) (desktop.McpListing, error) { return u.bridge.McpTools(name) }
+
+func (u *Umbral) TrustMcp(name, digest string) (json.RawMessage, error) {
+	return u.bridge.TrustMcp(name, digest)
+}
+
 // Version is the client's version, shown in the window.
 func (u *Umbral) Version() string { return version }
 

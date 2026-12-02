@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.121 |
+| **Version** | 1.122 |
 | **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
@@ -1857,7 +1857,9 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
 - **Calls.** The page calls `Call` with one of `desktop.Methods` — the methods its views of
   REQ-DSK-001 use — `Attach`, `Detach`, `Input` and `Resize` for terminals, and `Threads` for
   the threads view. A method outside the list is
-  refused unsent; configuration, keys, rules, skills, MCP servers and limits stay with `umb`.
+  refused unsent; configuration, keys, rules, skills, adding and removing MCP servers, and
+  limits stay with `umb`. The list holds `mcp.server.list`, and never `mcp.server.tools` or
+  `mcp.server.trust`, which go through the trust step below.
 - **Events.** `daemon` carries every notification as the daemon sent it, `frame` a terminal's
   screen, and `disconnected` the connection's end.
 - **Following the daemon (REQ-HND-001, delta `2026-10-client-reconnect`).** When the daemon
@@ -1889,6 +1891,18 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
   worktree's `worktree.files`, changed paths marked, and opens a file through
   `worktree.read_file` in a text area, read-only unless `editable`; "Save" sends
   `worktree.write_file` with the `sha256` it read, so a file changed since is refused.
+- **MCP servers (REQ-SEC-006; T-HRD-40, delta `2026-12-mcp-trust-pin` decision 7).** The MCP
+  tab lists every server with its state and its held tools. While a server's tools are open,
+  only an `mcp.server_state` naming that server draws the tab again; otherwise every one does.
+  Its label counts the servers with tools held, from start. `Bridge.McpTools` reads
+  `mcp.server.tools` and records the digest it hands the page. Every string goes out with its
+  control and format characters taken out, newline and tab kept. `Bridge.TrustMcp` takes back
+  the digest the page drew and sends `mcp.server.trust` only when it is the one last handed.
+  Each attempt consumes the recorded digest, whatever its outcome. The page clears a server's
+  tools before reading them again, and draws each tool's name, description and schema as text
+  wrapped anywhere, with "Trust these tools" after the last one. A `CONFLICT` trusts nothing
+  and clears the tools; they are read again only by "Show tools", so a second click aimed at
+  the old tools cannot trust new ones.
 - **Smoke.** `scripts/desktop_smoke.sh` runs the window under xvfb against a real daemon: the
   page types `echo smoke-$((<marker>+1))` into its first pane and quits once its own DOM shows
   the sum, which only the shell can print. A `notification.posted` the window receives as
@@ -2665,3 +2679,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |
 | 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |
 | 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
+| 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only |

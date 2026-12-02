@@ -40,7 +40,9 @@ tested. The Tech Lead decided on 2026-10-26 that the desktop is built only in CI
    `approval.list|respond` and `worktree.list|diff|merge|discard`, plus
    `session.subscribe|unsubscribe|input|resize` through the terminal calls. A method enters
    the list when a view uses it. Configuration,
-   keys, rules, skills, MCP servers, limits and `layout.apply` stay with `umb`. A method
+   keys, rules, skills, MCP servers, limits and `layout.apply` stay with `umb`. (Narrowed by
+   delta `2026-12-mcp-trust-pin` decision 7: the window lists MCP servers and trusts a held
+   one; adding and removing them stays with `umb`.) A method
    outside the list is refused in the client and never sent. Every listed method is checked
    against the daemon's own `api.schema` (served to `desktop`) by the test.
 3. **How a terminal is drawn.** The daemon sends bytes (DD-001); the client runs the same

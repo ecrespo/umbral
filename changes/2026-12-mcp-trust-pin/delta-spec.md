@@ -60,11 +60,20 @@
      tool within the panel's cells. A cut listing names `umb mcp trust`. After a `CONFLICT` the
      listing is read again but not trustable until ctrl+w shows it afresh. A held server's row
      shows the held count instead of its last error.
+   - **The desktop** (T-HRD-40, Tech 1.122 §5.3h): an MCP tab. The bridge records the digest it
+     hands the page, and trusts the digest the page drew only when it is that one, once per
+     reading. Its generic `Call` gains `mcp.server.list` only. This narrows decision 2 of delta
+     `2026-10-desktop-client`, which kept every extension with `umb`: adding and removing
+     servers stays there. After a `CONFLICT` the tools are cleared and read again only on the
+     user's "Show tools".
 
 ## Residuals, stated (Art. 9)
 
 - **The TUI and the desktop had no trust step in T-HRD-31.** Decision 7 made trusting from them
-  T-HRD-39 (done) and T-HRD-40.
+  T-HRD-39 and T-HRD-40, both done.
+- **The desktop's MCP tab is not in the xvfb smoke.** `scripts/desktop_smoke.sh` runs no MCP
+  server, so the tab is covered by the bridge's test and by `task desktop` building the window,
+  not by a window listing a held server against a real daemon.
 - **A server whose tools change during a session** is not re-checked until it reconnects: the
   listing is read at connection, as before. MCP's `tools/list_changed` is not followed.
 - **The results of a trusted server** are still trusted content, as before: the digest covers

@@ -16,6 +16,7 @@ const state = {
   transcript: new Map(), // thread_id → [{role, text}]
   smoke: "",
   home: "",            // where a new workspace starts when no pane is focused
+  mcpOpen: null,       // the MCP server whose tools are shown
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -267,7 +268,7 @@ function keydown(ev, sessionID) {
 function renderView() {
   const view = $("#view");
   view.replaceChildren();
-  ({ threads: renderThreads, approvals: renderApprovals, worktrees: renderWorktrees, files: renderFiles, blocks: renderBlocks })[state.view](view)
+  ({ threads: renderThreads, approvals: renderApprovals, worktrees: renderWorktrees, files: renderFiles, blocks: renderBlocks, mcp: renderMcp })[state.view](view)
     .catch((err) => view.append(el("p", "error", String(err?.message ?? err))));
 }
 
@@ -516,6 +517,63 @@ async function renderBlocks(view) {
   }
 }
 
+// --- MCP servers --------------------------------------------------------------------------
+
+// The MCP view lists every server with its state and the tools held until the user trusts it
+// (REQ-SEC-006). "Show tools" clears the box, then asks the bridge for a held server's tools,
+// which records their digest; "Trust these tools", placed after every tool, sends back the
+// digest drawn, which the bridge trusts only when it is the one it last handed. Every string is
+// placed with textContent and wrapped, so nothing hides past an edge. A trust the daemon
+// refuses because the tools changed trusts nothing and clears the tools: the new ones are read
+// only with "Show tools" again, so a second click aimed at the old tools cannot trust new ones.
+// While a server's tools are open, only an mcp.server_state naming that server draws the view
+// again, so a reconnecting neighbour does not wipe what is being read.
+const heldBadge = (items) => { const h = items.filter((s) => s.held?.length).length; $("#mcp-held").textContent = h ? `(${h})` : ""; };
+async function renderMcp(view) {
+  state.mcpOpen = null;
+  const { items } = await call("mcp.server.list");
+  heldBadge(items);
+  if (!items.length) view.append(el("p", "meta", "No MCP server is configured: add one with umb mcp add."));
+  for (const s of items) {
+    const item = el("div", "item" + (s.held?.length ? " blocked" : ""));
+    const meta = [s.state, s.trust, s.held?.length ? `${s.held.length} tool${s.held.length === 1 ? "" : "s"} held until you trust it` : null,
+      s.held?.length ? null : s.last_error].filter(Boolean).join(" · ");
+    item.append(el("div", "title", s.name), el("div", "meta", meta));
+    if (s.held?.length) {
+      const tools = el("div");
+      item.append(button("Show tools", () => showMcpTools(tools, s.name).catch(failed)), tools);
+    }
+    view.append(item);
+  }
+}
+
+async function showMcpTools(box, name) {
+  // The old tools and their Trust button go before the new ones are read.
+  box.replaceChildren(el("p", "meta", "reading the tools…"));
+  state.mcpOpen = name;
+  const l = await bridge("McpTools", name);
+  box.replaceChildren();
+  box.className = "mcp-tools";
+  box.append(el("div", "meta", `${l.tools.length} tool${l.tools.length === 1 ? "" : "s"} reach the model once trusted · digest ${l.digest}`));
+  for (const t of l.tools) {
+    box.append(el("div", "title", t.name), el("div", "msg", t.description));
+    if (t.input_schema) box.append(el("pre", "schema", t.input_schema));
+  }
+  box.append(button("Trust these tools", async () => {
+    try {
+      await bridge("TrustMcp", name, l.digest);
+      status(`trusted ${name}: its tools reach the model`);
+      renderView();
+    } catch (err) {
+      // ErrMcpToolsChanged's text, the only signal Wails carries across.
+      box.replaceChildren(el("p", "error", String(err?.message ?? err).includes("changed since they were shown")
+        ? "The tools changed since they were shown: nothing was trusted. Press Show tools to read them again."
+        : String(err?.message ?? err)));
+      state.mcpOpen = null;
+    }
+  }, "ok"));
+}
+
 // --- events -----------------------------------------------------------------------------
 
 const treeEvents = /^(workspace|tab|pane|layout)\./;
@@ -574,6 +632,10 @@ wails.Events.On("daemon", (ev) => {
   // A notification is shown by the window that receives it: the daemon sends it to the
   // foreground client only, which this window is whenever it sent the last request (API §5.35).
   if (n.method === "notification.posted") notice(n.params);
+  if (n.method === "mcp.server_state") {
+    if (state.view === "mcp" && (!state.mcpOpen || state.mcpOpen === n.params.name)) renderView();
+    else call("mcp.server.list").then(({ items }) => heldBadge(items)).catch(() => {});
+  }
   // An approval is asked with approval.requested and answered or expired with its thread's
   // tool call changing and its attention leaving `blocked` (API §6).
   if (n.method === "approval.requested" || n.method === "thread.attention_changed" || n.method === "thread.tool_call") {
@@ -618,6 +680,7 @@ for (const b of document.querySelectorAll("#tabs button")) {
     const s = await call("system.status");
     status(`umbrald ${s.daemon_version ?? ""}`.trim());
     await refresh();
+    call("mcp.server.list").then(({ items }) => heldBadge(items)).catch(() => {});
     if (!(state.snap.workspaces ?? []).some((w) => !w.closed_at)) {
       await call("workspace.create", { cwd: state.home });
       await refresh();
