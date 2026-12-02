@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
+| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Not archived: decision 7 (where these files may be published before the first push) and the open question of T-HRD-29's review carry no recommendation and stay the Tech Lead's. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
 | **Date** | 2026-11-30 |
 | **Task** | T-HRD-24 … T-HRD-38 |
 | **REQ** | none reworded yet: REQ-SEC-005, 006, 007, 010, REQ-ACP-004, REQ-CTX-003, REQ-WT-003, REQ-SBX-001, REQ-TERM-011, REQ-RMT-001, REQ-ORC-004 and REQ-TUI-001 as they stand; decisions 4 and 5 may reword REQ-SEC-006 and REQ-TERM-011 |
