@@ -1905,8 +1905,12 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
   the old tools cannot trust new ones.
 - **Smoke.** `scripts/desktop_smoke.sh` runs the window under xvfb against a real daemon: the
   page types `echo smoke-$((<marker>+1))` into its first pane and quits once its own DOM shows
-  the sum, which only the shell can print. A `notification.posted` the window receives as
-  foreground client is shown in its status line.
+  the sum, which only the shell can print. Before the window opens, `umb mcp add` adds
+  `scripts/fake_mcp_server.py`, a stdio MCP server listing one tool. The page then opens its MCP
+  tab, waits for the server to show held, presses "Show tools" and "Trust these tools", and
+  reports once the tab shows it trusted. `umb mcp list` must then read it trusted from the
+  daemon (T-HRD-40). xvfb has no GPU, so the script has WebKit render with Mesa in software. A
+  `notification.posted` the window receives as foreground client is shown in its status line.
 
 ### 5.3i Windows (T-F2-50)
 
@@ -2679,4 +2683,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |
 | 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |
 | 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
-| 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only |
+| 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only; the xvfb smoke trusts a held fake MCP server from the tab |

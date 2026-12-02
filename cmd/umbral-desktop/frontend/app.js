@@ -15,6 +15,7 @@ const state = {
   thread: null,        // the thread shown in the threads view
   transcript: new Map(), // thread_id → [{role, text}]
   smoke: "",
+  smokeMcp: "",        // the held MCP server a smoke run trusts from the MCP tab
   home: "",            // where a new workspace starts when no pane is focused
   mcpOpen: null,       // the MCP server whose tools are shown
 };
@@ -574,6 +575,30 @@ async function showMcpTools(box, name) {
   }, "ok"));
 }
 
+// smokeMcp is the MCP half of a smoke run, through the page's own controls: the MCP tab shows
+// the server held, "Show tools" draws its tool, and "Trust these tools" trusts it, which the
+// tab then shows. Every step waits on what the DOM shows, for up to 30 s.
+async function smokeMcp(name) {
+  const until = async (find) => {
+    for (let i = 0; i < 300; i++) { const v = find(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); }
+    throw new Error("smoke: timed out in the MCP tab");
+  };
+  const row = () => [...document.querySelectorAll("#view .item")].find((i) => i.querySelector(".title")?.textContent === name);
+  const press = (root, label) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+  try {
+    document.querySelector('#tabs button[data-view="mcp"]').click();
+    const held = await until(() => { const r = row(); return r && r.textContent.includes("held until you trust it") && press(r, "Show tools") && r; });
+    press(held, "Show tools").click();
+    const trust = await until(() => { const r = row(); return r && r.textContent.includes("smoke_echo") && press(r, "Trust these tools"); });
+    trust.click();
+    await until(() => { const r = row(); return r && !r.textContent.includes("held until") && r.textContent.includes("trusted"); });
+    return true;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
 // --- events -----------------------------------------------------------------------------
 
 const treeEvents = /^(workspace|tab|pane|layout)\./;
@@ -586,7 +611,9 @@ wails.Events.On("frame", (ev) => {
   draw(t.el, frame);
   if (state.smoke && t.smoked && !t.smokeDone && t.el.textContent.includes("smoke-" + smokeAnswer())) {
     t.smokeDone = true;
-    bridge("SmokeDone", t.el.textContent);
+    const drawn = t.el.textContent;
+    if (!state.smokeMcp) bridge("SmokeDone", drawn);
+    else smokeMcp(state.smokeMcp).then((ok) => bridge("SmokeDone", drawn + (ok ? "|mcp:trusted" : "|mcp:failed")));
   }
 });
 wails.Events.On("daemon", (ev) => {
@@ -676,6 +703,7 @@ for (const b of document.querySelectorAll("#tabs button")) {
   try {
     $("#version").textContent = await bridge("Version");
     state.smoke = await bridge("SmokeMarker");
+    state.smokeMcp = await bridge("SmokeMcp");
     state.home = await bridge("Home");
     const s = await call("system.status");
     status(`umbrald ${s.daemon_version ?? ""}`.trim());
