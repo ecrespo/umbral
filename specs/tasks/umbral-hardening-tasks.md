@@ -93,6 +93,55 @@ its matrix lists commands.
   alone in a clean Ubuntu 26.04 container, `umb` autostarts the daemon, and the unit starts it
   in a container booted with systemd; the Linux archive's `README` names the library.
 
+### [ ] T-PKG-09 · Debian & Ubuntu multi-distro `.deb` split (`umbral` + `umbral-desktop`) and smoke verification
+- **What:** Build the release `.deb` packages against a Debian-stable glibc baseline (`glibc 2.36` / Debian 12), split into headless `umbral` (`umbrald`, `umb`, `umbral-tui`, `systemd --user` unit, icons, TUI `.desktop`) and `umbral-desktop` (desktop GUI client depending on `umbral` + desktop runtime); extend `packaging/deb/smoke.sh` and CI's `deb` job to run clean-container install + `umb status` + icon-cache + uninstall smoke tests on both Debian stable and Ubuntu LTS images (ratified delta `2026-12-distribution-packages`).
+- **REQ:** REQ-PKG-010, REQ-PKG-001, REQ-PKG-002, REQ-PKG-006, REQ-PKG-009
+- **Files:** `packaging/deb/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Taskfile.yml`
+- **Depends on:** T-PKG-03, T-PKG-06, T-PKG-08
+- **Done:** `packaging/deb/check.sh` and `check_selftest.sh` verify both `umbral` and `umbral-desktop` `.deb` packages; clean-container smoke tests pass on both Debian stable and Ubuntu LTS with `apt install ./umbral_*.deb` resolving `libc6` and `libffi8` cleanly without pulling GTK/WebKit into the headless package.
+
+### [ ] T-PKG-10 · Fedora `.rpm` packages (`umbral` + `umbral-desktop`) and container smoke verification
+- **What:** Add `packaging/rpm/` (`build.sh`, `check.sh`, `check_selftest.sh`, `smoke.sh`) producing reproducible `x86_64` RPMs split into headless `umbral` (`umbrald`, `umb`, `umbral-tui`, `hicolor` icons, `.desktop`, disabled `/usr/lib/systemd/user/umbrald.service`, `glibc` and `libffi` deps, `Recommends: git`) and `umbral-desktop`; wire `task rpm`, `task rpm:smoke`, CI `rpm` job, and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-011, REQ-PKG-001, REQ-PKG-002, REQ-PKG-006, REQ-PKG-009
+- **Files:** `packaging/rpm/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Taskfile.yml`
+- **Depends on:** T-PKG-09
+- **Done:** `packaging/rpm/check.sh` and `check_selftest.sh` pass (including broken-package mutants); `dnf install -y ./umbral-*.rpm` in a clean `fedora:latest` container installs `libffi`, serves `umb status`, registers the icon, and removes cleanly; release workflow attests the `.rpm` assets.
+
+### [ ] T-PKG-11 · Flatpak manifest, AppStream metainfo, and `.flatpak` desktop bundle
+- **What:** Add `packaging/flatpak/io.github.ecrespo.Umbral.yml`, `packaging/flatpak/io.github.ecrespo.Umbral.metainfo.xml`, `build.sh`, and `check.sh` producing a `x86_64` `.flatpak` desktop bundle; validate AppStream metainfo with `appstreamcli validate --pedantic`; document and verify the Flatpak host-execution and sandbox boundary; wire `task flatpak`, CI job, and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-012, REQ-PKG-001, REQ-PKG-002, REQ-PKG-004, REQ-PKG-006, REQ-PKG-009
+- **Files:** `packaging/flatpak/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Taskfile.yml`
+- **Depends on:** T-PKG-04, T-PKG-09
+- **Done:** `appstreamcli validate` and `packaging/flatpak/check.sh` pass; the `.flatpak` bundle builds in CI, carries verified icons and `.desktop`, launches cleanly, and accurately reports sandbox status in `system.status`; release workflow attests the `.flatpak`.
+
+### [ ] T-PKG-12 · Snap package (`snap/snapcraft.yaml`) and CI verification
+- **What:** Add `snap/snapcraft.yaml` (`confinement: classic`, `amd64`) and `packaging/snap/check.sh` bundling `umbrald`, `umb`, `umbral-tui`, and `umbral-desktop`, desktop integration, and kit icons (`REQ-PKG-001`, `REQ-PKG-006`), exposing `umbral`, `umbral.umb`, and `umbral.umbrald`; wire CI build/verification job and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-013, REQ-PKG-001, REQ-PKG-002, REQ-PKG-006, REQ-PKG-009
+- **Files:** `snap/snapcraft.yaml`, `packaging/snap/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+- **Depends on:** T-PKG-09
+- **Done:** `snapcraft pack` builds `umbral_<version>_amd64.snap` in CI; `packaging/snap/check.sh` verifies squashfs contents, icon checksums, `.desktop` validity, and `confinement: classic`; release workflow attests the `.snap`.
+
+### [ ] T-PKG-13 · Linux `x86_64` AppImage and clean-container smoke test
+- **What:** Add `packaging/appimage/` (`AppRun`, `build.sh`, `check.sh`, `check_selftest.sh`, `smoke.sh`) producing a reproducible `Umbral-<version>-x86_64.AppImage` bundling `umbrald`, `umb`, `umbral-tui`, `umbral-desktop`, `libffi.so.8`, `.desktop`, and `REQ-PKG-001`/`006` icons with `ARGV0`/subcommand dispatch; wire `task appimage`, `task appimage:smoke`, CI job, and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-014, REQ-PKG-001, REQ-PKG-002, REQ-PKG-006, REQ-PKG-009
+- **Files:** `packaging/appimage/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Taskfile.yml`
+- **Depends on:** T-PKG-09
+- **Done:** `packaging/appimage/check.sh` and `check_selftest.sh` verify extracted AppDir contents and icon checksums; clean-container smoke test runs `./Umbral-*.AppImage --appimage-extract-and-run umb status` without `libffi8` installed on the host container; release workflow attests the `.AppImage`.
+
+### [ ] T-PKG-14 · Windows `x86_64` `.exe` installer
+- **What:** Add `packaging/windows/` (NSIS or Inno Setup script, `build.ps1`, `check.ps1`) producing `Umbral-<version>-windows-amd64-setup.exe` containing `umbrald.exe`, `umb.exe`, `umbral-tui.exe`, and `umbral-desktop.exe` (with `REQ-PKG-005` embedded icons), installing per-user to `%LOCALAPPDATA%\Programs\Umbral`, adding user `PATH`, creating Start Menu shortcuts, checking WebView2 Runtime, and registering clean uninstall; wire CI `windows-installer` job and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-015, REQ-PKG-005, REQ-PKG-006, REQ-PKG-009
+- **Files:** `packaging/windows/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+- **Depends on:** T-PKG-04, T-F2-50
+- **Done:** On `windows-latest` CI runner, silent install installs all binaries, `umb.exe status` succeeds against the installed `umbrald.exe`, `umbral-desktop.exe` embeds the kit's `.ico` byte for byte (`REQ-PKG-005`), silent uninstall removes files and shortcuts cleanly, and release workflow attests the `.exe`.
+
+### [ ] T-PKG-15 · macOS `arm64` `.dmg` desktop disk image (`Umbral.app`, split from CLI/TUI `.tar.gz`)
+- **What:** Add `packaging/macos/` (`Info.plist.tmpl`, `build_dmg.sh`, `check_dmg.sh`, `check_selftest.sh`) assembling the desktop `Umbral.app` bundle (bundle ID `io.github.ecrespo.Umbral`, desktop binary + embedded `umbrald`/`umb`/`umbral-tui` under `Contents/MacOS/`, `icons.icns` and optional `Assets.car` per `REQ-PKG-006`/`007`, and `launchd` plist template) and packaging `Umbral-<version>-darwin-arm64.dmg` with an `/Applications` symlink via `hdiutil`, keeping `umbral-<version>-darwin-arm64.tar.gz` as the headless CLI/TUI package; wire `task dmg`, CI `macos-dmg` job, and `.github/workflows/release.yml`.
+- **REQ:** REQ-PKG-016, REQ-PKG-006, REQ-PKG-007, REQ-PKG-009
+- **Files:** `packaging/macos/**`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Taskfile.yml`
+- **Depends on:** T-PKG-07 (and T-PKG-05 for `Assets.car`)
+- **Done:** On `macos-latest` CI runner, `hdiutil verify` passes, mounting the `.dmg` reveals `Umbral.app` and `/Applications` symlink, `plutil -lint` passes on `Info.plist` and the `launchd` plist, bundled `icons.icns` matches `CHECKSUMS.sha256`, `Umbral.app/Contents/MacOS/umb version` matches the tag, and release workflow attests the `.dmg`.
+
 ### [ ] T-REL-01 · A week of the TUI as the main terminal, before release 0.1
 - **What:** the TUI used for one week as the main terminal without blocking regressions —
   F0's third exit criterion, moved here by delta `2026-09-defer-tui-week` so the week is spent
@@ -914,6 +963,13 @@ its matrix lists commands.
 | REQ-SEC-007 | T-HRD-37 (L14) | TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007, TestARuntimeDirectoryThatIsALinkIsRefused_REQ_SEC_007, TestARuntimeDirectoryAnotherUserOwnsIsRefused_REQ_SEC_007, TestAutostartRefusesARuntimeDirectorySomeoneElseMade_REQ_SEC_007 |
 | REQ-TUI-001 | T-HRD-38 (L15) | TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001, TestTheStatusLineDrawsNoControlCharacter_REQ_TUI_001, TestBlockLastPrintsNoControlCharacter_REQ_CLI_002 |
 | REQ-WT-003, REQ-WT-004 | T-HRD-41 | TestLandingWarningsMatchHooksAndFSMonitor_REQ_WT_003, TestWorktreeDiffWarnsOfLandingHooksAndFSMonitor_REQ_WT_003, TestWorktreeDiffWarnsThroughSymlinkAndModeChange_REQ_WT_003, TestWorktreeDiffCarriesLandingWarnings_REQ_WT_003, TestUmbWorktreeDiffWarnsOfLandingExecution_REQ_WT_003, TestTheDesktopReceivesLandingWarnings_REQ_WT_003 |
+| REQ-PKG-010 | T-PKG-09 | `packaging/deb/check.sh`, `packaging/deb/check_selftest.sh`, and `packaging/deb/smoke.sh` on both Debian stable and Ubuntu LTS containers for `umbral` and `umbral-desktop` (CI `deb` job) |
+| REQ-PKG-011 | T-PKG-10 | `packaging/rpm/check.sh`, `packaging/rpm/check_selftest.sh`, and `packaging/rpm/smoke.sh` on a clean `fedora:latest` container for `umbral` and `umbral-desktop` (CI `rpm` job) |
+| REQ-PKG-012 | T-PKG-11 | `appstreamcli validate --pedantic` and `packaging/flatpak/check.sh` on the built `.flatpak` bundle (CI `flatpak` job) |
+| REQ-PKG-013 | T-PKG-12 | `packaging/snap/check.sh` verifying squashfs layout, `confinement: classic`, `.desktop`, and icon checksums on the built `.snap` (CI `snap` job) |
+| REQ-PKG-014 | T-PKG-13 | `packaging/appimage/check.sh`, `packaging/appimage/check_selftest.sh`, and `packaging/appimage/smoke.sh` on a clean Linux container without `libffi8` (CI `appimage` job) |
+| REQ-PKG-015 | T-PKG-14 | `packaging/windows/check.ps1` silent install, `umb.exe status`, `REQ-PKG-005` icon verification, and silent uninstall on `windows-latest` (CI `windows-installer` job) |
+| REQ-PKG-016 | T-PKG-15 | `packaging/macos/check_dmg.sh` (`hdiutil verify`, `plutil -lint`, icon checksum match, binary version check) and `check_selftest.sh` on `macos-latest` (CI `macos-dmg` job) |
 
 ## Execution log
 
@@ -995,3 +1051,4 @@ its matrix lists commands.
 | 2026-12-02 | T-HRD-41 | ratified | PR #111 passed all 12 CI jobs (`ubuntu-latest`, `macos-latest`, Windows, Desktop, Debian, both tar.gz, Lint, Specs, Arch, Branding, Performance) and merged into `develop` (`3605486`). The Tech Lead ratified addendum J ("apruebo el addendum") and delta `2026-11-security-audit` is archived in `changes/_archive/2026-11-security-audit/`. |
 | 2026-12-02 | T-REL-03 | done | Verified `v0.1.0-rc.2` (run `46792002271`, `isDraft: true`, `isPrerelease: true`): all five assets present (`umbral_0.1.0-rc.2_amd64.deb`, `umbral-0.1.0-rc.2-linux-amd64.tar.gz`, `umbral-0.1.0-rc.2-darwin-arm64.tar.gz`, `SHA256SUMS`, `umbral-0.1.0-rc.2.cdx.json`); `gh release download v0.1.0-rc.2` followed by `sha256sum -c --strict SHA256SUMS` passed (`OK` for all three packages); all three packages carry both `https://slsa.dev/provenance/v1` and `https://cyclonedx.org/bom` attestations bound to `ecrespo/umbral/.github/workflows/release.yml` at `refs/tags/v0.1.0-rc.2` (`d8fef51`), verified on the runner by `gh attestation verify` (job `143161293720`) and inspected via the GitHub Attestations API (local `gh` is 2.46.0, predating `gh attestation`). Tested stray-commit refusal live: pushing a detached commit (`09178787`) as temporary tag `v0.0.0-stray-check` failed run `46989985497` at the guard step (`which is on neither develop nor main`), created no draft release, and the temporary tag was deleted. |
 | 2026-12-02 | T-HRD-01 | `[~]` negative half verified; positive half awaits offline USB key | Added `TestTheSeededDaemonRefusesABundleSignedByAnotherKey_REQ_SEC_013` in `cmd/umbrald/rules_test.go` (starts `startRules` with the real embedded trust seed `key_01M7NYMYDJTK4FGC17YAJ1G6XG`, fetches a locally served bundle signed by a throwaway key, asserts `unknown_key` rejection, `builtin` active rules and the `umbral-rules:rejected:unknown_key` row in `egress_log`) and `scripts/verify_rule_signing.sh` (hermetic local HTTPS test against built `bin/umbrald` and `bin/umb` via `SSL_CERT_FILE`). `./scripts/verify_rule_signing.sh --negative-only` passed against the real built binaries. Still pending to close `T-HRD-01`: the Tech Lead signing a scratch `rules.json` offline with `umbral-rules-2026a.key.age` (USB drive) and running `./scripts/verify_rule_signing.sh <rules.json> <rules.json.sig>`. |
+| 2026-12-02 | T-PKG-09 … T-PKG-15 | added, ratified | The Tech Lead ratified delta `2026-12-distribution-packages` (PRD 1.28 §6.14 `REQ-PKG-010` … `REQ-PKG-016`, Tech 1.124 §9 & §9.3), archived in `changes/_archive/2026-12-distribution-packages/`: release 0.1.0 multi-platform packages for Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, and macOS `.dmg`, splitting headless `umbral` (CLI/TUI + daemon) from `umbral-desktop` on Linux and macOS. |
