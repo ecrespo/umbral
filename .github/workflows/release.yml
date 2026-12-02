@@ -107,6 +107,16 @@ jobs:
           path: dist
           pattern: packages-*
           merge-multiple: true
+      # GitHub rewrites an asset name's characters outside letters, digits, `.`, `_` and `-`
+      # (a prerelease .deb's `~` became `.` on v0.1.0-rc.1's first run), so SHA256SUMS named a
+      # file no download had. The .deb is renamed before the sums: dpkg reads its version from
+      # the control file, which keeps the `~` apt orders a prerelease by.
+      - name: Asset names GitHub serves unchanged
+        working-directory: dist
+        run: |
+          for f in umbral_*.deb; do
+            if [[ "$f" == *"~"* ]]; then mv -v "$f" "${f//\~/-}"; fi
+          done
       - name: SHA256SUMS over every package
         working-directory: dist
         run: |
@@ -138,6 +148,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c --strict SHA256SUMS
+          for asset in *; do
+            [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "release: GitHub would rename $asset; SHA256SUMS would not match a download" >&2; exit 1; }
+          done
           packages=(umbral_*.deb umbral-*.tar.gz)
           if [ "${#packages[@]}" -ne 3 ] || [ "$(wc -l < SHA256SUMS)" -ne 3 ]; then
             echo "release: want the .deb and two tar.gz archives, each in SHA256SUMS; have ${packages[*]}" >&2
@@ -156,7 +169,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          prerelease=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease) # v0.1.0-rc.1, not v0.1.0
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
             --title "Umbral ${GITHUB_REF_NAME#v}" \
             --notes "Verify a download: \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`." \
             dist/umbral_*.deb dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json

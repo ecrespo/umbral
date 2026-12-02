@@ -2539,9 +2539,12 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
   there is no release-signing key to keep — then checks what it made before it releases
   anything: `sha256sum -c`, every package listed, and each package's provenance and SBOM
   attestations verified as signed by this workflow at this tag, so a run that lost an
-  attestation step fails; and leaves a draft release a person publishes. The
-  macOS archive is attested and not notarised. The workflow has not run yet; its first run is
-  T-REL-03.
+  attestation step fails; and leaves a draft release a person publishes, marked a
+  pre-release when the tag has a `-` (`v0.1.0-rc.1`). GitHub rewrites an asset name's
+  characters outside letters, digits, `.`, `_` and `-`, so the `.deb` is renamed before the sums
+  (a prerelease's `~` becomes `-`; the control file keeps `0.1.0~rc.1`), and the check refuses
+  any asset whose name GitHub would change. The macOS archive is attested and not notarised.
+  Its first run, T-REL-03 on `v0.1.0-rc.1`, found that rename.
 
 ## 10. Open Questions
 
