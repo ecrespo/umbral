@@ -170,3 +170,109 @@ func TestQuotedDiffPathsAreUnquoted_REQ_WT_003(t *testing.T) {
 		t.Fatalf("files = %+v", files)
 	}
 }
+
+// TestLandingWarningsMatchHooksAndFSMonitor_REQ_WT_003: LandingWarnings flags every added or
+// modified file under a configured hooks path or named by a configured fsmonitor inside the
+// repository, ignores deletions and sibling prefixes, and stays silent when neither matches
+// (T-HRD-41).
+func TestLandingWarningsMatchHooksAndFSMonitor_REQ_WT_003(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		files []FileDiff
+		cfg   LandingConfig
+		want  []struct {
+			kind    LandingWarningKind
+			path    string
+			setting string
+		}
+	}{
+		{
+			name:  "relative hooksPath matches added hook, ignores sibling and deleted",
+			files: []FileDiff{{Path: ".hooks/pre-commit", Status: "added"}, {Path: ".hooks/deleted-hook", Status: "deleted"}, {Path: ".hooks-extra/pre-commit", Status: "added"}, {Path: "a.go", Status: "modified"}},
+			cfg:   LandingConfig{HooksPathRaw: ".hooks", HooksPaths: []string{".hooks"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindHook, ".hooks/pre-commit", "core.hooksPath"}},
+		},
+		{
+			name:  "hooksPath dot matches any added or modified file",
+			files: []FileDiff{{Path: "pre-commit", Status: "added"}, {Path: "old", Status: "deleted"}},
+			cfg:   LandingConfig{HooksPathRaw: ".", HooksPaths: []string{"."}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindHook, "pre-commit", "core.hooksPath"}},
+		},
+		{
+			name:  "hooksPath itself replaced as a symlink or file",
+			files: []FileDiff{{Path: ".hooks", Status: "added"}},
+			cfg:   LandingConfig{HooksPathRaw: ".hooks", HooksPaths: []string{".hooks"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindHook, ".hooks", "core.hooksPath"}},
+		},
+		{
+			name:  "no relative hooksPath emits no warning",
+			files: []FileDiff{{Path: ".hooks/pre-commit", Status: "added"}},
+			cfg:   LandingConfig{},
+		},
+		{
+			name:  "fsmonitor matches exact file and parent replacement, ignores sibling and deleted",
+			files: []FileDiff{{Path: "tools/fsmon", Status: "modified"}, {Path: "tools/fsmon2", Status: "added"}, {Path: "tools/old", Status: "deleted"}},
+			cfg:   LandingConfig{FSMonitorRaw: "tools/fsmon", FSMonitorPaths: []string{"tools/fsmon"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindFSMonitor, "tools/fsmon", "core.fsmonitor"}},
+		},
+		{
+			name:  "fsmonitor ancestor replaced by symlink",
+			files: []FileDiff{{Path: "tools", Status: "added"}},
+			cfg:   LandingConfig{FSMonitorRaw: "tools/fsmon", FSMonitorPaths: []string{"tools/fsmon"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindFSMonitor, "tools", "core.fsmonitor"}},
+		},
+		{
+			name:  "both hook and fsmonitor on same file emit both warnings, sorted",
+			files: []FileDiff{{Path: ".hooks/fsmon", Status: "added"}},
+			cfg:   LandingConfig{HooksPathRaw: ".hooks", HooksPaths: []string{".hooks"}, FSMonitorRaw: ".hooks/fsmon", FSMonitorPaths: []string{".hooks/fsmon"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{
+				{WarningKindFSMonitor, ".hooks/fsmon", "core.fsmonitor"},
+				{WarningKindHook, ".hooks/fsmon", "core.hooksPath"},
+			},
+		},
+		{
+			name:  "duplicate resolved paths deduplicate per file and kind",
+			files: []FileDiff{{Path: ".hooks/pre-commit", Status: "modified"}},
+			cfg:   LandingConfig{HooksPathRaw: ".hooks", HooksPaths: []string{".hooks", ".hooks"}},
+			want: []struct {
+				kind          LandingWarningKind
+				path, setting string
+			}{{WarningKindHook, ".hooks/pre-commit", "core.hooksPath"}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := LandingWarnings(tc.files, tc.cfg)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %+v, want %d warnings (%+v)", got, len(tc.want), tc.want)
+			}
+			for i, w := range tc.want {
+				if got[i].Kind != w.kind || got[i].Path != w.path || got[i].Setting != w.setting {
+					t.Errorf("warning[%d] = %+v, want %+v", i, got[i], w)
+				}
+				if !strings.Contains(got[i].Message, "landing will run") || !strings.Contains(got[i].Message, w.path) {
+					t.Errorf("warning[%d].Message = %q, want it to say landing will run %q", i, got[i].Message, w.path)
+				}
+			}
+		})
+	}
+}

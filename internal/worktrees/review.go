@@ -61,7 +61,7 @@ func (s *Service) RejectHunks(ctx context.Context, req domain.RejectRequest) (do
 	if err != nil {
 		return domain.DiffResult{}, err
 	}
-	return domain.DiffResult{Files: domain.ParseUnifiedDiff(text), Revision: revision}, nil
+	return s.diffResult(ctx, w.RepoRoot, text, revision)
 }
 
 // Files lists the worktree's content as a merge would read it, each path with its diff status;

@@ -191,9 +191,18 @@ func handleWorktreeGet(ctx context.Context, c *conn, raw json.RawMessage) (any, 
 
 // The diff's wire shapes (§5.41).
 type worktreeDiffResult struct {
-	WorktreeID string             `json:"worktree_id"`
-	Revision   string             `json:"revision"`
-	Files      []worktreeDiffFile `json:"files"`
+	WorktreeID string                `json:"worktree_id"`
+	Revision   string                `json:"revision"`
+	Files      []worktreeDiffFile    `json:"files"`
+	Warnings   []worktreeDiffWarning `json:"warnings,omitempty"`
+}
+
+type worktreeDiffWarning struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Setting string `json:"setting"`
+	Value   string `json:"value"`
+	Message string `json:"message"`
 }
 
 type worktreeDiffFile struct {
@@ -222,7 +231,20 @@ func handleWorktreeDiff(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, err
 	}
-	return worktreeDiffResult{WorktreeID: id, Revision: d.Revision, Files: toWireDiffFiles(d.Files)}, nil
+	return toWireDiffResult(id, d), nil
+}
+
+func toWireDiffResult(id string, d wtdomain.DiffResult) worktreeDiffResult {
+	res := worktreeDiffResult{WorktreeID: id, Revision: d.Revision, Files: toWireDiffFiles(d.Files)}
+	if len(d.Warnings) > 0 {
+		res.Warnings = make([]worktreeDiffWarning, 0, len(d.Warnings))
+		for _, w := range d.Warnings {
+			res.Warnings = append(res.Warnings, worktreeDiffWarning{
+				Kind: string(w.Kind), Path: w.Path, Setting: w.Setting, Value: w.Value, Message: w.Message,
+			})
+		}
+	}
+	return res
 }
 
 // toWireDiffFiles is §5.41's `files`, which an Approval's `hunks` shares (§4).
@@ -275,7 +297,7 @@ func handleWorktreeRejectHunks(ctx context.Context, c *conn, raw json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	return worktreeDiffResult{WorktreeID: p.WorktreeID, Revision: d.Revision, Files: toWireDiffFiles(d.Files)}, nil
+	return toWireDiffResult(p.WorktreeID, d), nil
 }
 
 type worktreeFilesResult struct {

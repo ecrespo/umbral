@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Decision 7 and the open question of T-HRD-29's review were decided by the Tech Lead the same day ("Si ya están todas corregidas, se pueden publicar junto con su corrección"; "Avisarlo en la revisión, aceptarlo como está"); T-HRD-41 is the review's warning. Not archived until T-HRD-41 is done. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
+| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Decision 7 and the open question of T-HRD-29's review were decided by the Tech Lead the same day ("Si ya están todas corregidas, se pueden publicar junto con su corrección"; "Avisarlo en la revisión, aceptarlo como está"); T-HRD-41 (addendum J, 2026-12-02) is implemented and awaits the Tech Lead's review before archiving. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
 | **Date** | 2026-11-30 |
 | **Task** | T-HRD-24 … T-HRD-38 |
 | **REQ** | none reworded yet: REQ-SEC-005, 006, 007, 010, REQ-ACP-004, REQ-CTX-003, REQ-WT-003, REQ-SBX-001, REQ-TERM-011, REQ-RMT-001, REQ-ORC-004 and REQ-TUI-001 as they stand; decisions 4 and 5 may reword REQ-SEC-006 and REQ-TERM-011 |
@@ -373,6 +373,36 @@ Lead's review.
   the TUI, `umb block last` and the desktop. `umb ai` and `umb thread` print the model's text,
   not the PTY's, as they always have; whether they should escape it is left to the Tech Lead.
 
+## Addendum J — T-HRD-41, landing-execution warnings in worktree review (2026-12-02)
+
+Approved by the implementing agent under the Tech Lead's standing Hardening instruction, pending
+the Tech Lead's review.
+
+- **J1. Structured optional `warnings` on `worktree.diff` and `worktree.reject_hunks` (API 1.74
+  §5.41).** Each entry carries `{kind, path, setting, value, message}`, with `kind` `"hook"` or
+  `"fsmonitor"`. Omitted when empty, so diffs without warnings keep their exact wire shape.
+  `worktree.reject_hunks` recomputes the warnings on the refreshed diff, so rejecting the hunks
+  that added a hook or fsmonitor clears the warning immediately.
+- **J2. What matches.** `git -C <repoRoot> config --null --get` reads `core.hooksPath` and
+  `core.fsmonitor` across all git config levels (expanding leading `~` with `--type=path`). Both
+  relative paths and absolute paths resolving inside `repoRoot` — including through symlinks
+  along existing prefixes inside `repoRoot` — are matched. For `core.hooksPath`, any added or
+  modified file (mode-only and binary changes included, deletions excluded) at or under the
+  hooks path warns; for `core.fsmonitor`, non-boolean values are checked both as a path and as
+  shell tokens with a path separator or absolute path (ignoring git booleans and bare `PATH`
+  names), matching the exact target or any ancestor replaced in the diff. Matching folds case on
+  macOS and Windows.
+- **J3. Clients.** The two clients that review `worktree.diff` show the warnings: `umb worktree
+  diff` and `umb worktree merge` print every warning escaped through `printable` right above
+  `revision` (and `--json` preserves `warnings`), and the desktop's Worktrees tab draws a
+  `.diff-warnings` banner above the diff, marks each offending file header, and repeats the
+  warned paths in the Merge confirmation prompt. The TUI has no worktree diff or merge view, so
+  `internal/tui/` is untouched.
+- **J4. Residuals, stated.** `core.fsmonitor` invoked via shell indirection without a path token
+  (e.g. `eval` or a wrapper outside the repository that later sources a file inside it) is not
+  parsed; neither are relative filter driver commands, which the Tech Lead accepted as-is on
+  2026-12-01.
+
 ## Spec changes
 
 - `specs/tasks/umbral-hardening-tasks.md`: T-HRD-24 … T-HRD-38, their matrix rows and an
@@ -401,6 +431,10 @@ Lead's review.
 - Addendum E (T-HRD-33): API 1.68 §5.8 and Data Model 1.30 §6 step 5 — a pending command's
   argument holding a control, format or line-separator character is typed ANSI-C quoted, its
   bytes escaped.
+- Addendum J (T-HRD-41): API 1.74 §5.41 and Tech 1.123 §5.2, §5.3h, §9.4 — `worktree.diff` and
+  `worktree.reject_hunks` carry optional `warnings` for added or modified files under
+  `core.hooksPath` or named by `core.fsmonitor` inside the repository; `umb worktree diff`/`merge`
+  and the desktop's Worktrees review display them.
 
 ## Verification
 

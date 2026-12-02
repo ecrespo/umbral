@@ -843,20 +843,21 @@ its matrix lists commands.
   red. `task desktop` builds the window, and the desktop smoke under xvfb has the window trust a
   held server against a real daemon (`scripts/fake_mcp_server.py`).
 
-### [ ] T-HRD-41 · The review warns of a hook or fsmonitor the approved diff brings
+### [x] 2026-12-02 T-HRD-41 · The review warns of a hook or fsmonitor the approved diff brings
 - **What:** the Tech Lead's answer to the open question T-HRD-29's review raised (delta
   `2026-11-security-audit`, "Avisarlo en la revisión, aceptarlo como está"). Landing keeps
   running, in the main copy, what the user's configuration names, as the user's `git commit`
   would (REQ-WT-004). But when the approved diff adds or changes a file under a relative
-  `core.hooksPath`, or the file a relative `core.fsmonitor` names, `worktree.diff` marks it,
-  and the TUI, the desktop's review and `umb worktree diff` say that landing will run it.
+  `core.hooksPath`, or the file a relative `core.fsmonitor` names, `worktree.diff` (and
+  `worktree.reject_hunks`) marks it, and the desktop's review and `umb worktree diff`/`merge`
+  say that landing will run it (the TUI has no worktree diff or merge view).
 - **REQ:** Art. 5; REQ-WT-003, REQ-WT-004
-- **Files:** `internal/worktrees/`, `internal/api/` (the diff's wire type), `internal/tui/`,
-  `internal/desktop/`, `cmd/umb/`
+- **Files:** `internal/worktrees/`, `internal/api/` (the diff's wire type),
+  `cmd/umbral-desktop/frontend/`, `cmd/umb/`
 - **Depends on:** T-HRD-29
 - **Done:** a test with a relative `core.hooksPath` and a diff adding `pre-commit` under it reads
   the warning from `worktree.diff`, and one with no relative hooks path reads none; the clients
-  show it. API §5.25 and Tech §5.3 say what is marked.
+  show it. API §5.41 and Tech §5.2/§5.3h/§9.4 say what is marked.
 
 ## Traceability matrix (hardening)
 
@@ -912,6 +913,7 @@ its matrix lists commands.
 | REQ-ORC-004 | T-HRD-36 (L13) | TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004, TestAnExitedShellsReusedPidIsNotAnAgent_REQ_ORC_004, TestOnePassDoesNotEndAnExitedShellsSession_REQ_ORC_004 |
 | REQ-SEC-007 | T-HRD-37 (L14) | TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007, TestARuntimeDirectoryThatIsALinkIsRefused_REQ_SEC_007, TestARuntimeDirectoryAnotherUserOwnsIsRefused_REQ_SEC_007, TestAutostartRefusesARuntimeDirectorySomeoneElseMade_REQ_SEC_007 |
 | REQ-TUI-001 | T-HRD-38 (L15) | TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001, TestTheStatusLineDrawsNoControlCharacter_REQ_TUI_001, TestBlockLastPrintsNoControlCharacter_REQ_CLI_002 |
+| REQ-WT-003, REQ-WT-004 | T-HRD-41 | TestLandingWarningsMatchHooksAndFSMonitor_REQ_WT_003, TestWorktreeDiffWarnsOfLandingHooksAndFSMonitor_REQ_WT_003, TestWorktreeDiffWarnsThroughSymlinkAndModeChange_REQ_WT_003, TestWorktreeDiffCarriesLandingWarnings_REQ_WT_003, TestUmbWorktreeDiffWarnsOfLandingExecution_REQ_WT_003, TestTheDesktopReceivesLandingWarnings_REQ_WT_003 |
 
 ## Execution log
 
@@ -989,3 +991,4 @@ its matrix lists commands.
 | 2026-12-01 | T-HRD-41, — | added, decided | The Tech Lead decided delta `2026-11-security-audit`'s decision 7 ("Si ya están todas corregidas, se pueden publicar junto con su corrección"): every lead is fixed, so the delta, the tasks and `docs/security/audit-2026-11-30/` are committed and pushed with the fixes, the audit's README and PENDING marked as superseded. And the open question of T-HRD-29's review ("Avisarlo en la revisión, aceptarlo como está"): landing keeps running what the user's configuration names, a relative filter command included, and the review warns of a hook or fsmonitor file the approved diff brings — T-HRD-41, open. The delta stays in `changes/` until T-HRD-41 is done. |
 | 2026-12-01 | T-HRD-32 | test fixed on Windows | PR #109's Windows job failed `TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006`: on Windows every command line asks at the destructive step before taint is read (delta `2026-10-windows-port`, decision 14), so the run's reason was `destructive`. The run-reason assertion is now POSIX-only; the failed fetch's row, an error marked tainted, is still checked on every OS. |
 | 2026-12-01 | T-REL-03 | first run; fixed | The Tech Lead had the tag pushed: `v0.1.0-rc.1` on `develop` (`9fece49`, after PR #109). Release run 46789028860 passed, its verification step included, and left a draft holding the `.deb`, both tar.gz, `SHA256SUMS` and the SBOM; each package's digest carries a SLSA provenance and a CycloneDX SBOM attestation, which the run verified bound to the workflow, the tag and its commit. A download failed `sha256sum -c SHA256SUMS`: GitHub served `umbral_0.1.0~rc.1_amd64.deb` as `umbral_0.1.0.rc.1_amd64.deb` (the same bytes), and the draft was not marked a pre-release. `release.yml` now renames the `.deb` before the sums (`~` to `-`; the control file keeps `0.1.0~rc.1`), refuses any asset name GitHub would change, and marks a tag with `-` a pre-release; the rename step was run locally on both kinds of name. Next: `v0.1.0-rc.2`. Not checked locally: `gh attestation verify` on a download, the installed `gh` predating it. Annotations: `actions/attest-sbom` is deprecated for `actions/attest`, and `mlugg/setup-zig` targets Node 20. |
+| 2026-12-02 | T-HRD-41 | done | Delta `2026-11-security-audit` addendum J (API 1.74 §5.41, Tech 1.123 §5.2, §5.3h, §9.4). Tests written first and red: `TestLandingWarningsMatchHooksAndFSMonitor_REQ_WT_003`, `TestWorktreeDiffWarnsOfLandingHooksAndFSMonitor_REQ_WT_003`, `TestWorktreeDiffCarriesLandingWarnings_REQ_WT_003`, `TestUmbWorktreeDiffWarnsOfLandingExecution_REQ_WT_003`, `TestTheDesktopReceivesLandingWarnings_REQ_WT_003`, plus `TestWorktreeDiffWarnsThroughSymlinkAndModeChange_REQ_WT_003`. `gitcli.LandingConfig` reads `core.hooksPath` and `core.fsmonitor` across git config levels, resolves relative, repo-local absolute, symlinked and shell-wrapped paths, and ignores git booleans and bare `PATH` names; `domain.LandingWarnings` marks every added or modified file (mode-only and binary changes included, deletions excluded). Both `worktree.diff` and `worktree.reject_hunks` return optional `warnings`, so rejecting the hook hunk clears the warning. `umb worktree diff`/`merge` prints every warning escaped through `printable` above `revision` (`--json` keeps `warnings`), and the desktop's Worktrees tab draws a `.diff-warnings` banner, marks each offending file header and repeats the warned paths in the Merge confirmation prompt (verified with Node DOM mock); the TUI has no worktree review view, so `internal/tui/` was not touched. 7/7 mutations killed (skipping `LandingWarnings`, dropping symlink prefix resolution, dropping `shellWords`, warning on deleted files, dropping the slash boundary, dropping `reject_hunks` warnings, printing raw without `printable`). |

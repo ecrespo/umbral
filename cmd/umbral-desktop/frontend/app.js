@@ -387,12 +387,16 @@ async function renderApprovals(view) {
 }
 
 // hunkPicker draws a diff's files (worktree.diff's `files`, an approval's `hunks`) with a
-// checkbox on each hunk, all checked; checked() is the ids still checked.
-function hunkPicker(files) {
+// checkbox on each hunk, all checked; checked() is the ids still checked. When warned maps a
+// file path to landing warnings (T-HRD-41), each warning is drawn right under that file's title.
+function hunkPicker(files, warned) {
   const node = el("div");
   const boxes = [];
   for (const f of files) {
     node.append(el("div", "title", `${f.status} ${f.path}`));
+    for (const w of warned?.get(f.path) ?? []) {
+      node.append(el("div", "error", w.message || `landing will run ${w.path} (${w.setting}=${w.value})`));
+    }
     if (!f.hunks?.length) node.append(el("div", "meta", "no hunks to choose: a binary file or a mode change"));
     for (const h of f.hunks ?? []) {
       const box = document.createElement("input");
@@ -428,11 +432,29 @@ async function renderWorktrees(view) {
       const actions = el("div", "row-actions");
       const body = el("div");
       let picks = null;
+      let warnings = [];
       // showDiff draws a diff — worktree.diff's or reject_hunks' answer — and keeps its revision,
       // which a reject and a merge both name.
       const showDiff = (d) => {
-        picks = hunkPicker(d.files);
-        body.replaceChildren(picks.node);
+        warnings = d.warnings ?? [];
+        const warned = new Map();
+        for (const warn of warnings) {
+          const list = warned.get(warn.path) ?? [];
+          list.push(warn);
+          warned.set(warn.path, list);
+        }
+        picks = hunkPicker(d.files, warned);
+        const nodes = [];
+        if (warnings.length) {
+          const box = el("div", "diff-warnings");
+          box.append(el("div", "title error", "Warning: landing will run files in this diff"));
+          for (const warn of warnings) {
+            box.append(el("div", "error", warn.message || `landing will run ${warn.path} (${warn.setting}=${warn.value})`));
+          }
+          nodes.push(box);
+        }
+        nodes.push(picks.node);
+        body.replaceChildren(...nodes);
         body.dataset.revision = d.revision;
       };
       actions.append(
@@ -451,7 +473,12 @@ async function renderWorktrees(view) {
         button("Merge", () => {
           const revision = body.dataset.revision;
           if (!revision) { status("Show the diff before merging.", true); return; }
-          if (!confirm(`Merge ${w.branch || w.id} as shown in its diff?`)) return;
+          let prompt = `Merge ${w.branch || w.id} as shown in its diff?`;
+          if (warnings.length) {
+            const paths = [...new Set(warnings.map((x) => x.path))].join(", ");
+            prompt += `\n\nWarning: landing will run ${paths}.`;
+          }
+          if (!confirm(prompt)) return;
           call("worktree.merge", { worktree_id: w.id, revision }).then(() => renderView()).catch(failed);
         }, "ok"),
         button("Discard", () => { if (confirm("Discard this worktree and its changes?")) call("worktree.discard", { worktree_id: w.id, confirm: true }).then(() => renderView()).catch(failed); }, "danger"),

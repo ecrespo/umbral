@@ -60,3 +60,4 @@ label.hunk pre { flex: 1; }
 #view textarea { width: 100%; min-height: 40vh; font-family: var(--mono); }
 pre.schema { font: 12px/1.3 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
 .mcp-tools .title, .mcp-tools .msg { overflow-wrap: anywhere; }
+.diff-warnings { border: 1px solid var(--danger); border-radius: 4px; padding: 6px 8px; margin: 6px 0; overflow-wrap: anywhere; }

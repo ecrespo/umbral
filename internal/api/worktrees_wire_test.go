@@ -16,6 +16,7 @@ type fakeWorktreeEngine struct {
 	mu       sync.Mutex
 	rows     map[string]wtdomain.Worktree
 	mergeErr error
+	warnings []wtdomain.LandingWarning
 	merged   []string // "id revision message"
 	listed   [][]string
 	group    *wtdomain.CloseGroupRequest
@@ -56,17 +57,23 @@ func (f *fakeWorktreeEngine) List(_ context.Context, threadIDs []string) ([]wtdo
 }
 
 func (f *fakeWorktreeEngine) Diff(context.Context, string) (wtdomain.DiffResult, error) {
-	return wtdomain.DiffResult{Revision: "rev1", Files: []wtdomain.FileDiff{{
-		Path: "a.txt", Status: "modified",
-		Hunks: []wtdomain.Hunk{{ID: "h1", Header: "@@ -1 +1 @@", Lines: []string{"-one", "+uno"}}},
-	}}}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return wtdomain.DiffResult{
+		Revision: "rev1",
+		Files: []wtdomain.FileDiff{{
+			Path: "a.txt", Status: "modified",
+			Hunks: []wtdomain.Hunk{{ID: "h1", Header: "@@ -1 +1 @@", Lines: []string{"-one", "+uno"}}},
+		}},
+		Warnings: f.warnings,
+	}, nil
 }
 
 func (f *fakeWorktreeEngine) RejectHunks(_ context.Context, req wtdomain.RejectRequest) (wtdomain.DiffResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rejected = append(f.rejected, req)
-	return wtdomain.DiffResult{Revision: "rev2"}, nil
+	return wtdomain.DiffResult{Revision: "rev2", Warnings: f.warnings}, nil
 }
 
 func (f *fakeWorktreeEngine) Files(context.Context, string) (wtdomain.FileTree, error) {
@@ -395,5 +402,35 @@ func TestTheReviewMethodsAreTheUsers_REQ_DSK_002(t *testing.T) {
 		if resp := cli.call(30+i, m, map[string]any{"worktree_id": "wtr_1"}); resp.Error == nil || resp.Error.Data.DomainCode != "METHOD_NOT_FOUND" {
 			t.Errorf("umb called %s: %+v", m, resp.Error)
 		}
+	}
+}
+
+// TestWorktreeDiffCarriesLandingWarnings_REQ_WT_003: worktree.diff and worktree.reject_hunks
+// serialize warnings when present and omit warnings when there are none (API §5.41, T-HRD-41).
+func TestWorktreeDiffCarriesLandingWarnings_REQ_WT_003(t *testing.T) {
+	t.Parallel()
+	engine := newFakeWorktreeEngine()
+	engine.warnings = []wtdomain.LandingWarning{{
+		Kind:    wtdomain.WarningKindHook,
+		Path:    ".hooks/pre-commit",
+		Setting: "core.hooksPath",
+		Value:   ".hooks",
+		Message: "landing will run .hooks/pre-commit (core.hooksPath=.hooks)",
+	}}
+	s := testServerWithConfig(t, Config{Worktrees: engine, WorktreeThreads: &fakeWorktreeThreads{}})
+	c := dial(t, s)
+	c.hello(s.Token(), ClientDesktop)
+
+	wantWarn := `"warnings":[{"kind":"hook","path":".hooks/pre-commit","setting":"core.hooksPath","value":".hooks","message":"landing will run .hooks/pre-commit (core.hooksPath=.hooks)"}]`
+	resp := c.call(2, "worktree.diff", map[string]any{"worktree_id": "wtr_1"})
+	if resp.Error != nil || string(ordered[worktreeDiffResult](t, resp.Result)) !=
+		`{"worktree_id":"wtr_1","revision":"rev1","files":[{"path":"a.txt","status":"modified","binary":false,`+
+			`"hunks":[{"id":"h1","header":"@@ -1 +1 @@","lines":["-one","+uno"]}]}],`+wantWarn+`}` {
+		t.Fatalf("worktree.diff = %s, %+v", resp.Result, resp.Error)
+	}
+	resp = c.call(3, "worktree.reject_hunks", map[string]any{"worktree_id": "wtr_1", "revision": "rev1", "hunk_ids": []string{"h1"}})
+	if resp.Error != nil || string(ordered[worktreeDiffResult](t, resp.Result)) !=
+		`{"worktree_id":"wtr_1","revision":"rev2","files":[],`+wantWarn+`}` {
+		t.Fatalf("worktree.reject_hunks = %s, %+v", resp.Result, resp.Error)
 	}
 }

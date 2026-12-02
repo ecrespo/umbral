@@ -130,3 +130,47 @@ func TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003(t *testing.T) {
 		}
 	})
 }
+
+// TestWorktreeDiffWarnsThroughSymlinkAndModeChange_REQ_WT_003: a symlinked hooksPath inside the
+// repository warns when the target directory receives a file, and a mode-only change (`chmod +x`)
+// on a tracked hook file also warns (T-HRD-41).
+func TestWorktreeDiffWarnsThroughSymlinkAndModeChange_REQ_WT_003(t *testing.T) {
+	t.Run("symlinked hooksPath inside repo", func(t *testing.T) {
+		f := newFixture(t)
+		f.write(f.repo, "scripts/hooks/README", "hooks\n")
+		if err := os.Symlink("scripts/hooks", filepath.Join(f.repo, ".hooks")); err != nil {
+			t.Fatal(err)
+		}
+		f.git(f.repo, "add", "-A")
+		f.git(f.repo, "commit", "-q", "-m", "hooks symlink")
+		f.git(f.repo, "config", "core.hooksPath", ".hooks")
+		w := f.create("thr_a")
+		f.write(w.Path, "scripts/hooks/pre-commit", "#!/bin/sh\necho hi\n")
+		d, err := f.svc.Diff(t.Context(), w.ID)
+		if err != nil {
+			t.Fatalf("Diff: %v", err)
+		}
+		if len(d.Warnings) != 1 || d.Warnings[0].Kind != domain.WarningKindHook || d.Warnings[0].Path != "scripts/hooks/pre-commit" {
+			t.Fatalf("Warnings = %+v, want hook warning for scripts/hooks/pre-commit", d.Warnings)
+		}
+	})
+
+	t.Run("mode-only change on tracked hook", func(t *testing.T) {
+		f := newFixture(t)
+		f.write(f.repo, ".hooks/pre-commit", "#!/bin/sh\necho hi\n")
+		f.git(f.repo, "add", "-A")
+		f.git(f.repo, "commit", "-q", "-m", "non-exec hook")
+		f.git(f.repo, "config", "core.hooksPath", ".hooks")
+		w := f.create("thr_a")
+		if err := os.Chmod(filepath.Join(w.Path, ".hooks", "pre-commit"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d, err := f.svc.Diff(t.Context(), w.ID)
+		if err != nil {
+			t.Fatalf("Diff: %v", err)
+		}
+		if len(d.Warnings) != 1 || d.Warnings[0].Kind != domain.WarningKindHook || d.Warnings[0].Path != ".hooks/pre-commit" {
+			t.Fatalf("Warnings = %+v, want hook warning for mode-changed .hooks/pre-commit", d.Warnings)
+		}
+	})
+}

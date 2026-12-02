@@ -7,6 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -182,12 +185,126 @@ type Hunk = hunks.Hunk
 // ParseUnifiedDiff splits `git diff` output (without renames) into files and hunks.
 func ParseUnifiedDiff(text string) []FileDiff { return hunks.Parse(text) }
 
+// LandingWarningKind names which git configuration causes landing (`worktree.merge`) to execute
+// a file in the reviewed diff (REQ-WT-003, REQ-WT-004, T-HRD-41).
+type LandingWarningKind string
+
+// The kinds of landing-execution warning.
+const (
+	WarningKindHook      LandingWarningKind = "hook"
+	WarningKindFSMonitor LandingWarningKind = "fsmonitor"
+)
+
+// LandingWarning reports a file the diff adds or changes that landing will execute in the main
+// copy under the repository's own git configuration.
+type LandingWarning struct {
+	Kind    LandingWarningKind
+	Path    string // path in the diff
+	Setting string // "core.hooksPath" or "core.fsmonitor"
+	Value   string // configured value as read from git
+	Message string // human-readable explanation
+}
+
+// LandingConfig holds the repository's landing-execution settings resolved relative to the
+// repository's root (slash-separated, "." for the root itself; empty slices when unset or
+// pointing outside the repository).
+type LandingConfig struct {
+	HooksPathRaw   string
+	HooksPaths     []string
+	FSMonitorRaw   string
+	FSMonitorPaths []string
+}
+
 // DiffResult is a worktree's changes and the revision they were read from.
 type DiffResult struct {
 	Files []FileDiff
 	// Revision names the content shown. A merge that passes it lands exactly that content or
 	// nothing (MergeRequest.Revision).
 	Revision string
+	// Warnings lists files in the diff that landing will execute under the repository's own
+	// git configuration (`core.hooksPath`, `core.fsmonitor`, T-HRD-41).
+	Warnings []LandingWarning
+}
+
+// LandingWarnings reports every added or modified file in files that lands under cfg.HooksPaths
+// or at (or replacing an ancestor of) one of cfg.FSMonitorPaths. Deletions are ignored; output
+// is deduplicated per (path, kind) and sorted by (path, kind).
+func LandingWarnings(files []FileDiff, cfg LandingConfig) []LandingWarning {
+	if len(cfg.HooksPaths) == 0 && len(cfg.FSMonitorPaths) == 0 {
+		return nil
+	}
+	type key struct {
+		path string
+		kind LandingWarningKind
+	}
+	seen := map[key]bool{}
+	var out []LandingWarning
+	for _, f := range files {
+		if f.Status == "deleted" {
+			continue
+		}
+		for _, hp := range cfg.HooksPaths {
+			if underDir(f.Path, hp) {
+				k := key{f.Path, WarningKindHook}
+				if !seen[k] {
+					seen[k] = true
+					out = append(out, LandingWarning{
+						Kind:    WarningKindHook,
+						Path:    f.Path,
+						Setting: "core.hooksPath",
+						Value:   cfg.HooksPathRaw,
+						Message: fmt.Sprintf("landing will run %s (core.hooksPath=%s)", f.Path, cfg.HooksPathRaw),
+					})
+				}
+				break
+			}
+		}
+		for _, fp := range cfg.FSMonitorPaths {
+			if matchesFSMonitor(f.Path, fp) {
+				k := key{f.Path, WarningKindFSMonitor}
+				if !seen[k] {
+					seen[k] = true
+					out = append(out, LandingWarning{
+						Kind:    WarningKindFSMonitor,
+						Path:    f.Path,
+						Setting: "core.fsmonitor",
+						Value:   cfg.FSMonitorRaw,
+						Message: fmt.Sprintf("landing will run %s (core.fsmonitor=%s)", f.Path, cfg.FSMonitorRaw),
+					})
+				}
+				break
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b LandingWarning) int {
+		if c := strings.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return strings.Compare(string(a.Kind), string(b.Kind))
+	})
+	return out
+}
+
+func samePath(a, b string) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func hasPathPrefix(p, prefix string) bool {
+	return len(p) > len(prefix) && p[len(prefix)] == '/' && samePath(p[:len(prefix)], prefix)
+}
+
+func underDir(file, dir string) bool {
+	if dir == "." {
+		return true
+	}
+	return samePath(file, dir) || hasPathPrefix(file, dir)
+}
+
+func matchesFSMonitor(file, target string) bool {
+	return samePath(file, target) || hasPathPrefix(target, file)
 }
 
 // MergeRequest is `worktree.merge`.
