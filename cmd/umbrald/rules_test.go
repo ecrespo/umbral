@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +268,89 @@ func TestTheRulesInForceProtectTheirConfiguration_REQ_SEC_010(t *testing.T) {
 		if d.Verdict != secdomain.VerdictAsk || d.Step != secdomain.StepDestructive {
 			t.Errorf("%s: a write into the configuration = %+v, want ask at %q", mode, d, secdomain.StepDestructive)
 		}
+	}
+}
+
+// TestTheSeededDaemonRefusesABundleSignedByAnotherKey_REQ_SEC_013: a daemon started with the
+// real embedded trust seed (umbral-rules-2026a, key_01M7NYMYDJTK4FGC17YAJ1G6XG) fetches a
+// locally served bundle signed with a different key, refuses it as unknown_key, keeps built-in
+// rules in force, and records the refusal in egress_log (T-HRD-01, negative half).
+func TestTheSeededDaemonRefusesABundleSignedByAnotherKey_REQ_SEC_013(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := []byte(`{"version": 1, "destructive": [{"name": "stranger_rule", "pattern": "^stranger-probe( |$)"}]}`)
+	sig, err := secdomain.SignBundle(otherPriv, bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rules.json":
+			_, _ = w.Write(bundle)
+		case "/rules.json.sig":
+			_, _ = w.Write(sig)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	settingsPath := filepath.Join(t.TempDir(), "umbral", "config.toml")
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "umbral.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	egress, err := egresslog.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := bus.New()
+	t.Cleanup(events.Close)
+	rejected := events.Subscribe(secports.KindRuleUpdateRejected)
+
+	active := loadRules(logger, settingsPath)
+	settings := config.Settings{RulesCheck: true, RulesURL: srv.URL + "/rules.json"}
+	manager, err := startRules(ctx, logger, db, settings, egress, func(s string) string { return active.Redact(s).Text }, active, events, nil)
+	if err != nil {
+		t.Fatalf("startRules: %v", err)
+	}
+
+	select {
+	case ev := <-rejected.C():
+		if e, ok := ev.(secports.RuleUpdateRejected); !ok || e.Reason != secdomain.RejectUnknownKey {
+			t.Fatalf("announced %+v, want unknown_key rejection", ev)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for rules.update_rejected from the seeded daemon")
+	}
+
+	st, err := manager.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.TrustKeys) != 1 || st.TrustKeys[0].ID != "key_01M7NYMYDJTK4FGC17YAJ1G6XG" {
+		t.Fatalf("seeded trust keys = %+v, want key_01M7NYMYDJTK4FGC17YAJ1G6XG", st.TrustKeys)
+	}
+	if st.Active.Source != secdomain.SourceBuiltin {
+		t.Errorf("active rules source = %s, want builtin after rejecting stranger bundle", st.Active.Source)
+	}
+	if _, ok := secdomain.MatchDestructive(active.Policy().Destructive, "stranger-probe x"); ok {
+		t.Error("a rule from the untrusted bundle took effect")
+	}
+	var rejRows int
+	if err := db.DB().QueryRowContext(ctx, `SELECT count(*) FROM egress_log WHERE provider = 'umbral-rules:rejected:unknown_key'`).Scan(&rejRows); err != nil || rejRows != 1 {
+		t.Errorf("egress_log rejection rows = %d (%v), want 1", rejRows, err)
+	}
+	var fetchRows int
+	if err := db.DB().QueryRowContext(ctx, `SELECT count(*) FROM egress_log WHERE provider = 'umbral-rules'`).Scan(&fetchRows); err != nil || fetchRows < 2 {
+		t.Errorf("egress_log fetch rows = %d (%v), want at least 2 (bundle + sig)", fetchRows, err)
 	}
 }

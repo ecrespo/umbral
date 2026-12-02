@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Decision 7 and the open question of T-HRD-29's review were decided by the Tech Lead the same day ("Si ya están todas corregidas, se pueden publicar junto con su corrección"; "Avisarlo en la revisión, aceptarlo como está"); T-HRD-41 (addendum J, 2026-12-02) is implemented and awaits the Tech Lead's review before archiving. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
+| **Status** | `RATIFIED` — 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo") for addenda A … I, decision 7 ("Si ya están todas corregidas, se pueden publicar junto con su corrección") and T-HRD-29's open question ("Avisarlo en la revisión, aceptarlo como está"); 2026-12-02 by the Tech Lead for addendum J ("archiva changes/2026-11-security-audit/delta-spec.md y apruebo el addendum"). Archived 2026-12-02. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD") |
 | **Date** | 2026-11-30 |
 | **Task** | T-HRD-24 … T-HRD-38 |
 | **REQ** | none reworded yet: REQ-SEC-005, 006, 007, 010, REQ-ACP-004, REQ-CTX-003, REQ-WT-003, REQ-SBX-001, REQ-TERM-011, REQ-RMT-001, REQ-ORC-004 and REQ-TUI-001 as they stand; decisions 4 and 5 may reword REQ-SEC-006 and REQ-TERM-011 |
@@ -375,8 +375,7 @@ Lead's review.
 
 ## Addendum J — T-HRD-41, landing-execution warnings in worktree review (2026-12-02)
 
-Approved by the implementing agent under the Tech Lead's standing Hardening instruction, pending
-the Tech Lead's review.
+Ratified by the Tech Lead on 2026-12-02 ("apruebo el addendum").
 
 - **J1. Structured optional `warnings` on `worktree.diff` and `worktree.reject_hunks` (API 1.74
   §5.41).** Each entry carries `{kind, path, setting, value, message}`, with `kind` `"hook"` or
