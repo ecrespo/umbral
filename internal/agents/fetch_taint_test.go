@@ -2,6 +2,7 @@ package agents
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,12 @@ func TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006(t *testing.T) {
 			if fetchRow.Status != domain.ToolError || fetchRow.Tainted != c.wantTaint || !strings.Contains(fetchRow.Result, l09Marker) {
 				t.Errorf("the failed fetch's row: status %q tainted %v result %q, want %q, tainted %v, with the error's text",
 					fetchRow.Status, fetchRow.Tainted, fetchRow.Result, domain.ToolError, c.wantTaint)
+			}
+			// On Windows every command line asks at the destructive step, before taint is read
+			// (delta `2026-10-windows-port`, decision 14), so the run's reason is the POSIX
+			// reading's; the failed fetch's row above holds on every OS.
+			if runtime.GOOS == "windows" {
+				return
 			}
 			switch {
 			case c.wantTaint && (runAsk == nil || runAsk.Reason != secdomain.ReasonTainted):
