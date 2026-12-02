@@ -18,6 +18,11 @@ type Servers interface {
 	Add(ctx context.Context, p domain.AddParams) (domain.Server, error)
 	// Remove disconnects the server, takes its tools out of the registry and deletes it.
 	Remove(ctx context.Context, name string) error
+	// Tools is what a connected server offers, for the user to see before trusting it.
+	Tools(ctx context.Context, name string) (domain.Listing, error)
+	// Trust trusts the server, pinned to digest, which must be its current listing's; its
+	// tools are then offered (T-HRD-31).
+	Trust(ctx context.Context, name, digest string) (domain.Server, error)
 }
 
 // Store persists servers (`mcp_servers`).
@@ -29,6 +34,8 @@ type Store interface {
 	Delete(ctx context.Context, name string) error
 	// SetState records a server's connection state and the reason for it.
 	SetState(ctx context.Context, id string, state domain.State, lastError string, now int64) error
+	// SetTrust records a server's trust and the digest it is pinned to ("" when untrusted).
+	SetTrust(ctx context.Context, id string, trust domain.Trust, digest string, now int64) error
 }
 
 // Session is an open connection to one server.
@@ -90,3 +97,18 @@ type ServerState struct {
 
 // EventKind implements bus.Event.
 func (ServerState) EventKind() bus.Kind { return KindServerState }
+
+// KindTrustRequired is a server whose tools are held until the user trusts it. It is not an API
+// notification: cmd/umbrald turns it into a user notification.
+const KindTrustRequired bus.Kind = "mcp.trust_required"
+
+// TrustRequired says a connected server's tools are held (T-HRD-31): it is untrusted, or it was
+// trusted and its tools changed since (Changed).
+type TrustRequired struct {
+	Name    string
+	Tools   int
+	Changed bool
+}
+
+// EventKind implements bus.Event.
+func (TrustRequired) EventKind() bus.Kind { return KindTrustRequired }

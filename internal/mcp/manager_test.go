@@ -29,6 +29,8 @@ func TestAddConnectsAndSyncsTools_REQ_MCP_002(t *testing.T) {
 		t.Fatalf("add answered %+v", got)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	// Added untrusted, its tools are held until the user trusts it (T-HRD-31).
+	r.trust(t, "gitlab")
 	if !r.sink.has("gitlab") {
 		t.Fatal("the registry never got the server's tools")
 	}
@@ -74,6 +76,7 @@ func TestMcpReconnectBackoff_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 
 	// A call in flight when the process dies gets an error.
 	first := conn.last()
@@ -138,6 +141,7 @@ func TestAReconnectedServerServesAgain_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	conn.last().crash()
 	r.await(t, "gitlab", domain.StateUnavailable)
 	r.await(t, "gitlab", domain.StateConnected)
@@ -155,6 +159,7 @@ func TestASilentServerIsUnavailable_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	silent := conn.last()
 	silent.call = func(ctx context.Context, _ string, _ json.RawMessage) (domain.CallResult, error) {
 		<-ctx.Done()
@@ -186,6 +191,7 @@ func TestACancelledCallLeavesTheServerAlone_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	conn.last().call = func(ctx context.Context, _ string, _ json.RawMessage) (domain.CallResult, error) {
 		<-ctx.Done()
 		return domain.CallResult{}, ctx.Err()
@@ -251,6 +257,7 @@ func TestARemoteCallCarryingASecretIsRefused_REQ_MCP_001(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.await(t, p.Name, domain.StateConnected)
+		r.trust(t, p.Name)
 	}
 	secret := json.RawMessage(`{"token":"ghp_secret"}`)
 	if _, err := r.m.Call(t.Context(), "remote", "get_issue", secret); err == nil {

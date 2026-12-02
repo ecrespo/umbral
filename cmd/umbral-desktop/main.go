@@ -38,6 +38,8 @@ type Umbral struct {
 	bridge *desktop.Bridge
 	app    *application.App
 	smoke  string
+	// smokeMcp is the held MCP server a smoke run trusts from the MCP tab, "" for none.
+	smokeMcp string
 }
 
 // Call calls a protocol method the bridge allows.
@@ -60,6 +62,14 @@ func (u *Umbral) Threads(workspaceID string) ([]desktop.ThreadRow, error) {
 	return u.bridge.Threads(workspaceID)
 }
 
+// McpTools hands the page a server's tools and records their digest; TrustMcp trusts the
+// digest the page drew, only when it is that one (REQ-SEC-006).
+func (u *Umbral) McpTools(name string) (desktop.McpListing, error) { return u.bridge.McpTools(name) }
+
+func (u *Umbral) TrustMcp(name, digest string) (json.RawMessage, error) {
+	return u.bridge.TrustMcp(name, digest)
+}
+
 // Version is the client's version, shown in the window.
 func (u *Umbral) Version() string { return version }
 
@@ -75,7 +85,11 @@ func (u *Umbral) Home() string {
 // SmokeMarker is the text a smoke run types into the first pane, "" otherwise.
 func (u *Umbral) SmokeMarker() string { return u.smoke }
 
-// SmokeDone ends a smoke run: the page saw the marker's output drawn in a pane.
+// SmokeMcp is the held MCP server a smoke run shows and trusts from the MCP tab, "" for none.
+func (u *Umbral) SmokeMcp() string { return u.smokeMcp }
+
+// SmokeDone ends a smoke run: the page saw the marker's output drawn in a pane, and, when the
+// run names an MCP server, trusted it from the MCP tab (text then ends with `|mcp:trusted`).
 func (u *Umbral) SmokeDone(text string) {
 	if u.smoke == "" {
 		return
@@ -87,6 +101,13 @@ func (u *Umbral) SmokeDone(text string) {
 		os.Exit(1)
 	}
 	log.Print("smoke: drawn")
+	if u.smokeMcp != "" {
+		if !strings.HasSuffix(text, "|mcp:trusted") {
+			log.Printf("smoke: the MCP tab did not trust %s: %q", u.smokeMcp, text)
+			os.Exit(1)
+		}
+		log.Print("smoke: mcp trusted")
+	}
 	u.app.Quit()
 }
 
@@ -104,7 +125,7 @@ func main() {
 	}
 	stream := client.NewUnboundedStream(c)
 
-	u := &Umbral{smoke: os.Getenv("UMBRAL_DESKTOP_SMOKE")}
+	u := &Umbral{smoke: os.Getenv("UMBRAL_DESKTOP_SMOKE"), smokeMcp: os.Getenv("UMBRAL_DESKTOP_SMOKE_MCP")}
 	// The marker is typed into a shell by the page, so it is digits only.
 	if strings.Trim(u.smoke, "0123456789") != "" {
 		log.Fatalf("umbral-desktop: UMBRAL_DESKTOP_SMOKE is %q, want digits", u.smoke)

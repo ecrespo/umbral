@@ -119,6 +119,10 @@ components:
   # worktree engine, the tools and the API read one diff the same way without reaching each
   # other. A domain may use it, as it would the standard library.
   hunks:  { in: internal/hunks }
+  # The environment and the no-remote guards every `git` the daemon runs starts with
+  # (T-HRD-28). A leaf with the standard library only, so the context adapter and the worktree
+  # engine build it the same way without reaching each other.
+  gitenv: { in: internal/gitenv }
   # The channel a newer umbrald takes a running one's sessions over (T-F2-40): frames and
   # descriptors on a Unix socket. A leaf on the standard library and x/sys; what the frames
   # mean belongs to cmd/umbrald, the only place that reaches every module a handoff touches.
@@ -427,6 +431,8 @@ deps:
       - context-domain
       - llmgw-domain
       - security-domain
+      # Git's environment and no-remote guards, shared with the worktree engine (T-HRD-28).
+      - gitenv
   security-adapters:
     anyVendorDeps: true
     mayDependOn:
@@ -818,6 +824,12 @@ deps:
       - workspaces-domain
       - workspaces-adapters
       - sessions-domain
+      # A test package that composes the real sessions module under the workspaces
+      # service, as cmd/umbrald does, to type a pending command into a real bash
+      # (T-HRD-33, REQ-TERM-011). It holds tests only, so nothing ships wired here.
+      - sessions-service
+      - sessions-ports
+      - sessions-adapters
       - store
       - bus
 
@@ -895,6 +907,8 @@ deps:
       - worktrees-ports
       - worktrees-domain
       - store
+      # Git's environment and no-remote guards, shared with the context adapter (T-HRD-28).
+      - gitenv
 
   worktrees-service:
     anyVendorDeps: false

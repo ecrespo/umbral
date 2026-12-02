@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	acpdomain "github.com/ecrespo/umbral/internal/acp/domain"
 	acpports "github.com/ecrespo/umbral/internal/acp/ports"
@@ -81,6 +84,115 @@ func resolved(path string) string {
 	return filepath.Clean(path)
 }
 
+// gitDirs are the `.git` entries found walking up from each of dirs to the root (T-HRD-30):
+// a directory, a file naming one — a submodule's checkout, a separate git directory, which an
+// agent could point at a git directory of its own whose configuration names a command — or a
+// link, each named where it is and never followed or read. No git runs either: dirs are the
+// agent's, and a git run there runs what its configuration names (T-HRD-28). own is the
+// daemon's worktree's `.git`, left out while it is a plain file: no git of the daemon's
+// believes it (Tech §5.3); made a directory or a link, it counts.
+func gitDirs(own string, dirs ...string) []string {
+	var found []string
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		for d := dir; d != ""; {
+			dotgit := filepath.Join(d, ".git")
+			info, err := os.Lstat(dotgit)
+			if err == nil && (dotgit != own || !info.Mode().IsRegular()) && !seen[dotgit] {
+				seen[dotgit] = true
+				found = append(found, dotgit)
+			}
+			parent := filepath.Dir(d)
+			if parent == d {
+				break
+			}
+			d = parent
+		}
+	}
+	return found
+}
+
+// repoScanLimit is how many entries the scan for repositories below the write entries reads
+// at one launch before it refuses: a tree that large is not checked, so it is not confined.
+const repoScanLimit = 100_000
+
+// reposBelow is the first repository found below dirs, each read down without following a
+// link (T-HRD-30): a `.git` of any kind, or a bare repository, which a rule on dirs would let
+// the agent plant hooks or configuration in. A tree past limit entries or one that cannot be
+// read is an error: what was not checked is not confined.
+func reposBelow(dirs []string, limit int) (string, error) {
+	if limit <= 0 {
+		limit = repoScanLimit
+	}
+	read := 0
+	for _, dir := range dirs {
+		found := ""
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				return nil // gone while read: nothing to write there
+			case err != nil:
+				return err
+			}
+			if read++; read > limit {
+				return fmt.Errorf("more than %d entries under %s to check for a repository", limit, dir)
+			}
+			// EqualFold: a case-insensitive filesystem reads `.GIT` as `.git`, and matching more
+			// only refuses more.
+			if (path != dir && strings.EqualFold(d.Name(), ".git")) || (d.IsDir() && gitDir(path)) {
+				found = path
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("cannot check %s for a repository: %w", dir, err)
+		}
+		if found != "" {
+			return found, nil
+		}
+	}
+	return "", nil
+}
+
+// gitDir says dir is laid out as a git directory as git reads one: a HEAD — a file, or a link
+// as git's legacy symbolic HEAD is — with objects and refs, each a directory or a link to one
+// as a shared object store is, or with a commondir naming the rest, as a linked worktree's
+// record does. Nothing is followed; matching more only refuses more.
+func gitDir(dir string) bool {
+	present := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil
+	}
+	if !present("HEAD") {
+		return false
+	}
+	return present("commondir") || (present("objects") && present("refs"))
+}
+
+// withGit fills a.Git (T-HRD-30): the `.git` entries above each write entry, and the first
+// repository below one. The daemon's own worktree is not read down — git checks out no `.git`,
+// so what one there holds the agent made, which a git of the daemon's does not believe — nor
+// is the isolation root, which the daemon makes.
+func (c acpConfiner) withGit(a sandboxdomain.Agent) (sandboxdomain.Agent, error) {
+	own := ""
+	scan := append([]string(nil), a.Extra...)
+	if a.OwnWorktree {
+		own = filepath.Join(a.WorkDir, ".git")
+	} else {
+		scan = append(scan, a.WorkDir)
+	}
+	a.Git = gitDirs(own, append([]string{a.WorkDir}, a.Extra...)...)
+	below, err := reposBelow(scan, c.scanLimit)
+	if err != nil {
+		return a, fmt.Errorf("%w: %w", sandboxdomain.ErrProfile, err)
+	}
+	if below != "" {
+		a.Git = append(a.Git, below)
+	}
+	return a, nil
+}
+
 // newSandbox builds the sandbox of this system and the confiner of hosted agents, and checks
 // `[sandbox] write` against the directories the daemon protects: its data and runtime
 // directories, and the code cache. An entry that reaches one — itself or through a symbolic
@@ -138,6 +250,9 @@ type acpConfiner struct {
 	// worktrees and homes are where the daemon makes a thread's worktree, under
 	// `<repository>/<thread>`, and an agent's isolation root, under `<thread>`.
 	worktrees, homes string
+	// scanLimit is how many entries the scan for repositories below a write entry reads
+	// before it refuses; zero is repoScanLimit.
+	scanLimit int
 }
 
 var _ acpports.Confiner = acpConfiner{}
@@ -162,6 +277,10 @@ func (c acpConfiner) Confine(req acpdomain.Confinement, argv []string) ([]string
 		// The one directory inside Umbral's data a thread may work in: the worktree the
 		// daemon made for it, `<worktrees>/<repository>/<thread>`.
 		OwnWorktree: filepath.Dir(filepath.Dir(dir)) == c.worktrees && filepath.Base(dir) == req.ThreadID,
+	}
+	agent, err := c.withGit(agent)
+	if err != nil {
+		return nil, err
 	}
 	profile, err := sandboxdomain.AgentProfile(agent)
 	if err != nil {

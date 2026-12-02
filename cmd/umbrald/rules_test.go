@@ -243,3 +243,28 @@ func TestARejectedBundleNotifiesTheUser_REQ_SEC_013(t *testing.T) {
 		t.Errorf("notification: %+v", got)
 	}
 }
+
+// TestTheRulesInForceProtectTheirConfiguration_REQ_SEC_010: the rule set the daemon starts with
+// carries the configuration directory beside config.toml, resolved through a link above it,
+// so a write into it — the rule overrides included — asks in every mode (T-HRD-27).
+func TestTheRulesInForceProtectTheirConfiguration_REQ_SEC_010(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(link, ".config", "umbral", "config.toml") // not made yet
+	active := loadRules(slog.New(slog.DiscardHandler), settings)
+	target := filepath.Join(real, ".config", "umbral", "rules", "zz.json")
+	for _, mode := range []secdomain.Mode{secdomain.ModeAutoEdit, secdomain.ModeFullAuto} {
+		d := active.Policy().Decide(secdomain.Action{
+			Tool: "write_file", Risk: secdomain.RiskWriteFS, Target: target, Cwd: real, WriteRoot: real,
+		}, mode, nil, false)
+		if d.Verdict != secdomain.VerdictAsk || d.Step != secdomain.StepDestructive {
+			t.Errorf("%s: a write into the configuration = %+v, want ask at %q", mode, d, secdomain.StepDestructive)
+		}
+	}
+}

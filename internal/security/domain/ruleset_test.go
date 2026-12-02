@@ -37,9 +37,10 @@ func TestParseRulesRefusesWhatItCannotTrust_REQ_SEC_010(t *testing.T) {
 		"a destructive group": `{"destructive": [{"name": "x", "pattern": "a", "group": 0}]}`,
 		"a null document":     `null`,
 		// The trace's names for a line the floor cannot read (delta `2026-10-shell-parser`).
-		"a reserved name":  `{"destructive": [{"name": "dynamic_word", "pattern": "a"}]}`,
-		"another reserved": `{"destructive": [{"name": "stdin_script", "pattern": "a"}]}`,
-		"a third reserved": `{"destructive": [{"name": "unparseable", "pattern": "a"}]}`,
+		"a reserved name":         `{"destructive": [{"name": "dynamic_word", "pattern": "a"}]}`,
+		"another reserved":        `{"destructive": [{"name": "stdin_script", "pattern": "a"}]}`,
+		"a third reserved":        `{"destructive": [{"name": "unparseable", "pattern": "a"}]}`,
+		"the configuration floor": `{"destructive": [{"name": "umbral_config", "pattern": "a"}]}`,
 	} {
 		if _, err := ParseRules([]byte(body)); !errors.Is(err, ErrInvalidRules) {
 			t.Errorf("%s: %v, want ErrInvalidRules", name, err)
@@ -47,9 +48,10 @@ func TestParseRulesRefusesWhatItCannotTrust_REQ_SEC_010(t *testing.T) {
 	}
 }
 
-// TestLocalRulesWinOverTheBase_REQ_SEC_010: an override with a base rule's name replaces it,
-// a new name is added, local rules run first, and no override leaves the base as it was —
-// never an empty set.
+// TestLocalRulesWinOverTheBase_REQ_SEC_010: local rules run first and are added to the base,
+// one with a base rule's name beside it — never in its place, so no local file removes a
+// built-in or bundled rule (T-HRD-27) — while between overrides the later replaces the earlier;
+// no override leaves the base as it was, never an empty set.
 func TestLocalRulesWinOverTheBase_REQ_SEC_010(t *testing.T) {
 	t.Parallel()
 	base := BuiltinRules()
@@ -81,8 +83,11 @@ func TestLocalRulesWinOverTheBase_REQ_SEC_010(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 || len(got.Destructive) != len(base.Destructive) {
-		t.Errorf("rm_recursive appears %d times among %d patterns; want it replaced, not added", n, len(got.Destructive))
+	if n != 2 || len(got.Destructive) != len(base.Destructive)+1 {
+		t.Errorf("rm_recursive appears %d times among %d patterns; want the local one added beside the base's", n, len(got.Destructive))
+	}
+	if name, ok := MatchDestructive(got.Destructive, "rm -rf x"); !ok || name != "rm_recursive" {
+		t.Errorf("the base's rm_recursive no longer applies: %q %v", name, ok)
 	}
 	if r := (Redactor{Rules: got.Redaction}).Redact("token acme_12345678 here"); !strings.Contains(r.Text, "[REDACTED:acme_token]") {
 		t.Errorf("the local redaction rule did not apply: %q", r.Text)

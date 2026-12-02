@@ -26,8 +26,31 @@ func rulesDir(settingsPath string) string {
 // loadRules builds the rule set in force at start: the built-in rules, with the override
 // directory's valid files on top (T-F1-29). The agent runtime, policy.explain and every
 // redaction read the one value returned, so they cannot disagree.
+//
+// The directory holding config.toml — its models.toml and the overrides beside it — is
+// protected: a write into it asks in every mode (T-HRD-27), matched on the resolved path every
+// turn decides on, so it is resolved here too, through its nearest existing ancestor.
 func loadRules(logger *slog.Logger, settingsPath string) *rules.Active {
-	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)))
+	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)),
+		resolvedAbove(filepath.Dir(settingsPath)))
+}
+
+// resolvedAbove is path with its nearest existing ancestor's links resolved, the rest joined
+// as written.
+func resolvedAbove(path string) string {
+	path = filepath.Clean(path)
+	var rest []string
+	for d := path; ; {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(append([]string{real}, rest...)...)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return path
+		}
+		rest = append([]string{filepath.Base(d)}, rest...)
+		d = parent
+	}
 }
 
 // startRules builds the rule manager over the database, applies the trust seed and the active

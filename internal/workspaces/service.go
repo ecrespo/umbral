@@ -825,8 +825,9 @@ func (s *Service) ExportLayout(ctx context.Context, tabID string) (domain.Layout
 	return s.Layout(ctx, tabID)
 }
 
-// ApplyLayout is REQ-WS-005: a tab that reproduces the structure, labels, cwd, env and
-// commands of a portable tree, and a response that says what it did not reproduce.
+// ApplyLayout is REQ-WS-005: a tab that reproduces the structure, labels, cwd and commands of a
+// portable tree, its env only with the user's consent (ApplyEnv), and a response that says what
+// it did not reproduce.
 //
 // The tree is validated before anything is written. A layout comes from outside — exported
 // months ago, hand-edited, produced by another tool — so it is the one input here that
@@ -842,10 +843,19 @@ func (s *Service) ApplyLayout(ctx context.Context, params domain.ApplyLayoutPara
 	if err := params.Root.Validate(0); err != nil {
 		return domain.Applied{}, err
 	}
+	// A layout's env reaches each shell as it starts, before any Enter: it is applied only on
+	// the user's explicit consent, and otherwise dropped with a warning (T-HRD-34).
+	envDropped := false
+	if !params.ApplyEnv {
+		params.Root, envDropped = params.Root.WithoutEnv()
+	}
 
 	applied, err := s.tree.ApplyLayout(ctx, params)
 	if err != nil {
 		return domain.Applied{}, err
+	}
+	if envDropped {
+		applied.Warnings = append(applied.Warnings, domain.EnvDroppedWarning)
 	}
 
 	// Terminals after the tree, the same order `workspace.create` uses and for the same

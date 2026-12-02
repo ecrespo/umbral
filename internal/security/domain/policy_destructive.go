@@ -3,6 +3,7 @@ package domain
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -13,7 +14,9 @@ import (
 // parsed as bash parses it, so quotes, escapes and separators mean what they mean to the
 // shell and every command is found, inside `$(…)` too; each simple command loses its
 // assignments and wrappers such as sudo, env or setsid, its program is reduced to its base
-// name, and its words, with any output redirection, are joined by single spaces. A script the
+// name, and its words, with any output redirection, are joined by single spaces, each flag in
+// the spelling its program reads it (canonicalFlags, T-HRD-24) — so a rule bundle's pattern
+// names `--recursive`, never a prefix of it, and terraform's `-destroy`. A script the
 // line hands to a shell (`sh -c '…'`, eval, a here-document, ssh's command) is normalised
 // again as a command line of its own (delta `2026-10-shell-parser`).
 type DestructivePattern struct {
@@ -25,15 +28,15 @@ type DestructivePattern struct {
 // (REQ-SEC-010, T-F1-30).
 var DefaultDestructivePatterns = []DestructivePattern{
 	{"rm_recursive", regexp.MustCompile(`^rm( \S+)* (-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)( |$)`)},
-	{"git_push_force", regexp.MustCompile(`^git( \S+)* push( \S+)* (-f|--force|--force-with-lease(=\S*)?|--mirror|\+\S+)( |$)`)},
+	{"git_push_force", regexp.MustCompile(`^git( \S+)* push( \S+)* (-[a-zA-Z]*f[a-zA-Z]*|--force|--force-with-lease(=\S*)?|--mirror|\+\S+)( |$)`)},
 	{"git_reset_hard", regexp.MustCompile(`^git( \S+)* reset( \S+)* --hard( |$)`)},
 	{"git_clean_force", regexp.MustCompile(`^git( \S+)* clean( \S+)* (-[a-zA-Z]*f[a-zA-Z]*|--force)( |$)`)},
 	{"mkfs", regexp.MustCompile(`^mkfs(\.\S+)?( |$)`)},
 	{"dd_of", regexp.MustCompile(`^dd( \S+)* of=`)},
 	{"kubectl_delete", regexp.MustCompile(`^kubectl( \S+)* delete( |$)`)},
 	{"terraform_destroy", regexp.MustCompile(`^terraform( \S+)* (destroy|apply( \S+)* -destroy)( |$)`)},
-	{"helm_uninstall", regexp.MustCompile(`^helm( \S+)* (uninstall|delete)( |$)`)},
-	{"container_prune", regexp.MustCompile(`^(docker|podman)( \S+)* (system prune|volume (rm|prune))( |$)`)},
+	{"helm_uninstall", regexp.MustCompile(`^helm( \S+)* (uninstall|delete|del|un)( |$)`)},
+	{"container_prune", regexp.MustCompile(`^(docker|podman)( \S+)* (system prune|volume (rm|remove|prune))( |$)`)},
 	{"find_delete", regexp.MustCompile(`^find( \S+)* -delete( |$)`)},
 	{"shred", regexp.MustCompile(`^(shred|wipefs)( |$)`)},
 	{"power", regexp.MustCompile(`^(shutdown|reboot|halt|poweroff)( |$)`)},
@@ -53,6 +56,9 @@ var DefaultDestructivePatterns = []DestructivePattern{
 	// (delta `2026-10-rules-mcp-patterns`, Q2 and Q6 of `2026-10-hrd02-open-questions`).
 	{"umb_rules_change", regexp.MustCompile(`^umb( \S+)* rules( \S+)* (key (add|rotate|remove)|rollback|reset)( |$)`)},
 	{"umb_mcp_remove", regexp.MustCompile(`^umb( \S+)* mcp( \S+)* remove( |$)`)},
+	// Nor trust an MCP server, which offers its tools to every turn; refused to an agent's
+	// terminal too (delta `2026-12-mcp-trust-pin`, REQ-SEC-006).
+	{"umb_mcp_trust", regexp.MustCompile(`^umb( \S+)* mcp( \S+)* trust( |$)`)},
 	// Nor change which machines this daemon reaches and as whom; refused to an agent's terminal
 	// too (delta `2026-10-remote-hosts`, REQ-ORC-004).
 	{"umb_remote_change", regexp.MustCompile(`^umb( \S+)* remote( \S+)* (add|remove)( |$)`)},
@@ -159,22 +165,31 @@ var wrappers = map[string]wrapper{
 	// zsh's precommand modifiers.
 	"noglob":    {},
 	"nocorrect": {},
-	"env":       {flags: set("-u", "--unset", "-C", "--chdir", "-S", "--split-string"), noArg: set("-i", "--ignore-environment", "-0", "--null", "-v", "--debug")},
-	"xargs":     {flags: set("-n", "--max-args", "-I", "-L", "--max-lines", "-P", "--max-procs", "-d", "--delimiter", "-s", "--max-chars", "-E", "-a", "--arg-file"), noArg: set("-0", "--null", "-r", "--no-run-if-empty", "-t", "--verbose", "-p", "--interactive", "-x", "--exit", "-o", "--open-tty"), fromStdin: true},
-	"nice":      {flags: set("-n", "--adjustment")},
-	"ionice":    {flags: set("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"), noArg: set("-t", "--ignore")},
-	"stdbuf":    {flags: set("-i", "--input", "-o", "--output", "-e", "--error")},
-	"timeout":   {flags: set("-k", "--kill-after", "-s", "--signal"), noArg: set("--preserve-status", "--foreground", "-v", "--verbose"), positional: 1},
-	"chroot":    {flags: set("--userspec", "--groups"), noArg: set("--skip-chdir"), positional: 1},
-	"watch":     {flags: set("-n", "--interval", "-q", "--equexit"), noArg: set("-d", "--differences", "-t", "--no-title", "-b", "--beep", "-e", "--errexit", "-g", "--chgexit", "-c", "--color", "-x", "--exec", "-p", "--precise", "-w", "--no-wrap", "-r", "--no-rerun"), script: true},
-	"parallel":  {flags: set("-j", "--jobs"), fromStdin: true},
-	"nohup":     {},
-	"time":      {noArg: set("-p", "-v", "--verbose", "-a", "--append", "-q", "--quiet"), flags: set("-f", "--format", "-o", "--output")},
-	"command":   {noArg: set("-p", "-v", "-V")},
-	"exec":      {flags: set("-a"), noArg: set("-c", "-l")},
-	"builtin":   {},
-	"eval":      {script: true},
-	"busybox":   {},
+	// Other shells' keywords bash reads as a program name (T-HRD-25): fish's `and`, `or` and
+	// `not`, zsh's `-` precommand modifier, and zsh's `repeat N`, whose short form may be
+	// followed by a brace group bash reads as a `{` word.
+	"and":      {},
+	"or":       {},
+	"not":      {},
+	"-":        {},
+	"repeat":   {positional: 1},
+	"{":        {},
+	"env":      {flags: set("-u", "--unset", "-C", "--chdir", "-S", "--split-string"), noArg: set("-i", "--ignore-environment", "-0", "--null", "-v", "--debug")},
+	"xargs":    {flags: set("-n", "--max-args", "-I", "-L", "--max-lines", "-P", "--max-procs", "-d", "--delimiter", "-s", "--max-chars", "-E", "-a", "--arg-file"), noArg: set("-0", "--null", "-r", "--no-run-if-empty", "-t", "--verbose", "-p", "--interactive", "-x", "--exit", "-o", "--open-tty"), fromStdin: true},
+	"nice":     {flags: set("-n", "--adjustment")},
+	"ionice":   {flags: set("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"), noArg: set("-t", "--ignore")},
+	"stdbuf":   {flags: set("-i", "--input", "-o", "--output", "-e", "--error")},
+	"timeout":  {flags: set("-k", "--kill-after", "-s", "--signal"), noArg: set("--preserve-status", "--foreground", "-v", "--verbose"), positional: 1},
+	"chroot":   {flags: set("--userspec", "--groups"), noArg: set("--skip-chdir"), positional: 1},
+	"watch":    {flags: set("-n", "--interval", "-q", "--equexit"), noArg: set("-d", "--differences", "-t", "--no-title", "-b", "--beep", "-e", "--errexit", "-g", "--chgexit", "-c", "--color", "-x", "--exec", "-p", "--precise", "-w", "--no-wrap", "-r", "--no-rerun"), script: true},
+	"parallel": {flags: set("-j", "--jobs"), fromStdin: true},
+	"nohup":    {},
+	"time":     {noArg: set("-p", "-v", "--verbose", "-a", "--append", "-q", "--quiet"), flags: set("-f", "--format", "-o", "--output")},
+	"command":  {noArg: set("-p", "-v", "-V")},
+	"exec":     {flags: set("-a"), noArg: set("-c", "-l")},
+	"builtin":  {},
+	"eval":     {script: true},
+	"busybox":  {},
 	// Launchers that start the command outside the caller's session (Q1 of delta
 	// `2026-10-hrd02-open-questions`).
 	"setsid": {noArg: set("-c", "--ctty", "-f", "--fork", "-w", "--wait")},
@@ -222,13 +237,22 @@ func (n *normaliser) script(src string, depth int) {
 		n.flag(UnknownUnparseable)
 		return
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(src), "")
 	if err != nil {
 		n.flag(UnknownUnparseable)
 		return
 	}
+	var comments []int
 	syntax.Walk(f, func(node syntax.Node) bool {
 		switch x := node.(type) {
+		case *syntax.Comment:
+			comments = append(comments, int(x.Pos().Offset()))
+		case *syntax.SglQuoted:
+			// fish reads `\'` inside single quotes as an escaped quote, so a string bash ends
+			// with a backslash goes on in fish, past what bash reads as its end (T-HRD-25).
+			if !x.Dollar && strings.HasSuffix(x.Value, `\`) {
+				n.flag(UnknownDynamicWord)
+			}
 		case *syntax.Stmt:
 			if call, ok := x.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
 				n.call(call, x.Redirs, depth)
@@ -249,6 +273,34 @@ func (n *normaliser) script(src string, depth int) {
 		}
 		return true
 	})
+	if len(comments) > 0 {
+		// An interactive zsh without interactive_comments reads `#` as a word, so what bash
+		// takes for a comment runs there: `true # ; rm -rf x`. The line is read again as zsh
+		// reads it, each comment's `#` escaped (T-HRD-25), at the same depth: the reading adds
+		// no nesting, and each pass escapes at least one `#`, so it ends. A reading zsh cannot
+		// parse — a comment holding an apostrophe leaves a quote open — asks as a word built at
+		// run time, naming the dialect rather than calling bash's line unparseable.
+		alt := zshWithoutComments(src, comments)
+		if _, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(alt), ""); err != nil {
+			n.flag(UnknownDynamicWord)
+		} else {
+			n.script(alt, depth)
+		}
+	}
+}
+
+// zshWithoutComments is src with a backslash before the `#` at each of the offsets, the
+// comments bash found: the line as an interactive zsh without interactive_comments reads it.
+func zshWithoutComments(src string, comments []int) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range comments {
+		b.WriteString(src[last:at])
+		b.WriteByte('\\')
+		last = at
+	}
+	b.WriteString(src[last:])
+	return b.String()
 }
 
 var arithmeticTests = map[syntax.BinTestOperator]bool{
@@ -331,7 +383,7 @@ func (n *normaliser) command(words, out []string, redirs []*syntax.Redirect, dep
 		return
 	}
 	words[0] = filepath.Base(words[0])
-	n.commands = append(n.commands, strings.Join(append(append([]string(nil), words...), out...), " "))
+	n.commands = append(n.commands, strings.Join(append(canonicalFlags(words), out...), " "))
 	switch prog := words[0]; {
 	case prog == "find":
 		if inner, ok := findCommand(words); ok {
@@ -397,6 +449,74 @@ func (n *normaliser) command(words, out []string, redirs []*syntax.Redirect, dep
 			}
 		}
 	}
+}
+
+// destructiveLongOptions are, per program, the long options the built-in patterns name. GNU
+// getopt and git's option parser accept any unambiguous prefix of a long option, so `rm
+// --recursiv` is `rm --recursive` (T-HRD-24). A prefix is read as the option it may stand for
+// without knowing the program's other options: an ambiguous one, which the program refuses,
+// then asks once more, which is the safe way to be wrong.
+var destructiveLongOptions = map[string][]string{
+	"rm":    {optRecursive},
+	"chmod": {optRecursive},
+	"chown": {optRecursive},
+	"git":   {"--hard", "--force", "--force-with-lease", "--mirror"},
+}
+
+const optRecursive = "--recursive"
+
+// goFlagPrograms parse their options with Go's flag package, where `--x` is `-x` and a boolean
+// is also written `-x=true`.
+var goFlagPrograms = set("terraform")
+
+// canonicalFlags is the command's words as the patterns read them: an abbreviated long option
+// spelled out, and a Go program's options in their single-dash form with a true boolean's value
+// dropped. Every word is read so, those after a `--` included: a `--` may be the value of an
+// option that takes one (`git push -o -- --forc`), and an operand read as a flag only asks once
+// more. The words themselves are not changed; only the string matched against the patterns is.
+func canonicalFlags(words []string) []string {
+	out := append([]string(nil), words...)
+	longs, goFlags := destructiveLongOptions[words[0]], goFlagPrograms[words[0]]
+	if len(longs) == 0 && !goFlags {
+		return out
+	}
+	for i := 1; i < len(out); i++ {
+		w := out[i]
+		if goFlags {
+			out[i] = goFlag(w)
+			continue
+		}
+		if !strings.HasPrefix(w, "--") || len(w) < 3 {
+			continue
+		}
+		name, value, hasValue := strings.Cut(w, "=")
+		for _, long := range longs {
+			if strings.HasPrefix(long, name) {
+				out[i] = long
+				if hasValue {
+					out[i] += "=" + value
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// goFlag is a Go flag word in its single-dash form, `-x=true` read as `-x`.
+func goFlag(w string) string {
+	if strings.HasPrefix(w, "--") && len(w) > 2 {
+		w = w[1:]
+	}
+	if !strings.HasPrefix(w, "-") {
+		return w
+	}
+	if name, value, ok := strings.Cut(w, "="); ok {
+		if b, err := strconv.ParseBool(value); err == nil && b {
+			return name
+		}
+	}
+	return w
 }
 
 // subscripted are builtins that evaluate an array subscript written in an argument.

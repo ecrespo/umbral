@@ -7,7 +7,9 @@
 //     drivers and textconv. The agent writes inside the worktree, and showing its work is no
 //     decision the policy engine took (REQ-CTX-003's rule).
 //   - Landing the work — the squash's snapshot, cherry-pick and commit — runs as the user's own
-//     `git commit` would: their filters, hooks and signing (REQ-WT-004). It has no terminal:
+//     `git commit` would: their filters, hooks and signing (REQ-WT-004). The snapshot alone,
+//     which reads the agent's worktree, runs no hook and no fsmonitor, since a relative path in
+//     either would name a file the agent wrote (T-HRD-29). It has no terminal:
 //     standard input is closed, prompts are off, and the commit runs in a session of its own,
 //     killed whole when its timeout passes, so a pinentry waiting for a passphrase cannot hold
 //     the daemon.
@@ -22,9 +24,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/ecrespo/umbral/internal/gitenv"
 	"github.com/ecrespo/umbral/internal/worktrees/domain"
 	"github.com/ecrespo/umbral/internal/worktrees/ports"
 )
@@ -98,31 +102,11 @@ func (r result) failure(what string) error {
 	return fmt.Errorf("git %s: %w: %s", what, r.err, strings.TrimSpace(r.stderr))
 }
 
-// inheritedGitVars would point every command at another repository, index or object store than
-// the one named, or carry configuration past the overrides the read path sets.
-var inheritedGitVars = []string{
-	"GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_COMMON_DIR=", "GIT_OBJECT_DIRECTORY=",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES=", "GIT_CONFIG_PARAMETERS=", "GIT_CONFIG_COUNT=",
-	"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_",
-}
-
 func (c *CLI) environ(extra []string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		drop := false
-		for _, p := range inheritedGitVars {
-			if strings.HasPrefix(kv, p) {
-				drop = true
-				break
-			}
-		}
-		if !drop {
-			env = append(env, kv)
-		}
-	}
 	// No replacement is read: a `refs/replace/<id>` would make every command read another
-	// object for the one named, and what lands must be the object that was reviewed.
-	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C", "GIT_EDITOR=false", "GIT_NO_REPLACE_OBJECTS=1")
+	// object for the one named, and what lands must be the object that was reviewed. The
+	// daemon's own GIT_* variables are dropped by gitenv, as the context adapter's are.
+	env := gitenv.Environ("GIT_EDITOR=false", "GIT_NO_REPLACE_OBJECTS=1")
 	env = append(env, c.env...)
 	return append(env, extra...)
 }
@@ -140,6 +124,10 @@ func (c *CLI) run(ctx context.Context, k call) result {
 		if err != nil {
 			return result{err: err}
 		}
+		// A read reaches no remote either: a promisor remote's lazy fetch would run the
+		// `uploadpack` its configuration names (T-HRD-28).
+		args = append(args, gitenv.NoRemoteArgs...)
+		args = append(args, noHooks()...)
 		args = append(args, "--no-optional-locks",
 			"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
 			"-c", "diff.external=", "-c", "color.ui=false", "-c", "core.quotePath=false")
@@ -148,6 +136,9 @@ func (c *CLI) run(ctx context.Context, k call) result {
 	args = append(args, k.args...)
 	cmd := exec.CommandContext(ctx, c.bin, args...) //nolint:gosec // fixed git subcommands over the daemon's own paths
 	cmd.Env = c.environ(k.env)
+	if k.sanitized {
+		cmd.Env = append(cmd.Env, gitenv.NoRemoteEnv...)
+	}
 	cmd.Stdin = nil // standard input is /dev/null: nothing may wait on a person
 	if k.stdin != nil {
 		cmd.Stdin = bytes.NewReader(k.stdin)
@@ -389,12 +380,35 @@ func (c *CLI) snapshot(ctx context.Context, repoRoot, worktree string, sanitized
 	}
 	env = append(env, "GIT_INDEX_FILE="+index)
 	var r result
-	for _, args := range steps {
+	for _, step := range steps {
+		// No hook runs while the worktree is read, even for the landing snapshot: a relative
+		// core.hooksPath (husky, `.githooks`) resolves inside the agent's worktree, so `add -A`
+		// would run a `post-index-change` the agent wrote before anyone reviewed it; and git runs
+		// an fsmonitor hook with the work tree as its cwd, so a relative core.fsmonitor names a
+		// file of the agent's. fsmonitor only speeds `add` up, so the snapshot is the same
+		// (T-HRD-29).
+		args := append(noHooks(), "-c", "core.fsmonitor=false")
+		args = append(args, step...)
 		if r = c.run(ctx, call{dir: worktree, sanitized: sanitized, env: env, args: args}); r.err != nil {
-			return "", r.failure(args[0])
+			return "", r.failure(step[0])
 		}
 	}
 	return strings.TrimSpace(r.stdout), nil
+}
+
+// noHooks points git's hooks at the null device: no hook can exist under it, and no one — the
+// agent included, which runs as the daemon's user — can create one there, as it could in a
+// directory made for the purpose.
+func noHooks() []string { return []string{"-c", "core.hooksPath=" + NoHooksPath()} }
+
+// NoHooksPath is the hooks path a snapshot and a read run with: the null device, named by an
+// absolute path. Windows' os.DevNull, `NUL`, is relative to git and would be looked up inside
+// the agent's worktree, so the device's own namespace is used there.
+func NoHooksPath() string {
+	if runtime.GOOS == "windows" {
+		return `\\.\NUL`
+	}
+	return os.DevNull
 }
 
 // Diff implements ports.Git.

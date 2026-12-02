@@ -45,9 +45,17 @@ typeset -g __umbral_hostname="${HOST:-${HOSTNAME:-localhost}}"
 # case a framework turns it back on from a hook: zsh writes the mark before it runs precmd, so
 # a hook appended after ours (a lazy loader) is undone by preexec, which runs after every
 # precmd hook and just before the command whose output matters.
+#
+# It also turns interactive_comments on, so a line reads as the destructive floor's bash parser
+# reads it: without the option an interactive zsh takes `#` for a word, and `true # ; rm -rf x`
+# runs the rm bash reads as a comment (T-HRD-25). Set again in precmd, before the next line is
+# read; preexec runs after the line is parsed, too late for it. A precmd hook appended after
+# ours could still turn it off; the floor reads every comment as zsh without the option would,
+# so this is defence in depth, not the guard.
 if [[ -n "${UMBRAL_AGENT_SESSION-}" ]]; then
 	typeset -g __umbral_agent_session=1
 	unsetopt PROMPT_SP
+	setopt INTERACTIVE_COMMENTS
 fi
 
 # __umbral_esc writes an OSC sequence terminated by BEL.
@@ -92,7 +100,10 @@ __umbral_precmd() {
 	fi
 	__umbral_cwd
 	__umbral_mark_prompt
-	[[ -n "${__umbral_agent_session-}" ]] && unsetopt PROMPT_SP
+	if [[ -n "${__umbral_agent_session-}" ]]; then
+		unsetopt PROMPT_SP
+		setopt INTERACTIVE_COMMENTS
+	fi
 	return 0
 }
 

@@ -39,8 +39,10 @@ const (
 // Methods is what the page may call through Call: the methods its views of REQ-DSK-001 use —
 // workspaces, tabs, panes, blocks, threads, approvals, worktrees and their files — and nothing else, so
 // nothing that manages the daemon's configuration, keys or extensions, which stay with `umb`
-// (delta `2026-10-desktop-client`, decision 2). Terminals go through Attach, Input and Resize,
-// and the threads view's list through Threads.
+// (delta `2026-10-desktop-client`, decision 2), except one step: the MCP servers are listed,
+// and a held server's tools are read and trusted through McpTools and TrustMcp (delta
+// `2026-12-mcp-trust-pin`, decision 7), never through Call. Terminals go through Attach,
+// Input and Resize, and the threads view's list through Threads.
 var Methods = []string{
 	"system.status", "session.snapshot",
 	"workspace.create", "workspace.focus",
@@ -52,6 +54,8 @@ var Methods = []string{
 	"worktree.list", "worktree.diff", "worktree.merge", "worktree.discard",
 	// The review of REQ-DSK-002 and the file tree of REQ-DSK-003 (delta `2026-10-hunks-file-tree`).
 	"worktree.reject_hunks", "worktree.files", "worktree.read_file", "worktree.write_file",
+	// The MCP view; adding and removing servers stays with `umb mcp`.
+	"mcp.server.list",
 }
 
 // paramSessionID is the parameter every session method takes (API §5).
@@ -101,6 +105,9 @@ type Bridge struct {
 
 	emit      ports.Emitter
 	newScreen ports.ScreenFactory
+
+	// trust is the digest of the tools last handed to the page per server (mcp.go).
+	trust trustBook
 
 	mu      sync.Mutex
 	screens map[string]*terminal

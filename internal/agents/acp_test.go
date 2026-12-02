@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -298,6 +299,150 @@ func TestACPWriteCoveredByAPermissionIsNotAskedTwice_REQ_ACP_004(t *testing.T) {
 	}
 	if writes != 1 || len(did.list()) != 2 {
 		t.Errorf("%d write rows decided allow and %d performed, want the covered one allowed and both performed", writes, len(did.list()))
+	}
+}
+
+// TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004: an approved permission covers, for the
+// turn's later writes, what its approval showed and what its own decision already allowed —
+// never a location the user was not shown (T-HRD-26, lead L03 of the 2026-11-30 audit). An
+// `edit` with two asking locations, the second outside the write root, is approved once: the
+// write to the location it showed is not asked again, the one to the other location asks.
+func TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004(t *testing.T) {
+	dir, outside := realDir(t), realDir(t)
+	shown, hidden := filepath.Join(dir, "a.txt"), filepath.Join(outside, "b.txt")
+	did := &performed{}
+	done := make(chan struct{})
+	r := acpRig(t, nil, func(ctx context.Context, _ ports.ExternalRequest, sink ports.ExternalSink) {
+		defer close(done)
+		call := ports.ExternalToolCall{
+			ID: "e1", Kind: "edit", Risk: string(secdomain.RiskWriteFS), Status: "pending",
+			Locations: []string{shown, hidden},
+		}
+		if err := sink.ToolCall(call); err != nil {
+			t.Error(err)
+		}
+		if ok, err := sink.Permission(ctx, call); !ok || err != nil {
+			return // refusing the permission whole is secure too
+		}
+		for _, p := range []string{shown, hidden} {
+			if err := sink.Request(ctx, ports.ExternalOp{Method: ports.OpWriteFile, Path: p, Content: "x"}, did.fn("wrote")); err != nil {
+				t.Logf("the write to %s: %v", p, err)
+			}
+		}
+	})
+	th := r.thread(t, domain.CreateParams{Cwd: dir, Agent: "fake", Mode: secdomain.ModeNormal})
+	r.sendOnly(t, th.ID)
+
+	// Approve the permission, refuse every write that asks, and note what each approval showed.
+	var asked []domain.Approval
+	approvedShows := ""
+	for waiting := true; waiting; {
+		select {
+		case a := <-r.bus.approvals:
+			asked = append(asked, a)
+			approve := a.Tool == "acp:edit"
+			if approve {
+				approvedShows += a.Summary + "\n" + a.Diff
+			}
+			r.respond(t, a, approve)
+		case <-done:
+			waiting = false
+		case <-time.After(10 * time.Second):
+			t.Fatal("the hosted turn never finished its writes")
+		}
+	}
+	r.finished(t)
+
+	performedHidden, performedShown := false, false
+	for _, p := range did.list() {
+		performedHidden = performedHidden || p == hidden
+		performedShown = performedShown || p == shown
+	}
+	if performedHidden && !strings.Contains(approvedShows, hidden) {
+		t.Errorf("the write to %s, which no approval showed, was performed; approvals: %+v", hidden, asked)
+	}
+	if len(asked) == 0 || asked[0].Tool != "acp:edit" || asked[0].Summary != shown {
+		t.Fatalf("approvals %+v, want the edit's permission first, showing %s", asked, shown)
+	}
+	askedHidden := false
+	for _, a := range asked {
+		if a.Tool == "acp:fs/write_text_file" && a.Summary == shown {
+			t.Errorf("the write to %s, which the approved permission showed, was asked again", shown)
+		}
+		askedHidden = askedHidden || (a.Tool == "acp:fs/write_text_file" && a.Summary == hidden)
+	}
+	if !askedHidden {
+		t.Errorf("the write to %s, which the permission's approval did not show, was not decided again; approvals: %+v", hidden, asked)
+	}
+	if !performedShown {
+		t.Errorf("the write to the location the approved permission showed was not performed; approvals: %+v", asked)
+	}
+}
+
+// TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004: a location an approved
+// permission allowed on its own decision — here by the thread's remembered `acp:edit` rule — is
+// covered too, though its write is decided under another tool and would otherwise ask; the
+// location the approval showed is covered as well (T-HRD-26).
+func TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004(t *testing.T) {
+	dir, outside := realDir(t), realDir(t)
+	ruled, shown := filepath.Join(dir, "a.txt"), filepath.Join(outside, "b.txt")
+	did := &performed{}
+	turns := 0
+	done := make(chan struct{})
+	r := acpRig(t, nil, func(ctx context.Context, _ ports.ExternalRequest, sink ports.ExternalSink) {
+		turns++
+		if turns == 1 {
+			// The first turn only remembers the thread's `acp:edit` rule on ruled.
+			first := ports.ExternalToolCall{ID: "e1", Kind: "edit", Risk: string(secdomain.RiskWriteFS), Status: "pending", Locations: []string{ruled}}
+			if ok, err := sink.Permission(ctx, first); !ok || err != nil {
+				t.Errorf("the first edit's permission: %v, %v", ok, err)
+			}
+			return
+		}
+		defer close(done)
+		second := ports.ExternalToolCall{ID: "e2", Kind: "edit", Risk: string(secdomain.RiskWriteFS), Status: "pending", Locations: []string{ruled, shown}}
+		if ok, err := sink.Permission(ctx, second); !ok || err != nil {
+			t.Errorf("the second edit's permission: %v, %v", ok, err)
+			return
+		}
+		for _, p := range []string{ruled, shown} {
+			if err := sink.Request(ctx, ports.ExternalOp{Method: ports.OpWriteFile, Path: p, Content: "x"}, did.fn("wrote")); err != nil {
+				t.Errorf("the write to %s: %v", p, err)
+			}
+		}
+	})
+	th := r.thread(t, domain.CreateParams{Cwd: dir, Agent: "fake", Mode: secdomain.ModeNormal})
+
+	r.sendOnly(t, th.ID)
+	remembered := r.requested(t)
+	if remembered.Tool != "acp:edit" || remembered.Summary != ruled {
+		t.Fatalf("first approval %s on %q, want the first edit on %s", remembered.Tool, remembered.Summary, ruled)
+	}
+	if _, err := r.rt.Respond(t.Context(), domain.Response{ApprovalID: remembered.ID, Approve: true, Scope: domain.ScopeThread}); err != nil {
+		t.Fatal(err)
+	}
+	r.finished(t)
+
+	r.sendOnly(t, th.ID)
+	var asked []domain.Approval
+	for waiting := true; waiting; {
+		select {
+		case a := <-r.bus.approvals:
+			asked = append(asked, a)
+			r.respond(t, a, a.Tool == "acp:edit")
+		case <-done:
+			waiting = false
+		case <-time.After(10 * time.Second):
+			t.Fatal("the hosted turn never finished its writes")
+		}
+	}
+	r.finished(t)
+
+	if len(asked) != 1 || asked[0].Tool != "acp:edit" || asked[0].Summary != shown {
+		t.Fatalf("second turn's approvals %+v, want only the second edit's, showing %s", asked, shown)
+	}
+	if got := did.list(); len(got) != 2 {
+		t.Errorf("performed %v, want both covered writes performed unasked", got)
 	}
 }
 

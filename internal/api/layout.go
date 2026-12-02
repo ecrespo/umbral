@@ -47,6 +47,9 @@ type applyParams struct {
 	TabLabel    string         `json:"tab_label" api:"optional"`
 	Root        *wsdomain.Node `json:"root" api:"required"`
 	Focus       *bool          `json:"focus"`
+	// ApplyEnv is the user's consent to the layout's env; without it the env is dropped with a
+	// warning (T-HRD-34).
+	ApplyEnv bool `json:"apply_env" api:"optional"`
 }
 
 // handleLayoutApply creates a tab from a portable tree (REQ-WS-005).
@@ -70,6 +73,7 @@ func handleLayoutApply(ctx context.Context, c *conn, raw json.RawMessage) (any, 
 		TabLabel:    params.TabLabel,
 		Root:        params.Root,
 		Focus:       optionalBool(params.Focus, true),
+		ApplyEnv:    params.ApplyEnv,
 	})
 	if err != nil {
 		return nil, err

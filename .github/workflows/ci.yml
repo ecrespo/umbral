@@ -189,11 +189,12 @@ jobs:
       # The committed .syso files are what the kit's icon generates (REQ-PKG-005).
       - name: The Windows resource objects match the kit's icon
         run: ./packaging/desktop/syso.sh --check
-      - name: Build umbrald and the client
+      - name: Build umbrald, umb and the client
         run: |
           go build -o bin/umbrald ./cmd/umbrald
+          go build -o bin/umb ./cmd/umb
           (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop .)
-      - name: The window draws a real daemon's pane
+      - name: The window draws a real daemon's pane and trusts a held MCP server
         run: ./scripts/desktop_smoke.sh
 
   lint:

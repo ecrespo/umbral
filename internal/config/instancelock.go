@@ -64,9 +64,8 @@ type InstanceLock struct {
 // The lock is `flock`, not a pid file: the kernel drops it when the holder dies, however
 // it dies, so a killed daemon leaves nothing to clean up and no stale pid to misread.
 func AcquireInstanceLock(dir string) (*InstanceLock, error) {
-	//nolint:gosec // dir is the runtime directory: RuntimeDir() or the operator's -socket flag, never a peer's input
-	if err := os.MkdirAll(dir, RuntimeDirMode); err != nil {
-		return nil, fmt.Errorf("config: create the runtime directory: %w", err)
+	if err := MakePrivateDir(dir); err != nil {
+		return nil, err
 	}
 	return acquireLock(filepath.Join(dir, LockFileName), ErrAlreadyRunning)
 }

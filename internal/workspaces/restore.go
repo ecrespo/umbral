@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 	"github.com/ecrespo/umbral/internal/workspaces/domain"
@@ -121,7 +122,8 @@ func (s *Service) restorePane(ctx context.Context, pane domain.Pane) (domain.Pan
 //
 // It is only ever shown, never executed by Umbral, so the quoting has one job: to be what the
 // user's own shell would run if they pressed Enter. Single quotes with the escape that works
-// inside them, which is the one form every POSIX shell agrees on.
+// inside them, which every POSIX shell agrees on — except for an argument holding a character
+// that must not be typed as it is, which is written `$'…'` (ansiCQuote).
 func shellLine(argv []string) string {
 	parts := make([]string, 0, len(argv))
 	for _, arg := range argv {
@@ -150,10 +152,52 @@ func quoteForShell(arg string) string {
 	if arg == "" {
 		return "''"
 	}
+	if strings.IndexFunc(arg, typedUnsafe) >= 0 {
+		return ansiCQuote(arg)
+	}
 	if strings.IndexFunc(arg, func(r rune) bool { return !safeInAShellWord(r) }) < 0 {
 		return arg
 	}
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+// typedUnsafe reports a rune that is not typed at a prompt as it is: a control character, which
+// the line editor acts on even inside single quotes (a Ctrl-U erases what was typed and a
+// carriage return submits what follows, L10 of the 2026-11-30 audit, T-HRD-33), or a format
+// or line-separator character, which acts on nothing but can disguise the line the user reads
+// before pressing Enter.
+func typedUnsafe(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// ansiCQuote writes an argument holding a typedUnsafe rune as `$'…'`, each such rune as visible
+// escapes, so what is typed is printable text only. bash and zsh read it as the same word. A
+// rune outside ASCII is written as its UTF-8 bytes (`\xHH`), never `\uHHHH`, which a shell
+// decodes through the locale and a pane may have none.
+func ansiCQuote(arg string) string {
+	var b strings.Builder
+	b.WriteString("$'")
+	for _, r := range arg {
+		switch {
+		case r == '\\' || r == '\'':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case typedUnsafe(r):
+			for _, c := range []byte(string(r)) {
+				fmt.Fprintf(&b, `\x%02x`, c)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
 }
 
 // rememberFocus persists what the last focus call chose, so it survives a restart.

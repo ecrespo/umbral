@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -23,8 +22,8 @@ func bind(_ context.Context, cfg Config) (net.Listener, error) {
 	if cfg.Listener != nil {
 		return cfg.Listener, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), config.RuntimeDirMode); err != nil {
-		return nil, fmt.Errorf("api: create the runtime directory: %w", err)
+	if err := config.MakePrivateDir(filepath.Dir(cfg.SocketPath)); err != nil {
+		return nil, fmt.Errorf("api: %w", err)
 	}
 	sddl, err := ownerOnlySDDL()
 	if err != nil {

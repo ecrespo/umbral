@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.66 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.73 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -120,6 +120,14 @@ already exists and is not a directory owned by the current user with permissions
 Without the check another local user could pre-create it and read the token, defeating REQ-SEC-003
 before the daemon starts.
 
+The check runs again once the directory exists, because one missing at resolution may be made by
+someone else before the daemon creates it. Wherever the daemon or a client's autostart creates the
+directory of the lock, socket, token or daemon log — the runtime directory, or one an operator named
+with `--socket` — it refuses one that is not a directory (a link included), is owned by another user
+or is writable by every user; `--takeover` checks it before dialling the handoff socket (T-HRD-37,
+delta `2026-11-security-audit` addendum F). An operator's directory need not be exactly `0700`: a
+group-writable one is the operator's trust in that group.
+
 On **Windows** (F2, REQ-WIN-001) the runtime directory is `%LOCALAPPDATA%\Umbral\run` unless
 `XDG_RUNTIME_DIR` is set. It must be owned by the current user's SID, and its access list may allow
 only that SID, SYSTEM and the Administrators — the accounts that read anything on the machine, as
@@ -137,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -151,7 +159,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `worktree.merge`, `worktree.discard`, `worktree.close_group`, `worktree.reject_hunks`,
 `worktree.write_file`, `approval.respond`, `thread.update`,
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
-`plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
+`mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
@@ -168,6 +176,11 @@ own terminal back to itself), and every method that starts a process — `sessio
   find and dial the daemon: the refusal is what stops it.
 - The verdict taken when the connection starts holds for the connection, so a process that
   connects and leaves the socket to a child is still refused.
+- A thread's shell that has exited still counts while its POSIX session holds a live process: on
+  Linux a process it left behind, which ignored the hang-up and holds nothing of the terminal, is
+  still the agent's, and the shell stops counting once its session is empty. On macOS such a
+  process is not recognised once the shell has exited (delta `2026-11-security-audit`,
+  addendum H).
 - On Windows, which has no POSIX session, the pid comes from `GetNamedPipeClientProcessId`, and a
   peer is inside an agent's terminal when it or a parent runs in the Job Object of a thread's
   shell or of a hosted agent; a process the agent's children left behind stays in that job until
@@ -504,10 +517,13 @@ method and the ordering that produced it, so one handed to a different method is
 ### McpServer
 ```json
 {"id":"mcp_…","name":"gitlab","transport":"stdio","trust":"trusted","state":"connected",
- "tools":["get_issue","list_mrs"],"last_error":null}
+ "tools":["get_issue","list_mrs"],"held":[],"last_error":null}
 ```
 - `transport`: `stdio` | `http`
-- `trust`: `trusted` | `untrusted`
+- `trust`: `trusted` | `untrusted`. Only a trusted server's tools are offered to the model, and only
+  while they are the ones the user trusted (§5.27, REQ-SEC-006)
+- `tools`: the tools offered; `held`: the tools the connected server offers that are not, until the
+  user trusts it
 - `state`: `connecting` | `connected` | `unavailable` | `disabled`
 
 ### RemoteHost
@@ -657,8 +673,8 @@ Bootstrap without gaps, for clients that keep their own cache:
 **Params:** `{tab_id?}` (default: the focused tab). **Result:** `Layout`.
 
 ### 5.8 `layout.apply` — REQ-WS-005, REQ-TERM-011
-**Params:** `{workspace_id, tab_label?, root, focus?: true}`.
-**Result:** `{tab: Tab, panes: Pane[], warnings: ["live processes and scrollback are not reproduced", "commands are pending: they are typed at each pane's prompt and run when you press Enter"]}`.
+**Params:** `{workspace_id, tab_label?, root, focus?: true, apply_env?: false}`.
+**Result:** `{tab: Tab, panes: Pane[], warnings: ["live processes and scrollback are not reproduced", "commands are pending: they are typed at each pane's prompt and run when you press Enter", "the layout's env was not applied: …"]}`; the second and third only when they apply.
 
 Every pane it creates runs a **shell**. A node carrying a `command` gets that command stored and
 `command_pending` set, typed at the pane's prompt without a newline — REQ-TERM-011: "it returns the
@@ -666,6 +682,20 @@ commands as pending, never as launched". A layout is an intention from another t
 another machine, so applying one is not consent to run what it carries; `pane.split`, where a
 client asks for a command now, is unaffected. The second warning is present only when the tree
 carried at least one command.
+
+A node's `env` reaches its shell as the shell starts, before any Enter (`PROMPT_COMMAND`, `ENV`,
+`LD_PRELOAD`), so it is inside REQ-TERM-011's consent: it is applied only when `apply_env` is
+`true`. Otherwise every pane's `env` is dropped, the tab records none, and `warnings` carries
+"the layout's env was not applied: its variables could run code as each shell starts; apply it
+again with apply_env (umb layout apply --with-env) to set them" (delta `2026-12-layout-env-consent`, T-HRD-34).
+
+The line editor acts on a control character even inside quotes, so a Ctrl-U and a carriage return
+in an argument would erase the typed line and submit one of the layout's choosing. An argument
+holding a control (C0, DEL, C1), format or line-separator character is therefore typed as `$'…'`,
+that character's UTF-8 bytes written `\xHH`: the pane types printable text only, and bash and zsh
+read the same argv when the user presses Enter, in any locale. Such a node is accepted, since
+`layout.export` writes it for a pane `pane.split` started with it (REQ-CLI-006); the same
+rendering applies on a restart (T-HRD-33, delta `2026-11-security-audit` addendum E).
 
 ### 5.9 `session.create` — REQ-TERM-001, REQ-BLK-005
 **Params:**
@@ -980,14 +1010,15 @@ loopback is recorded in `egress_log` before it is sent, like a model call (REQ-S
 that was never discovered has no models to list. Open to `umb` (§2). A daemon with no gateway
 answers `NOT_IMPLEMENTED`. How the router would order a class is `model.route` (§5.40).
 
-### 5.27 `mcp.server.list` / `mcp.server.add` / `mcp.server.remove` — REQ-MCP-001, REQ-MCP-002
+### 5.27 `mcp.server.list` / `mcp.server.add` / `mcp.server.remove` / `mcp.server.tools` / `mcp.server.trust` — REQ-MCP-001, REQ-MCP-002, REQ-SEC-006
 `mcp.server.list` params: `{}`. **Result:** `{items: McpServer[]}`, by name, each with its live
 state and the tools it offers, by the server's own names.
 
 `mcp.server.add` params: `{name, transport, command?, args?, url?, env_refs?, trust?:"untrusted"}`.
-**Result:** the `McpServer`, `connecting`. The server is persisted, then connected in the
-background; its tools reach the registry once it is `connected`, and a thread offers them from
-its next turn (REQ-MCP-002). `name` is 1-32 characters of `a-z` and `0-9`, so that
+**Result:** the `McpServer`, `connecting`. The server is persisted untrusted, whatever `trust`
+says, then connected in the background. Its tools are `held` until the user trusts it through
+`mcp.server.trust`; from then on they reach the registry while it is `connected`, and a thread
+offers them from its next turn (REQ-MCP-002, REQ-SEC-006). `name` is 1-32 characters of `a-z` and `0-9`, so that
 `mcp_<name>_*` names one server's tools only. A `stdio` server needs `command` (with `args`) and
 takes no `url`; an `http` server needs an `http` or `https` `url` and takes no `command`, `args`
 or `env_refs`. A `url` with credentials in it, or one the redaction rules would change, is
@@ -995,9 +1026,25 @@ or `env_refs`. A `url` with credentials in it, or one the redaction rules would 
 
 `mcp.server.remove` params: `{name}`. **Result:** `{}`. The server is disconnected, its tools
 leave the registry, and its row is deleted.
+
+`mcp.server.tools` params: `{name}`. **Result:** `{name, digest, tools: [{name, description,
+input_schema}]}`: every tool the connected server offers, as the model would read it, and
+`digest`, `sha256:` over the canonical JSON of those tools sorted by name (two of one name by
+the rest of their encoding), a nil schema encoded as `null`. It is a read, held tools
+included, so the user can see them before trusting the server. A server not connected has no
+tools to show: `CONFLICT`.
+
+`mcp.server.trust` params: `{name, digest}`. **Result:** the `McpServer`, trusted. The trust is
+pinned to `digest`, which must be the server's current one, the digest `mcp.server.tools` showed;
+another is `CONFLICT` and nothing changes. Its tools are then offered from every thread's next
+turn. When a trusted server connects with tools whose digest is not the pinned one, it is set back
+to untrusted and stored so, its tools are held, and the foreground client is notified, as it is
+when an untrusted server connects with tools held (`umbral:mcp`, §5.35). An agent's terminal is
+refused `mcp.server.trust` (§2).
 `env_refs` maps environment variable names to `keyring:<path>` references (column `mcp_servers.env_refs_json`); plaintext values are rejected with `CONFIG_INVALID` (REQ-SEC-004). When the keyring is unavailable and the fallback is enabled, an `env:<VAR>` reference is accepted instead and the daemon reports the degraded mode (REQ-SEC-012, Art. 5 amendment of 2026-09-20).
-Errors: `VALIDATION_ERROR`, `CONFIG_INVALID`, `CONFLICT` (a name already taken, at `add`),
-`NOT_FOUND` (an unknown name, at `remove`). Interactive clients and the `cli` kind, which is
+Errors: `VALIDATION_ERROR`, `CONFIG_INVALID`, `CONFLICT` (a name already taken, at `add`; a
+server not connected, at `tools` and `trust`; a digest that is not the current one, at `trust`),
+`NOT_FOUND` (an unknown name, at `remove`, `tools` and `trust`). Interactive clients and the `cli` kind, which is
 `umb mcp` (§2, REQ-CLI-008). A server a `cli` client adds is always untrusted: `umb mcp add`
 sends `trust: "untrusted"`, and the daemon answers any other `trust` from a `cli` connection
 with `VALIDATION_ERROR`, adding nothing.
@@ -1249,9 +1296,9 @@ Delta `2026-10-policy-explain` (T-F1-28):
   - `tainted` is the caller's: the thread's current taint belongs to a running turn, not to the thread.
 - **The trace.**
   - It has seven entries in DD-006's order, preceded by `exposure` (delta `2026-09-policy-precedence`). Every entry is evaluated, and exactly one is `decided`.
-  - `detail` names what matched: the destructive pattern, the rule as `tool pattern`, or the mode. When no pattern matched but the line cannot be read statically, the destructive step's `detail` is `dynamic_word`, `stdin_script` or `unparseable` (Tech Design §5.3); a rule file may not name a pattern with one of these (delta `2026-10-shell-parser`).
+  - `detail` names what matched: the destructive pattern, the rule as `tool pattern`, or the mode. When no pattern matched but the line cannot be read statically, the destructive step's `detail` is `dynamic_word`, `stdin_script` or `unparseable` (Tech Design §5.3). For a `WriteFS` action whose target lies in Umbral's configuration directory it is `umbral_config` (delta `2026-12-local-rules-add-only`). A rule file may not name a pattern with any of these four (delta `2026-10-shell-parser`).
   - A step that matched and did not decide carries `note: "overridden by <step>"`. `mode_default` always matches.
-  - `reason` is absent for an allow. `allow_always: false` means an approval of this action is never remembered as `always`, which is the case for a destructive command.
+  - `reason` is absent for an allow. `allow_always: false` means an approval of this action is never remembered as `always`, which is the case for a destructive command and for a write into Umbral's configuration directory.
 - **Callers.** Every client kind may call it, under `policy_explain`. On the CLI it is `umb policy explain --tool T --risk R (--mode M | --thread ID) [--tainted] [--] TARGET…`. The positionals are joined into the target with single spaces, and after `--` they may look like flags. A command that relies on shell quoting is passed as one quoted argument.
 
 ### 5.37 `api.schema` — REQ-API-004
@@ -1565,7 +1612,12 @@ agent's terminal (§2).
 `remove` params: `{name}`. **Result:** `{}`.
 
 - **The link.** For each host the daemon runs `ssh … -- [user@]host umb remote endpoint`, which
-  starts the remote daemon if need be and prints `{"socket", "token"}`, then
+  starts the remote daemon if need be and prints `{"socket", "token"}`. A `socket` that is not an
+  absolute path, or holds a colon, a control or format character, `%`, `$`, `{`, `}` or a
+  backslash, is refused: OpenSSH expands `%` tokens and `${VAR}` in a forward's path, strips a
+  backslash, and sends the result to the remote sshd, so a hostile remote daemon could read this
+  daemon's environment through it (T-HRD-35, delta
+  `2026-11-security-audit` addendum G). Then
   `ssh -N -L <local>:<socket>` with `BatchMode`, `ExitOnForwardFailure`, `StreamLocalBindUnlink`
   and `StreamLocalBindMask=0177`: the remote daemon's Unix socket is forwarded to
   `remotes/<name>.<pid>.sock` beside this one's, 0600. Both calls take `ControlMaster=no` and
@@ -1923,3 +1975,10 @@ printf '%s\n' \
 | 1.64 | 2026-11-19 | Additive within `protocol_version = 1`. Delta `2026-11-sandbox-macos` (T-HRD-16, ratified 2026-11-20): §5.1 `sandbox.mechanism` may be `seatbelt` and `sandbox.reason` `seatbelt_unavailable` |
 | 1.65 | 2026-11-19 | Additive within `protocol_version = 1`. Delta `2026-11-full-auto-sandbox` (T-HRD-17, ratified 2026-11-20): §4 a `Thread`'s `sandbox` is set for Umbral's own thread in `full-auto` |
 | 1.66 | 2026-11-21 | Additive within `protocol_version = 1`. Delta `2026-11-model-relay` (T-HRD-20 piece c): §4 a `Thread`'s `egress_visibility` may be `confined`; §5.19 `thread.create` refuses an entry its relay cannot serve with `data.reason = relay`. The header's version, left at 1.63 by 1.64 and 1.65, is brought up to date |
+| 1.67 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-local-rules-add-only` (T-HRD-27): §5.36 — the destructive step's `detail` may be `umbral_config`, for a `WriteFS` target in Umbral's configuration directory, a name a rule file may not use |
+| 1.68 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum E (T-HRD-33): §5.8 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted, its bytes escaped, by `layout.apply` and on a restart |
+| 1.69 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum F (T-HRD-37): §2 *Runtime directory* — the directory of the lock, socket and token is checked again once it exists: a link, another user's or a world-writable one is refused |
+| 1.70 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum G (T-HRD-35): §5.44 *The link* — a remote `socket` holding a control or format character, `%`, `$`, `{`, `}` or a backslash is refused before it reaches `ssh -L` |
+| 1.71 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum H (T-HRD-36): §2 *An agent's terminal* — a thread's exited shell counts while its POSIX session holds a live process, on Linux |
+| 1.72 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-layout-env-consent` (T-HRD-34): §5.8 — `apply_env`; without it a layout's `env` is dropped with a warning |
+| 1.73 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.27 — `mcp.server.tools` and `mcp.server.trust`; a server is added untrusted and its tools are held until trusted, pinned to a digest; `McpServer.held`; §2 — both for `cli`, `trust` refused to an agent's terminal |

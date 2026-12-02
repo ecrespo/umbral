@@ -541,6 +541,8 @@ type fakeTool struct {
 	actionErr error
 	// tainted marks every result as untrusted content, as skill_load's are.
 	tainted bool
+	// runErr, when set, is what every run returns, as a tool that fails does.
+	runErr error
 	// diff is what Preview shows for the tool's calls.
 	diff string
 
@@ -618,6 +620,9 @@ func (f *fakeTools) Invoke(_ context.Context, env toolsdomain.Env, call toolsdom
 	t.envMu.Lock()
 	t.env = env
 	t.envMu.Unlock()
+	if t.runErr != nil {
+		return toolsdomain.Result{}, t.runErr
+	}
 	return toolsdomain.Result{Text: t.out, Summary: "done", Tainted: t.tainted}, nil
 }
 

@@ -417,8 +417,10 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 }
 
 // drop removes what the plugin's manifest declares and is still the plugin's, then its row and
-// its copy (decision 9). A server is still the plugin's while it is untrusted: one the user made
-// trusted, by removing it and adding it again, is the user's. A skill is still the plugin's
+// its copy (decision 9). A server is still the plugin's while it is untrusted: one the user
+// trusted with mcp.server.trust is the user's. A server whose trust was revoked by a changed
+// listing, or by migration 0012, is untrusted again and so the plugin's (delta
+// `2026-12-mcp-trust-pin`, residuals). A skill is still the plugin's
 // while it holds the digest the plugin installed.
 func (s *Service) drop(ctx context.Context, p domain.Plugin) error {
 	servers, err := s.cfg.Servers.List(ctx)

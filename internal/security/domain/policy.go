@@ -2,6 +2,7 @@ package domain
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -155,7 +156,15 @@ func Decide(action Action, mode Mode, rules []Rule, tainted bool) Decision {
 // (REQ-SEC-010).
 type Policy struct {
 	Destructive []DestructivePattern
+	// ProtectedWrites are directories a WriteFS action into asks in every mode, as a
+	// destructive one does: Umbral's configuration directory, which holds the rule overrides
+	// (T-HRD-27). Each is resolved, as every target a turn decides is.
+	ProtectedWrites []string
 }
+
+// UmbralConfig is the destructive step's detail for a write into a protected directory: a
+// floor, not a pattern, so no rule document may use the name and none can remove it.
+const UmbralConfig = "umbral_config"
 
 // Decide applies delta `2026-09-policy-precedence` over DD-006, highest first:
 //
@@ -193,6 +202,13 @@ func (p Policy) Decide(action Action, mode Mode, rules []Rule, tainted bool) Dec
 		destructive, isDestructive = matchProgramInput(p.Destructive, action.Target)
 	case action.Risk == RiskExec:
 		destructive, isDestructive = MatchDestructive(p.Destructive, action.Target)
+	case action.Risk == RiskWriteFS:
+		for _, dir := range p.ProtectedWrites {
+			if protectedWrite(action.Target, action.Cwd, dir, foldCase) {
+				destructive, isDestructive = UmbralConfig, true
+				break
+			}
+		}
 	}
 	add(StepDestructive, isDestructive, destructive)
 
@@ -378,6 +394,31 @@ func WithinWriteRoot(a Action) bool { return withinWriteRoot(a) }
 // withinWriteRoot resolves the target against the cwd (or the root) lexically and reports
 // whether it stays inside the root. Symlinks are the caller's to resolve before asking: this
 // sees paths only.
+// foldCase is whether this system's default filesystem ignores case, as macOS's and Windows'
+// do: there a target spelt in another case is the same file.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// protectedWrite says target, placed against cwd when relative, lies in dir. A relative target
+// with no cwd to place it — policy.explain without a thread — is in no directory: it is never
+// joined onto dir, which is no write root. With fold, case is ignored.
+func protectedWrite(target, cwd, dir string, fold bool) bool {
+	if dir == "" || target == "" {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		if cwd == "" {
+			return false
+		}
+		target = filepath.Join(cwd, target)
+	}
+	target, dir = filepath.Clean(target), filepath.Clean(dir)
+	if fold {
+		target, dir = strings.ToLower(target), strings.ToLower(dir)
+	}
+	rel, err := filepath.Rel(dir, target)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+}
+
 func withinWriteRoot(a Action) bool {
 	if a.WriteRoot == "" {
 		return false

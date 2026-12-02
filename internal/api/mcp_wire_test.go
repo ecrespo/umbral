@@ -14,6 +14,29 @@ type fakeMCP struct {
 	servers []mcpdomain.Server
 	added   []mcpdomain.AddParams
 	removed []string
+	listing mcpdomain.Listing
+	trusted []string // name=digest
+}
+
+func (f *fakeMCP) Tools(_ context.Context, name string) (mcpdomain.Listing, error) {
+	if name != "gitlab" {
+		return mcpdomain.Listing{}, mcpdomain.ErrNotFound
+	}
+	return f.listing, nil
+}
+
+func (f *fakeMCP) Trust(_ context.Context, name, digest string) (mcpdomain.Server, error) {
+	switch {
+	case name != "gitlab":
+		return mcpdomain.Server{}, mcpdomain.ErrNotFound
+	case digest != f.listing.Digest:
+		return mcpdomain.Server{}, mcpdomain.ErrConflict
+	}
+	f.trusted = append(f.trusted, name+"="+digest)
+	return mcpdomain.Server{
+		ID: "mcp_1", Name: name, Transport: mcpdomain.TransportStdio, Trust: mcpdomain.TrustTrusted,
+		TrustedDigest: digest, State: mcpdomain.StateConnected, Tools: []string{"get_issue"},
+	}, nil
 }
 
 func (f *fakeMCP) List(context.Context) ([]mcpdomain.Server, error) { return f.servers, nil }
@@ -55,12 +78,12 @@ func TestMcpServerMethodsReachTheWire_REQ_MCP_002(t *testing.T) {
 
 	resp := c.call(2, "mcp.server.list", map[string]any{})
 	raw := ordered[mcpListResult](t, resp.Result)
-	if resp.Error != nil || string(raw) != `{"items":[{"id":"mcp_1","name":"gitlab","transport":"stdio","trust":"untrusted","state":"connected","tools":["get_issue"],"last_error":null}]}` {
+	if resp.Error != nil || string(raw) != `{"items":[{"id":"mcp_1","name":"gitlab","transport":"stdio","trust":"untrusted","state":"connected","tools":["get_issue"],"held":[],"last_error":null}]}` {
 		t.Fatalf("list = %s %+v", raw, resp.Error)
 	}
 	resp = c.call(3, "mcp.server.add", map[string]any{"name": "files", "transport": "stdio", "command": "mcp-files", "args": []string{"--root", "/w"}, "env_refs": map[string]string{"T": "keyring:umbral/f"}})
 	raw = ordered[McpServer](t, resp.Result)
-	if resp.Error != nil || string(raw) != `{"id":"mcp_1","name":"files","transport":"stdio","trust":"untrusted","state":"connecting","tools":[],"last_error":null}` {
+	if resp.Error != nil || string(raw) != `{"id":"mcp_1","name":"files","transport":"stdio","trust":"untrusted","state":"connecting","tools":[],"held":[],"last_error":null}` {
 		t.Fatalf("add = %s %+v", raw, resp.Error)
 	}
 	if len(svc.added) != 1 || svc.added[0].Args[1] != "/w" || svc.added[0].EnvRefs["T"] != "keyring:umbral/f" {

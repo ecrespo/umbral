@@ -41,6 +41,7 @@ import (
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/egresslog"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/modelstore"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/usagelog"
+	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	"github.com/ecrespo/umbral/internal/notify"
 	"github.com/ecrespo/umbral/internal/obs"
 	"github.com/ecrespo/umbral/internal/security/adapters/keyring"
@@ -491,6 +492,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	// Subscribed before the manager starts: a rejection at the first check reaches the user
 	// once the notification sink below exists.
 	ruleRejections := eventBus.Subscribe(secports.KindRuleUpdateRejected)
+	// Taken before the MCP client starts, so a server held at start is announced (T-HRD-31).
+	mcpTrust := eventBus.Subscribe(mcpports.KindTrustRequired)
 	ruleManager, err := startRules(ctx, logger, db, settings, egress, redact, activeRules, eventBus, metrics)
 	if err != nil {
 		logger.Error("cannot start the rule manager", slog.Any("error", err))
@@ -619,6 +622,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 
 	go notifyRuleRejections(ctx, ruleRejections, notifications, logger)
+	go notifyMcpTrust(ctx, mcpTrust, notifications, logger)
 
 	// The integration surface (T-F1-25): external state reports and `pane.state_changed`.
 	paneStates, err := newIntegrations(ctx, db, eventBus, workspaceService,

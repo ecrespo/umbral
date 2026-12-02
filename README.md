@@ -55,20 +55,41 @@ detailed status.
   (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
   `umbral-desktop` is built and smoke-tested in CI.
 - **Packaging.** A `.deb` with a `systemd --user` unit, and tar.gz archives for Linux and
-  macOS, each built and checked in CI. A release workflow that signs what a tag builds is
-  written and has not run yet.
+  macOS, each built and checked in CI. A release workflow that signs what a tag builds, and
+  checks the checksums and attestations before it publishes, is written and has not run yet.
+- **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
+  shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
+  and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
+  directory, its isolation root and the git paths a commit needs, no read of Umbral's data or
+  runtime directories, no Unix-domain socket. A hosted agent's model traffic goes through a
+  per-thread loopback relay that holds the provider's key (`T-HRD-20`), and libffi is loaded
+  only from a checked copy on macOS and Windows (`T-HRD-18`). Where the kernel cannot
+  confine — Windows, an older Linux kernel, or `[sandbox] mode` off — they are bounded by
+  what Umbral decides and by the worktree, and `system.status` says so.
+- **A security audit, every lead fixed (Hardening, 2026-12-01).** An audit of 2026-11-30
+  raised 15 leads; each was decided by a test, and all 15 are fixed with that test as their
+  regression test (`T-HRD-24` … `38`, [results](docs/security/audit-2026-11-30/RESULTS.md)).
+  Among the fixes: an untrusted MCP server's tools are not offered to the agent until the user
+  has seen them and trusted that exact set, pinned to a digest, from `umb mcp trust`, the TUI's
+  agent panel or the desktop's MCP tab (`T-HRD-31`, `39`, `40`); `layout.apply` applies a
+  layout's environment only when asked to (`T-HRD-34`); and a hosted agent's permission
+  covers only what it was shown (`T-HRD-26`).
 - **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
   on Linux, macOS and Windows.
 
 **What is open** — the [hardening tasks](specs/tasks/umbral-hardening-tasks.md):
 
 - **Release 0.1 gates, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`),
-  the F1 manual QA walk (`T-REL-02`), and the release workflow's first run (`T-REL-03`).
-- **A sandbox** around hosted agents and `full-auto` (`T-HRD-15` … `17`), in progress: today
-  they are bounded by what Umbral decides and by the worktree, not by the kernel.
-- **Smaller items:** an unchecked libffi load path on macOS and Windows (`T-HRD-18`), an
-  architecture-lint notice (`T-HRD-19`), a model relay for confined agents (`T-HRD-20`), the
-  macOS app icon (`T-PKG-05`).
+  the F1 manual QA walk (`T-REL-02`), and the release workflow's first run (`T-REL-03`), a
+  `v0.1.0-rc.1` tag whose draft release is read and one download checked.
+- **The rule-signing key's last check** (`T-HRD-01`): the trust seed carries the project's key;
+  what is left is a bundle signed with it accepted by a daemon and one signed with another
+  key refused.
+- **A warning in the worktree review** (`T-HRD-41`): when an approved diff brings a git hook
+  or fsmonitor file the user's configuration names by a relative path, the review says that
+  landing will run it.
+- **Smaller items:** the macOS app icon (`T-PKG-05`), and the fourteen areas the audit left
+  for a second run (Windows IPC, `internal/integrations`, the OpenRouter adapter, among others).
 - **Verdicts still to give:** the F2b … F2f slices are built and not yet closed, and the F2b
   reference scenario, a local model driving `vim` through a rebase, went 0 of 10
   ([report](docs/reports/usf2-002-2026-10-30.md)).
@@ -156,7 +177,7 @@ flowchart LR
 | F2d Handoff and remote | live PTY handoff, remote daemons over ssh | 🧪 built, awaiting close |
 | F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
 | F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |
-| Hardening → release 0.1 | signed releases, a sandbox for hosted agents and `full-auto`, the release gates | ⏳ in progress |
+| Hardening → release 0.1 | signed releases, a sandbox for hosted agents and `full-auto` (done), the release gates (open) | ⏳ in progress |
 | F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon, not specified yet |
 
 ## Documentation
@@ -168,6 +189,7 @@ flowchart LR
 | [`specs/constitution.md`](specs/constitution.md) | non-negotiable principles |
 | [`specs/`](specs/README.md) | PRD, API, technical design, data model, plan, tasks and Analyze |
 | [`changes/`](changes/) | change proposals (deltas): the folded ones under `_archive/`, the open ones beside it |
+| [`docs/security/`](docs/security/audit-2026-11-30/README.md) | the 2026-11-30 security audit: its leads, what each test showed, and the fixes |
 | [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md) and [F2a](docs/checkpoints/2026-10-24-f2a-closed.md) closures |
 | [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) | how to start development with Claude Code |
 | [`assets/branding/umbral-icons/`](assets/branding/umbral-icons/README.md) | icons for Linux, Windows and macOS |

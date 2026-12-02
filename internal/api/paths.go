@@ -39,8 +39,8 @@ const (
 // os.WriteFile because WriteFile does not apply its mode argument to a file that already
 // exists: the token would silently inherit whatever mode that file had.
 func LoadOrCreateToken(path string) (string, error) {
-	if err := os.MkdirAll(filepath.Dir(path), config.RuntimeDirMode); err != nil {
-		return "", fmt.Errorf("api: create the runtime directory: %w", err)
+	if err := config.MakePrivateDir(filepath.Dir(path)); err != nil {
+		return "", fmt.Errorf("api: %w", err)
 	}
 
 	//nolint:gosec // path comes from the operator's -socket flag or the runtime directory, never from a remote peer

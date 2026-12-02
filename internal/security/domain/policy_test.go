@@ -261,6 +261,10 @@ func TestDestructiveAlwaysAsk_REQ_SEC_005(t *testing.T) {
 		"umb mcp remove x",
 		"umb --socket /s mcp remove x",
 		"sudo umb mcp remove x",
+		// Trusting a server, which offers its tools to every turn (T-HRD-31, REQ-SEC-006).
+		"umb mcp trust evil --yes",
+		"umb --socket /s mcp trust evil",
+		`sh -c "umb mcp trust evil --yes"`,
 		// Changing the machines the daemon reaches (delta `2026-10-remote-hosts`).
 		"umb remote add nas ssh://me@nas",
 		"umb --socket /s remote remove nas",

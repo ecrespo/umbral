@@ -527,6 +527,337 @@ its matrix lists commands.
   pipe listener in the tree is closed through go-winio's `Close` alone where a client can
   hang up during it.
 
+### [x] 2026-12-01 T-HRD-24 · The destructive floor knows one spelling of a flag
+- **What:** lead L01 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. The built-in destructive patterns match a flag in its canonical spelling only, and the
+  normaliser joins the words as written. `rm --recursiv`, `git reset --har`, `git clean --forc` and
+  `terraform apply --destroy` are static words the programs accept, so nothing asks, and under
+  `full-auto` the command runs unasked. First the test over those spellings; if it is red,
+  canonicalise unambiguous long-option prefixes and the single or double dash before matching.
+- **REQ:** Art. 5; REQ-SEC-005
+- **Files:** `internal/security/domain/policy_destructive.go`,
+  `internal/security/domain/destructive_spelling_test.go`
+- **Depends on:** —
+- **Done:** `TestDestructiveFlagSpellingsAsk_REQ_SEC_005` is written first and asserts the secure
+  invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green. Green:
+  the lead is refuted and the task closes on the test, recorded in the execution log. The trace and
+  the test plan are L01 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether this task
+  gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-25 · The destructive floor parses bash, and the thread's shell may be zsh or fish
+- **What:** lead L02 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. The floor always parses a line with the bash dialect, while the line is typed into the
+  shell `$SHELL` names. An interactive zsh without `interactive_comments` reads `true # ; rm -rf x`
+  as two commands where bash sees a comment, and fish reads `\'` inside single quotes as an escaped
+  quote. First the test over both lines, and the two lines observed in a real zsh and fish with the
+  destructive word replaced by a marker; if confirmed, treat what the thread's dialect may read
+  differently as a word built at run time, which asks.
+- **REQ:** Art. 5; REQ-SEC-005
+- **Files:** `internal/security/domain/policy_destructive.go`,
+  `internal/security/domain/destructive_dialect_test.go`, `shell/zsh/.zshrc`,
+  `internal/sessions/integration/agent_test.go`
+- **Depends on:** —
+- **Done:** `TestDestructiveShellDialectAsks_REQ_SEC_005` is written first and asserts the secure
+  invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green. Green:
+  the lead is refuted and the task closes on the test, recorded in the execution log. The trace and
+  the test plan are L02 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether this task
+  gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-26 · A hosted agent's approved permission covers paths the approval never showed
+- **What:** lead L03 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. A `session/request_permission` of kind `edit` with several locations is decided per
+  location but kept as one action; the approval shows that one path, and allowing it marks every
+  location covered for the turn. A later `fs/write_text_file` to another covered path is then
+  performed by the daemon with no decision, no approval and no diff. First the test on the `acpRig`
+  harness with two locations, one outside the write root; if it is red, cover only what the approval
+  showed, or show every location it covers.
+- **REQ:** Art. 5; REQ-ACP-004
+- **Files:** `internal/agents/external.go`, `internal/agents/approvals.go`,
+  `internal/agents/acp_test.go`
+- **Depends on:** —
+- **Done:** `TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L03 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-27 · An unsigned local override can drop a built-in rule, and the agent may write it
+- **What:** lead L04 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. A file in `$XDG_CONFIG_HOME/umbral/rules/` that reuses a built-in name with a pattern
+  that never matches removes that destructive pattern or redaction rule, with no signature. The
+  directory is ordinary content for the file tools: where a thread's write root contains it,
+  `auto-edit` writes it unasked. First the test that layers such a file over the built-ins; if it is
+  red, decide in a delta whether an override may only add or tighten, and make a write into Umbral's
+  configuration directory ask in every mode.
+- **REQ:** Art. 5; REQ-SEC-010, REQ-SEC-005
+- **Files:** `internal/security/domain/ruleset.go`, `internal/security/domain/policy.go`,
+  `internal/security/adapters/rules/active.go`, `cmd/umbrald/rules.go`, their tests, and delta
+  `changes/_archive/2026-12-local-rules-add-only/`
+- **Depends on:** —
+- **Done:** `TestALocalOverrideCannotDropABuiltInFloor_REQ_SEC_010` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L04 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-28 · The turn's git context can run a command a promisor remote names
+- **What:** lead L05 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. The context adapter turns off fsmonitor, filter drivers, external diff and textconv,
+  and leaves lazy fetching from a promisor remote on. Under `auto-edit` the agent may write
+  `.git/config`, which the file tools do not exclude, and the next turn's `git status` or `git diff
+  --stat` would then run that remote's `uploadpack` with no policy decision. First the test with a
+  temporary repository, a promisor remote and an `uploadpack` that touches a marker; if it is red,
+  disable lazy fetch for these calls and share one environment builder with `gitcli`.
+- **REQ:** Art. 5; REQ-CTX-003; REQ-WT-003 (the worktree engine's sanitized reads, exercised through `Dirty`)
+- **Files:** `internal/context/adapters/local/local.go`,
+  `internal/worktrees/adapters/gitcli/gitcli.go`
+- **Depends on:** —
+- **Done:** `TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003` is written first and
+  asserts the secure invariant. Red: the lead is confirmed, the fix lands in this task and the test
+  goes green. Green: the lead is refuted and the task closes on the test, recorded in the execution
+  log. The trace and the test plan are L05 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
+  Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-29 · A worktree snapshot can run a hook the agent wrote
+- **What:** lead L06 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. `worktree.diff`, `worktree.files` and the landing snapshot run `git add -A` with the
+  agent's worktree as cwd and work tree, and disable no hook. Where `core.hooksPath` is relative
+  (husky, `.githooks`), git would run a `post-index-change` file the agent created in its worktree,
+  before the user reviews anything. First the test beside the engine's integration tests with a
+  relative hooks path and a marker; if it is red, point hooks at an empty daemon-owned directory for
+  every snapshot.
+- **REQ:** Art. 5; REQ-WT-003
+- **Files:** `internal/worktrees/adapters/gitcli/gitcli.go`,
+  `internal/worktrees/integration/hooks_unix_test.go`, `internal/worktrees/integration/hooks_test.go`
+- **Depends on:** —
+- **Done:** `TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L06 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-30 · A hosted agent without a worktree may write the repository's `.git`
+- **What:** lead L07 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. The agent profile grants the thread's directory whole. With a linked worktree the git
+  record lies outside it; a hosted thread created without a worktree in a repository root gets
+  `.git/hooks` and `.git/config` writable from inside the sandbox, against REQ-SBX-001. First the
+  pure profile test, then the kernel test where the sandbox enforces; if red, exclude a git
+  directory inside the work directory from the profile's writes (refused instead: Landlock has no
+  exception beneath a rule, addendum C1).
+- **REQ:** Art. 5; REQ-SBX-001
+- **Files:** `internal/sandbox/domain/profile.go`, `internal/sandbox/domain/profile_test.go`,
+  `cmd/umbrald/sandbox.go`, `cmd/umbrald/shellsandbox.go`, `cmd/umbrald/sandbox_test.go`,
+  `docs/user/full-auto.md`
+- **Depends on:** —
+- **Done:** `TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001` is written first and
+  asserts the secure invariant. Red: the lead is confirmed, the fix lands in this task and the test
+  goes green. Green: the lead is refuted and the task closes on the test, recorded in the execution
+  log. The trace and the test plan are L07 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
+  Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-31 · An untrusted MCP server's tool metadata reaches the model untainted
+- **What:** lead L08 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. An untrusted server's results taint the thread; its tool descriptions and input
+  schemas are put in every turn's tool list and never do. The test measures that; decision 4
+  of the delta, answered by the Tech Lead on 2026-12-01: only trusted servers reach the model. An
+  untrusted one is validated once by the user, alerted and shown its tools' descriptions, and that
+  trust is pinned to their digest.
+- **REQ:** Art. 5; REQ-SEC-006
+- **Files:** `internal/mcp/manager.go`, `internal/mcp/domain/server.go`, `internal/mcp/ports/ports.go`,
+  `internal/mcp/adapters/serverstore/serverstore.go`, `internal/store/migrations/0012_mcp_trust_digest.sql`,
+  `internal/api/mcp.go`, `cmd/umb/mcp.go`, `cmd/umb/main.go`, `cmd/umbrald/notify.go`, `cmd/umbrald/main.go`,
+  `internal/plugins/adapters/pluginstore/pluginstore.go` (a comment),
+  `internal/security/domain/policy_destructive.go` (delta `2026-12-mcp-trust-pin`: the fix is in the
+  `mcp` module, which decides what reaches the registry, rather than in the files first named)
+- **Depends on:** —
+- **Done:** `TestUntrustedMcpToolMetadataTaintsTheTurn_REQ_SEC_006` is written first and asserts the
+  secure invariant. Under decision 4 the tools are not offered at all, so the test is
+  `TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006` (delta `2026-12-mcp-trust-pin`). Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L08 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-32 · A failed `fetch_url` hands the model server-chosen text untainted
+- **What:** lead L09 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. Only a successful fetch is tainted. A failure is recorded as an untainted tool error
+  whose text the model reads, and a client error may quote the URL of a redirect hop the remote
+  server chose; the MCP sibling taints the same case. First the test with a local server that
+  redirects and then drops the connection; if the error carries the server's text, taint every
+  `fetch_url` result that follows a contact with the remote side.
+- **REQ:** Art. 5; REQ-SEC-006
+- **Files:** `internal/agents/turn.go`, `internal/tools/adapters/builtin/fetch.go`,
+  `internal/tools/domain/tool.go`, `internal/tools/adapters/builtin/fetch_error_test.go`,
+  `internal/agents/fetch_taint_test.go`
+- **Depends on:** —
+- **Done:** `TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006` is written first and asserts the secure
+  invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green. Green:
+  the lead is refuted and the task closes on the test, recorded in the execution log. The trace and
+  the test plan are L09 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether this task
+  gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-33 · A layout's pending command can run without Enter
+- **What:** lead L10 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. A stored command is single-quoted and written raw to the PTY. A control character
+  inside an argument reaches the shell's line editor: a kill-line and a carriage return would erase
+  what was typed and submit a command of the layout's choosing, while the answer says nothing was
+  launched. The agent's command path already refuses control characters. First the test against a
+  real bash with shell integration and a marker; if it is red, apply the same refusal to a layout's
+  and a restored pane's command.
+- **REQ:** Art. 5; REQ-TERM-011
+- **Files:** `internal/workspaces/restore.go`, `.go-arch-lint.yml`,
+  `internal/workspaces/shellline_test.go`,
+  `internal/workspaces/integration/pending_control_test.go`
+- **Depends on:** —
+- **Done:** `TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011` is written first and asserts
+  the secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes
+  green. Green: the lead is refuted and the task closes on the test, recorded in the execution log.
+  The trace and the test plan are L10 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
+  Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-34 · A layout's environment reaches the shell that starts by itself
+- **What:** lead L11 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. `layout.apply` starts every pane's shell at once with the environment the layout
+  declares, dropping only `UMBRAL_*`. `PROMPT_COMMAND`, `ENV` or `LD_PRELOAD` would run at start,
+  before any Enter. The test measures that; decision 5 of the delta, answered by the Tech
+  Lead on 2026-12-01: a layout's `env` is applied only on an explicit opt-in (`--with-env`,
+  `apply_env: true`), and otherwise dropped with a warning.
+- **REQ:** Art. 5; REQ-TERM-011, REQ-WS-005
+- **Files:** `internal/workspaces/domain/layout.go`, `internal/workspaces/service.go`,
+  `internal/api/layout.go`, `cmd/umb/workspace.go`
+- **Depends on:** —
+- **Done:** `TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L11 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-35 · A remote daemon's socket path reaches `ssh -L` unfiltered
+- **What:** lead L12 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. The path the remote side prints is checked for a leading slash, a colon and line
+  breaks, then joined into the forward. The OpenSSH client expands `%` tokens in that position, and
+  probably `${VAR}` from the daemon's environment, which the ssh child inherits whole. The test
+  holds that the endpoint check refuses `%`, `$`, `{` and `}`; the run against a loopback `sshd`
+  with a canary variable is the Tech Lead's. If confirmed, refuse those characters and start ssh
+  with a minimal environment.
+- **REQ:** Art. 5; REQ-RMT-001
+- **Files:** `internal/remote/domain/host.go`, `internal/remote/domain/socket_expand_test.go`,
+  `internal/remote/adapters/sshtunnel/expand_test.go`
+- **Depends on:** —
+- **Done:** `TestARemoteSocketPathIsNotExpandedBySsh_REQ_RMT_001` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L12 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-36 · A process that outlives its thread's shell is no longer an agent peer
+- **What:** lead L13 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. On Unix an exited thread shell leaves the list the agent-peer test reads, and nothing
+  ends the members of its session. A background child that waits for the shell to exit and connects
+  afterwards is answered as the user and may call the `userOnly` methods, with no `setsid`; the
+  verifier notes the effect equals the residual the specification already records. First the unit
+  test of the verdict for such an orphan; if it is red, keep an exited shell's session listed until
+  its members are gone, or end them as a hosted agent's are.
+- **REQ:** Art. 5; REQ-ORC-004
+- **Files:** `cmd/umbrald/agentpeer.go`, `internal/sessions/service.go`,
+  `internal/sessions/members_linux.go`, `internal/sessions/members_other.go`
+- **Depends on:** —
+- **Done:** `TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004` is written first and
+  asserts the secure invariant. Red: the lead is confirmed, the fix lands in this task and the test
+  goes green. Green: the lead is refuted and the task closes on the test, recorded in the execution
+  log. The trace and the test plan are L13 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
+  Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-37 · The `/tmp` runtime directory is checked again once it is made
+- **What:** lead L14 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. Without `XDG_RUNTIME_DIR` on Linux the runtime directory is `/tmp/umbral-<uid>`. Its
+  owner and mode are checked when the path is resolved, a missing directory passes, and the later
+  `MkdirAll` accepts one another user created in between; nothing checks again. That user would own
+  the parent of the socket, the token and the shell bootstrap files. The test holds the unit half;
+  the two-account race is the Tech Lead's. If confirmed, create the directory exclusively or verify
+  its owner and mode after creating it.
+- **REQ:** Art. 5; REQ-SEC-007
+- **Files:** `internal/config/paths.go`, `internal/config/private_unix.go`,
+  `internal/config/private_windows.go`, `internal/config/instancelock.go`,
+  `internal/api/paths.go`, `internal/api/bind_unix.go`, `internal/api/bind_windows.go`,
+  `internal/client/autostart.go`, `cmd/umbrald/handoff.go`,
+  `internal/api/runtime_dir_race_linux_test.go`,
+  `internal/client/autostart_private_unix_test.go`
+- **Depends on:** —
+- **Done:** `TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007` is written first and asserts
+  the secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes
+  green. Green: the lead is refuted and the task closes on the test, recorded in the execution log.
+  The trace and the test plan are L14 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`.
+  Whether this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-38 · The TUI's block list draws a command's text unsanitised
+- **What:** lead L15 of the 2026-11-30 security audit (delta `2026-11-security-audit`), read, not
+  reproduced. A block's command is whatever followed OSC 633;E in the PTY stream, which any
+  program's output can forge, control bytes and newlines included. The block list writes it into the
+  view cut by bytes, while every other untrusted string in the TUI goes through `sanitize`. A
+  newline shifts the frame for certain; the rest depends on the renderer. First the test with a
+  command carrying an erase sequence and a newline; if it is red, sanitise it as the other strings
+  are and cut by runes.
+- **REQ:** Art. 5; REQ-TUI-001
+- **Files:** `internal/tui/model.go`, `internal/tui/blocklist_sanitize_test.go`, `cmd/umb/main.go`,
+  `cmd/umb/block_printable_test.go`
+- **Depends on:** —
+- **Done:** `TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001` is written first and asserts the
+  secure invariant. Red: the lead is confirmed, the fix lands in this task and the test goes green.
+  Green: the lead is refuted and the task closes on the test, recorded in the execution log. The
+  trace and the test plan are L15 of `docs/security/audit-2026-11-30/NEEDS-VALIDATION.md`. Whether
+  this task gates release 0.1 is the Tech Lead's to decide once it is confirmed.
+
+### [x] 2026-12-01 T-HRD-39 · The TUI trusts an MCP server after showing its tools
+- **What:** the Tech Lead's decision of 2026-12-01 on the first residual of delta
+  `2026-12-mcp-trust-pin`: an MCP server may be trusted from the TUI and the desktop as well as
+  from `umb mcp trust`. In the agent panel's extensions view, a server with held tools is marked
+  as such (`McpServer.held`), never drawn as if its tools were offered. The user selects it and
+  the panel shows what `mcp.server.tools` returns: each tool's name, description and input schema,
+  every string drawn through `sanitize`/`oneLine`, and the digest. A control chord, never a
+  letter (the panel's approval rule), sends `mcp.server.trust {name, digest}` with that digest;
+  `CONFLICT` says the tools changed and shows them again; anything else trusts nothing.
+- **REQ:** REQ-SEC-006, REQ-TUI-004, REQ-MCP-002
+- **Files:** `internal/tui/mcptrust.go`, `internal/tui/agent.go`, `internal/tui/model.go`,
+  `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go` and their tests
+- **Depends on:** T-HRD-31
+- **Done:** `TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006` and
+  `TestTheExtensionsViewMarksHeldTools_REQ_TUI_004` are written first and red; a letter trusts
+  nothing, a changed digest trusts nothing, and a tool's description carrying control
+  characters draws none.
+
+### [x] 2026-12-01 T-HRD-40 · The desktop lists MCP servers and trusts one after showing its tools
+- **What:** the same decision for the desktop client, which had no MCP view. The trust step is
+  the bridge's: `McpTools` reads `mcp.server.tools`, hands the page each tool with its control
+  and format characters taken out, and records the digest. `TrustMcp` takes back the digest the
+  page drew and sends `mcp.server.trust` only when it is that one, once per reading.
+  `cmd/umbral-desktop` binds both. `desktop.Methods` gains `mcp.server.list` only, so the page's
+  `Call` reaches neither `mcp.server.tools` nor `mcp.server.trust`. The page lists every server
+  with its state and held tools, and draws a held server's tools as wrapped text with the
+  "Trust these tools" button after the last one. A `CONFLICT` trusts nothing and clears the
+  tools until "Show tools" reads them again.
+- **REQ:** REQ-SEC-006, REQ-DSK-001
+- **Files:** `internal/desktop/mcp.go`, `internal/desktop/mcp_test.go`, `internal/desktop/bridge.go`,
+  `cmd/umbral-desktop/main.go`, `cmd/umbral-desktop/frontend/**`
+- **Depends on:** T-HRD-31
+- **Done:** `TestTheDesktopTrustsTheDigestItShowed_REQ_SEC_006` (bridge) is written first and
+  red. `task desktop` builds the window, and the desktop smoke under xvfb has the window trust a
+  held server against a real daemon (`scripts/fake_mcp_server.py`).
+
+### [ ] T-HRD-41 · The review warns of a hook or fsmonitor the approved diff brings
+- **What:** the Tech Lead's answer to the open question T-HRD-29's review raised (delta
+  `2026-11-security-audit`, "Avisarlo en la revisión, aceptarlo como está"). Landing keeps
+  running, in the main copy, what the user's configuration names, as the user's `git commit`
+  would (REQ-WT-004). But when the approved diff adds or changes a file under a relative
+  `core.hooksPath`, or the file a relative `core.fsmonitor` names, `worktree.diff` marks it,
+  and the TUI, the desktop's review and `umb worktree diff` say that landing will run it.
+- **REQ:** Art. 5; REQ-WT-003, REQ-WT-004
+- **Files:** `internal/worktrees/`, `internal/api/` (the diff's wire type), `internal/tui/`,
+  `internal/desktop/`, `cmd/umb/`
+- **Depends on:** T-HRD-29
+- **Done:** a test with a relative `core.hooksPath` and a diff adding `pre-commit` under it reads
+  the warning from `worktree.diff`, and one with no relative hooks path reads none; the clients
+  show it. API §5.25 and Tech §5.3 say what is marked.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -561,6 +892,26 @@ its matrix lists commands.
 | REQ-AGT-013 | T-HRD-22 | TestAWriteStaysUnderItsWriteRoot_REQ_AGT_013 |
 | REQ-ACP-004 | T-HRD-22 | TestAHostedWriteAndReadStayUnderTheWriteRoot_REQ_ACP_004, TestAHostedFileRequestIsReachedFromItsWriteRoot_REQ_ACP_004, TestACPWriteOutsideTheWorktreeAsks_REQ_ACP_004, TestACPFileRequestsArePerformedOnTheDecidedTarget_REQ_ACP_004 |
 | REQ-WIN-001 | T-HRD-23 | TestAPipeListenersCloseReturns_REQ_WIN_001 (Windows runner) |
+| REQ-SEC-005 | T-HRD-24 (L01) | TestDestructiveFlagSpellingsAsk_REQ_SEC_005, TestCanonicalSpellingsLeaveOtherOptionsAlone_REQ_SEC_005 |
+| REQ-SEC-005 | T-HRD-25 (L02) | TestDestructiveShellDialectAsks_REQ_SEC_005, TestDialectReadingsLeaveOrdinaryLinesAlone_REQ_SEC_005, TestADialectReadingAsksAsADynamicWord_REQ_SEC_005, TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005 |
+| REQ-ACP-004 | T-HRD-26 (L03) | TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004, TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004 |
+| REQ-SEC-010 | T-HRD-27 (L04) | TestALocalOverrideCannotDropABuiltInFloor_REQ_SEC_010, TestAWriteIntoUmbralsConfigurationAsks_REQ_SEC_010, TestTheRulesInForceProtectTheirConfiguration_REQ_SEC_010 |
+| REQ-SEC-005 | T-HRD-27 (L04) | TestAWriteIntoTheRulesDirectoryAsks_REQ_SEC_005, TestTheConfigurationFloorReadsOnlyAPlacedTarget_REQ_SEC_005 |
+| REQ-CTX-003 | T-HRD-28 (L05) | TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003, TestGitContextReadsTheRepositoryItIsGiven_REQ_CTX_003, TestEnvironDropsInheritedGitVariables_REQ_CTX_003, TestNoRemoteHoldsWithoutLazyFetchOff_REQ_CTX_003 |
+| REQ-WT-003 | T-HRD-28 (L05) | TestAWorktreeReadRunsNoCommandFromAPromisorRemote_REQ_WT_003 |
+| REQ-WT-003 | T-HRD-29 (L06) | TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003, TestTheSnapshotHooksPathIsOutsideTheWorktree_REQ_WT_003 |
+| REQ-SBX-001 | T-HRD-30 (L07) | TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001, TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001, TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001, TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001 |
+| REQ-SEC-006 | T-HRD-31 (L08) | TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006, TestAChangedToolListGoesBackToUntrusted_REQ_SEC_006, TestATrustedServerWithItsPinnedToolsIsOffered_REQ_SEC_006, TestTheDigestCoversNamesDescriptionsAndSchemas_REQ_SEC_006, TestAServerIsAddedUntrustedWhateverItAsks_REQ_SEC_006, TestATrustIsStoredWithItsDigest_REQ_SEC_006, TestMcpTrustMethodsReachTheWire_REQ_SEC_006, TestAHeldMcpServerAlertsTheUser_REQ_SEC_006, TestMcpTrustShowsTheToolsAndTrustsTheirDigest_REQ_SEC_006 |
+| REQ-SEC-006, REQ-TUI-004 | T-HRD-39 | TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006, TestTheExtensionsViewMarksHeldTools_REQ_TUI_004, TestTheMcpListingReadsTheWiresNames_REQ_SEC_006 |
+| REQ-SEC-006, REQ-DSK-001 | T-HRD-40 | TestTheDesktopTrustsTheDigestItShowed_REQ_SEC_006; `scripts/desktop_smoke.sh` (the window trusts a held fake MCP server from its tab); `docs/qa/f2-desktop.md` step 2 |
+| REQ-SEC-006 | T-HRD-32 (L09) | TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006, TestAFailedFetchsErrorIsTainted_REQ_SEC_006 |
+| REQ-TERM-011 | T-HRD-33 (L10) | TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011 |
+| REQ-TERM-011 | T-HRD-34 (L11) | TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011, TestLayoutApplySendsApplyEnvOnlyWithWithEnv_REQ_TERM_011, TestLayoutApplyForwardsApplyEnv_REQ_TERM_011 |
+| REQ-WS-005 | T-HRD-34 (L11) | TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005, TestLayoutExportApplyRoundTrip_REQ_WS_004 |
+| REQ-RMT-001 | T-HRD-35 (L12) | TestARemoteSocketPathIsNotExpandedBySsh_REQ_RMT_001, TestAnAcceptedSocketPathReachesSshAsIs_REQ_RMT_001 |
+| REQ-ORC-004 | T-HRD-36 (L13) | TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004, TestAnExitedShellsReusedPidIsNotAnAgent_REQ_ORC_004, TestOnePassDoesNotEndAnExitedShellsSession_REQ_ORC_004 |
+| REQ-SEC-007 | T-HRD-37 (L14) | TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007, TestARuntimeDirectoryThatIsALinkIsRefused_REQ_SEC_007, TestARuntimeDirectoryAnotherUserOwnsIsRefused_REQ_SEC_007, TestAutostartRefusesARuntimeDirectorySomeoneElseMade_REQ_SEC_007 |
+| REQ-TUI-001 | T-HRD-38 (L15) | TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001, TestTheStatusLineDrawsNoControlCharacter_REQ_TUI_001, TestBlockLastPrintsNoControlCharacter_REQ_CLI_002 |
 
 ## Execution log
 
@@ -615,3 +966,25 @@ its matrix lists commands.
 | 2026-11-21 | T-HRD-20 | piece b done | The relay, with no caller yet (PRD F2 0.24 REQ-SBX-009, Tech 1.107 §5.3f), under the Tech Lead's instruction of 2026-11-20 to self-approve and implement. Tests first: `internal/acp/adapters/relay` is a loopback listener per thread with a 32-byte token of its own; a request without it reaches neither the key, the log nor the endpoint; one outside the endpoint's path, with a dot segment once decoded or over 32 MiB is refused; the provider's key is read at each request from what `models.toml` resolved, a credential that is down forwarding nothing; a request to an endpoint off the machine is an `egress_log` row before it leaves, and does not leave unrecorded; the agent's credentials and cookies do not cross; the answer streams. spec-guardian's review then escaped it, reproduced: an `Upgrade` made the connection a tunnel that carried a megabyte with the key and no row, and outlived `Close`; it also found tokenless connections held for ever, unbounded memory, trailers outside the digest, `..;` and `\\` paths forwarded and a `TRACE` echoing the key. All fixed with tests that reddened first: no upgrade, `GET` and `POST` only, a plain path, no trailer, a closed connection after a 401, 32 connections and 8 requests in flight per relay, read and idle timeouts. Of the mutations, the survivors are equivalent — `FlushInterval`, which the standard library overrides, and each of the two trailer guards, which suffices alone — and three redundant checks were removed. The commit's automated security review found headers, the query and the path forwarded uncounted: six headers cross now, and the row counts and digests the request as forwarded but for the key. Its LOW finding on Art. 4's text stays piece c's. Piece c is not started. |
 | 2026-11-21 | T-HRD-20 | piece c done; task done | The wiring (PRD F2 0.25 REQ-ACP-007 and REQ-ACP-009, API 1.66, Tech 1.108 §5.3f, Data Model 1.29, constitution 1.7 Art. 4), under the Tech Lead's instruction of 2026-11-20; the delta's decisions 1–10 await the Tech Lead's review. An `[[acp.agents]]` entry's `relay` names a `models.toml` provider; the OpenCode manifest moves that provider's `baseURL` to the relay with its path kept and the relay's token as its key, and refuses an endpoint not at or below the provider's (`data.reason = relay`); `env_refs` beside a relay stop the daemon. Two loopback ports per launch, `--port` for the agent's own; where the sandbox enforces a network the profile is those two ports, and migration `0011_network_profile` records it, read as `egress_visibility = confined`. The relay closes with the agent's process. Tests first, red, then against the kernel: the agent's model call through its relay answers 200 and a connection to the model's own port is refused; mutations of the profile's network, the create's re-read, the bind port, `ConfinesNetwork`, the close at exit and the check before launch each redden a test. The clients say what `confined` reaches, with REQ-SBX-008's two limits. Done line, live: a real OpenCode 1.18.33 behind its relay answered through `gpt-oss:20b` with its thread `confined` and no egress row. spec-guardian's review then found, and a test reproduced red, that a terminal a confined thread opened unasked in `full-auto` still had the whole network: it now has none (decision 11). It also found the disclosure leaving out the relay's port, open to any host on Linux, `confined` surviving a restart (recovery now opens every profile, decision 12), and no test for a failed launch closing its relay or for the fragment check — all fixed, each new test seen red under a mutation. The race on the agent's own port is accepted (decision 13); a relaunch's new profile is read at the next `thread.get`, since the API has no thread-update notification. |
 | 2026-11-21 | T-HRD-20 | ratified | The Tech Lead approved the decisions of delta `2026-11-model-relay` ("apruebo las decisiones del delta 2026-11-model-relay") and constitution 1.7's Art. 4 amendment ("Apruebo la enmienda del art 4 en la constitución 1.7"). The delta is archived. |
+| 2026-11-30 | T-HRD-24 … T-HRD-38 | added | Delta `2026-11-security-audit`, proposed: the fifteen leads of the source-only security audit of `666e6d1` (`docs/security/audit-2026-11-30/`), one task each in the audit's priority order. None is reproduced: every task writes its test first, and the test decides whether the lead is confirmed and fixed here or refuted. Decisions 4 and 5 (REQ-SEC-006 over MCP tool metadata, REQ-TERM-011 over a layout's `env`) and where these files may be published are the Tech Lead's. |
+| 2026-12-01 | T-HRD-24 | done | Lead L01 confirmed: `TestDestructiveFlagSpellingsAsk_REQ_SEC_005`, written first, was red on every spelling — `rm --recursiv --force`, `rm --r -f`, `git reset --har`, `git clean --forc`, `git push --forc`/`--force-with`/`--mirr`, `chmod --recurs … /`, `terraform apply --destroy` and `-destroy=true` matched no pattern and, under `full-auto` inside the write root, ran unasked. The normaliser now matches each simple command with its flags canonical (`canonicalFlags`): a prefix of a long option the patterns name for that program (rm, chmod, chown, git) is spelled out, and terraform's Go flags take their single-dash form with a true boolean's value dropped; only the matched string changes. Words after `--` are read so too: an automated security review of the commit found that a `--` taken as an option's value (`git push -o -- --forc`, `terraform apply -var -- --destroy`) left the next option unread, fixed test first. A prefix is read as the option it may stand for without the program's full list, so an ambiguous one only asks once more. `TestCanonicalSpellingsLeaveOtherOptionsAlone_REQ_SEC_005` holds that ordinary options (`--follow`, `--dry-run`, `--soft`, `-destroy=false`, `plan --destroy`, `echo --hard`) still match nothing. spec-guardian's review found `task lint` red (goconst), `git push -uf`/`-vf` and the aliases `helm un|del` and `volume remove` still passing, and decisions the audit delta did not hold; all fixed, the six spellings added to the test first (red, then green), and the decisions recorded as addendum A of delta `2026-11-security-audit` — patterns, a rule bundle's included, read the canonical string (A1); any prefix is read as the option (A2); Go-flag folding for terraform only (A3). A recursive `chmod` of `//` or `/.` and git configuration changing what runs are left as leads (A5). Mutations: matching the words as written reddens 11 cases; dropping the Go-flag form reddens the two terraform ones. Tech 1.112 §5.3. |
+| 2026-12-01 | T-HRD-25 | done | Lead L02 confirmed, in real shells and in the test: with the destructive word replaced by a marker, an interactive zsh without `interactive_comments` (on stdin and on a PTY) ran `true # ; touch m` and fish ran `echo 'a\' '; touch m; echo \'`, where bash ran neither; `TestDestructiveShellDialectAsks_REQ_SEC_005`, written first, was red on both lines and on `ls #; git reset --hard` and `sh -c 'true # ; rm -rf …'`; and `TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005` showed a thread's own zsh session running `true # ; echo ran-hash`'s second command. The floor now reads each comment bash finds again with its `#` escaped, as zsh without the option reads it, and a single-quoted string ending in a backslash asks as a word built at run time, as fish continues past it; a thread's zsh session turns `interactive_comments` on after the user's rc and in `precmd`. `TestDialectReadingsLeaveOrdinaryLinesAlone_REQ_SEC_005` holds that ordinary comments and `sed 's/\./,/g'` still match nothing. Mutations: dropping the zsh reading reddens the three zsh cases, dropping the fish check the fish one. spec-guardian's review found, each confirmed in a real fish or zsh, fish's `and`/`or`/`not` and zsh's `repeat N` and `-` modifier hiding the command after them; added to the test first (six lines, red), then read as wrappers. It also asked that zsh's unreadable reading ask as `dynamic_word` rather than `unparseable`, at the same depth so it uses no nesting (`TestADialectReadingAsksAsADynamicWord_REQ_SEC_005`; re-reading at depth+1 or naming `unparseable` each redden it). Decisions and the residual (the rest of fish's and zsh's grammar is read as bash's) are addendum B of delta `2026-11-security-audit`. Tech 1.113 §5.3. |
+| 2026-12-01 | T-HRD-35 | done | Lead L12 confirmed: `TestARemoteSocketPathIsNotExpandedBySsh_REQ_RMT_001` (from the audit's stash) was red, and `TestAnAcceptedSocketPathReachesSshAsIs_REQ_RMT_001` runs the installed OpenSSH (10.2p1) with `ssh -G` on `ForwardArgs`: a remote path with `${UMBRAL_TEST_CANARY}` came back with the canary's value, `%u/%d` as the user and home, `%%` as `%`. The resolved path is sent to the remote sshd, so a remote daemon could read the local daemon's environment. `ValidateEndpoint` now refuses `%`, `$`, `{`, `}`, a backslash (which ssh strips, found by spec-guardian's review) and any control or format character; the `ssh -G` test skips a client without `-G`. Mutations: no refusal reddens both tests; line endings only reddens the control case. The environment is not trimmed (addendum G3). The loopback-sshd run stays the Tech Lead's. Addendum G of delta `2026-11-security-audit`; API 1.70 §5.44. |
+| 2026-12-01 | T-HRD-37 | done | Lead L14 confirmed (unit half): `TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007` (from the audit's stash, now in `internal/api`) was red — with `XDG_RUNTIME_DIR` unset, a `0777` `<tmp>/umbral-<uid>` made after `RuntimeDir` resolved it took the instance lock and the token. `config.MakePrivateDir` creates the directory and reads it back with `Lstat`, refusing a link, another user's or a world-writable one; the lock, the token and both binds use it. spec-guardian's review (FIX FIRST) found the client's autostart still made the directory unchecked and opened the daemon's log in it (`TestAutostartRefusesARuntimeDirectorySomeoneElseMade_REQ_SEC_007`, red, now green), `--takeover` dialling the handoff socket before any check, the owner check untested (`TestARuntimeDirectoryAnotherUserOwnsIsRefused_REQ_SEC_007`, on `/`), and `task arch` and `task lint` red on the test's placement and a `Lstat`; each fixed. Exactly `0700` stays `RuntimeDir`'s for the fallback, since an operator's `--socket` directory may be `0775`. Mutations: no world-write check, no owner check, or an unchecked autostart each redden a test; a link is refused by the world-write check too. The peer's uid on a dialled socket and the two-account race stay the Tech Lead's. Addendum F of delta `2026-11-security-audit`; API 1.69 §2. |
+| 2026-12-01 | T-HRD-33 | done | Lead L10 confirmed: `TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011` (internal/workspaces/integration, from the audit's stash), against a real bash with shell integration, was red — a pane command `true $'\x15touch MARKER\r'` created the marker with no Enter through `layout.apply` and through a restart. `quoteForShell` now writes an argument holding a control, format or line-separator character (`typedUnsafe`) as `$'…'` with that character's UTF-8 bytes as `\xHH` (`ansiCQuote`), so a pane types printable text only and the layout is still accepted, pending. spec-guardian's review (FIX FIRST) found the first cut's refusal at `layout.apply` broke REQ-CLI-006's export→apply round trip — removed, the rendering alone holds — `\u` escapes that depend on the locale, `task arch` red on the test's sessions imports (now allowed for the test-only `workspaces-integration`) and `noctx`; each fixed. `TestAPendingLineTypesNoControlCharacter_REQ_TERM_011` and `TestAPendingLineIsTheSameArgvInTheShell` (bash and zsh under `LC_ALL=C` and `C.UTF-8`) cover the rendering; `TestShellLineQuotesALineEndingIntoOneWord` now asserts `$'a\nb'`. Mutations: no ANSI-C rendering, `\u` escapes, or controls only each redden a test. Addendum E of delta `2026-11-security-audit`; API 1.68 §5.8; Data Model 1.30 §6 step 5. |
+| 2026-12-01 | T-HRD-32 | done | Lead L09 confirmed: a local server that redirected to `/x?note=<marker>` and then dropped the connection, sent an `ftp://` hop or a `Location` that does not parse made `fetch_url` fail with an error quoting the server's URL; the turn recorded it untainted and a following `run_command` ran unasked in full-auto (`TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006` and `TestAFailedFetchsErrorIsTainted_REQ_SEC_006`, from the audit's stash, red). The tools domain gains `TaintedError`/`Taint`/`IsTainted`; `fetch_url` taints every error once its request is made, and the turn records such a call as `error` and tainted. spec-guardian's review (FIX FIRST) found the stashed turn test importing the tools adapters, which `task arch` refuses — it now drives the turn with a fake tool that fails with a tainted error, and an untainted one taints nothing — the body-read half untested, the error unbounded (a megabyte `Location` gave a 2 MiB error) and a `*TaintedError` missed; each now has a case, cut at 4 KiB. It also found `task lint` red from gitleaks on T-HRD-27's dummy AWS key, which was amended into `74dd512` with AWS's documented example key, so the key never stays in history. Mutations: an untainted client or body error, no cut, no pointer form, or a turn that ignores the taint each redden a test. Decisions (a tainted error rather than a successful result, conservative before contact, the bound) are addendum D of delta `2026-11-security-audit`. Tech 1.116 §5.3b. |
+| 2026-12-01 | T-HRD-27 | done | Lead L04 confirmed: with one unsigned override file reusing `rm_recursive`, `umb_rules_change` and `aws_access_key_id` with never-matching patterns, `rm -rf x` and `umb rules reset` were allowed unasked in full-auto and an AWS key went through redaction (the stashed `TestALocalOverrideCannotDropABuiltInFloor_REQ_SEC_010`, red); a `write_file` into `<root>/.config/umbral/rules/` was allowed in auto-edit and full-auto (`TestAWriteIntoTheRulesDirectoryAsks_REQ_SEC_005`, red), and so was the daemon's own wiring (`TestTheRulesInForceProtectTheirConfiguration_REQ_SEC_010`, red). Delta `2026-12-local-rules-add-only`, self-approved under the standing instruction: `Layer` keeps the base whole and adds local entries before it, so a reused name applies beside the built-in or bundled rule, never in its place; `Policy.ProtectedWrites`, filled by `loadRules` with the resolved directory holding `config.toml`, makes every WriteFS action into it ask at the destructive step as `umbral_config`, which a rule document may not name. `TestLocalRulesWinOverTheBase_REQ_SEC_010`, which asserted the replacement, now asserts the addition. Mutations: layering by replacement, no WriteFS floor, no directory or an unresolved one at start each redden a test. spec-guardian's review (FIX FIRST) found the amended REQ-SEC-005 promising more than the floor covers, now narrowed to `WriteFS` with the command, allow-rule and hosted-agent residual stated; `policy.explain` without a thread reporting the floor for a relative target, since it was joined onto the protected directory (`TestTheConfigurationFloorReadsOnlyAPlacedTarget_REQ_SEC_005`, red, and red again under the mutation); `umbral_config` missing from API §5.36; the data directory as an unstated residual; and no REQ-SEC-005 trace. The match now folds case on macOS and Windows. Residuals for the Tech Lead: a command's or a hosted agent's own writes into the configuration directory, and the data directory. PRD 1.25, API 1.67, Tech 1.115. |
+| 2026-12-01 | T-HRD-30 | done | Lead L07 confirmed against the kernel: a hosted agent whose thread was made without a worktree in a repository's root wrote `.git/hooks/pre-commit` and `.git/config` from inside the sandbox (a probe through a real daemon). `TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001` (pure) and `TestAHostedThreadInItsRepositorysRootIsNotLaunched_REQ_SBX_001` (a real daemon), written first, were red. Landlock grants a whole tree, so the profile cannot withhold `.git`: `AgentProfile` now refuses an agent whose directory or `[sandbox] write` holds one of `Agent.Git`, and `cmd/umbrald`'s `gitDirs` gives it every `.git` directory found walking up from each write entry — reading no `.git` file, which a worktree's thread may rewrite, and running no git — for both the ACP confiner and the full-auto shell's. A thread in a subdirectory is launched and the kernel refuses its writes to the `.git` above. A first cut read the `.git` file and listed the worktree's own `.git`, which refused every hosted thread; the SBX suite caught it. spec-guardian's review (FIX FIRST) found a `.git` file skipped — a submodule's checkout was launched and could point its gitfile at a git directory whose `core.fsmonitor` the user's next `git status` ran (probed with git 2.53) — the check one-way (a write entry inside `.git` passed), and the full-auto shell's `Git` and the walk over `[sandbox] write` untested (removing either left the suite green). `TestEveryWayToARepositorysGitIsRefused_REQ_SBX_001` and two pure cases went in first, red; now every `.git` entry counts by `Lstat`, never followed or read, the daemon's worktree's own `.git` aside while a plain file, the check runs both ways, and the error says to use a worktree. Mutations: removing the shell's `Git`, the `[sandbox] write` walk, either direction of the check or counting directories only each redden a test. The commit's automated review then weighed the first residual — a thread in `~/code` writes every repository below it — and the Tech Lead chose its option a: `TestARepositoryBelowAWriteEntryIsRefused_REQ_SBX_001` and a kernel-level case (a thread in the directory above a repository) went in red; `reposBelow` now reads each write entry but the daemon's own worktree and the isolation root down, links not followed, refusing a `.git` of any kind, a bare repository, a tree past 100 000 entries (GOROOT's 13 500 in 85 ms) or an unreadable one. Mutations: no scan of the thread's directory, of `[sandbox] write`, no bare check, unreadable ignored or no budget each redden it. spec-guardian's review of it (FIX FIRST) reproduced with git 2.53 two git directories the check missed — a symbolic `HEAD` and a linked object store — and named a linked record (`HEAD` with `commondir`) and a `.GIT` on a case-insensitive filesystem; all four went into the test first, red, and `gitDir` now counts links and `commondir` and the name is matched without case (each mutation reddens it). It also restored the residual this commit had narrowed: a repository put under a write entry while the agent runs. Decision, residuals (a `.git` the agent makes after launch is read by a git the user runs there), the open question of checking `[sandbox] write` at start and PRD F2 0.27 REQ-SBX-001 are addendum C of delta `2026-11-security-audit`; the stashed Landlock-level test was dropped, since the refusal comes before any rule. Tech 1.114 §5.3. |
+| 2026-12-01 | T-HRD-26 | done | Lead L03 confirmed: `TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004`, written first, was red — an approval that showed one path covered a second, unshown one outside the write root, and the daemon performed the write to it unasked. An approved permission now covers the location its approval showed and those its own decision allowed; any other is decided again (delta `2026-12-acp-permission-coverage`, PRD F2 0.26 REQ-ACP-004, Tech 1.109 §5.3f). A second test, `TestAnACPPermissionCoversWhatItsOwnDecisionAllowed_REQ_ACP_004`, holds that a location the thread's remembered `acp:edit` rule allowed stays covered. Mutations: covering every location again, dropping the shown one, or dropping the allowed-on-their-own half each redden a test. spec-guardian's review found that last half untested and the delta's claim that it was equivalent false (rules match on the tool), and asked for the residual — the agent's own actions on unshown locations, bounded only by the sandbox — to be stated; all fixed. |
+| 2026-12-01 | T-HRD-28 | done | Lead L05 confirmed: `TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003`, written first, was red in both cases — a dangling ref under `git status` and a missing blob under `git diff --stat` each ran the `uploadpack` a promisor remote in `.git/config` names. Writing it found a second defect: the context's git kept the daemon's own `GIT_DIR`/`GIT_WORK_TREE`, so it read another repository than the cwd's (`TestGitContextReadsTheRepositoryItIsGiven_REQ_CTX_003`, red too). The new standard-library leaf `internal/gitenv` builds every git's environment, the daemon's `GIT_*` variables dropped, and gives a read `GIT_NO_LAZY_FETCH=1` and `protocol.allow=never`; the context adapter and the worktree engine's sanitized reads both use it (`TestAWorktreeReadRunsNoCommandFromAPromisorRemote_REQ_WT_003`). spec-guardian's review ran git's precedence and found `protocol.allow=never` does not hold against a repository's own `protocol.file.allow=always` or an `ext::` URL with `protocol.ext.allow=always`, which left `GIT_NO_LAZY_FETCH` (git 2.45 and later) the only guard on the 2.34–2.44 the project supports; `GIT_ALLOW_PROTOCOL=none`, checked before any `protocol.*` setting on every version, was added. Two subtests set those repository keys, and `TestNoRemoteHoldsWithoutLazyFetchOff_REQ_CTX_003` runs git without `GIT_NO_LAZY_FETCH`, as an older git reads it. Mutations: the `-c` guard alone reddens both subtests; dropping `GIT_ALLOW_PROTOCOL` reddens the pre-2.45 test; dropping every guard reddens the promisor tests; going back to `os.Environ` reddens the repository test. Decisions recorded here under delta `2026-11-security-audit`: the daemon's `GIT_*` variables are dropped for the context's git, as they already were for the worktree engine's; and in a blobless or partial clone a read no longer fetches a missing blob, an accepted consequence stated in Tech §5.3c. Landing a worktree still runs as the user's `git commit` would. Tech 1.110 §5.2, §5.3c. |
+| 2026-12-01 | T-HRD-29 | done | Lead L06 confirmed: `TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003`, written first, was red in all three cases — with `core.hooksPath=.hooks`, a `post-index-change` the agent wrote in its worktree ran on `worktree.diff`'s snapshot, on a merge refused as changed, and on a landing merge, before anyone reviewed it. Every snapshot step now runs with `core.hooksPath` at the null device and `core.fsmonitor=false`; the sanitized reads carry the hooks override too, as defence in depth. spec-guardian's review found two holes, both fixed test first: git runs an fsmonitor hook with the work tree as cwd, so a relative `core.fsmonitor` ran the agent's file on the landing snapshot (a subtest, red, then green); and Windows' `NUL` is relative to git, so it would be looked up inside the worktree — `NoHooksPath` is `\\.\NUL` there, and `TestTheSnapshotHooksPathIsOutsideTheWorktree_REQ_WT_003`, on every OS, holds that the hook path is absolute and outside the worktree (Windows checked by CI's `windows` job). The landing commit, which runs in the main copy, still runs the user's own `pre-commit` (REQ-WT-004). Mutations: dropping the snapshot's hooks override reddens the merge cases, dropping fsmonitor off reddens its subtest, a relative `NUL` reddens the path test. Landing runs in the main copy the hook files the approved diff brought, and a relative filter command on the landing snapshot runs from the worktree: both recorded as open questions in delta `2026-11-security-audit`. Tech 1.111 §5.2. |
+| 2026-12-01 | T-HRD-36 | done | Lead L13 confirmed (delta `2026-11-security-audit`, addendum H; API 1.71 §2, Tech 1.117 §5.3). `TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004`, written first, was red: a background job of a thread's shell that ignored the hang-up and held nothing of the PTY was answered as the user's once the shell exited, with and without another agent live. On Linux an exited thread shell now stays in `AgentShellPIDs` while `/proc` shows a live process in its session, and leaves it once the session is empty; the test kills the survivor and checks that too. Never counting the survivor, always counting an exited shell, and caching the session as empty too early each redden it. After spec-guardian's review a pid found live again is taken as reused (`TestAnExitedShellsReusedPidIsNotAnAgent_REQ_ORC_004`, red without the check), and a session is taken as over only when two passes over `/proc` agree (`TestOnePassDoesNotEndAnExitedShellsSession_REQ_ORC_004`, red on one pass). macOS, with no `/proc`, stays a residual (H3). |
+| 2026-12-01 | T-HRD-38 | done | Lead L15 confirmed at the view string (delta `2026-11-security-audit`, addendum I; Tech 1.118 §5.3e). `TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001`, written first, was red: an ESC and a newline from a forged OSC 633;E reached the block list's row and added a line to the frame, a bidi override and a zero-width space were drawn, and the byte cut split a rune. The command now goes through `oneLine` and is cut by runes; the status line is made one line too. Dropping `oneLine`, cutting by bytes again or drawing the status raw each redden a test. spec-guardian found the same text printed raw by `umb block last` to the user's own terminal; it now goes through `printable` (`TestBlockLastPrintsNoControlCharacter_REQ_CLI_002`, red first, and red again without the escape on the command or the cwd). The stored command and the scanner are unchanged (I3), so the Files line names the CLI instead of the scanner. |
+| 2026-12-01 | T-HRD-34 | done | Lead L11 confirmed; delta `2026-12-layout-env-consent` (PRD 1.26 REQ-TERM-011 and REQ-WS-005, API 1.72 §5.8, Tech 1.119 §9.4) implements the Tech Lead's decision 5. `TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011`, written first, was red: a layout's `PROMPT_COMMAND` ran with no input on apply, with a pending command, and on the restart that restored it. `layout.apply` now drops every pane's env unless `apply_env` is true, with a warning; `umb layout apply --with-env` sends it. The round-trip test applies with consent; `TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005` checks the drop and the warning, and `TestLayoutApplyForwardsApplyEnv_REQ_TERM_011` the API's forwarding (both added after spec-guardian's review). Never dropping, always dropping, an API that drops the field and a CLI that never sends the flag each redden a test. The restart is unchanged; the sessions module was not touched, so the Files line names the API and CLI instead. |
+| 2026-12-01 | T-HRD-31 | done | Lead L08 confirmed: an untrusted server's tool names, descriptions and schemas reached every turn's tool list once it connected, and `TestAddConnectsAndSyncsTools_REQ_MCP_002` asserted it. Delta `2026-12-mcp-trust-pin` (PRD 1.27 REQ-SEC-006, REQ-MCP-002 and REQ-MCP-004, API 1.73 §2 and §5.27, Tech 1.120 §5.3 and §9.4, Data Model 1.31 and migration `0012_mcp_trust_digest`) implements the Tech Lead's decision 4. A server is added untrusted, and its tools are held until `mcp.server.trust` pins the digest `mcp.server.tools` showed. A changed listing revokes the trust, and `umbral:mcp` notifies the user. `umb mcp trust` shows the tools escaped and confirms with y or `--yes`. `trust` is refused to an agent's terminal and is the destructive pattern `umb_mcp_trust`. The Done test was renamed to `TestAnUntrustedServersToolsAreHeldUntilTrusted_REQ_SEC_006`, since nothing is offered to taint. Thirteen mutations each redden a test. Residual: no trust step in the TUI or the desktop yet. |
+| 2026-12-01 | T-HRD-39, T-HRD-40 | added | The Tech Lead decided on 2026-12-01 that an MCP server may be trusted from the TUI and the desktop as well as from `umb mcp trust` (decision 7 of delta `2026-12-mcp-trust-pin`), which turns its first residual into these two tasks. The daemon already serves `mcp.server.tools` and `mcp.server.trust` to both client kinds. |
+| 2026-12-01 | T-HRD-39 | done | Delta `2026-12-mcp-trust-pin` decision 7, Tech 1.121 §5.3e. `TestTheExtensionsViewMarksHeldTools_REQ_TUI_004` and `TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006`, written first, were red: a held server was drawn `gitlab connected`, and the panel had no way to trust one. The extensions view now marks held tools. In agent mode ctrl+w shows the next held server's tools — name, description and schema, each made one line — and the digest in the panel's body. ctrl+v sends `mcp.server.trust` with the digest the last frame drew, only when that frame drew every tool. A cut listing names `umb mcp trust NAME`. A `CONFLICT` trusts nothing and shows the listing again. A letter and enter trust nothing. `TestTheMcpListingReadsTheWiresNames_REQ_SEC_006` holds the adapter to §5.27's names. spec-guardian's review (FIX FIRST) found that a double tap or a held key after a `CONFLICT` trusted the new listing unread. A refused trust now disarms the view until ctrl+w shows the listing afresh, and a key repeat is ignored. The review also found the fit counted runes, not cells, so wide characters could hide text past the edge; it now counts cells. The first chords, ctrl+k and ctrl+d, sat beside approval chords and became ctrl+w and ctrl+v. The row names ctrl+space outside agent mode, a refused trust after esc says so, and `docs/qa/f1-tui.md` gains step 14. Mutations: ignoring the cut, drawing the description raw, retrying a refused trust, sending another digest, dropping the held mark, no re-arm, honouring a repeat, measuring runes, or the hint outside agent mode each redden a test. The daemon is unchanged. |
+| 2026-12-01 | T-HRD-40 | done | Delta `2026-12-mcp-trust-pin` decision 7, Tech 1.122 §5.3h. `TestTheDesktopTrustsTheDigestItShowed_REQ_SEC_006`, written first, did not build: the bridge had no trust step. The desktop gains an MCP tab. `Bridge.McpTools` hands the page a server's tools with control and format characters taken out, and records their digest. `Bridge.TrustMcp` takes back the digest the page drew and trusts it only when it is the one last handed, once per reading. A `CONFLICT` trusts nothing, and the page clears the tools until "Show tools" reads them again — the TUI review's double-tap finding, applied here. `desktop.Methods` gains `mcp.server.list` only. spec-guardian's review (FIX FIRST) found the task's What line describing a dropped design. It also found a race: a second "Show tools" recorded the new digest while the old Trust button was still live, and a click then trusted tools not yet drawn. The page now clears the box before reading, and the bridge refuses a drawn digest that is not the last handed (a test case, red when the check is removed). An open listing is no longer wiped by another server's `mcp.server_state`, names and descriptions wrap anywhere, the badge is filled at start, and `docs/qa/f2-desktop.md` gains step 2. Mutations: keeping the shown digest after a trust, no filtering, filtering controls only, an unmapped `CONFLICT`, `mcp.server.trust` in `Methods`, or ignoring the drawn digest each redden the test. The xvfb smoke was then extended. `scripts/fake_mcp_server.py` is added with `umb mcp add`, and the page opens its MCP tab, sees the server held, presses "Show tools" and "Trust these tools", and `umb mcp list` reads it trusted. A page sending a wrong digest fails the smoke. The script renders WebKit in software, since a host whose EGL is a GPU vendor's aborted on xvfb, and CI's desktop job builds `umb` for it. `task deb:smoke` passed the same day. |
+| 2026-12-01 | T-HRD-22, T-HRD-24 … T-HRD-40 | ratified | The Tech Lead ratified every delta awaiting review ("Los deltas que esperan mi revisión, los apruebo"): the sixteen F2b … F2f deltas of 2026-10, `2026-11-write-root-anchor`, `2026-12-acp-permission-coverage`, `2026-12-layout-env-consent`, `2026-12-local-rules-add-only`, `2026-12-mcp-trust-pin` and `2026-11-security-audit`, each as written with its residuals. All but the last are archived. `2026-11-security-audit` stays in `changes/`: its decision 7 (publication before the first push) and the open question of T-HRD-29's review have no recommendation to approve. Whether US-F2-002 passes stays the Tech Lead's verdict. |
+| 2026-12-01 | T-HRD-41, — | added, decided | The Tech Lead decided delta `2026-11-security-audit`'s decision 7 ("Si ya están todas corregidas, se pueden publicar junto con su corrección"): every lead is fixed, so the delta, the tasks and `docs/security/audit-2026-11-30/` are committed and pushed with the fixes, the audit's README and PENDING marked as superseded. And the open question of T-HRD-29's review ("Avisarlo en la revisión, aceptarlo como está"): landing keeps running what the user's configuration names, a relative filter command included, and the review warns of a hook or fsmonitor file the approved diff brings — T-HRD-41, open. The delta stays in `changes/` until T-HRD-41 is done. |
+| 2026-12-01 | T-HRD-32 | test fixed on Windows | PR #109's Windows job failed `TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006`: on Windows every command line asks at the destructive step before taint is read (delta `2026-10-windows-port`, decision 14), so the run's reason was `destructive`. The run-reason assertion is now POSIX-only; the failed fetch's row, an error marked tainted, is still checked on every OS. |

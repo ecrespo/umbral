@@ -124,3 +124,8 @@ const (
 	accessDeniedCallbackACE       = 0xA
 	accessDeniedCallbackObjectACE = 0xC
 )
+
+// verifyCreatedDir checks nothing on Windows: the runtime directory sits under the user's own
+// LOCALAPPDATA, which no other account can write, and verifyPrivateDir checks its access list
+// as the path is resolved.
+func verifyCreatedDir(string) error { return nil }

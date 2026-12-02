@@ -107,7 +107,7 @@ func ParseRules(data []byte) (RuleDocument, error) {
 		destructive[i] = wireRule{Name: d.Name, Pattern: d.Pattern}
 	}
 	if doc.Rules.Destructive, err = compile(destructive, "destructive", func(name string, expr *regexp.Regexp, _ int) (DestructivePattern, error) {
-		if name == UnknownDynamicWord || name == UnknownStdinScript || name == UnknownUnparseable {
+		if name == UnknownDynamicWord || name == UnknownStdinScript || name == UnknownUnparseable || name == UmbralConfig {
 			// The trace names a line the floor cannot read with these; a pattern may not.
 			return DestructivePattern{}, fmt.Errorf("the name %q is reserved", name)
 		}
@@ -148,10 +148,12 @@ func compile[T any](rules []wireRule, kind string, build func(string, *regexp.Re
 	return out, nil
 }
 
-// Layer puts overrides over a base set (REQ-SEC-010): a rule whose name the base has
-// replaces it, a new name is added, and every override runs before what is left of the base,
-// since a local rule is the more specific one. Of two overrides with one name the later
-// wins. No override leaves the base as it was: there is never an empty set to fall back to.
+// Layer adds overrides to a base set (REQ-SEC-010): every override runs before the base, since
+// a local rule is the more specific one, and the base is kept whole — an override with a base
+// rule's name applies beside it and never in its place, so an unsigned local file cannot remove
+// a built-in or bundled rule, which only a signed bundle may (T-HRD-27). Of two overrides with
+// one name the later wins. No override leaves the base as it was: there is never an empty set
+// to fall back to.
 func Layer(base RuleSet, overrides ...RuleSet) RuleSet {
 	var red []RedactionRule
 	var des []DestructivePattern
@@ -160,8 +162,8 @@ func Layer(base RuleSet, overrides ...RuleSet) RuleSet {
 		des = replaceNamed(des, o.Destructive, func(p DestructivePattern) string { return p.Name })
 	}
 	return RuleSet{
-		Redaction:   append(red, without(base.Redaction, red, func(r RedactionRule) string { return r.Name })...),
-		Destructive: append(des, without(base.Destructive, des, func(p DestructivePattern) string { return p.Name })...),
+		Redaction:   append(red, base.Redaction...),
+		Destructive: append(des, base.Destructive...),
 	}
 }
 
@@ -180,19 +182,4 @@ func replaceNamed[T any](have, more []T, name func(T) string) []T {
 		}
 	}
 	return have
-}
-
-// without is base less the names over holds.
-func without[T any](base, over []T, name func(T) string) []T {
-	taken := map[string]bool{}
-	for _, o := range over {
-		taken[name(o)] = true
-	}
-	out := make([]T, 0, len(base))
-	for _, b := range base {
-		if !taken[name(b)] {
-			out = append(out, b)
-		}
-	}
-	return out
 }

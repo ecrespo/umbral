@@ -28,3 +28,22 @@ tasks add their steps before the slice closes.
 On 2026-10-31, in a GNOME Wayland session on Ubuntu 26.04 with GTK 4.22.4, step 1 printed
 `set_app_id("io.github.ecrespo.Umbral")` (delta `2026-10-wails-icons`). Steps 2 and 3 have not
 been walked yet.
+
+### 2. A held MCP server is trusted from the MCP tab (REQ-SEC-006, T-HRD-40)
+
+1. Run `umb mcp add files -- npx -y @modelcontextprotocol/server-filesystem /tmp`, then open
+   the window's MCP tab.
+   **Expect** the tab's label counts `(1)`, and `files` reads `connected · untrusted · N tools
+   held until you trust it`.
+2. Press "Show tools".
+   **Expect** every tool's name, description and schema, wrapped, the `sha256:` digest, and
+   "Trust these tools" after the last tool.
+3. Press "Trust these tools".
+   **Expect** the status line says `trusted files`, and the row no longer says held.
+4. Add a second held server, press "Show tools" on it, then, before trusting, from another
+   terminal `umb mcp remove` it and add another MCP server under the same name, and press
+   "Trust these tools".
+   **Expect** a message that the tools changed and nothing was trusted, with the tools
+   cleared; trusting needs "Show tools" again.
+
+Not walked yet.

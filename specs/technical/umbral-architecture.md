@@ -6,8 +6,8 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.108 |
-| **Date** | 2026-11-21 |
+| **Version** | 1.122 |
+| **Date** | 2026-12-01 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
 | **Reference architecture** | `docs/ARCHITECTURE.md` · `docs/adr/ADR-0001-architectural-style.md` |
@@ -497,7 +497,9 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Key loss is the case that had to be designed for:** `rules.rollback` returns to the previous
   verified bundle and `rules.reset` returns to the rules built into the binary. Both work offline
   and need no key, so losing the signing key degrades the update channel but never the product.
-  The local override directory is never touched by any of this.
+  The local override directory is never touched by any of this, and it can only add rules: a
+  built-in or bundled rule is replaced or dropped by a signed bundle alone. `umbral_config` is
+  reserved beside the three `unknown` names (delta `2026-12-local-rules-add-only`).
 - **Rejected:** TLS alone. The threat is a compromised endpoint, and TLS does not address it.
 - **Cost accepted:** key management (creation, rotation, revocation) and the release process that
   signs each bundle. `docs/runbooks/rule-signing.md` carries it: the Tech Lead is the sole signer,
@@ -526,9 +528,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
     unknown member (a `group` on a destructive entry included) or trailing content is invalid.
 - **Layers (delta `2026-10-rule-overrides`):** the base is the built-in rules, or the active
   bundle, which replaces them whole. Each file of `$XDG_CONFIG_HOME/umbral/rules/` is layered on
-  the base in lexical order: an entry replaces the entry of the same name and otherwise adds to
-  it, so a local file can replace a rule, even with one that matches nothing, but never remove
-  one. Only regular `*.json` files of at most 1 MiB are read, never through a link, once at
+  the base in lexical order and runs before it, and the base is kept whole: an entry with a
+  base rule's name applies beside it, never in its place, so no unsigned local file removes or
+  disables a built-in or bundled rule — only a signed bundle may (delta
+  `2026-12-local-rules-add-only`, T-HRD-27). Between local files, a later entry replaces an
+  earlier one of the same name. Only regular `*.json` files of at most 1 MiB are read, never through a link, once at
   start. An invalid file is skipped whole with a warning naming it and the reason.
   `cmd/umbrald` holds one active set whose policy the agent runtime and `policy.explain` both
   read, and whose redactor every redaction uses.
@@ -914,12 +918,13 @@ num_ctx = 4096
 | `notify` | `bus` and stdlib only; it is a sink and imports no other module. `api` implements its `Deliverer` port — the foreground client of API §5.35 — and is handed to it by `cmd/umbrald` once the server exists; `cmd/umbrald` adapts `integrations`' `Notifier` port to it for an external `blocked`. Both modules deliver outside their locks, and `api` through a per-connection queue, so a client that stops reading stalls no source (delta `2026-10-notifications`) |
 | `acp` | its own `ports` and `domain`, and `security/domain` for a kind's risk; its adapters use `acp-go-sdk`. It imports no other module. The agents runtime reaches it through a port of its own, `agents/ports.ExternalAgents`, which `cmd/umbrald` adapts, as it does `Worktrees`; `config` reads its entries into `acp/domain.Entry` (delta `2026-10-acp-client`) |
 | `sandbox` | its own `ports` and `domain`; its adapters use `golang.org/x/sys/unix`. It imports no other module, and none imports it: `acp` declares a port of its own, `Confiner`, which `cmd/umbrald` adapts to the sandbox, building each agent's profile from the data and runtime directories only it knows (T-HRD-15) |
-| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store`. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off. Landing it runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
+| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store` and the `gitenv` leaf. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off, and reaches no remote (T-HRD-28). No hook and no fsmonitor runs from the agent's worktree while it is read — the snapshot's `add -A` included, the landing snapshot too — since a relative `core.hooksPath` or `core.fsmonitor` names a file there: hooks point at the null device by an absolute path (`\\.\NUL` on Windows, where `NUL` is relative to git) and fsmonitor is off (T-HRD-29). Landing then runs, in the main copy, the hook files the approved diff brought, as the user's commit would; whether it should is an open question of delta `2026-11-security-audit`. Landing it — the commit, in the main copy — runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
 | `security` | stdlib, `go-keyring` in its adapter, `bus` in its ports (to name `rules.update_rejected`) and the root `llmgw/domain` (for the egress record a rejection writes). Its root holds policy.explain, which reads a thread's mode, directory and rules through its own `ExplainSource` port and asks the same pure `Decide` a turn uses; `cmd/umbrald` adapts the agent thread store to that port and hands both the runtime and the explainer one `isRepo`, so an explanation and a turn agree about the write root (delta `2026-10-policy-explain`). Its root also holds the `Rules` manager of signed bundles (DD-016), which reaches storage through its own `RuleStore` port and replaces the active set's base through `RuleBase`. `tools/rulesign` depends on `security/domain` only (delta `2026-10-signed-rule-bundles`) |
-| `context` | its own `ports` and `domain`, `store` and `bus` in its adapters, and `bus` in its ports, to name `skill.changed` (delta `2026-10-skill-store`) |
+| `context` | its own `ports` and `domain`, `store`, `bus` and the `gitenv` leaf in its adapters, and `bus` in its ports, to name `skill.changed` (delta `2026-10-skill-store`) |
 | `mcp` | its own `ports` and `domain`, plus `bus`. `tools/adapters` may use `mcp/domain`, for `mcptools`, which offers a server's tools; `api` the `ports` and `domain` of `mcp`; only `cmd/*` wires the manager to the registry (delta `2026-10-mcp-client`) |
 | `activeai` | its own `ports` and `domain`, `ports` and `domain` of `sessions` (for `block.closed` and the escape-sequence stripper), plus `bus`, which its `ports` import to name `block.suggestion`; never `llmgw`, `agents` or `api`. `cmd/umbrald` implements its `Model` port over the router, always `LocalOnly`, and its `Blocks` port over the block reader (delta `2026-10-active-ai`) |
 | `hunks` | stdlib only: a leaf that `worktrees/domain`, the agents runtime, `tools/adapters` and `api` read diffs through, so a worktree's diff and an approval's give the same id to the same hunk (delta `2026-10-hunks-file-tree`) |
+| `gitenv` | stdlib only: a leaf the `context` and `worktrees` adapters build every `git`'s environment through — the daemon's own `GIT_*` variables dropped, and for a read no lazy fetch and no transport (T-HRD-28) |
 | `handoff` | stdlib and `golang.org/x/sys` only: a leaf that moves frames and descriptors and knows nothing of what they are. Only `cmd/umbrald` imports it, which owns the steps and every module a handoff touches (delta `2026-10-pty-handoff`) |
 | `remote` | its own `ports` and `domain`, plus `bus`, which its `ports` import to name `remote.state_changed`; its adapters run the `ssh` binary and use `store`. It imports no other module. `api` imports the `ports` and `domain` of `remote`: the relay — routing by `host/` ids, a connection per client and host, ids prefixed back — lives in `api`, the only package that knows the wire format, and `cmd/umbrald` probes a host's daemon through `client` (delta `2026-10-remote-hosts`) |
 | `plugins` | its own `ports` and `domain`, `context/domain` (the bundle builder and digest a plugin shares with a skill) and `mcp/domain` (the server shape `mcp.server.add` checks); `bus` in its ports, to name `plugin.changed`; its adapters parse TOML and use `store`. It imports no other module: `cmd/umbrald` hands it the MCP manager, the skill store, the bundle reader and the detection parser through its outbound ports, and `api` serves its inbound port as `plugin.*` (delta `2026-10-plugins`) |
@@ -1020,7 +1025,10 @@ allows it as in `normal`.
   from `sessions.Service.AgentShellPIDs`, the ACP host's `AgentPIDs` (delta
   `2026-10-hosted-agent-peer`), `proctree.Ancestors` and `getsid`; the verdict taken
   as the connection starts holds for it, and a peer that cannot be read while an agent's
-  terminal is open is refused. Only Linux and macOS report a peer's pid. A process that calls
+  terminal is open is refused. A thread's shell that has exited counts while its POSIX session
+  holds a live process, read from `/proc` on Linux, whose kernel keeps the session id allocated
+  meanwhile; on macOS a process an exited shell left behind is not recognised (T-HRD-36). Only
+  Linux and macOS report a peer's pid. A process that calls
   `setsid` and then forks away from its parents escapes it, and so does a command handed to a
   launcher outside the terminal (`systemd-run --user`, `at`, `ssh localhost`).
 - **An Exec with no cwd asks** under `full-auto`: it is not known to start inside the worktree.
@@ -1050,7 +1058,15 @@ allows it as in `normal`.
   `builtin` with their flags — also `ionice`, `stdbuf`, `timeout` (and its duration), `chroot`
   (and its root), `parallel`, `busybox`, and the launchers `setsid` and `systemd-run`; its
   program is reduced to its base name; and its words, with any output redirection, are joined by
-  single spaces. A script the line hands to a shell is normalised again as a line of its own:
+  single spaces, a flag in the spelling its program reads it (T-HRD-24): a long option the
+  patterns name is spelled out from any prefix of it, since GNU getopt and git accept an
+  unambiguous one (`rm --recursiv`, `git reset --har`, `git push --forc`), and a Go-flag
+  program's options — terraform's — take their single-dash form, `--destroy` and
+  `-destroy=true` read as `-destroy`. A prefix is read as the option it may stand for without
+  the program's full list, so an ambiguous one asks once more; words after `--` are read so
+  too, since a `--` may be an option's value (`git push -o -- --forc`). Rule bundles' and local overrides' patterns match the same canonical string, so one
+  written against a raw spelling (`--auto-approve`, `--recursiv`) never matches.
+  A script the line hands to a shell is normalised again as a line of its own:
   `sh`/`bash`/`zsh -c '…'`, `eval`'s and `watch`'s words, `ssh`'s command after its host, an
   `alias` definition, `trap`'s first operand, the `-c` of `su`, `runuser`, `script` and `flock`,
   find's `-exec`/`-execdir`/`-ok`/`-okdir`, and the here-document or here-string a shell, `at`,
@@ -1074,11 +1090,13 @@ allows it as in `normal`.
   count on any statement, a block, subshell or loop included. The floor is not a sandbox: a
   program that runs a command it is given and is not in the lists, or a renamed binary, still
   escapes it, which is why the daemon's peer check, not a pattern, refuses an agent's
-  terminal the `userOnly` methods. Lines are parsed as bash even in a zsh thread. A word the line spells statically is read as the shell reads it, so
+  terminal the `userOnly` methods. A write into Umbral's configuration directory — the one holding `config.toml`, `models.toml` and the rule overrides, resolved at start through its nearest existing ancestor — is a floor at the same step: every WriteFS action into it asks with the detail `umbral_config`, never as `always`, in every mode and whatever the `allow` rules say, so no file tool of the agent's writes the rule overrides (delta `2026-12-local-rules-add-only`, T-HRD-27). A relative target is placed against the action's cwd, never against the directory itself, and the match ignores case on macOS and Windows. A command's own writes there (`run_command`, `terminal_interact`, a hosted agent's process) are not this floor's: they are decided as commands and bounded by the sandbox, and the data directory, which holds the remembered rules but also every thread's worktree, is not protected by it (the delta's residuals). Lines are parsed as bash even in a zsh or fish thread, and also read as those dialects may read them where they part (T-HRD-25): each comment bash finds is read again with its `#` as a word, as an interactive zsh without `interactive_comments` reads it — and a thread's own zsh session turns that option on after the user's rc and before every prompt — while a single-quoted string ending in a backslash, which fish continues past its quote, asks as a word built at run time; a comment zsh cannot read (an apostrophe in it) asks so too. fish's `and`, `or`, `not` and zsh's `-` and `repeat N` are read as wrappers. A word the line spells statically is read as the shell reads it, so
   `env 'A=x y' rm -rf /` is `rm`. The rules' split above is unchanged. The built-in list: recursive `rm`; `git push` with
-  `--force`, `-f`, `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
+  `--force`, `-f` (alone or in a
+  short-option cluster, `-uf`), `--force-with-lease`, `--mirror` or a `+refspec`; `git reset --hard`;
   `git clean -f`; `mkfs`; `dd of=`; `kubectl delete`; `terraform destroy`/`apply -destroy`;
-  `helm uninstall`; `docker`/`podman system prune` and `volume rm|prune`; `find -delete`;
+  `helm uninstall` (or `delete`, `del`, `un`); `docker`/`podman system prune` and
+  `volume rm|remove|prune`; `find -delete`;
   `shred`, `wipefs`; `shutdown`, `reboot`, `halt`, `poweroff`; SQL `DROP TABLE|DATABASE|SCHEMA`;
   a redirection onto a block device; recursive `chmod`/`chown` of `/`; `umb skill install`,
   `enable` or `remove` and `umb mcp add`, so the agent cannot change what instructs it or which
@@ -1086,7 +1104,8 @@ allows it as in `normal`.
   `2026-10-skill-catalog`); `umb worktree merge` or `discard`, so it cannot land or drop its own
   work without the user's review (delta `2026-10-worktree-methods`); `umb rules key add`, `rotate`
   or `remove`, `rollback` or `reset`, and `umb mcp remove`, so it cannot change the rules that
-  decide for it or drop a server the user added; `umb remote add` or `remove`, so it cannot change
+  decide for it or drop a server the user added; `umb mcp trust`, so it cannot offer itself a
+  server's tools (`umb_mcp_trust`, delta `2026-12-mcp-trust-pin`); `umb remote add` or `remove`, so it cannot change
   which machines the daemon reaches (delta `2026-10-remote-hosts`); `umb plugin install`, `remove`
   or `run`, so it cannot add tools or instructions through a plugin, or launch a plugin's command
   as the user (`umb_plugin_change`, delta `2026-10-plugins`). The daemon refuses all of these `umb` methods to
@@ -1129,7 +1148,12 @@ with `run_command` from T-F1-10. Delta `2026-09-builtin-tools`:
   payload) before it is sent, failing closed. It connects to no loopback, private, link-local,
   shared or multicast address, checked at dial time after resolution, redirected or not, with
   no proxy; `http`/`https` only, five redirects, 10 s, 2 MiB (REQ-AGT-018). Its result is
-  tainted (REQ-SEC-006).
+  tainted (REQ-SEC-006), and so is a failure once the request is made: Go's client quotes a
+  redirect hop's URL, which the server chose, in the error the model reads. The call is
+  recorded as an error that is tainted, through the tools domain's `TaintedError`, its text cut
+  at 4 KiB since the client quotes a `Location` it cannot parse whole; a URL refused before
+  anything is sent is the model's own and is not (T-HRD-32, delta
+  `2026-11-security-audit` addendum D).
 - **`skill_load` reads an installed skill** (REQ-SKL-004, delta `2026-10-skill-catalog`):
   `{name, file?}`, ReadOnly, its target `name` or `name/file`. It serves an enabled skill only —
   `SKILL.md` whole, or one file of the stored bundle checked as a bundle entry — cut at
@@ -1219,7 +1243,18 @@ runtime (T-F1-13).
   agent may write `.git/config`, and reading context is not a tool call the policy decides on. Git
   runs with `core.fsmonitor=false`, every configured filter driver overridden empty and not
   required, no external diff or textconv, `--ignore-submodules=dirty`, no optional locks and no
-  prompt; a filter name no `-c` override can carry stops git reading the worktree. "Not a
+  prompt; a filter name no `-c` override can carry stops git reading the worktree. Nor does it
+  reach a remote: a promisor remote's lazy fetch would run the `uploadpack` the configuration
+  names. `GIT_ALLOW_PROTOCOL=none` is the guard that holds on every supported git, since git
+  checks that allow-list before any `protocol.*` setting; `protocol.allow=never` alone does not,
+  because a repository's own `protocol.<name>.allow` is read before it. `GIT_NO_LAZY_FETCH=1`
+  (git 2.45 and later) stops the fetch before a transport is chosen. The daemon's own `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE`, object-store and `GIT_CONFIG_*` variables are dropped, so
+  the cwd's repository is the one read. `internal/gitenv`, a standard-library leaf, builds this
+  environment for the worktree engine's reads too (T-HRD-28). Accepted consequence: in a
+  blobless or partial clone a read never fetches a blob that was never fetched, so a section or
+  a worktree diff needing one says it could not be read; status and diff over checked-out
+  content are unaffected. "Not a
   repository", or no git, means no section; any other failure — a timeout, a `safe.directory`
   refusal — is a section saying the state could not be read, and why.
 - **Budget and compaction** (REQ-CTX-004, T-F1-12, `domain/budget.go`; delta
@@ -1367,6 +1402,9 @@ and the column that separates it, and do the same for the block list.
     refused in the client.
   - Model text, approval summaries and diffs are drawn without escape, control or format
     characters (bidi overrides, zero-width spaces), with tabs expanded.
+  - A block's command in the block list, the OSC 633;E text any program's output can forge, and
+    the status line, which can carry a daemon's error or a plugin's command, are made one line
+    the same way, and the block list cuts the command by runes (T-HRD-38).
   - A long approval keeps its head, and it and its diff are cut to the panel's height with
     `… n more lines`, so the keys and the input stay visible.
   - Rows are measured in runes, not terminal cells: wide characters can overflow a row.
@@ -1381,8 +1419,23 @@ and the column that separates it, and do the same for the block list.
     than patching from the payload; the daemon stores before it publishes (DD-007), so the
     listing sees the change. Removing a server publishes nothing, which is why every opening of
     the panel lists too: ctrl+space, attaching a block, or an approval arriving. A daemon without the module answers `NOT_IMPLEMENTED`, drawn as `none`.
-  - The view is read-only: servers are added and removed with `umb mcp`, skills with
-    `umb skill`.
+  - The view is read-only but for one step: servers are added and removed with `umb mcp`,
+    skills with `umb skill`. A server with tools held (`McpServer.held`, REQ-SEC-006) is drawn
+    `NAME STATE, N tools held (ctrl+w)` instead of with its last error, which says the same;
+    `(ctrl+space, ctrl+w)` while the keyboard is the shell's.
+  - **Trusting a server** (T-HRD-39, delta `2026-12-mcp-trust-pin` decision 7). In agent mode,
+    ctrl+w opens the trust view on the next server with tools held, in the list's order, and
+    reads `mcp.server.tools`. The view takes the transcript's room: what is asked, the digest
+    and the keys first, then each tool's name, description and input schema, every one made
+    one line. ctrl+v sends `mcp.server.trust` with the digest the last frame drew, and only
+    when that frame drew every tool, measured in terminal cells, not runes; a cut listing names
+    `umb mcp trust NAME`, which prints it whole. Both keys are chords and neither sits beside
+    an approval's (ctrl+y, r, l, x), so neither a letter typed into the input, nor enter, nor
+    a slip toward an approval trusts anything; a ctrl+v the terminal reports as a repeat is
+    ignored. A `CONFLICT` (the tools changed, or the server is no longer connected) trusts
+    nothing, says so and reads the listing again, which no ctrl+v trusts until ctrl+w shows it
+    afresh: a second press aimed at the old tools must not trust the new ones. esc closes the
+    view.
   - For each thread's view, a turn's MCP tools (`mcp_*` calls that ended `ok` or `error`,
     not refused or malformed ones) and the skills its successful `skill_load` calls named
     (`args.name`) are gathered once each, and its end adds one row,
@@ -1468,7 +1521,9 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
     `decision` too.
   - *Files* need an absolute path. A read is `ReadOnly` and asks outside the write root in every
     mode; a write is `WriteFS`, its approval showing `write_file`'s diff, and is not asked again
-    when an allowed permission of the same turn listed its path. Both are performed by Umbral on
+    when an allowed permission of the same turn listed its path and that path was either the one
+    the permission's approval showed or allowed by its own decision; another listed path is
+    decided again (delta `2026-12-acp-permission-coverage`). Both are performed by Umbral on
     the decided target, reached from the write root the turn decided against when it is inside
     it, with `read_file`'s and `write_file`'s guards (16 MiB, non-blocking open,
     atomic rename), a read returning at most 4 MiB; each is a row of its own,
@@ -1535,7 +1590,22 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
     (`GIT_COMMON_DIR`) on every call through a worktree's record, reads only the record named
     after the worktree and reads no replacement object (`GIT_NO_REPLACE_OBJECTS`). A thread whose directory holds the data or runtime directory, or
     lies inside one without being its own worktree, is not launched, and neither is one that
-    could write the daemon's executable: `agent_unavailable` says it cannot be confined.
+    could write the daemon's executable, nor one whose directory or a `[sandbox] write` entry
+    holds or lies inside a `.git` found walking up from it — a directory, a file naming one or
+    a link, never followed or read, the daemon's own worktree's `.git` file aside while it is
+    a plain file. That is a hosted thread made without a worktree in a repository's root,
+    whose rule would cover `.git/hooks` and `.git/config` since a rule has no exception
+    beneath it, or in a submodule's checkout, whose `.git` file it could point at a git
+    directory of its own (T-HRD-30). Each write entry but the daemon's own worktree — git
+    checks out no `.git` — and the isolation root is also read down before launch, links not
+    followed: a `.git` of any kind and any case, or a directory git reads as a git directory
+    (a `HEAD` with `objects` and `refs`, or with `commondir`, links counted), below it refuses
+    it, as does a tree past 100 000 entries (GOROOT's 13 500 take 85 ms, so about 0.6 s
+    extrapolated) or one that cannot be read, since what is not checked is not confined. The
+    scan sees what exists at launch: a repository put beneath a write entry while the agent
+    runs is writable until its relaunch (delta `2026-11-security-audit` C3b). No git runs, and
+    the full-auto shell's confiner reads the same entries:
+    `agent_unavailable` says it cannot be confined.
   - *Local sockets:* Landlock does not mediate a connection to a Unix-domain socket, and
     through the user's D-Bus a process confined by it alone ran a command outside the sandbox.
     A seccomp filter refuses `socket(AF_UNIX)` and `io_uring_setup`; on Landlock 6 and later
@@ -1787,7 +1857,9 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
 - **Calls.** The page calls `Call` with one of `desktop.Methods` — the methods its views of
   REQ-DSK-001 use — `Attach`, `Detach`, `Input` and `Resize` for terminals, and `Threads` for
   the threads view. A method outside the list is
-  refused unsent; configuration, keys, rules, skills, MCP servers and limits stay with `umb`.
+  refused unsent; configuration, keys, rules, skills, adding and removing MCP servers, and
+  limits stay with `umb`. The list holds `mcp.server.list`, and never `mcp.server.tools` or
+  `mcp.server.trust`, which go through the trust step below.
 - **Events.** `daemon` carries every notification as the daemon sent it, `frame` a terminal's
   screen, and `disconnected` the connection's end.
 - **Following the daemon (REQ-HND-001, delta `2026-10-client-reconnect`).** When the daemon
@@ -1819,10 +1891,26 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
   worktree's `worktree.files`, changed paths marked, and opens a file through
   `worktree.read_file` in a text area, read-only unless `editable`; "Save" sends
   `worktree.write_file` with the `sha256` it read, so a file changed since is refused.
+- **MCP servers (REQ-SEC-006; T-HRD-40, delta `2026-12-mcp-trust-pin` decision 7).** The MCP
+  tab lists every server with its state and its held tools. While a server's tools are open,
+  only an `mcp.server_state` naming that server draws the tab again; otherwise every one does.
+  Its label counts the servers with tools held, from start. `Bridge.McpTools` reads
+  `mcp.server.tools` and records the digest it hands the page. Every string goes out with its
+  control and format characters taken out, newline and tab kept. `Bridge.TrustMcp` takes back
+  the digest the page drew and sends `mcp.server.trust` only when it is the one last handed.
+  Each attempt consumes the recorded digest, whatever its outcome. The page clears a server's
+  tools before reading them again, and draws each tool's name, description and schema as text
+  wrapped anywhere, with "Trust these tools" after the last one. A `CONFLICT` trusts nothing
+  and clears the tools; they are read again only by "Show tools", so a second click aimed at
+  the old tools cannot trust new ones.
 - **Smoke.** `scripts/desktop_smoke.sh` runs the window under xvfb against a real daemon: the
   page types `echo smoke-$((<marker>+1))` into its first pane and quits once its own DOM shows
-  the sum, which only the shell can print. A `notification.posted` the window receives as
-  foreground client is shown in its status line.
+  the sum, which only the shell can print. Before the window opens, `umb mcp add` adds
+  `scripts/fake_mcp_server.py`, a stdio MCP server listing one tool. The page then opens its MCP
+  tab, waits for the server to show held, presses "Show tools" and "Trust these tools", and
+  reports once the tab shows it trusted. `umb mcp list` must then read it trusted from the
+  daemon (T-HRD-40). xvfb has no GPU, so the script has WebKit render with Mesa in software. A
+  `notification.posted` the window receives as foreground client is shown in its status line.
 
 ### 5.3i Windows (T-F2-50)
 
@@ -2115,6 +2203,10 @@ Commands: `umb status`, `umb block last`, `umb ai`, `umb api schema`, `umb limit
 directory of API Spec §2), `--daemon-path PATH` (default: `PATH`, then the directory holding
 `umb`), `--no-autostart`, and `--json`, which every command but `umb ai` takes.
 
+**`umb block last`** prints a block's command and cwd with every control and format rune
+written as a Go escape: both come from the PTY stream, which any output can forge, and go
+straight to the user's terminal (T-HRD-38). `--json` carries them as the daemon sent them.
+
 **`umb ai`** (REQ-CLI-001; delta `2026-10-umb-ai`). `umb ai PROMPT… [--model M] [--timeout D]`;
 positionals are joined with spaces and may come before or after the flags, and an empty prompt
 is exit 1 before anything is read or sent. There is no `--json`: the output is the answer.
@@ -2224,7 +2316,15 @@ is exit 1 before anything is read or sent. There is no `--json`: the output is t
 
 **`umb mcp`** (REQ-CLI-008; deltas `2026-09-cli-mcp` and `2026-10-umb-mcp-panel`).
 `umb mcp add NAME --stdio [--env NAME=REF]… -- COMMAND [ARGS…]`, `umb mcp add NAME --http URL`,
-`list` and `remove NAME`, each one `mcp.server.*` method of API Spec §5.27.
+`list`, `remove NAME` and `trust NAME [--yes]`, each one or two `mcp.server.*` methods of API
+Spec §5.27.
+
+- **`trust`** calls `mcp.server.tools` and prints every tool the server offers, with its name,
+  description and input schema escaped by `printable`/`printableText`, because they are the
+  server's text, and the digest after them. It then calls `mcp.server.trust` with that digest
+  once the user types `y` on a terminal or passed `--yes`. With no terminal and no `--yes`
+  nothing is trusted. With `--json` the tools go to stderr and stdout carries the trusted
+  `McpServer` (delta `2026-12-mcp-trust-pin`).
 
 - **Always untrusted.** `add` sends `trust: "untrusted"` explicitly and has no flag to change
   it: trusting a server is a policy decision, not a line in a copied script. The daemon holds
@@ -2270,7 +2370,7 @@ Positionals may come before or after the flags.
 | `umb pane split <p> [--direction right\|down] [--ratio R] [--cwd D] [--no-focus] [-- cmd args…]` | `direction` defaults to `right`; `ratio` only when given, zero included; `cwd` made absolute; everything after `--` is `command`, verbatim |
 | `umb pane list <t>` · `get <p>` · `focus <p>` · `rename <p> <label>` · `close <p>` | `tab_id` / `pane_id`, `label` |
 | `umb layout export [t]` | `tab_id`; without one the daemon's focused tab (API Spec §5.7) |
-| `umb layout apply <w> --from FILE\|- [--tab-label L] [--no-focus]` | `workspace_id`, and `root` read from the file or stdin |
+| `umb layout apply <w> --from FILE\|- [--tab-label L] [--no-focus] [--with-env]` | `workspace_id`, and `root` read from the file or stdin; `--with-env` sends `apply_env: true` (T-HRD-34) |
 | `umb pane report_state <state> [p] --source S [--agent A] [--message M] [--seq N]` | `pane_id` (default `$UMBRAL_PANE_ID`), `state`, `source`; `agent`, `message` when non-empty; `seq` only when given (API Spec §5.31) |
 | `umb pane release_state [p] --source S` | `pane_id` (default `$UMBRAL_PANE_ID`), `source` |
 
@@ -2570,3 +2670,17 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.106 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece a2), measured on the macOS runner: §5.3f, macOS cannot enforce the rule on listening; the limit, accepted by the Tech Lead, is measured |
 | 1.107 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece b): §5.3f, the model relay — a loopback listener per thread, its token, the provider's key added, the `egress_log` row written before a request leaves, the answer streamed |
 | 1.108 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20 piece c): §5.3f, the relay's wiring — the entry's `relay`, two loopback ports, the agent pointed at its relay without its key, the network profile where it is enforced, `network_profile` and `confined` |
+| 1.109 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26): §5.3f — a permission's approval covers what it showed and what its own decision allowed, not every listed location |
+| 1.110 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-28 (delta `2026-11-security-audit`, lead L05): §5.3c — the git context reaches no remote (`GIT_ALLOW_PROTOCOL=none`, which a repository's `protocol.<name>.allow` cannot override, plus `GIT_NO_LAZY_FETCH` and `protocol.allow=never`), never fetches a partial clone's missing blob, and drops the daemon's own `GIT_*` variables; the leaf `internal/gitenv` shared with the worktree engine's reads |
+| 1.111 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-29 (delta `2026-11-security-audit`, lead L06): §5.2 `worktrees` — no hook or fsmonitor runs from the worktree while it is read or snapshotted (hooks at the null device by an absolute path, fsmonitor off); the landing commit still runs the user's, and landing reviewed hook files is an open question |
+| 1.112 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-24 (delta `2026-11-security-audit`, lead L01, addendum A): §5.3 — the destructive floor matches a flag in its program's canonical spelling: long-option prefixes spelled out, a Go-flag program's `--x` and `-x=true` read as `-x`, and rule bundles' patterns read that canonical string; `git push`'s `-f` in a short-option cluster, helm's `del`/`un` and `volume remove` added to the built-in list |
+| 1.113 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-25 (delta `2026-11-security-audit`, lead L02, addendum B): §5.3 — the destructive floor reads each comment again as zsh without `interactive_comments` would, a thread's zsh turns that option on, and a single-quoted string ending in a backslash asks for fish, and fish's `and`/`or`/`not` and zsh's `-`/`repeat` are wrappers |
+| 1.114 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (delta `2026-11-security-audit`, lead L07, addendum C): §5.3 sandbox — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` (directory, file or link) found walking up from it, or holds a repository below it, is not launched |
+| 1.115 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-local-rules-add-only` (T-HRD-27): §4 *Layers* — a local override adds and never removes a built-in or bundled rule; DD-016 — only a signed bundle may, and `umbral_config` is reserved; §5.3 — a write into Umbral's configuration directory is a destructive floor |
+| 1.116 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-32 (delta `2026-11-security-audit`, lead L09, addendum D): §5.3b — a `fetch_url` that fails once its request is made is a tainted error |
+| 1.117 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-36 (delta `2026-11-security-audit`, lead L13, addendum H): §5.3 — a thread's exited shell is an agent's terminal while its POSIX session holds a live process, on Linux |
+| 1.118 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-38 (delta `2026-11-security-audit`, lead L15, addendum I): §5.3e — the block list's commands and the status line are drawn as one sanitized line, the commands cut by runes; §9.4 — `umb block last` prints a block's command and cwd escaped |
+| 1.119 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-layout-env-consent` (T-HRD-34): §9.4 — `umb layout apply --with-env` |
+| 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |
+| 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
+| 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only; the xvfb smoke trusts a held fake MCP server from the tab |

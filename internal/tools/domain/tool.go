@@ -55,6 +55,30 @@ type Result struct {
 	Tainted bool
 }
 
+// TaintedError is a failure whose text came from outside the user's machine and control — a
+// server's redirect URL quoted by an HTTP client's error — so the turn that reads it is tainted
+// as by a Result's Tainted, while the call is still recorded as failed (T-HRD-32). Make one
+// with Taint; IsTainted reads it by value or by pointer.
+type TaintedError struct{ Err error }
+
+func (e TaintedError) Error() string { return e.Err.Error() }
+func (e TaintedError) Unwrap() error { return e.Err }
+
+// Taint marks err as carrying outside text; nil stays nil.
+func Taint(err error) error {
+	if err == nil {
+		return nil
+	}
+	return TaintedError{Err: err}
+}
+
+// IsTainted reports whether err, or an error it wraps, carries outside text.
+func IsTainted(err error) bool {
+	var te TaintedError
+	var pte *TaintedError
+	return errors.As(err, &te) || errors.As(err, &pte)
+}
+
 // Grant is the policy decision a call runs under, and the action it was decided on. The
 // registry recomputes the call's action and refuses the call unless it is that one and the
 // decision allows it: a grant cannot be carried to another call, nor survive a target that

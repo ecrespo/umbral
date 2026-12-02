@@ -49,7 +49,8 @@ func awaitNotification(t *testing.T, stream *client.Stream, method string, v any
 }
 
 // TestMcpAddMidThread_REQ_MCP_002: through a real daemon, a server added with mcp.server.add
-// while a thread exists is offered to that thread from its next turn, prefixed (REQ-MCP-001),
+// while a thread exists, once the user has trusted the tools it showed, is offered to that thread
+// from its next turn, prefixed (REQ-MCP-001),
 // without restarting anything; its tool asks by default (REQ-MCP-004), and once approved the
 // server's answer reaches the model.
 func TestMcpAddMidThread_REQ_MCP_002(t *testing.T) {
@@ -90,6 +91,31 @@ func TestMcpAddMidThread_REQ_MCP_002(t *testing.T) {
 		if state.State == "unavailable" {
 			t.Fatalf("the server did not connect: %+v", state)
 		}
+	}
+
+	// Added untrusted, its tools are held until the user has seen them and trusted it, pinned to
+	// their digest (T-HRD-31, REQ-SEC-006).
+	var held struct {
+		Items []struct{ Tools, Held []string }
+	}
+	if err := stream.Call(ctx, "mcp.server.list", map[string]any{}, &held); err != nil {
+		t.Fatal(err)
+	}
+	if len(held.Items) != 1 || len(held.Items[0].Tools) != 0 || len(held.Items[0].Held) != 5 {
+		t.Fatalf("an untrusted server's tools are not held: %+v", held)
+	}
+	var listing struct {
+		Digest string
+		Tools  []struct{ Name, Description string }
+	}
+	if err := stream.Call(ctx, "mcp.server.tools", map[string]any{"name": "t"}, &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Tools) != 5 || !strings.HasPrefix(listing.Digest, "sha256:") {
+		t.Fatalf("mcp.server.tools = %+v", listing)
+	}
+	if err := stream.Call(ctx, "mcp.server.trust", map[string]any{"name": "t", "digest": listing.Digest}, nil); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := stream.Call(ctx, "thread.send", map[string]any{"thread_id": thread.ID, "text": "echo something"}, nil); err != nil {

@@ -1,6 +1,9 @@
 package workspaces
 
 import (
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,22 +74,50 @@ func TestShellLineNeverEndsALine_REQ_TERM_011(t *testing.T) {
 
 // TestShellLineQuotesALineEndingIntoOneWord is the other half of the same property.
 //
-// A newline may legitimately appear *inside* an argument — `printf 'a\nb'` is an ordinary
-// command — and the rendering has to keep it from reaching the shell as a line ending. Single
-// quotes do that: the shell sees an unterminated word and waits at PS2 rather than executing.
-// Asserting the quoting, and not merely the absence of a newline, is what stops a future
+// A newline may legitimately appear *inside* an argument — `printf 'a<newline>b'` is an
+// ordinary command — and the rendering has to keep it from reaching the shell as a line
+// ending. Single quotes once did that, by leaving the shell an unterminated word, until the
+// 2026-11-30 audit (L10) showed that a Ctrl-U before it erases the quote: the line editor acts
+// on every control byte, quoted or not. So the argument is written in ANSI-C quoting,
+// `$'a\nb'`, which bash and zsh read as the same word and which types no control byte at all.
+// Asserting the exact text, and not merely the absence of a newline, is what stops a future
 // "fix" that strips the character and silently changes the user's command.
 func TestShellLineQuotesALineEndingIntoOneWord(t *testing.T) {
 	t.Parallel()
 
-	line := shellLine([]string{"printf", "a\nb"})
-	const want = "printf 'a\\nb'"
-	if line == want {
-		t.Fatalf("shellLine escaped the newline into %q; it must be carried literally "+
-			"inside the quotes, not rewritten", line)
+	if line, want := shellLine([]string{"printf", "a\nb"}), `printf $'a\nb'`; line != want {
+		t.Errorf("shellLine(printf a<newline>b) = %q, want %q: the argument whole, its newline escaped", line, want)
 	}
-	if !strings.HasPrefix(line, "printf '") || !strings.HasSuffix(line, "'") {
-		t.Errorf("shellLine(printf a\\nb) = %q, want the argument single-quoted whole", line)
+}
+
+// TestAPendingLineTypesNoControlCharacter_REQ_TERM_011 is L10's property at the function that
+// decides it: whatever an argv holds, the line typed at the prompt holds no control character
+// (C0, DEL or C1), and each argument is still one word with its bytes intact — ANSI-C quoted,
+// with a quote and a backslash escaped. A bash test drives the same line through a real line
+// editor (internal/workspaces/integration).
+func TestAPendingLineTypesNoControlCharacter_REQ_TERM_011(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"true", "\x15touch m\r"}, `true $'\x15touch m\r'`},
+		{[]string{"echo", "a\tb"}, `echo $'a\tb'`},
+		{[]string{"echo", "\x1b[2J", "\x7f"}, `echo $'\x1b[2J' $'\x7f'`},
+		{[]string{"echo", "it's \\ \x01"}, `echo $'it\'s \\ \x01'`},
+		{[]string{"echo", "c1\u0085é"}, `echo $'c1\xc2\x85é'`},
+		{[]string{"echo", "rtl\u202eexe.txt"}, `echo $'rtl\xe2\x80\xaeexe.txt'`},
+		{[]string{"echo", "a\u2028b"}, `echo $'a\xe2\x80\xa8b'`},
+		{[]string{"echo", "plain words"}, `echo 'plain words'`},
+	} {
+		line := shellLine(c.argv)
+		if line != c.want {
+			t.Errorf("shellLine(%q) = %q, want %q", c.argv, line, c.want)
+		}
+		if i := strings.IndexFunc(line, typedUnsafe); i >= 0 {
+			t.Errorf("shellLine(%q) = %q types the control character %U", c.argv, line, []rune(line[i:])[0])
+		}
 	}
 }
 
@@ -110,5 +141,38 @@ func TestShellLineRendersWhatTheUserWouldType(t *testing.T) {
 		if got := shellLine(tc.argv); got != tc.want {
 			t.Errorf("shellLine(%q) = %q, want %q", tc.argv, got, tc.want)
 		}
+	}
+}
+
+// TestAPendingLineIsTheSameArgvInTheShell checks the ANSI-C rendering against the shells that
+// read it: bash and zsh, where installed, given the rendered words, see the argv that was
+// stored, byte for byte.
+func TestAPendingLineIsTheSameArgvInTheShell(t *testing.T) {
+	t.Parallel()
+
+	argv := []string{"\x15touch m\r", "it's \\ \x01", "c1\u0085é", "a\nb", "\x1b[2J\x7f", "r\u202e\u2028", "plain words"}
+	words := strings.TrimPrefix(shellLine(append([]string{"x"}, argv...)), "x ")
+	ran := 0
+	for _, sh := range []string{"bash", "zsh"} {
+		path, err := exec.LookPath(sh)
+		if err != nil {
+			continue
+		}
+		// A pane may have no locale at all; the rendering must not depend on one.
+		for _, locale := range []string{"C", "C.UTF-8"} {
+			cmd := exec.CommandContext(t.Context(), path, "-f", "-c", `for a in `+words+`; do printf '%s\0' "$a"; done`)
+			cmd.Env = append(os.Environ(), "LC_ALL="+locale)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%s under %s: %v", sh, locale, err)
+			}
+			if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, argv) {
+				t.Errorf("%s under LC_ALL=%s read %q, want %q", sh, locale, got, argv)
+			}
+		}
+		ran++
+	}
+	if ran == 0 {
+		t.Skip("neither bash nor zsh is installed")
 	}
 }

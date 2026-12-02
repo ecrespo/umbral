@@ -96,7 +96,7 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "skill":
 		return finish(cmdSkill(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "mcp":
-		return finish(cmdMcp(ctx, args[1:], out, errOut), out, stderr)
+		return finish(cmdMcp(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "plugin":
 		return finish(cmdPlugin(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "remote":
@@ -413,8 +413,10 @@ func cmdBlockLast(ctx context.Context, args []string, stdout, stderr *printer) i
 	if result.DurationMS != nil {
 		dur = (time.Duration(*result.DurationMS) * time.Millisecond).String()
 	}
+	// The command and cwd come from the PTY stream, which any program's output can forge, and
+	// go to the user's own terminal: escaped, so nothing in them acts there (T-HRD-38).
 	stdout.printf("%s\nexit %s in %s · %s · %s\n",
-		result.Command, exit, dur, result.State, result.CWD)
+		printable(result.Command), exit, dur, printable(result.State), printable(result.CWD))
 	return exitOK
 }
 

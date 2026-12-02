@@ -95,6 +95,11 @@ type Daemon interface {
 	// empty list, not an error: having no MCP client or skill store is a configuration.
 	McpServers(ctx context.Context) ([]McpServer, error)
 	Skills(ctx context.Context) ([]Skill, error)
+	// McpTools is a server's live tool listing with its digest (`mcp.server.tools`), and
+	// TrustMcp trusts the server pinned to digest (`mcp.server.trust`, REQ-SEC-006). A digest
+	// that is no longer the server's, or a server no longer connected, is ErrMcpToolsChanged.
+	McpTools(ctx context.Context, name string) (McpListing, error)
+	TrustMcp(ctx context.Context, name, digest string) error
 	// PluginKeys is every installed plugin's key bindings with the argv each runs
 	// (`plugin.list`, delta `2026-10-plugins`); a daemon without plugins answers none.
 	PluginKeys(ctx context.Context) ([]PluginKey, error)
@@ -111,6 +116,10 @@ type Daemon interface {
 // ErrApprovalGone is Respond's error for an approval that was already decided or has
 // expired (`CONFLICT`, `NOT_FOUND`): there is nothing left to answer.
 var ErrApprovalGone = errors.New("the approval was already decided or has expired")
+
+// ErrMcpToolsChanged is TrustMcp's error when the server's tools are no longer the ones
+// shown (`CONFLICT`): nothing was trusted, and the listing is to be shown again.
+var ErrMcpToolsChanged = errors.New("the server's tools changed since they were shown")
 
 // Attachment is one of thread.send's attachments: kind `file`, `dir` or `block`, and the
 // path or block id it names (REQ-CTX-002).
@@ -165,6 +174,24 @@ type McpServer struct {
 	Name      string
 	State     string
 	LastError string
+	// Held are the tools listed and not offered until the user trusts the server
+	// (`held`, REQ-SEC-006).
+	Held []string
+}
+
+// McpListing is what `mcp.server.tools` answers: the digest a trust is pinned to and every
+// tool, its input schema as the JSON text the server sent.
+type McpListing struct {
+	Name   string
+	Digest string
+	Tools  []McpTool
+}
+
+// McpTool is one tool of a listing: everything the digest covers, as the model would read it.
+type McpTool struct {
+	Name        string
+	Description string
+	InputSchema string
 }
 
 // Skill is an installed skill as the panel shows it (API §4's Skill).

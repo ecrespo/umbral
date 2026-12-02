@@ -99,6 +99,8 @@ type agentPanel struct {
 	// the panel opens and on every mcp.server_state or skill.changed.
 	servers []ports.McpServer
 	skills  []ports.Skill
+	// trust is the open trust view, nil when none is (mcptrust.go).
+	trust *trustView
 }
 
 type outgoing struct {
@@ -269,6 +271,14 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	switch key {
+	case "ctrl+w":
+		return m.nextHeldServer()
+	case "ctrl+v":
+		// A held-down key is not a second decision.
+		if a.trust != nil && !msg.IsRepeat {
+			return m.trustShown()
+		}
+		return nil
 	case "up":
 		return m.selectThread(-1)
 	case "down":
@@ -287,6 +297,10 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		a.input = nil
 		return nil
 	case keyEsc:
+		if a.trust != nil {
+			a.trust = nil
+			return nil
+		}
 		if len(a.input) > 0 {
 			a.input = nil
 			return nil
@@ -822,7 +836,15 @@ func (m *Model) extensionLines(width int) []string {
 	servers := make([]string, 0, len(a.servers))
 	for _, s := range a.servers {
 		line := oneLine(s.Name) + " " + oneLine(s.State)
-		if s.LastError != "" {
+		// Held tools are not offered: the row says so, and its last error, which says the
+		// same with `umb mcp trust`, gives way to the panel's own key.
+		if n := len(s.Held); n > 0 {
+			key := "ctrl+w"
+			if !a.mode {
+				key = "ctrl+space, ctrl+w"
+			}
+			line += ", " + tools(n) + " held (" + key + ")"
+		} else if s.LastError != "" {
 			line += " (" + truncate(oneLine(s.LastError), 40) + ")"
 		}
 		servers = append(servers, line)
@@ -1010,7 +1032,12 @@ func (m *Model) renderAgentPanel(height int) []string {
 	}
 	top := append(append([]string{truncate(header, width)}, m.extensionLines(width)...), m.threadLines(width)...)
 	room = max(height-len(top)-len(bottom), 0)
-	if len(body) > room {
+	switch {
+	case a.trust != nil:
+		// The trust view takes the transcript's room, cut from its end: what is asked and
+		// the keys stay on screen, and a cut is recorded so it is not trusted from here.
+		body = m.fitTrustLines(m.trustLines(width), room, width)
+	case len(body) > room:
 		body = body[len(body)-room:]
 	}
 

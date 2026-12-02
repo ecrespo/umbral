@@ -17,8 +17,8 @@ func bind(ctx context.Context, cfg Config) (net.Listener, error) {
 	if cfg.Listener != nil {
 		return cfg.Listener, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), config.RuntimeDirMode); err != nil {
-		return nil, fmt.Errorf("api: create the runtime directory: %w", err)
+	if err := config.MakePrivateDir(filepath.Dir(cfg.SocketPath)); err != nil {
+		return nil, fmt.Errorf("api: %w", err)
 	}
 	// A socket left behind by a crashed daemon would make Listen fail with EADDRINUSE,
 	// so it is removed. What makes that safe is the instance lock `cmd/umbrald` takes on

@@ -232,19 +232,36 @@ func (s *externalSink) action(tool, builtin string, env toolsdomain.Env, input m
 }
 
 // decided is a call's verdict over its targets: the strictest one, with the action it was
-// reached on.
+// reached on, and the targets whose own decision was already allow.
 type decided struct {
 	action   secdomain.Action
 	decision secdomain.Decision
+	allowed  map[string]bool
+}
+
+// covers are the targets an allowed call covers for the turn's later writes: the one its
+// approval showed, and those the policy allowed on their own. A location that asked and was
+// not shown is decided again when its write arrives (T-HRD-26).
+func (d decided) covers(targets []string) []string {
+	var out []string
+	for _, p := range targets {
+		if d.allowed[p] || p == d.action.Target {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s *externalSink) decide(actions []secdomain.Action, noTarget bool) decided {
 	rank := map[secdomain.Verdict]int{secdomain.VerdictAllow: 0, secdomain.VerdictAsk: 1, secdomain.VerdictDeny: 2}
-	var out decided
+	out := decided{allowed: map[string]bool{}}
 	for i, a := range actions {
 		d := s.t.r.cfg.Policy().Decide(a, s.t.mode, s.t.rules, s.t.tainted)
+		if d.Verdict == secdomain.VerdictAllow {
+			out.allowed[a.Target] = true
+		}
 		if i == 0 || rank[d.Verdict] > rank[out.decision.Verdict] {
-			out = decided{action: a, decision: d}
+			out.action, out.decision = a, d
 		}
 	}
 	if noTarget && out.decision.Verdict == secdomain.VerdictAllow {
@@ -298,7 +315,8 @@ func (s *externalSink) permissionActions(tool string, ec ports.ExternalToolCall)
 
 // Permission decides a hosted call's `session/request_permission` (REQ-ACP-003): the row the
 // call reported gets the risk and the decision, an ask enters the approval queue pointing at
-// it, and the locations of an allowed one cover this turn's writes to them (REQ-ACP-004).
+// it, and an allowed one covers this turn's writes to the locations its approval showed or the
+// policy allowed on their own (REQ-ACP-004, T-HRD-26).
 func (s *externalSink) Permission(ctx context.Context, ec ports.ExternalToolCall) (bool, error) {
 	ctx, cancel := s.within(ctx)
 	defer cancel()
@@ -351,7 +369,7 @@ func (s *externalSink) Permission(ctx context.Context, ec ports.ExternalToolCall
 	}
 	if allowed {
 		s.mu.Lock()
-		for _, p := range covers {
+		for _, p := range d.covers(covers) {
 			s.covered[p] = true
 		}
 		s.mu.Unlock()
