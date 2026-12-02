@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Not archived: decision 7 (where these files may be published before the first push) and the open question of T-HRD-29's review carry no recommendation and stay the Tech Lead's. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
+| **Status** | `RATIFIED 2026-12-01 by the Tech Lead ("Los deltas que esperan mi revisión, los apruebo")`, as written with addenda A … I; decisions 4 and 5 were the Tech Lead's answers. Decision 7 and the open question of T-HRD-29's review were decided by the Tech Lead the same day ("Si ya están todas corregidas, se pueden publicar junto con su corrección"; "Avisarlo en la revisión, aceptarlo como está"); T-HRD-41 is the review's warning. Not archived until T-HRD-41 is done. Earlier: `PROPOSED` on 2026-11-30 at the Tech Lead's order ("las 15 pistas de seguridad agrégalas como tareas usando SDD"); the Tech Lead's to ratify |
 | **Date** | 2026-11-30 |
 | **Task** | T-HRD-24 … T-HRD-38 |
 | **REQ** | none reworded yet: REQ-SEC-005, 006, 007, 010, REQ-ACP-004, REQ-CTX-003, REQ-WT-003, REQ-SBX-001, REQ-TERM-011, REQ-RMT-001, REQ-ORC-004 and REQ-TUI-001 as they stand; decisions 4 and 5 may reword REQ-SEC-006 and REQ-TERM-011 |
@@ -58,6 +58,9 @@
    reports out of public view. These tasks, this delta and `docs/security/` describe unfixed
    leads; whether they are committed to the public repository, kept on a private branch or
    moved to a security advisory until fixed is decided before the first push.
+   **Decided 2026-12-01 by the Tech Lead** ("Si ya están todas corregidas, se pueden publicar
+   junto con su corrección"): every lead is fixed, so this delta, the tasks and
+   `docs/security/audit-2026-11-30/` are committed to the repository and pushed with the fixes.
 
 ## What it does not close
 
@@ -79,12 +82,18 @@
   and a per-hunk reviewer may not see it. Options: flag a reviewed path under a relative
   hooks or fsmonitor path in the review; run landing hooks from the pre-merge `HEAD`'s tree;
   or record it as accepted. T-HRD-29 closes only the run **from the worktree**, before review.
+  **Decided 2026-12-01 by the Tech Lead** ("Avisarlo en la revisión, aceptarlo como está"):
+  landing keeps running what the user's configuration names, as the user's `git commit` would
+  (REQ-WT-004), and the review warns when an approved diff adds or changes a file under a
+  relative `core.hooksPath` or names the relative `core.fsmonitor`, so a reviewer sees it before
+  approving. The warning is `T-HRD-41`.
 - **Same class, not reproduced.** The landing snapshot keeps the user's filter drivers
   (REQ-WT-004); a driver whose command is a relative path (`filter.x.clean = ./scripts/clean`)
   runs with the agent's worktree as its cwd, before the reviewed revision is checked. Options:
   refuse a filter command that is neither absolute nor a bare `PATH` name on the landing
   snapshot, or record it as accepted. Inferred from how git starts a filter; a test comes with
-  whichever answer is chosen.
+  whichever answer is chosen. **Decided with the question above:** accepted as it is; a
+  relative filter command is the user's own configuration, run as git runs it.
 
 ## Addendum A — T-HRD-24, the destructive floor's flag spellings (2026-12-01)
 

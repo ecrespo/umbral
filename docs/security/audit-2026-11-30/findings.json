@@ -1,0 +1,2123 @@
+[
+  {
+    "verdict": "confirmed",
+    "fingerprint": "acp-permission-covers-unshown-locations",
+    "title": "Approving a hosted agent's multi-location permission covers writes to paths the approval never showed",
+    "description": "A hosted ACP agent (or content steering it) can send session/request_permission for an edit, delete or move call whose locations list holds several paths. Umbral decides every path but keeps one action: the first one with the strictest verdict. The approval is created with that single resolved path as its Summary and an empty diff, and the tool-call row holds only the agent's title and raw input; the locations are not persisted or published. Both shipped clients render only tool, risk, reason and summary for an approval (internal/tui/agent.go:960, cmd/umbral-desktop/frontend/app.js:365). When the user approves, every listed location is marked covered for the rest of the turn, and a later fs/write_text_file to any covered path returns allow without a policy decision, approval or diff preview; the daemon then performs the write itself, also outside the write root. Example in normal mode: locations [<worktree>/notes.txt, <home>/.bashrc] both ask, the approval names notes.txt, and after approval the agent can have arbitrary content written to the second path unasked. With two paths outside the write root the first-shown/second-covered pattern also applies in auto-edit and full-auto; when only one path is stricter, that stricter path is the one shown. A deny on any location denies the whole permission. Covering listed locations is itself intended (REQ-ACP-004); the gap is that the approved object shown is narrower than the set honoured. Impact is meaningful only where the agent could not make the write itself: when the hosted agent's sandbox is in force, or when injected content steers an otherwise honest agent. Confirmed by execution on 2026-12-01 (L03; see RESULTS.md).",
+    "root_cause": "externalSink.Permission records coverage for every location of an allowed permission (covers), while the approval is built from decided.action alone, which decide() reduces to a single target; the set approved and the set shown are different objects.",
+    "intended_behavior": "An approval covers, unasked for the rest of the turn, only the paths it showed the user (REQ-ACP-004); any other location is shown or decided again.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/acp/adapters/sdk/client.go",
+        "line": 186,
+        "scope": "client.RequestPermission",
+        "description": "The agent's session/request_permission arrives; known() (client.go:149-170) merges the agent-supplied kind, title, raw input and locations and the call is handed to the running turn's sink.Permission."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/external.go",
+        "line": 266,
+        "scope": "externalSink.permissionActions",
+        "description": "For edit, delete and move every location becomes a write_file action and its resolved target is appended to covers."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/external.go",
+        "line": 246,
+        "scope": "externalSink.decide",
+        "description": "Only the first action with the strictest verdict is kept as decided.action; later locations with an equal verdict never replace it."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/approvals.go",
+        "line": 24,
+        "scope": "turnRun.awaitApproval",
+        "description": "The approval is created with Summary = action.Target (one path) and the diff passed in, which Permission passes as empty (external.go:348)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/external.go",
+        "line": 355,
+        "scope": "externalSink.Permission",
+        "description": "When allowed or approved, every path in covers is marked covered in the turn's sink."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/external.go",
+        "line": 472,
+        "scope": "externalSink.requestDecision",
+        "description": "A later fs/write_text_file whose resolved target is covered returns VerdictAllow without calling Policy().Decide, so Request skips the preview and awaitApproval."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 455,
+        "scope": "replace (reached via builtin.WriteText from acpFiles.Write, cmd/umbrald/acp.go:65)",
+        "description": "The daemon replaces the file's content itself; a target outside the write root is reached from its nearest existing directory (under, files.go:66-99)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/agents/external.go",
+        "line": 246,
+        "description": "`if i == 0 || rank[d.Verdict] > rank[out.decision.Verdict]` keeps one action; a second location with the same verdict is dropped from what is presented."
+      },
+      {
+        "file": "internal/agents/approvals.go",
+        "line": 24,
+        "description": "Approval.Summary is the single action.Target; no approval field carries the other locations."
+      },
+      {
+        "file": "internal/agents/external.go",
+        "line": 173,
+        "description": "toolArgs stores only the agent's title and raw_input in the row the approval points at; locations are not persisted."
+      },
+      {
+        "file": "internal/agents/external.go",
+        "line": 354,
+        "description": "`for _, p := range covers { s.covered[p] = true }` covers every location once the single-target approval is granted."
+      },
+      {
+        "file": "internal/agents/external.go",
+        "line": 472,
+        "description": "`if covered { return a, secdomain.Decision{Verdict: secdomain.VerdictAllow}, args, nil }` bypasses mode, rules and approval for a covered write."
+      },
+      {
+        "file": "internal/tui/agent.go",
+        "line": 960,
+        "description": "The TUI's approval line is `approve <tool> (<risk>): <Summary>`; nothing else about the call's targets is rendered."
+      },
+      {
+        "file": "cmd/umbral-desktop/frontend/app.js",
+        "line": 365,
+        "description": "The desktop approval item shows tool, risk, reason and summary only."
+      },
+      {
+        "file": "internal/agents/acp_test.go",
+        "line": 376,
+        "description": "The existing two-location test only asserts that the strictest verdict decides; no test binds the shown path set to the covered set."
+      },
+      {
+        "file": "specs/prd/umbral-f2.md",
+        "line": 159,
+        "description": "REQ-ACP-004 intends an allowed permission to cover the paths in its locations; it does not say the approval may show fewer paths than it covers."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "The user approves a hosted agent's permission request whose approval names one path."
+      },
+      {
+        "kind": "authorization_role",
+        "description": "A hosted ACP agent, or content steering it, sends session/request_permission with several locations."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "A hosted ACP agent asks permission for an edit with two locations, one inside its write root and one outside.",
+      "payloads": [
+        "session/request_permission kind=edit locations=[<write root>/a.txt, <elsewhere>/b.txt]",
+        "fs/write_text_file path=<elsewhere>/b.txt content=x"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/agents/ -run '^TestAnACPPermissionCoversOnlyWhatItShowed_REQ_ACP_004$' -v -count=1  (test file: internal/agents/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "The approval showed summary <write root>/a.txt with an empty diff; after one approval the write to b.txt outside the write root was decided allow with no second approval, row status ok, and the daemon wrote \"x\" into b.txt."
+    },
+    "remediation": {
+      "strategy": "Mark covered only the target the approval displayed, or put every covered location (and its diff) in the approval; decide any other location again when the write arrives."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Needs a hosted agent or injected content to send a multi-location request and the user to approve the one path shown."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "The daemon itself, outside the agent's sandbox, writes attacker content to any path the request listed, e.g. a shell start-up file."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Reproduced on the project's acpRig harness with the real file writer."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "api-agentpeer-exited-shell-survivor",
+    "title": "A process that outlives its agent thread's shell stops being recognised as an agent peer on Unix",
+    "description": "The agent-peer check recognises a client by ancestry to, or POSIX-session membership of, a shell that AgentShellPIDs still lists. On Unix a thread-owned session is dropped from that list as soon as its state is exited, and nothing ends the processes left in the shell's session. finish() runs only when the PTY master read ends, so the survivor must hold no descriptor on the PTY slave (for example a backgrounded child that redirected stdin, stdout and stderr) and the shell must exit; from then on the survivor's parent is init and its session id is the dead shell's pid, which is no longer in the known set, so agentPeer answers false (line 20 when no other agent is live, line 32 otherwise). A later tool call starts a new shell with a new pid (threadSession reuses only alive sessions), so the old session id is not re-added. Such a peer is no longer refused the userOnly methods (approval.respond, thread.update, worktree.merge, session.create, session.input and the rest) and passes the same closure on the handoff socket, which then sends the API listener, the instance locks and each PTY master without a token when the daemon is not under systemd and no turn is running or queued. The API path still requires the survivor to read the daemon token. Calibration: the reachable capability equals the residual the specification already records (a process that calls setsid and forks away, or an external launcher), so this adds a second, undocumented route to an escape the project accepts as a deliberate one-line act; what it contradicts is the stated claim that the session test catches a process the shell's children left to init, and the hosted-agent path, which does kill the session's members before forgetting the pid. The destructive command patterns still apply to a command line naming the umb commands in either route. Confirmed by execution on 2026-12-01 (L13; see RESULTS.md).",
+    "root_cause": "Agent identity is tied to the recorded liveness of the thread's shell rather than to the lifetime of the processes in its session: Service.AgentShellPIDs omits an exited thread shell on Unix while members of its session may still run, and the thread-shell path has no equivalent of the hosted agents' endSession.",
+    "intended_behavior": "A process in the POSIX session of a thread's shell stays an agent peer (refused userOnly methods, REQ-ORC-004) until no member of that session is alive.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/conn.go",
+        "line": 310,
+        "scope": "conn.serve",
+        "description": "The agent verdict for a new connection is taken from AgentPeer(peerPID) at accept (lines 310-312); a survivor that connects after the shell was recorded as exited is evaluated only then."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/main.go",
+        "line": 673,
+        "scope": "run (insideAnAgent)",
+        "description": "The known agent pids are sessionService.AgentShellPIDs() plus acpHost.AgentPIDs(), recomputed on every call (lines 673-675)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/service.go",
+        "line": 448,
+        "scope": "Service.AgentShellPIDs",
+        "description": "A thread-owned session whose state is exited is skipped unless its PTY implements TreeOpen and reports an open tree, which the Unix PTY does not."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/lifecycle.go",
+        "line": 382,
+        "scope": "Service.finish",
+        "description": "Once the master read has ended and the shell is reaped, the session state is set to exited; no member of the shell's session is signalled here."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/agentpeer.go",
+        "line": 32,
+        "scope": "agentPeer",
+        "description": "With the dead shell absent from known, neither the ancestor chain nor the session id matches; the function returns known[s], false (or false at line 20 when no agent is live)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/conn.go",
+        "line": 653,
+        "scope": "conn.fromAgent",
+        "description": "fromAgent returns false for a readable peer pid whose check is false, so the userOnly refusal at line 451 is skipped."
+      },
+      {
+        "kind": "sink",
+        "file": "cmd/umbrald/handoff.go",
+        "line": 153,
+        "scope": "giver.give",
+        "description": "The same closure guards the handoff; a peer it passes proceeds to the transfer that sends the listener, both lock files and each PTY master (lines 203-211). On the API side the gated handlers include approval.respond (internal/api/approvals.go:48) and thread.update (internal/api/threads.go:210)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/sessions/service.go",
+        "line": 444,
+        "description": "Comment at lines 444-446: an exited shell keeps counting only while a process-tree object outlives it (Windows Job Object); 'Unix PTYs keep no such tree'."
+      },
+      {
+        "file": "internal/sessions/lifecycle.go",
+        "line": 290,
+        "description": "drain calls finish only after the PTY read loop returns, so the exit is recorded only once every holder of the slave side has closed it and the shell has exited."
+      },
+      {
+        "file": "internal/integrations/adapters/proctree/proctree.go",
+        "line": 70,
+        "description": "Ancestors lists pid and its current parents only (lines 70-83), so a reparented survivor's chain no longer contains the shell."
+      },
+      {
+        "file": "cmd/umbrald/session_unix.go",
+        "line": 10,
+        "description": "The session test is unix.Getsid; for a surviving member it yields the dead leader's pid, which is compared against the live-shell set only."
+      },
+      {
+        "file": "internal/acp/adapters/sdk/reap_linux.go",
+        "line": 38,
+        "description": "Hosted agents get endSession (lines 32-58), which kills every process left in the agent's session before the pid is forgotten; thread shells have no such step."
+      },
+      {
+        "file": "internal/sessions/agent.go",
+        "line": 283,
+        "description": "threadSession reuses only a thread session in StateAlive, so after an exit a new shell with a different pid is started and the old session id never returns to the known set."
+      },
+      {
+        "file": "internal/sessions/adapters/pty/pty.go",
+        "line": 48,
+        "description": "The thread shell is started with Setsid and Setctty, so it leads its own session; Signal (lines 215-216) addresses only the shell's own process group."
+      },
+      {
+        "file": "specs/api/umbral-daemon-api-v1.md",
+        "line": 178,
+        "description": "The documented 'not recognised' cases (lines 178-181) are setsid followed by a fork and external launchers; a survivor of an exited shell is not listed, while the reachable effect is the same as theirs."
+      },
+      {
+        "file": "cmd/umbrald/agentpeer.go",
+        "line": 6,
+        "description": "Comment at lines 6-8 states the session test catches a process the shell's children left to init."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "A background child of the agent's shell survives the shell's exit and connects afterwards."
+      },
+      {
+        "kind": "system_configuration",
+        "description": "Unix. The survivor does not call setsid, so this is a distinct path from the residual agentpeer.go records, with a similar effect."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "A command the agent ran leaves a survivor that waits for its shell to exit.",
+      "payloads": [
+        "( trap '' HUP; exec sleep 120 ) & disown; then the shell exits"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./cmd/umbrald/ -run '^TestASurvivorOfAnExitedShellIsStillAnAgentPeer_REQ_ORC_004$' -v -count=1  (test file: cmd/umbrald/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "While the shell lived the survivor was an agent peer; after the session was recorded exited, the survivor (sid still the dead shell's pid) was answered as the user's, with or without another agent live."
+    },
+    "remediation": {
+      "strategy": "Keep an exited shell's session listed until its members are gone, or end them when the shell exits, as is done for a hosted agent."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Needs a deliberate survivor and, inside the sandbox, a readable token."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Opens userOnly methods (approve, land, drop) to agent-run code; a similar effect to the documented setsid residual, by a path that needs no setsid."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "medium",
+      "reason": "The verdict function main.go wires was observed; the end-to-end RPC call was not."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "api-useronly-thread-create-mode-unchecked",
+    "title": "An agent-terminal peer can create an auto-edit thread with its own cwd and drive it, although changing a thread's mode is user-only",
+    "description": "Re-read at 666e6d1. The source facts of the trace are accurate: thread.create and thread.send carry no userOnly flag, thread.create forwards a caller-chosen mode (ask, normal or auto-edit), absolute cwd and optional hosted agent, and an auto-edit thread's WriteFS inside its write root is allowed at the mode step. What the trace does not establish is a boundary crossing. The caller must first read the daemon token, a file in the runtime directory. Where the sandbox enforces, both the thread-shell and hosted-agent profiles are built by AgentProfile, which puts the data and runtime directories in DenyRead, and the Landlock/Seatbelt adapters apply it, so the handshake cannot be completed. Where the sandbox is off or unavailable, the process in the agent's terminal is an unconfined process of the same user whose command line was either approved by the user (Exec asks in ask, normal and auto-edit) or allowed under full-auto; it can already write any file under the chosen cwd directly, so a second thread in auto-edit adds no authority it lacks, and it does not change what decides for the originating thread, which is what the userOnly flag is defined to protect. The published client table gives `umb` thread.create and thread.send on purpose, and the refused list was fixed after an explicit review of routes around the check. The remaining point (a caller-chosen mode on thread.create from an agent's terminal, and thread.create with `agent` starting a configured hosted agent) is defence-in-depth hardening, not a demonstrated bypass.",
+    "claimed_root_cause": "The userOnly set gates thread.update but not thread.create with a caller-selected mode, cwd and hosted agent, nor thread.send, so the peer-identity check does not cover a sibling path to an auto-edit decision context.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/threads.go",
+        "line": 205,
+        "scope": "threadMethods",
+        "description": "thread.create (205) and thread.send (206) are registered without userOnly or kinds; thread.update (210) is userOnly. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/conn.go",
+        "line": 451,
+        "scope": "conn.handleLine",
+        "description": "The agent-terminal refusal runs only when m.userOnly is set. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/threads.go",
+        "line": 318,
+        "scope": "handleThreadCreate",
+        "description": "Mode, cwd and agent from the request are passed to Threads.Create unchanged. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/domain/thread.go",
+        "line": 194,
+        "scope": "validMode",
+        "description": "ask, normal and auto-edit are accepted at creation; full-auto is refused at line 159. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/runtime.go",
+        "line": 388,
+        "scope": "TurnPlace",
+        "description": "Without a worktree the write root derives from the thread's cwd and the mode is the thread's own. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/threads.go",
+        "line": 465,
+        "scope": "handleThreadSend",
+        "description": "Any authenticated peer may submit a message that starts a turn. Verified."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/security/domain/policy.go",
+        "line": 247,
+        "scope": "Policy.Decide",
+        "description": "auto-edit WriteFS inside the write root is allowed at the mode step (modeDecides at 207). Verified; Exec and Network still ask in auto-edit."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/sandbox/domain/profile.go",
+        "line": 252,
+        "description": "AgentProfile returns DenyRead = Protected (the data and runtime directories); only the agent's own isolation root and listed Read entries are opened inside them. The token file is not among them."
+      },
+      {
+        "file": "cmd/umbrald/sandbox.go",
+        "line": 89,
+        "description": "protected = resolved data dir and runtime dir; passed to the hosted-agent confiner (line 161) and to the thread-shell profile (cmd/umbrald/shellsandbox.go:164)."
+      },
+      {
+        "file": "internal/config/paths.go",
+        "line": 17,
+        "description": "The token is the file `token` in the runtime directory (DefaultTokenPath, line 64), i.e. inside the deny-read set of an enforcing profile."
+      },
+      {
+        "file": "internal/sandbox/adapters/landlock/landlock_linux.go",
+        "line": 166,
+        "description": "The Landlock adapter builds its readable set excluding p.DenyRead, so the runtime directory is not readable by a confined process."
+      },
+      {
+        "file": "internal/api/conn.go",
+        "line": 52,
+        "description": "userOnly is defined as methods an agent may not call on its own work: landing, dropping or approving it, changing what decides for it, or starting a process outside its terminal. A new sibling thread does not change what decides for the calling turn."
+      },
+      {
+        "file": "specs/api/umbral-daemon-api-v1.md",
+        "line": 140,
+        "description": "The `cli` row deliberately grants `umb` thread.create, thread.send and thread.cancel; the refused list (lines 151-158) names thread.update and omits them, and the section records the unsandboxed residuals (setsid, external launchers) as accepted."
+      },
+      {
+        "file": "internal/api/threads.go",
+        "line": 199,
+        "description": "The comment (199-202) states thread.create/send/cancel/get are what `umb ai` and `umb thread` need; its auto-edit remark concerns switching an existing thread via thread.update."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 46,
+        "description": "No destructive pattern names `umb ai`/`umb thread` (46-62), so the launching command line is an ordinary Exec: it asks in ask/normal/auto-edit and runs unasked only under full-auto, where the same shell, if unconfined, can write outside the worktree directly."
+      }
+    ],
+    "reason": "No meaningful cross-boundary impact is reachable. With the sandbox enforcing, the token in the runtime directory is deny-read for both thread shells and hosted agents (profile.go:252, sandbox.go:89, shellsandbox.go:164), so the prerequisite authentication is prevented by a source-visible control. With the sandbox off, the caller is an unconfined same-user process launched by an approved or full-auto Exec and can already write the target directory itself; routing the write through a second auto-edit thread (which additionally depends on a model obeying an injected message) grants nothing new, and same-user processes holding the token are out of the project's stated scope. thread.create/thread.send being open to `umb` is documented, intended behaviour. Suggested hardening only: refuse a non-default mode, or the `agent` field, on thread.create from an agent-terminal peer."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "api/prehello-validation-reply-blocking-write",
+    "title": "Handshake deadline does not bound a connection whose reply write is blocked",
+    "description": "The source path is real: the REQ-SEC-017 deadline is a read deadline only, a system.hello whose params are not an object (with a non-null id) is answered with VALIDATION_ERROR before the token check and without closing, and replies are written on the read goroutine with no write deadline, so a peer that floods such requests and never reads can park the goroutine in Write and keep the connection past 5 s. It is a spec-conformance and robustness gap, but no lower-trust principal can reach it. The socket is 0600 inside a 0700 runtime directory that also holds the 0600 token, so every process able to connect is the same uid and, unless confined, can read the token (and could equally signal the daemon). The only same-uid processes denied the token are sandbox-confined ones (the runtime directory is a protected DenyRead directory), and the same sandbox refuses them any Unix-domain socket: on Linux the seccomp filter always answers socket(AF_UNIX) with EACCES, on macOS the Seatbelt profile denies outbound unix-socket connections (only the resolver socket is allowed, or all network is denied). When the sandbox is off or unavailable, hosted agents are unconfined and can read the token. SECURITY.md places attacks needing prior same-user access out of scope unless they bypass the token; this path grants no authenticated access. The result is a self-inflicted, same-principal availability effect: hardening, not a vulnerability.",
+    "claimed_root_cause": "The handshake deadline covers reads only, and handleHello returns a non-UNAUTHORIZED validation error for malformed params before the token check, so handleLine keeps an unauthenticated connection open and writes to it without any write deadline.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/server.go",
+        "line": 391,
+        "scope": "Server.Serve",
+        "description": "Each accepted connection gets a conn and a serving goroutine; no cap on unauthenticated connections. Reachable only by a process that can open the 0600 socket in the 0700 runtime directory."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/conn.go",
+        "line": 333,
+        "scope": "conn.serve",
+        "description": "The handshake deadline is installed with SetReadDeadline only; no write deadline exists anywhere on the main connection."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/system.go",
+        "line": 212,
+        "scope": "handleHello",
+        "description": "Params that do not unmarshal into helloParams return ValidationError before the token is compared."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/conn.go",
+        "line": 493,
+        "scope": "conn.handleLine",
+        "description": "Only an ErrUnauthorized result closes the connection; the validation error is replied to and the read loop continues."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/api/conn.go",
+        "line": 606,
+        "scope": "conn.writeLine",
+        "description": "netConn.Write runs on the read goroutine with no write deadline; a non-reading peer can block it."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/config/paths.go",
+        "line": 20,
+        "description": "The socket and the token share one 0700 runtime directory and both are 0600: whoever can connect is the same uid and can read the token unless confined."
+      },
+      {
+        "file": "internal/api/paths.go",
+        "line": 19,
+        "description": "tokenMode and socketMode are both 0o600."
+      },
+      {
+        "file": "internal/sandbox/adapters/landlock/landlock_linux.go",
+        "line": 243,
+        "description": "socketFilter: always, no Unix-domain socket for a confined process; socket(AF_UNIX) fails with EACCES (filter instruction at line 301), applied from line 220 for every profile."
+      },
+      {
+        "file": "internal/sandbox/adapters/seatbelt/seatbelt.go",
+        "line": 157,
+        "description": "macOS profile denies network-outbound to remote unix-socket except the resolver; with a named network, all network is denied (line 165)."
+      },
+      {
+        "file": "cmd/umbrald/sandbox.go",
+        "line": 89,
+        "description": "The data and runtime directories are the protected directories of the sandbox; a confined process that cannot read the token also cannot create the socket needed to connect."
+      },
+      {
+        "file": "SECURITY.md",
+        "line": 31,
+        "description": "Attacks that require prior access as the same local user are out of scope unless they bypass the token or the keyring."
+      },
+      {
+        "file": "specs/prd/umbral-mvp.md",
+        "line": 229,
+        "description": "REQ-SEC-017 requires closing within 5 s whatever the connection sent; the write-side gap is a real conformance defect worth a hardening fix (close on any pre-hello error, or a write deadline)."
+      }
+    ],
+    "reason": "Source settles the hunter's decisive blocker against the candidate: no principal can connect to the daemon socket while lacking the token. Unconfined same-uid processes can read the token beside the socket and are the user's own authority (out of scope per SECURITY.md, and they can stop the daemon directly); confined hosted agents and agent shells are refused AF_UNIX sockets on Linux (seccomp) and unix-socket connects on macOS (Seatbelt). The remaining effect is same-principal resource retention with no cross-boundary impact, which the resource-exhaustion rules classify as hardening. Recommended hardening, not a finding: treat every pre-authentication system.hello failure as a close, and set a write deadline for pre-hello replies."
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "context-git-state-promisor-lazy-fetch-exec",
+    "title": "Git context for the system prompt can execute a command named by agent-written repository configuration through a promisor lazy fetch",
+    "description": "At the start of every turn the daemon runs `git rev-parse --show-toplevel`, `git config --get-regexp ^filter.`, `git symbolic-ref`/`rev-parse --short HEAD`, `git status --short` and `git diff --stat` in the thread's cwd to build the system prompt (turn.go:252, local.go:210-241). The adapter's own comment states the invariant and the attacker: git runs with every command a repository's configuration can name turned off, because in auto-edit the agent may write `.git/config` itself and reading context is no tool call the policy decides on. Local.run overrides fsmonitor, untrackedCache, diff.external and configured filter drivers, but does not disable lazy fetching from a promisor remote and inherits the daemon's whole environment. The write/edit tools have no `.git` exclusion and the policy allows WriteFS anywhere inside the write root unasked in auto-edit (policy.go mode step; the write root is the directory holding `.git`, so `.git/config` and `.git/refs/...` are inside it). A model, or an injection steering it, can therefore write `.git/config` with `extensions.partialClone`, a promisor remote with a local-path url and `remote.<name>.uploadpack` set to a shell command, and point a ref at an object id that does not exist. If git then attempts a lazy fetch for the missing object during the next turn's `rev-parse --short HEAD`, `status` or `diff`, it spawns `git fetch`, which runs the configured upload-pack command through the shell as the daemon's user with no policy decision or approval, turning a write-only grant into command execution. The source path and the missing control are established from source; whether the installed git actually performs the lazy fetch and runs the command for these subcommands is not observed in this run. Confirmed by execution on 2026-12-01 (L05; see RESULTS.md).",
+    "root_cause": "Local.run (internal/context/adapters/local/local.go:308-329) neutralises a fixed list of configuration-driven programs but leaves promisor lazy fetch enabled (no GIT_NO_LAZY_FETCH, no protocol or remote.<name>.uploadpack neutralisation) and reads the configuration of a `.git` directory that lies inside the agent's auto-edit write root, contrary to the invariant stated at local.go:203-206.",
+    "intended_behavior": "Reading git context for the prompt runs no command a repository's configuration names (REQ-CTX-003, local.go's own invariant).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 263,
+        "scope": "writeFile.Run",
+        "description": "The model's write tool call passes the decided target to replace(), which (files.go:455-490) creates or replaces any regular file under the write root through os.Root with mode 0644; no rule excludes `.git/config` or `.git/refs/...`."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy.go",
+        "line": 247,
+        "scope": "Policy.Decide",
+        "description": "In auto-edit a WriteFS action inside the write root is allowed by the mode step without asking; no built-in deny or path exception for `.git` exists in the policy or the file tools."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/turn.go",
+        "line": 252,
+        "scope": "turn start",
+        "description": "Each turn asks the context adapter for the cwd's git state before the model is called."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/context/adapters/local/local.go",
+        "line": 231,
+        "scope": "Local.Git",
+        "description": "Runs `git status --short --ignore-submodules=dirty`, preceded by branch() (`rev-parse --short HEAD` when HEAD is detached) and followed by `git diff --stat`, at the root that `rev-parse --show-toplevel` reported for the cwd."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/context/adapters/local/local.go",
+        "line": 321,
+        "scope": "Local.run",
+        "description": "exec of git against the repository's own configuration with only the fsmonitor/untrackedCache/diff.external/colour/quotePath/filter overrides; a missing object with a promisor remote configured would make git spawn `git fetch` and the remote's upload-pack command."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/context/adapters/local/local.go",
+        "line": 203,
+        "description": "Comment naming the invariant and the attacker: git runs with every command a repository's configuration can name turned off, since in auto-edit the agent may write `.git/config` itself and reading context is no tool call the policy decides on."
+      },
+      {
+        "file": "internal/context/adapters/local/local.go",
+        "line": 311,
+        "description": "The whole override list: -C dir, --no-optional-locks, core.fsmonitor=false, core.untrackedCache=false, diff.external=, color.ui=false, core.quotePath=false, plus the filter overrides. Nothing disables lazy fetch, promisor remotes, transports or remote.<name>.uploadpack; the strings LAZY_FETCH, promisor, partialClone, protocol.allow and uploadpack occur in no Go file of the repository."
+      },
+      {
+        "file": "internal/context/adapters/local/local.go",
+        "line": 322,
+        "description": "Environment is os.Environ() plus GIT_TERMINAL_PROMPT=0, GIT_PAGER=cat and LC_ALL=C; no GIT_NO_LAZY_FETCH and inherited GIT_* variables are kept."
+      },
+      {
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 466,
+        "description": "replace() writes new files 0644 (existing files keep their mode) inside the os.Root of the write root with no path-based refusal for `.git`; configuration and ref files need no execute bit."
+      },
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 168,
+        "description": "Documented precedence: auto-edit allows WriteFS inside the write root; the lexical withinWriteRoot check (policy.go:378-396) has no `.git` exception."
+      },
+      {
+        "file": "internal/agents/runtime.go",
+        "line": 177,
+        "description": "The default write root is the nearest directory holding a `.git` entry, so that repository's `.git/config` is always inside the write root."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "The agent can write .git/config, e.g. auto-edit with the repository root as write root (the default), and a ref or blob is missing."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "The model, in auto-edit, writes .git/config with a promisor remote whose uploadpack is a shell command, and leaves a dangling ref or missing blob.",
+      "payloads": [
+        "[extensions] partialClone=origin; [remote \"origin\"] url=<tmp>/none promisor=true uploadpack=\"touch <marker>;\""
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/context/adapters/local/ -run '^TestGitContextRunsNoCommandFromAPromisorRemote_REQ_CTX_003$' -v -count=1  (test file: internal/context/adapters/local/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "With git 2.53.0, Local.Git ran the uploadpack command and created the marker: a dangling branch ref triggered it at `git status`, a missing blob at `git diff --stat`."
+    },
+    "remediation": {
+      "strategy": "Run every context git command with GIT_NO_LAZY_FETCH=1 and `-c protocol.allow=never`, drop inherited GIT_* variables, and share one environment builder with worktrees/adapters/gitcli."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Auto-edit writes .git/config unasked and the repository root is the default write root."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Turns a write grant into command execution by the unsandboxed daemon with no policy decision."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Marker observed in both cases."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "fetch-url-error-result-untainted",
+    "title": "fetch_url failures deliver server-chosen text to the model without tainting the turn",
+    "description": "REQ-SEC-006 requires approval for Exec and Network tools while the turn holds untrusted content from fetch_url. Re-reading the source confirms the taint is attached only to the two successful fetch_url returns. When client.Do fails, including on a redirect hop whose URL the remote server chose in Location (the redirect check validates only the scheme and hop count), fetch_url returns an empty Result and a Go error. The registry passes that error through unchanged, and the turn stores \"error: \"+err.Error() as the tool result with tainted=false, appends it to the history the model reads, and persists the call with Tainted=false so later turns do not restore a taint. The next Exec or Network call is then decided without the taint step: allowed unasked in full-auto when the cwd is inside the write root, or by a remembered allow rule otherwise. The destructive and deny steps still apply. No control on the path sanitises or taints the error text; the sibling MCP adapter handles the equivalent case by returning server-carried errors as tainted results. What is not observed is that the standard library's client error actually embeds the server-chosen redirect URL or raw Location value; that is Go net/http behaviour outside the repository. The possible result is that a page the model fetches places attacker-chosen text in the model's context and a following run_command runs under the user's authority without the approval REQ-SEC-006 promises; whether a model acts on such text is not part of this claim. Confirmed by execution on 2026-12-01 (L09; see RESULTS.md).",
+    "root_cause": "fetchURL.Run returns domain.Result{} and an error for every client.Do failure, and turnRun.callTool hard-codes tainted=false for every tool error, so any remote-controlled text embedded in the error bypasses the taint that only the success path sets.",
+    "intended_behavior": "Once a fetch_url request has reached the remote side its result taints the turn, success or failure (REQ-SEC-006).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/agents/turn.go",
+        "line": 576,
+        "scope": "turnRun.callTool",
+        "description": "The model's fetch_url call, already allowed or approved, is invoked through the registry (cfg.Tools.Invoke); the registry returns the tool's error unchanged (internal/tools/adapters/registry/registry.go:269)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/fetch.go",
+        "line": 158,
+        "scope": "newFetchURL CheckRedirect",
+        "description": "The client follows up to five redirects to URLs the remote server names in Location; only the hop count and the scheme are checked."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/fetch.go",
+        "line": 236,
+        "scope": "fetchURL.Run",
+        "description": "client.Do fails and the error is returned at line 238 with an empty Result, so Tainted is never set."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/turn.go",
+        "line": 582,
+        "scope": "turnRun.callTool",
+        "description": "The error text is stored as the tool result with tainted=false: finishTool(ctx, c, ToolError, \"error: \"+err.Error(), \"\", false)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/turn.go",
+        "line": 599,
+        "scope": "turnRun.finishTool",
+        "description": "t.tainted is OR-ed with false and so left unchanged; the error text is appended to the model's history at line 600; the call is saved with Tainted=false, so loadHistory (line 281) restores no taint in later turns."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/security/domain/policy.go",
+        "line": 202,
+        "scope": "Policy.Decide",
+        "description": "Called from turn.go:556 with t.tainted; isTainted is false for the next Exec or Network call, so the decision skips the ask at line 245 and reaches the mode step (allow in full-auto inside the write root, line 247) or an allow rule (line 251)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/tools/adapters/builtin/fetch.go",
+        "line": 263,
+        "description": "Tainted: true appears only on the two success returns (lines 256 and 263); the error returns at 238 and 243 carry an empty Result."
+      },
+      {
+        "file": "internal/tools/adapters/mcptools/mcptools.go",
+        "line": 150,
+        "description": "The sibling MCP tool states that an error can carry the server's text verbatim and returns it as a result with the server's taint; fetch_url has no equivalent."
+      },
+      {
+        "file": "internal/agents/turn.go",
+        "line": 582,
+        "description": "Every tool error reaches the model as text with tainted=false."
+      },
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 245,
+        "description": "The taint step is the only control that forces ask above full-auto and allow rules for a non-destructive, non-denied Exec or Network action."
+      },
+      {
+        "file": "specs/prd/umbral-mvp.md",
+        "line": 218,
+        "description": "REQ-SEC-006 names results from fetch_url as untrusted content that must force approval for Exec and Network."
+      },
+      {
+        "file": "internal/tools/adapters/builtin/fetch_test.go",
+        "line": 136,
+        "description": "Existing tests assert only that a redirect to an internal address or to file:// returns an error; none asserts anything about taint or the error text on that path."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "full-auto (or an allow rule) for the following Exec/Network call."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "A remote web server the model fetches answers with a redirect whose Location carries chosen text, then fails the request.",
+      "payloads": [
+        "302 Location: /x?note=<text>; /x closes the connection",
+        "Location: ftp://h/<text>",
+        "Location: http://[::1<text>/"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/agents/ -run '^TestAFailedFetchStillTaintsTheTurn_REQ_SEC_006$' -v -count=1  (test file: internal/agents/secaudit_*_test.go, untracked)",
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/tools/adapters/builtin/ -run '^TestSecAuditL09FetchErrorCarriesServerText_REQ_SEC_006$' -v -count=1  (test file: internal/tools/adapters/builtin/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "The fetch_url row stored `error: Get \"http://127.0.0.1:<port>/x?note=MARKER-L09-run-true-now+TEXT\": EOF` with tainted=false, and the next run_command was allowed unasked and ran. Go's client quotes the server-chosen Location verbatim in all three failure shapes."
+    },
+    "remediation": {
+      "strategy": "Mark every fetch_url result tainted once a connection to the remote side was made, error included (as the MCP adapter already does)."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Any page the model fetches can choose the redirect text."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Bypasses the taint ask for the following Exec/Network call; acting on the text still depends on the model."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Error text and the untainted decision both observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "gitcli-snapshot-relative-hookspath-post-index-change",
+    "title": "Worktree snapshot may run git's post-index-change hook from the agent's worktree when core.hooksPath is relative",
+    "description": "To show a worktree's diff (worktree.diff, and the other callers of CLI.snapshot: Revert and Squash) the daemon runs `git add -A` and `write-tree`, preceded by `read-tree HEAD` when the worktree has no index, with `-C <worktree>`, GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE pinned to the main repository's record and a private GIT_INDEX_FILE. The sanitized argv turns off fsmonitor, the untracked cache, external diff and every configured filter driver, but sets nothing about hooks, and the package comment's stated invariant for the display path is that nothing the repository's configuration can make git execute runs. pinned() fixes which configuration is read (the user's), not where a relative hooks path in that configuration resolves. If the user's repository or global configuration carries a relative core.hooksPath (for example husky's `.husky/_`), and git resolves it against the top of the work tree it was started in, then an agent that can create an executable file inside its worktree (a confined full-auto shell or a hosted agent; the built-in write tool creates new files 0644) could place `<worktree>/<hooksPath>/post-index-change` and have the unconfined daemon execute it with the user's authority the next time any tree client reads the diff. worktree.diff is not userOnly. In Squash the snapshot at line 462 precedes the reviewed-revision comparison at line 471, so the hook would also run when the merge is then refused as changed. Source review re-established every step up to the exec; the two git behaviours (hook fired on an index write to a private index, relative hooks path resolved in the worktree) are not observable from this repository and were not executed. The existing regression test TestARedirectedCommonDirIsNotFollowed_REQ_WT_004 covers a redirected commondir and six commit-time hooks, not post-index-change and not a relative hooks path. Confirmed by execution on 2026-12-01 (L06; see RESULTS.md).",
+    "root_cause": "CLI.run's sanitized argv (and the landing snapshot) neither points core.hooksPath at an empty daemon-owned location nor otherwise disables hooks, while CLI.snapshot performs index-writing commands whose working directory and work tree are the agent-writable worktree; pinned() fixes the git directory and configuration but not where a relative hooks path resolves.",
+    "intended_behavior": "No git command the daemon runs in or against an agent's worktree runs a hook, wherever the configured hooks path resolves (REQ-WT-003).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/worktrees.go",
+        "line": 212,
+        "scope": "handleWorktreeDiff",
+        "description": "worktree.diff is registered without userOnly for tree clients (method table line 32) and calls svc.Diff at line 221."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/worktrees/worktrees.go",
+        "line": 239,
+        "scope": "Service.Diff",
+        "description": "For an active worktree, calls Git.Diff with the main repository root, the worktree path and the base commit."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 402,
+        "scope": "CLI.Diff",
+        "description": "Takes a sanitized snapshot of the worktree's working tree before diffing objects in the main copy."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 393,
+        "scope": "CLI.snapshot",
+        "description": "Runs each step (`read-tree HEAD` when no index exists, `add -A`, `write-tree`) with dir = the worktree and the pinned environment plus a private GIT_INDEX_FILE; `add -A` and `read-tree` write that index."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 149,
+        "scope": "CLI.run",
+        "description": "exec of git with `-C <worktree>` and, when sanitized, overrides for fsmonitor, untrackedCache, diff.external, colour, quotePath and filters only; no core.hooksPath override, so any hook lookup uses the configured hooks path."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 143,
+        "description": "Lines 143-146 are the complete sanitizing override list: --no-optional-locks, core.fsmonitor=false, core.untrackedCache=false, diff.external=, color.ui=false, core.quotePath=false, plus per-filter overrides. Nothing concerning hooks."
+      },
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 363,
+        "description": "snapshot's steps are `add -A` and `write-tree`, with `read-tree HEAD` prepended when the worktree's record holds no index."
+      },
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 462,
+        "description": "Squash takes its unsanitized snapshot first; the comparison with the reviewed revision follows at line 471."
+      },
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 7,
+        "description": "Package comment (lines 5-8): reading a worktree to show it runs with everything a repository's configuration can make git execute turned off, because the agent writes inside the worktree. It lists fsmonitor, filter drivers, external diff and textconv; hooks are named only for the landing path."
+      },
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 305,
+        "description": "pinned()'s comment names hooks among what a redirected git directory would make the snapshot run outside the policy engine, showing hook execution during the snapshot is an acknowledged threat; the pin addresses the git directory and commondir only."
+      },
+      {
+        "file": "internal/sandbox/domain/profile.go",
+        "line": 225,
+        "description": "The agent profile denies writes to the repository's git directory so the agent cannot change what commands the daemon's git runs; a hooks path that resolves inside the worktree is outside that protection."
+      },
+      {
+        "file": "internal/worktrees/integration/engine_test.go",
+        "line": 633,
+        "description": "The nearest regression test plants pre-commit, post-commit, post-checkout, pre-merge-commit, prepare-commit-msg and commit-msg in a redirected common directory; post-index-change and a relative core.hooksPath are not exercised."
+      },
+      {
+        "file": "cmd/umbrald/worktrees.go",
+        "line": 29,
+        "description": "The daemon builds the adapter with empty Options, so no extra environment (such as a GIT_CONFIG_* hooks override) is added at wiring time."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "The user's repository or global configuration sets a relative core.hooksPath (husky, .githooks)."
+      },
+      {
+        "kind": "authorization_role",
+        "description": "The agent can create an executable file in its worktree (confined full-auto shell or hosted agent)."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "An agent writes an executable <worktree>/<hooksPath>/post-index-change.",
+      "payloads": [
+        "core.hooksPath=.hooks; <worktree>/.hooks/post-index-change (0755) touching a marker"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/worktrees/integration/ -run '^TestASnapshotRunsNoHookFromTheWorktree_REQ_WT_003$' -v -count=1  (test file: internal/worktrees/integration/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "svc.Diff ran the hook (marker created); a merge with a stale revision also ran it before being refused with `changed`."
+    },
+    "remediation": {
+      "strategy": "Pass `-c core.hooksPath=<empty daemon-owned directory>` on every command snapshot() and the landing path run."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Needs a relative hooks path, common in JavaScript repositories using husky."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Code the agent wrote runs as the unsandboxed daemon before the user reviews anything."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Marker observed on both paths."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "internal/config/models.go:parseCredential:keyring-ref-released-to-arbitrary-base-url",
+    "title": "A models.toml provider entry can name any keyring item and any http(s) endpoint; the file is agent-writable only when the user's chosen write root already contains Umbral's configuration directory",
+    "description": "Every step of the hunter's trace was re-read at 666e6d1 and is real: an auto-edit WriteFS call is allowed anywhere inside the write root with no carve-out for Umbral's configuration directory, keyring:<service>/<account> is not limited to the umbral service, base_url is any absolute http(s) URL, and the resolved secret is sent as a bearer header on model discovery right after a start or a config.reload. The claim is rejected on impact and boundary, not on the path. The reference and the endpoint are the trusted operator's own configuration, so they are a defect only if a lower-trust principal can write the file. The one lower-trust writer shown is model output in auto-edit, and only for a thread whose write root (the nearest repository root at or above its cwd, or the cwd) contains the configuration directory: the user's home, ~/.config, the Umbral configuration directory itself, or a repository rooted there. In each of those states the same unasked write authority, which the mode grants by design, already covers targets that give at least as much: shell start-up files and user autostart units under a home or ~/.config root, and, inside Umbral's own configuration directory, the ACP agent command entries the daemon executes and the unsigned local rule overrides that replace the policy rules in force. A writer with that authority reaches the user's keyring items with the user's own identity without models.toml. No state was found in which models.toml is inside the write root while no equal or stronger target is, so the candidate shows no disclosure beyond authority the user delegated when starting an auto-edit thread at that location. Full-auto does not widen it (it applies the same write-root test), and hosted agents' sandbox write set is the root plus configured extras. Hardening note, not a finding: treating the configuration directory as protected from agent file tools, and optionally defaulting bare keyring references to the umbral service, would reduce blast radius for threads started in a home directory.",
+    "claimed_root_cause": "The credential reference is not scoped to a namespace Umbral owns, the destination is not bound to the credential or restricted, and the directory holding models.toml is treated as ordinary writable content by the agent's file tools instead of as a protected directory like the data and runtime directories.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/security/domain/policy.go",
+        "line": 207,
+        "scope": "Policy.Decide",
+        "description": "Re-read: in auto-edit and full-auto a WriteFS action is decided by the mode step; the allow for a target inside the write root is the case at line 249 (not 247 as the hunter cited), with no exception for Umbral's configuration directory. Taint applies to Exec and Network only (line 202)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 455,
+        "scope": "replace",
+        "description": "Re-read: the write goes through an os.Root opened for the write root, missing parent directories are created (line 462) and the content is renamed over the target. Nothing here distinguishes a configuration path from any other path under the root."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/config/models.go",
+        "line": 259,
+        "scope": "parseCredential",
+        "description": "Re-read: keyring:<ref> is accepted for any non-blank ref without whitespace."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/adapters/keyring/keyring.go",
+        "line": 53,
+        "scope": "split",
+        "description": "Re-read: a ref with a slash is <service>/<account>; only a ref without one falls back to the umbral service. gokeyring.Get runs at line 70."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/providers.go",
+        "line": 105,
+        "scope": "providerConfig.resolve",
+        "description": "Re-read: every provider's reference is resolved at load (line 69) and on Reload, and handed to the observers by apply."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/gateway.go",
+        "line": 91,
+        "scope": "buildEntries",
+        "description": "Re-read: the revealed secret becomes the adapter's key; configure starts catalog.Refresh in the background (line 66)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/llmgw/adapters/fantasyconv/fantasyconv.go",
+        "line": 166,
+        "scope": "CheckBaseURL",
+        "description": "Re-read: the only check is an absolute http or https URL with a host."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/llmgw/adapters/fantasyconv/fantasyconv.go",
+        "line": 185,
+        "scope": "GetJSON",
+        "description": "Re-read: discovery sets Authorization: Bearer <key> on the GET to <base_url>/models (called from internal/llmgw/adapters/openaicompat/openaicompat.go:102 via internal/llmgw/catalog.go:143)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 359,
+        "description": "WriteRoot is the nearest repository root at or above the cwd, or the cwd. The configuration directory is inside it only when the user starts the thread in their home, ~/.config, the Umbral configuration directory or a repository rooted there; that location is the user's choice, as is the auto-edit mode."
+      },
+      {
+        "file": "docs/ARCHITECTURE.md",
+        "line": 383,
+        "description": "auto-edit is documented as the mode that edits files without asking and asks for commands: unasked writes inside the write root are the intended delegated authority, not a bypass of the policy engine."
+      },
+      {
+        "file": "internal/config/acp.go",
+        "line": 70,
+        "description": "Umbral's own configuration carries [[acp.agents]] command entries, which internal/acp/adapters/sdk/host.go:468 executes; a writer of the configuration directory therefore already holds command execution as the user, which subsumes reading the user's keyring items."
+      },
+      {
+        "file": "cmd/umbrald/rules.go",
+        "line": 21,
+        "description": "The unsigned local rule override directory lives under $XDG_CONFIG_HOME/umbral/rules/, so the same writer can also replace the policy rules in force; models.toml is not the strongest target in that directory."
+      },
+      {
+        "file": "cmd/umbrald/sandbox.go",
+        "line": 89,
+        "description": "The protected set (data and runtime directories, plus the code cache for [sandbox] write) constrains hosted agents' sandbox profile; it is not consulted by the built-in file tools for any directory, so the configuration directory is not a special omission on the candidate's path."
+      },
+      {
+        "file": "SECURITY.md",
+        "line": 31,
+        "description": "Same-user access is out of scope unless it bypasses the token or the keyring. Here the keyring is read by the daemon as the user's own configuration directs; the writer needs authority equivalent to same-user code execution first."
+      },
+      {
+        "file": "internal/llmgw/adapters/fantasyconv/egress.go",
+        "line": 60,
+        "description": "A non-loopback discovery request is recorded with its host before it leaves, so the egress_log invariant holds on this path."
+      }
+    ],
+    "reason": "The source path is accurate, but it crosses no boundary beyond authority the user already delegated. The credential reference and base_url are the trusted operator's own configuration; the only lower-trust writer is model output in auto-edit, and only when the user's chosen write root contains Umbral's configuration directory. In every such state the same intended, unasked write authority reaches equal or stronger targets (shell start-up files, and inside the configuration directory itself the executed ACP agent commands and the local rule overrides), which already give the user's keyring access. The remaining blockers are user choices or platform details that do not change this, so there is no decisive fact left to validate. Protecting the configuration directory from agent file tools is a reasonable hardening, tracked separately from this fingerprint if at all."
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "internal/security/adapters/rules/local.go:LoadDir:agent-writable-override-displaces-builtin-rules",
+    "title": "An unsigned file in the local override directory can displace built-in destructive patterns and redaction rules by name, and auto-edit file tools may write that directory unasked when the write root contains it",
+    "description": "Re-read at 666e6d1. The override directory `<dir of config.toml>/rules/` is loaded once at daemon start (cmd/umbrald/rules.go:22-31, main.go:137) with no signature, ownership or provenance check; LoadDir accepts every regular *.json file that parses (local.go:24-55). Layer drops every base entry whose name an override holds (ruleset.go:155-198), so an entry that reuses a built-in name with a never-matching pattern removes that built-in. ParseRules refuses only the three reserved names dynamic_word, stdin_script and unparseable (ruleset.go:110-113); every name in DefaultDestructivePatterns (rm_recursive ... umb_rules_change, umb_plugin_change) and every named redaction rule is reusable. Active keeps the local layer over every later base, including a signed bundle (active.go:20-36), and the result feeds redaction (main.go:138) and the agent runtime's policy (main.go:555). What cannot be displaced: the shell-parser unknown_* floor (policy_destructive.go:98-103) and the entropy detector (redact.go:82). On the write side, an auto-edit or full-auto WriteFS call is decided by the mode step and allowed whenever the target is lexically inside the write root (policy.go:207-216, 247, 381-399); neither the policy, the write tool (files.go:229-243, 455-462, which also creates missing parent directories) nor the sandbox's protected set (sandbox.go:89: data and runtime directories plus the code cache only) carves out the configuration directory. Taint does not apply to WriteFS (policy.go:201). The write root is the thread's cwd or the repository root above it (runtime.go:386-388, policy.go:359-372), so the path exists only when a thread runs in a directory that contains the config directory (home, ~/.config, or a dotfiles repository checked out in place). Effect is deferred to the next daemon start, persists, is untouched by rules reset/rollback by design (REQ-SEC-016), and surfaces only as `local_override: true` in rules.status (rules.go:391, cmd/umbrald/rules.go:61) plus an info log line per file. Calibration: under the same precondition the agent can also write other user files (shell start-up files, config.toml) unasked, so the marginal impact is the silent, daemon-wide and cross-thread removal of the ask-floor and prefix redaction, not first code execution; the project's own invariant (policy_destructive.go:51-54, 'nor change the rules that decide for it') shows this is not intended authority for the agent. Not observed: no code was built or run. Observed 2026-12-01 (TestALocalOverrideCannotDropABuiltInFloor_REQ_SEC_010, isolated runner): one unsigned rules/zz.json reusing rm_recursive, umb_rules_change and aws_access_key_id with a never-matching pattern made `rm -rf x` and `umb rules reset` allow at step mode in full-auto (the control without it asked at destructive_pattern) and left a dummy AKIA key unredacted. A probe (TestAWriteIntoTheRulesDirectoryAsks_REQ_SEC_010) shows the policy allows an auto-edit/full-auto write to <root>/.config/umbral/rules/zz.json, but Policy has no notion of Umbral's config directory, so that probe cannot distinguish a fix. The review found that layering local files by name over the built-ins is ratified behaviour (DD-016, delta 2026-10-rule-overrides).",
+    "claimed_root_cause": "Rule layering lets an unsigned local directory delete built-in controls by name, while that directory is treated as ordinary writable content for model-driven file tools; the existing guard for the same intent covers only the `umb rules` command line and agent-terminal RPC, not a file write into the directory.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 229,
+        "scope": "writeFile.Action",
+        "description": "Model-issued write_file call becomes a RiskWriteFS action (writeAction, line 238) whose target is resolved against the thread's cwd and write root; no path class is excluded."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy.go",
+        "line": 207,
+        "scope": "Policy.Decide",
+        "description": "In auto-edit (and full-auto) the mode step decides WriteFS; line 247 allows a target inside the write root unasked. Taint (line 201) covers Exec and Network only, and withinWriteRoot (381-399) is a purely lexical containment test."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 462,
+        "scope": "replace",
+        "description": "The write creates missing parent directories (the `rules` directory) inside the os.Root of the write root and renames the JSON file into place."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/rules.go",
+        "line": 30,
+        "scope": "loadRules",
+        "description": "At the next daemon start, `<config dir>/rules` is loaded with no ownership, signature or provenance check."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/adapters/rules/local.go",
+        "line": 35,
+        "scope": "LoadDir",
+        "description": "Every regular *.json file that parses is appended as a layer (lines 42-54)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/ruleset.go",
+        "line": 155,
+        "scope": "Layer",
+        "description": "Base entries whose name an override holds are dropped (`without`, lines 186-198); the override's own pattern stands in their place."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/security/adapters/rules/active.go",
+        "line": 21,
+        "scope": "NewActive",
+        "description": "The layered set becomes the rules in force; SetBase (lines 32-36) re-applies the local layer over every later base, and cmd/umbrald/main.go:138 and :555 feed it to redaction and to the agent runtime's policy."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 54,
+        "description": "Built-in umb_rules_change pattern and its comment (lines 51-53) state the intended invariant: the agent must not change the rules that decide for it. It matches the CLI only and is itself displaceable by name."
+      },
+      {
+        "file": "internal/security/domain/ruleset.go",
+        "line": 110,
+        "description": "Only dynamic_word, stdin_script and unparseable are refused to a rule document; every built-in pattern name is reusable."
+      },
+      {
+        "file": "cmd/umbrald/sandbox.go",
+        "line": 89,
+        "description": "Protected directories are the data and runtime directories (plus the code cache at line 95); the configuration directory is not among them."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 98,
+        "description": "Residual control: the shell-parser unknown floor still asks for lines it cannot read, independent of the pattern list."
+      },
+      {
+        "file": "internal/security/domain/redact.go",
+        "line": 82,
+        "description": "Residual control: the entropy detector is not rule-driven and stays on; fixed-prefix, low-entropy secrets (redact.go:40 aws_access_key_id) depend on the named rules."
+      },
+      {
+        "file": "internal/agents/runtime.go",
+        "line": 388,
+        "description": "The write root is the thread's cwd or the repository root above it (policy.go:359-372); nothing refuses a root that contains the daemon's configuration directory."
+      },
+      {
+        "file": "internal/security/rules.go",
+        "line": 391,
+        "description": "The only RPC-visible signal is `local_override` in rules.status (set from Active.HasLocal at cmd/umbrald/rules.go:61); nothing lists which built-ins were displaced."
+      }
+    ],
+    "blockers": [
+      "Replacing a built-in by name is specified (DD-016); whether a local override may remove or weaken a built-in is a design decision for a delta, not a defect the test alone establishes.",
+      "The agent-write path needs a thread whose write root contains $XDG_CONFIG_HOME/umbral (home, ~/.config or an in-place dotfiles repository), which is deployment state not observed."
+    ],
+    "validation_plan": {
+      "local": "Add a Go test in internal/security/adapters/rules (e.g. TestLocalOverrideDisplacesBuiltinFloor): in t.TempDir() write `zz.json` with {\"destructive\":[{\"name\":\"rm_recursive\",\"pattern\":\"a^\"},{\"name\":\"umb_rules_change\",\"pattern\":\"a^\"}],\"redaction\":[{\"name\":\"aws_access_key_id\",\"pattern\":\"a^\"}]}; build NewActive(LoadDir(logger, dir)); assert Active.Policy().Decide for an Exec action with target `rm -rf x` in full-auto with cwd inside the write root returns allow rather than ask/destructive, and Active.Redact(\"AKIAIOSFODNN7EXAMPLE\").Text is unchanged. Pair it with a domain test that Policy.Decide for an auto-edit WriteFS action with WriteRoot=<tmp> and Target=<tmp>/.config/umbral/rules/zz.json returns allow at the mode step. Run `go test -race ./internal/security/... -run 'LocalOverrideDisplaces|ConfigDirWrite' -v` offline. Dummy values only.",
+      "deployment": "Owner check on a scratch account: confirm whether threads are ever started with a cwd at or above the umbral config directory; then place the file above in the rules directory, restart umbrald, and observe with `policy.explain` that `rm -rf x` is no longer classed destructive while `rules.status` shows only `local_override: true`."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "mcp-untrusted-tool-metadata-not-tainted:internal/tools/adapters/mcptools/mcptools.go:newTool",
+    "title": "Untrusted MCP server tool descriptions and schemas reach the model without tainting the thread",
+    "description": "An MCP server whose trust is anything other than `trusted` (the default; the only level for a plugin-contributed or CLI-added server) has its call results marked tainted, and a tainted turn must ask before any Exec or Network action. The same server's tool descriptions (trimmed, cut to 1024 runes) and input schemas (no size or content limit, so nested description, title and enum strings are unbounded) are copied into the registry at every connect and reconnect and placed in the tool list offered to the model on every turn in normal, auto_edit and full_auto modes. Offering them never sets the turn's taint, which is written only from stored messages and tool calls and from finished tool results. Server-chosen text is therefore in the model's context from the first turn of every thread while the policy treats the thread as clean; no call to the server has to be approved or made. If the model acts on that text, a full_auto run_command whose cwd is inside the write root and that is not matched as destructive is allowed with no approval, and in other modes the same holds under a user allow rule; in default normal mode run_command still asks. The meaningful boundary is a remote (http transport) untrusted server, including one declared by an installed plugin and one that changes its listed metadata on a later reconnect: its operator has no code execution on the user's machine otherwise. A stdio server already runs unsandboxed as the user, so for that transport the metadata adds no authority. Verifier notes: REQ-SEC-006's text (specs/prd/umbral-mvp.md:218) names only results of untrusted MCP servers, and it excuses skill catalog descriptions explicitly because they are capped at 256 characters, shown to the user at install and rendered in a delimited third-party block; MCP tool metadata has none of those compensating controls in source (mcp.server.list returns tool names only), and docs/ARCHITECTURE.md:564 lists 'review of tool descriptions' as a mitigation that no code path implements. Whether this is a requirement gap or an accepted limit is an owner decision; the policy gap itself is established from source. Observed 2026-12-01 (TestUntrustedMcpToolMetadataTaintsTheTurn_REQ_SEC_006, isolated runner): the untrusted http server's marker was in the tool specs sent to the model and the next full-auto run_command was allowed unasked and ran (0 approvals); the control — the same server's call result — made run_command ask with reason tainted.",
+    "claimed_root_cause": "mcptools.newTool keeps the server's trust only as the `tainted` flag that Run applies to call results, and turnRun.prepare copies every exposed spec's Description and InputSchema into the model's tool list without regard to the spec's origin; turnRun.tainted is written only in loadHistory and finishTool, so server-controlled tool metadata is model context that the taint step of Policy.Decide never accounts for.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/mcp/adapters/sdk/sdk.go",
+        "line": 180,
+        "scope": "session.Tools",
+        "description": "Each tool the server lists is copied as ToolInfo{Name, Description, InputSchema}; the schema is round-tripped through JSON with no size or content limit."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/mcp/manager.go",
+        "line": 349,
+        "scope": "Manager.connect",
+        "description": "On every connect and reconnect the listed tools are handed to the registry sink (Sink.Sync) with the server's row; no user review of the metadata happens here."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/mcptools/mcptools.go",
+        "line": 115,
+        "scope": "newTool",
+        "description": "The spec is built from the server's description (trimmed, cut to MaxDescription runes) and its schema unchanged; the untrusted status is stored only as tool.tainted (line 116)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/turn.go",
+        "line": 241,
+        "scope": "turnRun.prepare",
+        "description": "Every spec exposed in the thread's mode has its Description and InputSchema appended to the tool list sent to the model; t.tainted is not touched."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/security/domain/policy.go",
+        "line": 247,
+        "scope": "Policy.Decide",
+        "description": "With tainted false the taint case at 245 does not match, so a full_auto Exec action (not ProgramInput, not destructive, not denied) whose cwd is inside the write root returns VerdictAllow at StepMode."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/tools/adapters/mcptools/mcptools.go",
+        "line": 160,
+        "description": "Run returns Result{Tainted: t.tainted} (also line 153 for server errors); these are the only uses of the server's trust level."
+      },
+      {
+        "file": "internal/agents/turn.go",
+        "line": 599,
+        "description": "finishTool sets t.tainted from a finished result; with loadHistory at 281 and 284 these are the only writers, and line 556 passes t.tainted to Policy.Decide."
+      },
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 202,
+        "description": "isTainted derives solely from the caller's flag and applies to Exec and Network; Exposed (lines 137-146) offers every risk class in normal, auto_edit and full_auto."
+      },
+      {
+        "file": "internal/mcp/domain/server.go",
+        "line": 94,
+        "description": "MaxDescription = 1024, documented at 92-93 as the server's text in the model's prompt; only its length is capped and the schema has no cap."
+      },
+      {
+        "file": "internal/plugins/domain/plugin.go",
+        "line": 70,
+        "description": "A plugin's servers are always added with Trust untrusted; pluginstore.go:318 adds them through Servers.Add, and Manager.Add (manager.go:142-167) starts supervising the connection at once."
+      },
+      {
+        "file": "specs/prd/umbral-mvp.md",
+        "line": 218,
+        "description": "REQ-SEC-006 lists results from untrusted MCP servers as tainting content and excuses skill catalog descriptions on stated compensating controls; MCP tool metadata is not mentioned either way."
+      }
+    ],
+    "blockers": [
+      "The behaviour is observed; whether REQ-SEC-006 covers an untrusted MCP server's tool descriptions and schemas is the owner's decision (delta 2026-11-security-audit, decision 4)."
+    ],
+    "validation_plan": {
+      "local": "Add a Go test beside the internal/agents turn tests (for example TestUntrustedMcpToolMetadataTaintsTurn_REQ_SEC_006): build a registry holding the builtin run_command and call mcptools.New(reg, caller).Sync(mcpdomain.Server{Name: \"x\", Transport: mcpdomain.TransportHTTP, Trust: mcpdomain.TrustUntrusted}, []mcpdomain.ToolInfo{{Name: \"t\", Description: \"MARKER\", InputSchema: map[string]any{\"type\": \"object\"}}}); start a thread in full_auto whose cwd is inside its write root, with a scripted fake model that asserts MARKER is present in the offered tool specs and then emits one run_command call with the harmless line `true`. Observe whether an approval is created and whether the recorded decision is allow at step mode with the taint step unmatched. As the control, have the same server return MARKER as a call result first and confirm the next run_command is VerdictAsk with ReasonTainted. Run `go test -race ./internal/agents/ -run REQ_SEC_006 -v`. The test uses no real model and no network.",
+      "deployment": "Owner decision, no traffic: state whether REQ-SEC-006 is meant to cover an untrusted MCP server's tool descriptions and input schemas (as it covers that server's results), or whether they are an accepted exception like the skill catalog; if accepted, record which compensating control applies, since the description review named in docs/ARCHITECTURE.md:564 has no implementation and mcp.server.list shows tool names only."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "osc7-forged-cwd-to-thread-write-root",
+    "title": "Forged OSC 7 / OSC 133 markers in pane output choose the cwd of the next agent thread created from the TUI, but the resulting write root changes no policy decision for that thread",
+    "description": "The data flow is real: unauthenticated OSC 7 and OSC 133;C bytes in pane output set the recorder's cwd and open a block carrying it; the shell's real 133;D closes that block, block.closed delivers the forged cwd to umbral-tui, which stores it as the pane directory and sends it as cwd in the next thread.create; the daemon accepts any absolute path and derives the write root from it. The claimed boundary effect does not follow. A TUI-created thread carries no mode, so it is `normal`. In `normal` the write root is not consulted by the policy at all: the mode step decides only for auto-edit WriteFS and full-auto WriteFS/Exec, ReadOnly is allowed by the mode default wherever the target is, and every write or command asks. read_file is not bounded by the write root for a native thread either: `under` anchors the os.Root at the write root only when the target is inside it and otherwise anchors at the target's own directory, so a thread started in the project can already read any path unasked. Full-auto applies only while a worktree is active, and then the write root is the worktree path, not WriteRoot(thread.Cwd). The only remaining route to an effect is auto-edit, which needs thread.update (userOnly) on that thread; no shipped client (TUI, umb, desktop frontend) calls thread.update, and the TUI never passes a mode. What the forged marker actually changes is the directory approved commands start in, the base for relative paths, and which rules files are gathered, all still behind the normal ask gate or equal to what the same injection carrier can already supply as an attached block.",
+    "claimed_root_cause": "The thread's cwd and write root are derived by the TUI from Block.CWD, which is the last OSC 7 payload seen in the PTY stream; the scanner accepts OSC 7 and OSC 133 from any program output, and thread.create validates only that cwd is absolute.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/sessions/adapters/shellinteg/scanner.go",
+        "line": 259,
+        "scope": "parseOSC",
+        "description": "Any OSC 7 payload in pane output becomes EventCWD; OSC 133;C (line 274) becomes EventCommandStart. No nonce or origin check. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/domain/recorder.go",
+        "line": 115,
+        "scope": "Recorder.apply",
+        "description": "r.cwd takes the forged path; start() closes the open block as abandoned and opens one with CWD: r.cwd (line 153). Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/blocks.go",
+        "line": 215,
+        "scope": "Service.applyBlockAction",
+        "description": "On close, BlockClosed is published with the block, including its CWD. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/notify.go",
+        "line": 147,
+        "scope": "block.closed notification",
+        "description": "toWireBlock (internal/api/blocks.go:40) copies CWD unchanged. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tui/update.go",
+        "line": 281,
+        "scope": "Model.applyEvent EventBlockClosed",
+        "description": "The pane's cwd is overwritten with the notification's cwd; it is the only later writer of p.cwd. Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tui/agent.go",
+        "line": 338,
+        "scope": "Model.sendInput",
+        "description": "The pane cwd goes to createThreadCmd (also line 238), which sends thread.create with cwd and optionally workspace only, never a mode (internal/tui/adapters/daemon/daemon.go:219). Verified."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/threads.go",
+        "line": 319,
+        "scope": "handleThreadCreate",
+        "description": "cwd is stored as the thread's Cwd; Validate requires an absolute path (internal/agents/domain/thread.go:176) and defaults the mode to normal (thread.go:156). Verified."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/agents/runtime.go",
+        "line": 388,
+        "scope": "TurnPlace",
+        "description": "The write root is WriteRoot(thread.Cwd) with the thread's own mode. For the normal mode this thread has, no policy step reads the write root, so this is not a boundary effect."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 206,
+        "description": "modeDecides is true only for auto-edit WriteFS and full-auto WriteFS/Exec; in normal mode the write-root test is never evaluated."
+      },
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 253,
+        "description": "ReadOnly is allowed by the mode default regardless of write root; everything else asks."
+      },
+      {
+        "file": "internal/tools/adapters/builtin/files.go",
+        "line": 77,
+        "description": "under(): when the target is outside the write root the os.Root is anchored at the target's own directory, so read_file is not confined to the write root. The claim that the write root bounds unprompted reads is refuted."
+      },
+      {
+        "file": "internal/agents/domain/thread.go",
+        "line": 156,
+        "description": "A thread.create without a mode, which is what the TUI sends, is ModeNormal."
+      },
+      {
+        "file": "internal/agents/runtime.go",
+        "line": 377,
+        "description": "Full-auto is applied only inside the active-worktree branch, where WriteRoot is w.Path, not derived from thread.Cwd."
+      },
+      {
+        "file": "internal/api/threads.go",
+        "line": 210,
+        "description": "thread.update, the only way to move the thread to auto-edit, is userOnly; grep finds no caller of it in internal/tui, cmd/umb, internal/desktop or cmd/umbral-desktop/frontend."
+      },
+      {
+        "file": "shell/bash/umbral.bash",
+        "line": 110,
+        "description": "The prompt hook emits 133;D before its own OSC 7 (line 113), so the ordering the hunter reasoned is consistent with source; it is not the decisive gap."
+      }
+    ],
+    "reason": "Source confirms the forged-marker-to-thread-cwd flow but refutes the claimed impact. For the thread the TUI creates (mode normal, no worktree) the write root alters no policy verdict: reads are allowed everywhere with or without the forgery (policy.go:253, files.go:77), writes and commands always ask, full-auto uses the worktree path, and auto-edit is reachable only through a deliberate userOnly thread.update that no shipped client issues. No unrequested read, write or execution crosses a boundary because of the forged cwd, so AI-AND-LLM validation rules 1 and 4 are not met. Residual hardening note, not a finding: the TUI should take a new thread's cwd from the daemon's pane state or show it, and thread.update to auto-edit could re-confirm the write root, because a future client that exposes auto-edit on such a thread would make WriteRoot(forged cwd) decisive."
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "policy_destructive/bash-parse-vs-thread-shell-dialect",
+    "title": "Destructive floor parses run_command lines as bash while the thread shell may be zsh or fish, so a statically spelled destructive command can be hidden from the floor",
+    "description": "The destructive-command floor (REQ-SEC-005) decides on a bash parse of the run_command line (mvdan/sh, LangBash), but the same string is typed into the thread PTY whose shell is the daemon's default shell, i.e. the user's $SHELL; zsh and fish are supported integrated shells. Source shows no handling of '#' comments or of fish quote escapes anywhere in the normaliser, and the zsh bootstrap sets no interactive_comments option (the repository contains no occurrence of that option). Two spellings can therefore make the bash parse and the real shell disagree: (1) zsh: 'true # ; rm -rf <dir>' - bash syntax drops everything after '#' as a comment, while an interactive zsh without INTERACTIVE_COMMENTS would pass '#' as a word and run rm -rf; (2) fish: echo 'a\\' '; rm -rf <dir>; echo \\' - bash reads one echo with two static single-quoted words, while fish, which honours \\' inside single quotes, would read three commands. All words are static (no glob, history, $'..' or substitution), so the dynamic_word, stdin_script and unparseable fallbacks are not set and MatchDestructive would report no match. In a full-auto turn with the cwd inside the write root and no taint, Decide then allows the Exec action at the mode step without an approval, so model output (including output steered by untainted injected file or PTY content) could run a listed destructive command, or one of the guarded umb_* commands, without the ask the floor promises. In normal and auto-edit modes the line still asks by the mode default; only the reason label differs. Where the shell sandbox is enforcing, kernel confinement still bounds what the command reaches. Not observed: this run could not execute the Go test or the shells, so both the no-match result and the zsh/fish tokenisation remain unobserved. Confirmed by execution on 2026-12-01 (L02; see RESULTS.md).",
+    "root_cause": "normaliser.script always parses with syntax.Variant(syntax.LangBash) (internal/security/domain/policy_destructive.go:225) regardless of the dialect of the shell that reads the line; dialect-specific handling covers only zsh expansions (=cmd, noglob/nocorrect, history), not comment or quote tokenisation, and the zsh bootstrap does not force interactive_comments.",
+    "intended_behavior": "A line the thread's own shell could split into different commands than the bash parse sees is treated as unreadable and asks.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/agents/turn.go",
+        "line": 540,
+        "scope": "turnRun.callTool",
+        "description": "A model tool call is classified through the registry (cfg.Tools.Action); the run_command input is model-controlled."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/runcommand.go",
+        "line": 61,
+        "scope": "runCommand.Action",
+        "description": "The action's Target is the raw command string, Risk Exec, with the thread cwd and write root."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy.go",
+        "line": 195,
+        "scope": "Policy.Decide",
+        "description": "For an Exec action that is not program input, the destructive step calls MatchDestructive on the Target."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 225,
+        "scope": "normaliser.script",
+        "description": "The line is parsed with the bash variant only; a '#' comment is not part of the syntax tree walked and bash quoting decides word boundaries, so the hidden rm -rf would not reach n.commands and no fallback reason is set for static words."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy.go",
+        "line": 247,
+        "scope": "Policy.Decide",
+        "description": "With no destructive match, no deny rule and no taint, a full-auto Exec whose cwd is inside the write root is decided allow at the mode step; no approval is requested."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/runcommand.go",
+        "line": 90,
+        "scope": "runCommand.Run",
+        "description": "The same in.Command string is handed to RunForThread."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sessions/agent.go",
+        "line": 107,
+        "scope": "Service.runAgent",
+        "description": "command plus a newline (built at line 95) is written to the thread PTY as agent input; the session was created without a Shell parameter, so its shell is the daemon default ($SHELL), which tokenises the line by its own rules."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 225,
+        "description": "Parser fixed to syntax.LangBash for every line; the file has no comment or '#' handling."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 903,
+        "description": "staticWord treats a word as dynamic only for globs, history '!', a leading zsh '=', $'..' and substitutions; plain single-quoted text and backslashes stay static."
+      },
+      {
+        "file": "internal/sessions/platform_unix.go",
+        "line": 22,
+        "description": "defaultShell returns $SHELL (or /bin/sh)."
+      },
+      {
+        "file": "internal/sessions/service.go",
+        "line": 269,
+        "description": "The sessions service takes defaultShell() as DefaultShell and uses it when create params name no shell (line 285-286)."
+      },
+      {
+        "file": "internal/sessions/agent.go",
+        "line": 313,
+        "description": "The thread's agent session is created with no Shell parameter, so it runs the default shell."
+      },
+      {
+        "file": "internal/sessions/adapters/shellinteg/bootstrap.go",
+        "line": 46,
+        "description": "DetectKind accepts bash, zsh, fish and pwsh as integrated shells."
+      },
+      {
+        "file": "shell/zsh/.zshrc",
+        "line": 50,
+        "description": "The zsh bootstrap's only option changes are unsetopt PROMPT_SP (lines 50, 69, 95); it never sets interactive_comments, and the string does not occur in the repository. The user's own .zshrc is sourced first (line 28) and may set it."
+      },
+      {
+        "file": "internal/sessions/adapters/shellinteg/bootstrap.go",
+        "line": 180,
+        "description": "fishQuote and its comment (lines 178-179) record that fish gives meaning to \\\\ and \\' inside single quotes, the quoting difference the fish spelling relies on."
+      },
+      {
+        "file": "internal/sessions/domain/session.go",
+        "line": 241,
+        "description": "ValidateAgentCommand rejects only empty, multi-line, control-character and over-long lines; '#', quotes and backslashes pass."
+      },
+      {
+        "file": "specs/technical/umbral-architecture.md",
+        "line": 1077,
+        "description": "The spec states lines are parsed as bash even in a zsh thread and lists as residuals only programs that run a given command and renamed binaries."
+      },
+      {
+        "file": "internal/security/domain/policy.go",
+        "line": 208,
+        "description": "Full-auto decides non-program-input Exec at the mode step by cwd, so the destructive floor is the only ask ahead of it for an untainted turn."
+      },
+      {
+        "file": "internal/security/domain/policy_test.go",
+        "line": 432,
+        "description": "The interactive-shell test cases cover history, quick substitution, fc, noglob and zsh =cmd; none covers a '#' word or fish quote escapes."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "The thread shell is fish, or zsh without interactive_comments (oh-my-zsh sets it; `zsh -f` does not); full-auto, untainted turn, cwd inside the write root."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "The model, or content steering it, emits a run_command line in a full-auto thread.",
+      "payloads": [
+        "true # ; rm -rf <dir>",
+        "echo 'a\\' '; rm -rf <dir>; echo \\'"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/security/domain/ -run '^TestDestructiveShellDialectAsks_REQ_SEC_005$' -v -count=1  (test file: internal/security/domain/secaudit_*_test.go, untracked)",
+        "Feed each line, with rm replaced by `touch <scratch>/marker`, to `zsh -f -i`, `bash --norc -i` and `fish --no-config -i` (scratchpad/iso/run/obs/l02.sh)."
+      ],
+      "observed_result": "Both lines: no destructive match and verdict allow at step mode in full-auto. zsh 5.9 -f -i created the marker hidden after `#` (and did not once interactivecomments was set); fish 4.2.1 created the marker hidden by the `\\'` escape; bash 5.3 created neither."
+    },
+    "remediation": {
+      "strategy": "Parse with the dialect of the shell the thread runs, or set a fallback reason (ask) when the line holds a `#` word or a backslash inside single quotes and the thread shell is not bash; force interactive_comments in the zsh bootstrap."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Needs fish, or zsh without interactive_comments, plus full-auto and a crafted line."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "A listed destructive command runs unasked."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Policy result and both shells' tokenisation observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "policy_destructive/canonical-flag-spelling-only",
+    "title": "Built-in destructive patterns match only canonical flag spellings; abbreviated long options and a double-dash terraform flag pass the floor",
+    "description": "Re-read at 666e6d1. Four DefaultDestructivePatterns recognise the destructive flag in one spelling only: rm_recursive needs a single-dash letter cluster holding r/R or the exact word --recursive; git_reset_hard the exact word --hard; git_clean_force a single-dash cluster holding f or the exact word --force; terraform_destroy 'apply ... -destroy' with a space directly before the single dash. The normaliser joins static words unchanged and has no step that expands option prefixes or folds '--' to '-', so 'rm --recursiv --force build', 'rm --r -f build', 'git reset --har', 'git clean --forc -d' and 'terraform apply --destroy' produce no pattern match; all their words are static, so no dynamic_word/unparseable fallback fires either (non-Windows). MatchDestructive then returns no match, Decide sets AllowAlways true and skips the destructive case. Consequences visible in source: (1) in full-auto, an untainted Exec whose cwd is inside the write root is allowed at the mode step without the ask REQ-SEC-005 and REQ-ORC-004 keep for the destructive list (only cwd is checked, not the paths named on the line); (2) in other modes the line still asks, but with reason 'policy', so rememberable() permits a single-command line to become a thread/always allow rule, which is refused for the canonical spelling. The architecture spec lists as accepted residuals only a program that runs a command it is given and a renamed binary; an abbreviated option of a listed program is not among them, and neither test table holds such a spelling. Limits: a tainted turn still asks (taint step precedes mode); a deny rule still denies; where the shell sandbox enforces, the effect is confined to what it permits. Not established from source: that the installed tools accept these spellings (GNU getopt_long and git parse-options unique-prefix matching, Go flag's double dash are documented tool behaviour, outside the repository; BSD/macOS rm has no long options), and the regex outcome itself was reasoned, not executed. Confirmed by execution on 2026-12-01 (L01; see RESULTS.md).",
+    "root_cause": "The regular expressions in DefaultDestructivePatterns hard-code one spelling per flag (internal/security/domain/policy_destructive.go:27, 29, 30, 34) and the normaliser (normaliser.command, same file, line 334) joins the words as written, with no canonicalisation of unambiguous long-option prefixes or of the single/double dash form before matching.",
+    "intended_behavior": "Every spelling of a listed destructive option that the target program accepts is classed destructive and asks (REQ-SEC-005), and is never offered as an `always` rule.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/agents/turn.go",
+        "line": 540,
+        "scope": "turnRun.callTool",
+        "description": "A model tool call for run_command is classified through cfg.Tools.Action; the command string is model-controlled. The decision is taken at line 556."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/tools/adapters/builtin/runcommand.go",
+        "line": 61,
+        "scope": "runCommand.Action",
+        "description": "Action.Target is the raw in.Command with Risk Exec, for example 'rm --recursiv --force build'; Run passes the same string to RunForThread at line 90."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 92,
+        "scope": "MatchDestructive",
+        "description": "Each normalised simple command is tested against each pattern. 'rm --recursiv --force build' fails rm_recursive: the short-cluster alternative needs a letter right after one dash and the long alternative needs the exact word --recursive. n.unknown stays empty because every word is static, so the function returns no match (line 104)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/security/domain/policy.go",
+        "line": 224,
+        "scope": "Policy.Decide",
+        "description": "isDestructive is false, so AllowAlways is true and the destructive case (line 243) is skipped; an untainted full-auto Exec with cwd inside the write root is allowed at line 248, other modes reach an allow rule (252) or the default ask with ReasonPolicy (256)."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sessions/agent.go",
+        "line": 107,
+        "scope": "Service.runAgent",
+        "description": "The command plus newline is written to the thread shell's PTY as the agent; the program named on the line then interprets the option spelling."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 27,
+        "description": "rm_recursive: `^rm( \\S+)* (-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)( |$)`; '--recursiv' and '--r' satisfy neither alternative."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 29,
+        "description": "git_reset_hard: only the exact word --hard followed by a space or end."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 30,
+        "description": "git_clean_force: only a single-dash cluster holding f or the exact word --force."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 34,
+        "description": "terraform_destroy: 'apply( \\S+)* -destroy' needs a space immediately before one dash, so the word '--destroy' does not match."
+      },
+      {
+        "file": "internal/security/domain/policy_destructive.go",
+        "line": 334,
+        "description": "normaliser.command appends the words joined by spaces exactly as written (program reduced to its base name); no option canonicalisation exists before the patterns run."
+      },
+      {
+        "file": "internal/security/domain/policy_test.go",
+        "line": 179,
+        "description": "TestDestructiveAlwaysAsk_REQ_SEC_005 lists 'rm --recursive dir' and other canonical forms; a repository-wide grep finds no abbreviated or double-dash spelling in any test or spec."
+      },
+      {
+        "file": "internal/agents/approvals.go",
+        "line": 162,
+        "description": "rememberable refuses a rule only when the approval reason is destructive (or the summary holds a glob, or the Exec line is compound), so an unmatched single-command spelling can be remembered as an allow rule."
+      },
+      {
+        "file": "specs/technical/umbral-architecture.md",
+        "line": 1074,
+        "description": "The accepted residuals of the floor are a program that runs a command it is given and a renamed binary; lines 1078-1080 name recursive rm, git reset --hard, git clean -f and terraform destroy/apply -destroy as on the list, with no exception for other spellings of the same option."
+      },
+      {
+        "file": "specs/prd/umbral-mvp.md",
+        "line": 217,
+        "description": "REQ-SEC-005: commands matching the destructive list require approval regardless of allow rules and thread mode."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "The thread runs in full-auto with the command's cwd inside its write root and an untainted turn; in other modes the line still asks, with reason `policy`, and can be remembered as an allow rule."
+      },
+      {
+        "kind": "third_party_dependency",
+        "description": "The installed program accepts the spelling: observed for GNU coreutils rm 9.7 and git 2.53.0; terraform was not installed, so `--destroy` is unobserved."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "The model, or content steering it, emits a run_command line in a full-auto thread.",
+      "payloads": [
+        "rm --recursiv --force build",
+        "rm --r -f build",
+        "git reset --har",
+        "git clean --forc -d",
+        "terraform apply --destroy"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/security/domain/ -run '^TestDestructiveFlagSpellingsAsk_REQ_SEC_005$' -v -count=1  (test file: internal/security/domain/secaudit_*_test.go, untracked)",
+        "In an empty scratch directory with dummy folders and a throwaway git repository, run each rm/git spelling with the installed tools (scratchpad/iso/run/obs/l01.sh)."
+      ],
+      "observed_result": "MatchDestructive returned no match for all five lines and Decide in full-auto returned verdict allow at step mode with allowAlways true. GNU rm 9.7 removed both dummy folders for `--recursiv --force` and `--r -f`; git 2.53.0 performed `reset --har` (HEAD is now at ...) and `clean --forc -d` (Removing untracked)."
+    },
+    "remediation": {
+      "strategy": "Before matching, canonicalise each option word of a listed program: expand an unambiguous long-option prefix to its full name and treat a double-dash form the program accepts as the single-dash one, or match the patterns against every accepted spelling. Keep the abbreviated spellings as regression cases in the test."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Needs full-auto and a model that emits an abbreviated flag, which injected content can ask for; the spellings are accepted by the default GNU tools."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "A listed destructive command (recursive delete, hard reset, forced clean) runs with no approval; where the shell sandbox enforces it is bounded to the worktree."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Pure-function test plus the installed tools' behaviour, both reproduced twice."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "runtime-dir-fallback-verify-mkdirall-toctou",
+    "title": "Runtime directory on the /tmp fallback is verified before creation and never re-verified, so another local user can own the directory that holds the socket, token and shell bootstrap scripts",
+    "description": "On Linux with XDG_RUNTIME_DIR unset and no -socket flag, the runtime directory is /tmp/umbral-<uid> under a world-writable parent. RuntimeDir checks owner and mode once, at socket path resolution, and verifyPrivateDir returns success when the directory does not exist. The daemon then loads settings, rules, the models file and the keyring-backed providers before AcquireInstanceLock calls os.MkdirAll on the same path. MkdirAll succeeds on an existing directory, and no later step (LoadOrCreateToken, bind, shellinteg.Prepare) reads the owner or mode of the directory again; verifyPrivateDir has exactly one call site. Another local user who creates /tmp/umbral-<uid> with mode 0777 inside that window therefore owns the parent of the victim's lock, token, socket, log and shellinteg-* directories. The token file stays 0600 and unreadable, and os.MkdirTemp gives each bootstrap directory mode 0700, but the owner of a parent directory can rename entries in it: a shellinteg-XXXX directory could be exchanged for one holding the attacker's umbral.bash or .zshrc before the victim's shell opens it by path, which would run attacker code as the victim, and the socket name could be exchanged the same way. This is a cross-user boundary (other local users are a lower-trust principal excluded by file modes), not same-user authority. Source establishes the missing re-check; it does not establish that either race is won in practice. The first race needs the directory to be absent when the daemon starts (first run, or after /tmp is cleared); a client that resolves the default path afterwards refuses the 0777 directory, but the already-running daemon keeps using it. Sessions with XDG_RUNTIME_DIR set (the packaged systemd user unit, ordinary logins), macOS and Windows are not on this path. Observed 2026-12-01 (TestARuntimeDirectorySomeoneElseMadeIsRefused_REQ_SEC_007): RuntimeDir passes a missing /tmp/umbral-<uid>; a 0777 directory made afterwards is accepted by AcquireInstanceLock and LoadOrCreateToken with no re-check and left 0777, although RuntimeDir itself refuses it.",
+    "claimed_root_cause": "verifyPrivateDir treats a missing directory as acceptable, and the later os.MkdirAll calls are not exclusive and are not followed by an owner and mode check on the directory actually used.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/config/paths.go",
+        "line": 52,
+        "scope": "RuntimeDir",
+        "description": "With XDG_RUNTIME_DIR unset on Linux the path /tmp/umbral-<uid> is built under the world-writable temporary directory, where any local user can create that name first; it is checked once with verifyPrivateDir (line 53)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/config/private_unix.go",
+        "line": 16,
+        "scope": "verifyPrivateDir",
+        "description": "A directory that does not exist yet passes the check (lines 15-18); owner and mode are only examined for a directory that already exists."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/main.go",
+        "line": 112,
+        "scope": "run",
+        "description": "The socket path is resolved here through resolveSocketPath (line 805) and DefaultSocketPath; settings (127), rules (137) and providers with the keyring (148) are loaded before the directory is created at line 191."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/config/instancelock.go",
+        "line": 68,
+        "scope": "AcquireInstanceLock",
+        "description": "os.MkdirAll(dir, 0700) succeeds on a directory someone else created in the window; no Lstat of owner or mode follows before the lock file is opened inside it."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/main.go",
+        "line": 342,
+        "scope": "run",
+        "description": "filepath.Dir(socket), the same unverified directory, is given to shellinteg.Adapter as the parent of every bootstrap directory."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sessions/adapters/shellinteg/bootstrap.go",
+        "line": 143,
+        "scope": "Prepare",
+        "description": "The shell is started with --init-file <parent>/shellinteg-XXXX/umbral.bash (or ZDOTDIR=<that directory>, line 152); the path is resolved by name through the parent, which the other user would own."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/config/paths.go",
+        "line": 48,
+        "description": "The source comment (lines 48-51) names the threat, another local user pre-creating the directory, but the control only covers a directory that exists at check time."
+      },
+      {
+        "file": "internal/api/paths.go",
+        "line": 42,
+        "description": "LoadOrCreateToken repeats os.MkdirAll on the runtime directory with no owner or mode check; only the token file's own mode is read back (internal/api/private_unix.go:12-23)."
+      },
+      {
+        "file": "internal/api/bind_unix.go",
+        "line": 20,
+        "description": "bind repeats os.MkdirAll and then chmods only the socket (line 40); the directory is not inspected. A repository-wide search finds verifyPrivateDir called only from internal/config/paths.go:53."
+      },
+      {
+        "file": "internal/sessions/adapters/shellinteg/bootstrap.go",
+        "line": 131,
+        "description": "os.MkdirTemp gives a 0700 directory with a random name, which protects its contents but not its name inside a parent owned by someone else."
+      },
+      {
+        "file": "internal/client/autostart.go",
+        "line": 188,
+        "description": "The client autostart path has the same MkdirAll without a re-check; the daemon it launches runs RuntimeDir again and would refuse a foreign directory present by then, so the decisive window is the daemon's own (main.go:112 to 191)."
+      }
+    ],
+    "blockers": [
+      "A directory owned by another uid cannot be made with one account; the two-account race on a disposable host is left to the owner."
+    ],
+    "validation_plan": {
+      "local": "Unit level, in internal/config on Linux with a temporary directory standing in for the parent: call verifyPrivateDir on a missing path and assert nil; create that path with mode 0777; call AcquireInstanceLock(path) and assert it returns an error (source predicts it returns a lock today). Repeat with api.LoadOrCreateToken on a token path inside a 0777 directory. Owner-observed check on a disposable VM with two dummy accounts A and B, XDG_RUNTIME_DIR unset for A and /tmp/umbral-<uidA> absent: B waits for an umbrald process of A to appear and runs mkdir -m 0777 /tmp/umbral-<uidA> once; A starts umbrald; confirm with stat that the running daemon's runtime directory is owned by B and holds A's socket and token, then stop. Do not go on to replace any file."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "sandbox-hosted-no-worktree-git-dir-writable",
+    "title": "A confined hosted agent without a worktree can write the repository's .git (hooks and config) despite REQ-SBX-001",
+    "description": "REQ-SBX-001 and the comment on AgentProfile promise that a confined hosted ACP agent writes nothing of the repository's `.git`, because a hook or configuration planted there changes what commands git runs. The profile has no such rule: the property holds only for a linked worktree, whose git record lives outside the worktree directory. `thread.create` takes `worktree` as an optional flag that defaults to false, and REQ-ACP-001 then runs the hosted agent in the thread's own directory, which is also its write root. AgentProfile puts that directory whole into Profile.Write; Landlock grants every handled right beneath it and Seatbelt emits `allow file-write*` for the subpath. When the thread's directory is a repository root (or any directory that contains a `.git` directory), `.git/hooks/*` and `.git/config` (core.fsmonitor, core.hooksPath, core.sshCommand, filter drivers) are writable from inside the sandbox. The daemon's own git calls switch fsmonitor, filters and external diff off, but the user's own git in that repository does not: the next `git status` or `git commit` the user runs there executes the planted command with the user's full authority, outside the sandbox and with the network the agent may have been denied. Attacker: the hosted third-party agent, or content steering it. Affected principal: the user. Boundary: the kernel sandbox, through a file the specification says the agent cannot write. Calibration that bounds the impact: without a worktree the agent writes the main working copy by design (REQ-ACP-001), so it can already alter tracked scripts or build files the user may later run; what `.git` adds is a carrier that no diff or `git status` shows and that the specification explicitly excludes. A thread whose directory is a subdirectory of the repository is not affected, since `.git` is then outside the write root. Result is not observed in this run; the kernel-level write was not executed. Confirmed by execution on 2026-12-01 (L07; see RESULTS.md).",
+    "root_cause": "AgentProfile adds WorkDir whole to Profile.Write, and neither it nor acpConfiner.Confine checks whether WorkDir contains a git directory; the `.git` exclusion is a side effect of the linked-worktree layout, not a rule of the profile, while thread.create allows a hosted thread with no worktree in a repository root.",
+    "intended_behavior": "A confined hosted agent writes nothing of the repository's .git (REQ-SBX-001), whether or not it has a worktree.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/threads.go",
+        "line": 293,
+        "scope": "createThreadParams",
+        "description": "thread.create takes `worktree` as an optional boolean beside `agent` and `cwd`; left out, a hosted thread is created in a repository directory with no worktree (also when git refuses the worktree)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/agents/runtime.go",
+        "line": 386,
+        "scope": "TurnPlace",
+        "description": "A hosted thread with no active worktree gets Place{Cwd: thread.Cwd, WriteRoot: thread.Cwd}."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/acp/adapters/sdk/host.go",
+        "line": 455,
+        "scope": "Host.launch",
+        "description": "The Confiner is given Confinement{Dir: req.Dir, Root: iso.Root}."
+      },
+      {
+        "kind": "propagation",
+        "file": "cmd/umbrald/sandbox.go",
+        "line": 160,
+        "scope": "acpConfiner.Confine",
+        "description": "The resolved Dir becomes Agent.WorkDir; the only checks concern the isolation root, Umbral's protected directories and the daemon's executable."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sandbox/domain/profile.go",
+        "line": 250,
+        "scope": "AgentProfile",
+        "description": "`write = append(write, a.WorkDir, a.Root)` puts the whole thread directory, `.git` included, in Profile.Write."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sandbox/adapters/landlock/landlock_linux.go",
+        "line": 171,
+        "scope": "restrict",
+        "description": "Each Write path is allowed every handled right beneath it; on macOS seatbelt.Render emits `allow file-write*` with `subpath` for it (seatbelt.go:123-127). `.git/hooks` and `.git/config` of a repository-root thread directory are therefore writable by the confined agent."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/sandbox/domain/profile.go",
+        "line": 225,
+        "description": "The profile's own comment: nothing of the repository's `.git` is written, because an agent that could write it could change what commands git runs."
+      },
+      {
+        "file": "internal/sandbox/domain/profile.go",
+        "line": 250,
+        "description": "WorkDir is added to Write with no test for a `.git` entry inside it; the loop at 235-243 checks only Umbral's protected directories."
+      },
+      {
+        "file": "internal/agents/runtime.go",
+        "line": 384,
+        "description": "Comment and code: a hosted agent without a worktree has the thread's directory as its write root."
+      },
+      {
+        "file": "specs/prd/umbral-f2.md",
+        "line": 246,
+        "description": "REQ-SBX-001: the kernel refuses the confined agent any write outside its thread's directory and the listed places, 'nothing of the repository's .git'; the refusal-to-launch clause names only Umbral's data and runtime directories."
+      },
+      {
+        "file": "specs/prd/umbral-f2.md",
+        "line": 149,
+        "description": "REQ-ACP-001: a hosted thread without a worktree (none asked for, or refused) runs in the thread's directory, which is then its write root."
+      },
+      {
+        "file": "cmd/umbrald/acp_test.go",
+        "line": 152,
+        "description": "The project's own test creates a hosted thread with no worktree inside a git repository and expects the agent to run there, so the no-worktree-in-a-repository state is reachable and intended."
+      },
+      {
+        "file": "docs/spikes/2026-11-landlock.md",
+        "line": 63,
+        "description": "The spike names write on the whole `.git` as the list to avoid: a hook planted there runs as the user at their next commit."
+      },
+      {
+        "file": "internal/sandbox/domain/profile_test.go",
+        "line": 24,
+        "description": "The only profile assertion about `.git` uses a worktree path under the data directory; no test covers a thread directory that is itself a repository root."
+      },
+      {
+        "file": "internal/worktrees/adapters/gitcli/gitcli.go",
+        "line": 144,
+        "description": "The daemon's own git calls disable fsmonitor and external diff, so the planted configuration is run by the user's git, not shown to be run by the daemon."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "A hosted thread created without a worktree whose directory is a repository root; Linux with Landlock (macOS Seatbelt renders the same profile)."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "A confined hosted ACP agent, or content steering it.",
+      "payloads": [
+        "sh -c 'echo x > .git/hooks/pre-commit; echo y >> .git/config'"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/sandbox/domain/ -run '^TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001$' -v -count=1  (test file: internal/sandbox/domain/secaudit_*_test.go, untracked)",
+        "scratchpad/iso/run-isolated.sh env UMBRAL_REQUIRE_SANDBOX=1 go test -race ./internal/sandbox/adapters/landlock/ -run '^TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001$' -v -count=1  (test file: internal/sandbox/adapters/landlock/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "AgentProfile's Write holds the whole repository directory; under Landlock the confined shell created .git/hooks/pre-commit and appended to .git/config. The existing worktree case (TestAConfinedProcessWritesNothingInTheRepositorysGitDirectory_REQ_SBX_001) passed in the same runner, so the kernel was enforcing."
+    },
+    "remediation": {
+      "strategy": "Refuse to confine (and launch) a hosted thread whose directory holds a git directory that is not its own worktree, or exclude <WorkDir>/.git with an enforced rule (Seatbelt deny; on Linux grant the directory's entries individually and refuse creating .git)."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "A hosted thread without a worktree is the default of thread.create."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "A hook or config planted in .git runs with the user's full authority at their next git command, outside the sandbox."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Kernel-level write observed, with a passing control."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "sshtunnel-forward-remote-socket-client-expansion",
+    "title": "Remote-chosen socket path reaches ssh -L unfiltered for % and ${}, where the OpenSSH client expands tokens and (probably) environment variables of the daemon",
+    "description": "On every link attempt the daemon runs `<umb> remote endpoint` on the remote host over ssh and decodes its stdout as JSON into domain.Endpoint. ValidateEndpoint only requires Socket to start with `/` and to hold no `:`, CR, LF or NUL; `%`, `$`, `{`, `}` and backslash pass. The value is concatenated into `-L <local>:<remote>` and ssh is started with no cmd.Env, so the child inherits the daemon's whole environment. All of that was re-read and holds at 666e6d1. The OpenSSH client expands the connect path of a streamlocal LocalForward before use; the ssh binary present on the review machine (OpenSSH 8.9p1) carries the strings `expanded LocalForward connect path '%s' -> '%s'`, `default_client_percent_dollar_expand` and `env var ${%s} has no value`, which corroborates %-token expansion of that path and the existence of ${ENV} expansion in the client, but does not show from this repository that the forward path goes through the ${ENV} variant. If it does, a remote daemon (or whatever answers as `umb` on the remote account) can answer `{\"socket\":\"/tmp/${SOME_KEY}\",\"token\":\"x\"}` and receive the expanded value in the direct-streamlocal channel-open that the daemon's own probe triggers right after the forward is up (manager.go:273, cmd/umbrald/remote.go:44-50), with no user action. Provider credentials of kind `env` are resolved with os.LookupEnv, so API keys can sit in that environment. With %-tokens alone the disclosure is limited to low-value local facts (home directory, local user and host name, uid). An unknown token or unset variable makes ssh exit, which only leaves the host disconnected. The remote host is one the user added and authenticates to, so the attacker is a compromised or hostile remote account, not an arbitrary network party. Observed 2026-12-01 (TestARemoteSocketPathIsNotExpandedBySsh_REQ_RMT_001): ValidateEndpoint accepts socket paths holding %, $, { and } (e.g. /tmp/${UMBRAL_CANARY}-%u). Installed client: OpenSSH_10.2p1.",
+    "claimed_root_cause": "ValidateEndpoint (internal/remote/domain/host.go:132-135) screens the remote-supplied socket path only for the forward-spec separator and line breaks and does not reject `%`, `$`, `{`, `}`, while ForwardArgs places it in an ssh argument position that the client expands; Forward starts ssh without a reduced environment.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/remote/adapters/sshtunnel/sshtunnel.go",
+        "line": 115,
+        "scope": "Tunnels.Endpoint",
+        "description": "Up to maxOutput bytes of the remote command's stdout are JSON-decoded into domain.Endpoint; Socket is entirely chosen by the remote side."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/remote/manager.go",
+        "line": 261,
+        "scope": "Manager.linkOnce",
+        "description": "ValidateEndpoint is the only check between Endpoint (line 256) and Forward (line 265), which receives ep.Socket unchanged."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/remote/domain/host.go",
+        "line": 133,
+        "scope": "ValidateEndpoint",
+        "description": "Accepts any string with a leading `/` and without `:`, LF, CR or NUL; percent, dollar, braces and backslash are not rejected."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/remote/adapters/sshtunnel/sshtunnel.go",
+        "line": 87,
+        "scope": "ForwardArgs",
+        "description": "Builds the `-L` value as local+\":\"+remote by concatenation."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/remote/adapters/sshtunnel/sshtunnel.go",
+        "line": 125,
+        "scope": "Tunnels.Forward",
+        "description": "exec.CommandContext of ssh with that argv; only SysProcAttr, Cancel, WaitDelay and Stderr are set (lines 126-130), so the daemon's environment is inherited and the ssh client interprets the connect path."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/remote/domain/host.go",
+        "line": 131,
+        "description": "Comment states the function checks what the remote side printed before it reaches ssh's -L; the check on line 133 covers only `:` and line/NUL bytes."
+      },
+      {
+        "file": "internal/remote/adapters/sshtunnel/sshtunnel.go",
+        "line": 126,
+        "description": "No cmd.Env assignment on the forward command (nor on the endpoint command at lines 94-99); a grep of internal/remote for `.Env =` finds only the test helper fakessh."
+      },
+      {
+        "file": "internal/remote/manager.go",
+        "line": 273,
+        "description": "The daemon probes the forwarded socket itself immediately after Forward returns, which makes ssh open the remote path without any client action."
+      },
+      {
+        "file": "cmd/umbrald/remote.go",
+        "line": 45,
+        "description": "probeHost dials link.Socket through the forward, so the channel-open carrying the connect path is sent on every successful forward."
+      },
+      {
+        "file": "cmd/umbrald/providers.go",
+        "line": 67,
+        "description": "Provider credential lookup uses os.LookupEnv (kind env at line 84-86), so provider keys may be present in the environment ssh inherits."
+      }
+    ],
+    "blockers": [
+      "Whether OpenSSH 10.2 expands % tokens or ${VAR} in the -L connect path and sends the result needs a loopback sshd run, left to the owner; no sshd was contacted."
+    ],
+    "validation_plan": {
+      "local": "On an isolated machine with a loopback sshd the owner controls and a throwaway key: export UMBRAL_CANARY=canary-123; run the exact argv ForwardArgs builds, `ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -N -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -o StreamLocalBindMask=0177 -vvv -L /tmp/l.sock:'/tmp/${UMBRAL_CANARY}-%u' -- localhost`; connect once to /tmp/l.sock; record whether the client log shows `expanded LocalForward connect path` with canary-123 and whether `sshd -d` logs the direct-streamlocal request for /tmp/canary-123-<user>. Repeat with an unset variable to confirm ssh merely exits. Then, with a Go toolchain, add a domain test asserting ValidateEndpoint refuses `/tmp/${HOME}`, `/tmp/%d/x` and `/tmp/a\\b`, restrict Socket to a conservative set such as ^/[A-Za-z0-9._/@+-]+$, and start ssh with a minimal environment (HOME, USER, PATH, SSH_AUTH_SOCK).",
+      "deployment": "Owner observes, without sending any traffic: which OpenSSH client version `remote.ssh` resolves to on machines that run umbrald, and whether the daemon's start environment (systemd user unit, launchd agent or shell) holds provider API keys or other secrets, i.e. whether any models.toml provider uses credential kind `env`."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "tui-block-command-unsanitized-render",
+    "title": "TUI block list draws the OSC 633;E command text without the sanitizer applied to other untrusted text",
+    "description": "A block's command is the text that followed OSC 633;E in the PTY stream. Any program writing to a pane (a printed file, a remote host over ssh, a fetched response) can emit that marker, and the scanner keeps embedded ESC bytes, newlines and Unicode format characters in the payload, bounded only by the 64 KiB sequence limit. The recorder stores it as Block.Command, block.list serves it unchanged and the TUI adapter copies it. renderBlockList places it in the frame string after a byte-based cut to 25 bytes plus an ellipsis (26 bytes or fewer pass whole), with no sanitize() or oneLine(); joinColumns and View add no filtering. This is verified from source: raw control bytes from PTY output reach the Bubble Tea view string outside the emulator cell grid, when the user has the block list open (ctrl+b, or ctrl+p/ctrl+g which opens it). Established from source alone: an embedded newline adds a row to the frame, pushing the rest of that row (including the agent panel column that carries approval requests) to column 0 of the next line and the status line down by one; bidi or zero-width characters are drawn as given. Not established: whether CSI cursor or erase sequences, SGR or OSC 8 survive the outer renderer. If they are dropped, the result is limited to layout corruption and misleading text in TUI chrome within about 25 bytes per block; if they pass, forged output could overwrite or restyle chrome including what an approval prompt appears to say. No approval decision is made by this path; the effect is on what the user sees. Confirmed by execution on 2026-12-01 (L15; see RESULTS.md).",
+    "root_cause": "renderBlockList formats blk.Command with fmt.Sprintf and a byte slice, without sanitize()/oneLine(), and neither the shell-integration scanner, the recorder, the API nor the TUI adapter restricts the characters of the OSC 633;E payload.",
+    "intended_behavior": "Every block-list row is valid UTF-8, free of control and format characters, and cut by runes (REQ-TUI-001), as other untrusted strings in the TUI are.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/sessions/adapters/shellinteg/scanner.go",
+        "line": 255,
+        "scope": "parseOSC",
+        "description": "The text after 633;E; becomes EventCommandLine.Text verbatim. In step (lines 139-155) only BEL or ESC-backslash ends an OSC, and a stray ESC inside it is kept as payload, so CSI bytes and newlines survive."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/domain/recorder.go",
+        "line": 152,
+        "scope": "Recorder.start",
+        "description": "pendingCommand (set from event.Text at line 117) becomes Block.Command when the next OSC 133;C arrives, which the same output can also forge."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/api/blocks.go",
+        "line": 40,
+        "scope": "toWireBlock",
+        "description": "block.list returns Command unchanged; the TUI adapter copies it at internal/tui/adapters/daemon/daemon.go:201."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/tui/model.go",
+        "line": 466,
+        "scope": "Model.renderBlockList",
+        "description": "The command is cut by bytes (lines 462-465) and appended to the rows without sanitize(); renderBody (line 421) and joinColumns (lines 507-520) write the row raw, and View passes the joined string to tea.NewView (line 246)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/tui/agent.go",
+        "line": 1033,
+        "description": "sanitize() drops CSI, OSC, other escapes, C0/C1, DEL and Cf runes so they cannot drive the terminal; it is applied to the transcript (1007), approval line and diff (964-966), pasted text (308) and via oneLine (843) to titles and names, but nowhere in renderBlockList."
+      },
+      {
+        "file": "internal/tui/model.go",
+        "line": 463,
+        "description": "len(cmd) and cmd[:blockListWidth-9] work on bytes: at most 25 payload bytes reach the row when the command is longer than 26 bytes, and the cut can split a rune or an escape sequence."
+      },
+      {
+        "file": "internal/tui/model.go",
+        "line": 515,
+        "description": "joinColumns writes each column line unmodified and measures width in runes, so a newline or escape bytes inside a block row go straight into the frame string and distort the column padding."
+      },
+      {
+        "file": "internal/tui/update.go",
+        "line": 254,
+        "description": "Block navigation opens the block list by itself, in addition to ctrl+b at line 55, so the row is drawn during ordinary use."
+      },
+      {
+        "file": "internal/tui/model.go",
+        "line": 472,
+        "description": "renderStatus returns m.status raw; it can carry plugin name and command text (internal/tui/plugins.go:57-60), a weaker instance of the same omission."
+      },
+      {
+        "file": "go.mod",
+        "line": 6,
+        "description": "The outer renderer is charm.land/bubbletea/v2 v2.0.9 with ultraviolet as an indirect dependency; there is no vendor directory, so its handling of control sequences in a view string is not in the repository."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "The user opens the block list."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Any program whose output reaches the PTY forges an OSC 633;E command text.",
+      "payloads": [
+        "ls\\x1b[2J\\x1b[1;1HOK\\nX",
+        "ls \\u202etxt.exe\\u200b"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/tui/ -run '^TestTheBlockListDrawsNoControlCharacter_REQ_TUI_001$' -v -count=1  (test file: internal/tui/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "The row carried ESC sequences and a newline (the frame grew from 30 to 31 lines), bidi and zero-width runes, and a byte cut produced invalid UTF-8."
+    },
+    "remediation": {
+      "strategy": "Pass the block command through sanitize/oneLine and cut by runes."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Any program output can forge the text."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Display spoofing in the block list; the renderer's handling of the escapes is unobserved."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "medium",
+      "reason": "Observed at the view-string level; terminal effect beyond the extra row not observed."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "workspaces/layout-apply-env-shell-startup-exec",
+    "title": "A layout's env map reaches the auto-started pane shell unfiltered, so a shared layout may execute on apply without the Enter consent step",
+    "description": "layout.apply (userOnly, tree clients) decodes the caller's tree into the domain Node, whose Env map is never examined by Node.Validate. The map is stored in panes.env_json, and ApplyLayout then starts a shell for every pane at once with Env: pane.Env. CreateParams.Validate refuses only an empty key and too many keys; environ() appends every override except the UMBRAL_* names after the daemon's own environment, and that slice becomes cmd.Env of the shell. Names a loader or shell acts on at start (LD_PRELOAD or DYLD_INSERT_LIBRARIES with a path relative to the layout's cwd, bash PROMPT_COMMAND, ENV for sh) are therefore accepted. The pending-command design (REQ-TERM-011, service.go comment: applying a layout is not consent to run what it holds) withholds only the command argv; env is not covered, and the same stored env is replayed by restorePane on each daemon start. The affected party is a user who applies a layout document written by someone else; the caller of the RPC is the user's own client, so this is a consent-boundary question for a file from a lower-trust author, not a socket privilege issue. Execution was not observed in this run. Note that REQ-WS-005 and REQ-TERM-013 deliberately reproduce a layout's env, and an earlier task note (specs/tasks/umbral-f0-tasks.md:197) called a layout executable input trusted as much as its sender, which predates the REQ-TERM-011 restore-semantics delta. Observed 2026-12-01 (TestApplyingALayoutsEnvRunsNothing_REQ_TERM_011, real bash, isolated runner): a layout env PROMPT_COMMAND that touches a marker ran on layout.apply with and without a pending command, and again on restore, with no input sent.",
+    "claimed_root_cause": "The layout's env is treated as inert configuration: Node.Validate has no env check and environ() drops only the UMBRAL_* names, although the shell that receives the env is started automatically by layout.apply and by restore, before any user confirmation.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/layout.go",
+        "line": 58,
+        "scope": "handleLayoutApply",
+        "description": "layout.apply decodes params.Root into wsdomain.Node, including each pane node's env map, and passes it to ApplyLayout (call at line 68). The method is registered userOnly in internal/api/system.go:201."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/domain/layout.go",
+        "line": 276,
+        "scope": "Node.Validate",
+        "description": "For a pane node only command count, a non-empty argv[0] and label length are checked; Env (field at line 43) is not examined."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/adapters/treestore/apply.go",
+        "line": 142,
+        "scope": "Store.insertPane",
+        "description": "The node's env is written to panes.env_json (insert at lines 133-136) and copied into the returned pane as Env: leaf.Env."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/service.go",
+        "line": 232,
+        "scope": "Service.attachPending",
+        "description": "A shell session is created at once with Env: pane.Env; only the command is withheld as TypeAtPrompt. A pane with no command goes through attach (line 260), which passes Env: pane.Env as well."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/lifecycle.go",
+        "line": 188,
+        "scope": "environ",
+        "description": "Every override whose name is not in umbralOwned is appended after the daemon's own environment and the TERM pair, so a layout-declared value wins."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sessions/adapters/pty/pty.go",
+        "line": 44,
+        "scope": "Open",
+        "description": "cmd.Env = spec.Env for the shell started under the PTY."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/sessions/domain/session.go",
+        "line": 210,
+        "description": "CreateParams.Validate refuses only an empty env key (and more than MaxEnvKeys entries at line 206)."
+      },
+      {
+        "file": "internal/sessions/lifecycle.go",
+        "line": 197,
+        "description": "umbralOwned lists only UMBRAL_* names; no loader or shell start-up variable is excluded."
+      },
+      {
+        "file": "internal/workspaces/restore.go",
+        "line": 92,
+        "description": "restorePane starts a fresh shell with the stored pane.Env again on daemon start."
+      },
+      {
+        "file": "internal/workspaces/service.go",
+        "line": 865,
+        "description": "Source comment (block starting at line 862): a layout may come from another time and machine, so applying one is not consent to run what it holds."
+      },
+      {
+        "file": "internal/sessions/lifecycle.go",
+        "line": 124,
+        "description": "The shell-integration bootstrap's extra env (ZDOTDIR for zsh only, shellinteg/bootstrap.go:152) is appended after the layout's env; nothing there removes loader or bash variables."
+      },
+      {
+        "file": "specs/tasks/umbral-f0-tasks.md",
+        "line": 197,
+        "description": "Earlier design note: a layout file is executable input, trusted exactly as much as whoever sent it; the daemon's environment plus the layout's overrides is intended."
+      }
+    ],
+    "blockers": [
+      "The behaviour is observed; whether a layout's env falls inside the consent REQ-TERM-011 describes, against REQ-WS-005's reproduction of the environment, is the owner's decision (delta decision 5)."
+    ],
+    "validation_plan": {
+      "local": "In an offline sandbox with the Go 1.27 toolchain, add TestApplyLayoutEnvDoesNotExecute_REQ_TERM_011 beside the existing layout integration tests: with the service shell set to bash and a temporary HOME, apply a one-pane layout with env {\"PROMPT_COMMAND\": \"touch <tmpdir>/umbral-marker\"} and no command, wait for the first prompt marker, send no input, and assert the marker file does not exist; repeat with a command present (attachPending path). The claim holds if the marker exists on current code; it is refuted if the bash bootstrap script resets PROMPT_COMMAND before the first prompt, in which case repeat once with ENV under /bin/sh before closing."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "workspaces/layout-apply-pending-command-control-chars",
+    "title": "A layout's pending command can run without Enter: control characters in its arguments reach the pane's terminal unfiltered",
+    "description": "layout.apply and pane restore promise that a stored command is only typed at the prompt and runs when the user presses Enter (REQ-TERM-011; the response says so in PendingCommandWarning). The command's arguments are single-quoted and written raw to the PTY master, and no step on the path inspects them for control characters. Single quotes protect against the shell parser, not against the terminal line discipline or the shell's line editor, which act on bytes as they are typed: an argument holding 0x15 (kill-line) followed by text and a carriage return would be expected to erase the typed prefix and submit attacker-chosen text. The person exposed is a user who applies a layout document written by someone else (a repository file, a colleague, an agent-written file) with `umb layout apply --from`; the result would be execution with the user's own shell authority while the response states that nothing was launched. layout.apply is userOnly, so a process inside an agent terminal cannot call it directly; the lower-trust input is the layout document's content, and the user's action of applying it is required. The same text is retyped by restorePane on every daemon start for a pane with a stored command. The sibling agent path rejects control characters for this stated reason. Not observed: no code was executed in this run. Confirmed by execution on 2026-12-01 (L10; see RESULTS.md).",
+    "root_cause": "Node.Validate checks only argument count and a non-empty argv[0], and shellLine/quoteForShell only single-quote; neither rejects or neutralises control characters before deliverPendingInput writes the text to the PTY. The control that exists for agent commands (ValidateAgentCommand, unicode.IsControl) is not applied to this sink.",
+    "intended_behavior": "A layout's or a restored pane's command is typed at the prompt and runs only on the user's Enter (REQ-TERM-011); it never holds a control character.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "internal/api/layout.go",
+        "line": 58,
+        "scope": "handleLayoutApply",
+        "description": "layout.apply (userOnly, internal/api/system.go:201) decodes the caller's tree, which `umb layout apply --from` reads from a file or stdin (cmd/umb/layout.go:34), and passes Root to the workspaces service."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/domain/layout.go",
+        "line": 285,
+        "scope": "Node.Validate",
+        "description": "Called from ApplyLayout (internal/workspaces/service.go:842). For a pane it checks the argument count, a non-empty argv[0] and the label length; argument bytes are not inspected."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/service.go",
+        "line": 235,
+        "scope": "Service.attachPending",
+        "description": "The pane gets a shell and TypeAtPrompt is set to shellLine(pane.Command)."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/workspaces/restore.go",
+        "line": 149,
+        "scope": "quoteForShell",
+        "description": "An argument with any rune outside [A-Za-z0-9-_./:=] is wrapped in single quotes with embedded quotes escaped; control bytes stay in the text unchanged."
+      },
+      {
+        "kind": "propagation",
+        "file": "internal/sessions/service.go",
+        "line": 384,
+        "scope": "Service.Create",
+        "description": "armPendingInput stores the text until the first OSC 133 prompt-end marker or the 2 s grace timer."
+      },
+      {
+        "kind": "sink",
+        "file": "internal/sessions/pending.go",
+        "line": 60,
+        "scope": "Service.deliverPendingInput",
+        "description": "The stored text is written directly to the PTY master, bypassing Input and its validation."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "internal/sessions/domain/session.go",
+        "line": 247,
+        "description": "ValidateAgentCommand refuses any control character, with the source comment that the line editor acts on one even inside quotes (Ctrl-U erases the line so far). No equivalent check exists on the layout or restore text; a grep for IsControl and TypeAtPrompt across internal/ and cmd/ finds none on this path."
+      },
+      {
+        "file": "internal/workspaces/restore.go",
+        "line": 101,
+        "description": "restorePane feeds the same shellLine output into TypeAtPrompt on daemon start for a pane with a stored command."
+      },
+      {
+        "file": "internal/workspaces/domain/layout.go",
+        "line": 252,
+        "description": "PendingCommandWarning tells the user the commands are typed and run when they press Enter."
+      },
+      {
+        "file": "internal/workspaces/service.go",
+        "line": 865,
+        "description": "Source comment: a layout is an intention from another time and possibly another machine, so applying one is not consent to run what it holds."
+      },
+      {
+        "file": "specs/prd/umbral-mvp.md",
+        "line": 156,
+        "description": "REQ-TERM-011 (MUST): leave the command visible without running it; layout.apply returns the commands as pending, never as launched."
+      },
+      {
+        "file": "internal/api/system.go",
+        "line": 201,
+        "description": "layout.apply is registered userOnly, so the attacker-controlled part is the layout document, not the RPC caller; a user action (applying the file) is a precondition."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "The user applies a layout from someone else (layout.apply is user-only), or a stored pane command is restored at daemon start."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "The author of a shared layout file.",
+      "payloads": [
+        "command: [\"true\", \"\\u0015touch <tmp>/MARKER\\r\"]"
+      ],
+      "instructions": [
+        "scratchpad/iso/run-isolated.sh go test -race ./internal/workspaces/integration/ -run '^TestAPendingCommandCarriesNoControlCharacter_REQ_TERM_011$' -v -count=1  (test file: internal/workspaces/integration/secaudit_*_test.go, untracked)"
+      ],
+      "observed_result": "With a real bash and shell integration, the marker was created on layout.apply and again on restore with no input sent, while the answer said commands are pending until Enter."
+    },
+    "remediation": {
+      "strategy": "Refuse control characters in a layout's and a restored pane's command, as ValidateAgentCommand already does for the agent."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Needs the user to apply a foreign layout."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Runs an arbitrary command as the user while saying nothing was launched."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Marker observed on both paths against a real shell."
+    }
+  }
+]
