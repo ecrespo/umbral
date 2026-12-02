@@ -82,6 +82,10 @@ type Git interface {
 	Revert(ctx context.Context, repoRoot, worktree, revision, patch string) error
 	// Tree lists the paths of tree, a Diff revision, by path.
 	Tree(ctx context.Context, repoRoot, tree string) ([]string, error)
+	// LandingConfig reads the repository's `core.hooksPath` and `core.fsmonitor` settings and
+	// resolves any that point inside repoRoot, so worktree.diff can warn when a reviewed file
+	// will run on landing (REQ-WT-003, REQ-WT-004, T-HRD-41).
+	LandingConfig(ctx context.Context, repoRoot string) (domain.LandingConfig, error)
 	// RemoveWorktree removes the worktree's directory and its branch; either may already be gone.
 	RemoveWorktree(ctx context.Context, repoRoot, path, branch string) error
 }

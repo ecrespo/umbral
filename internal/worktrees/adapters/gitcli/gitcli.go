@@ -35,12 +35,13 @@ import (
 
 // The git words the adapter uses most.
 const (
-	revParse  = "rev-parse"
-	verify    = "--verify"
-	headRef   = "HEAD"
-	diffCmd   = "diff"
-	nameOnly  = "--name-only"
-	noRenames = "--no-renames"
+	revParse    = "rev-parse"
+	verify      = "--verify"
+	headRef     = "HEAD"
+	diffCmd     = "diff"
+	nameOnly    = "--name-only"
+	noRenames   = "--no-renames"
+	goosWindows = "windows"
 )
 
 // defaultTimeout bounds every git command but the merge's commit, which has its own.
@@ -405,7 +406,7 @@ func noHooks() []string { return []string{"-c", "core.hooksPath=" + NoHooksPath(
 // absolute path. Windows' os.DevNull, `NUL`, is relative to git and would be looked up inside
 // the agent's worktree, so the device's own namespace is used there.
 func NoHooksPath() string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == goosWindows {
 		return `\\.\NUL`
 	}
 	return os.DevNull

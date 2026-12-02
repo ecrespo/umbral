@@ -6,8 +6,8 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.122 |
-| **Date** | 2026-12-01 |
+| **Version** | 1.123 |
+| **Date** | 2026-12-02 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Related API Spec** | `specs/api/umbral-daemon-api-v1.md` |
 | **Reference architecture** | `docs/ARCHITECTURE.md` · `docs/adr/ADR-0001-architectural-style.md` |
@@ -918,7 +918,7 @@ num_ctx = 4096
 | `notify` | `bus` and stdlib only; it is a sink and imports no other module. `api` implements its `Deliverer` port — the foreground client of API §5.35 — and is handed to it by `cmd/umbrald` once the server exists; `cmd/umbrald` adapts `integrations`' `Notifier` port to it for an external `blocked`. Both modules deliver outside their locks, and `api` through a per-connection queue, so a client that stops reading stalls no source (delta `2026-10-notifications`) |
 | `acp` | its own `ports` and `domain`, and `security/domain` for a kind's risk; its adapters use `acp-go-sdk`. It imports no other module. The agents runtime reaches it through a port of its own, `agents/ports.ExternalAgents`, which `cmd/umbrald` adapts, as it does `Worktrees`; `config` reads its entries into `acp/domain.Entry` (delta `2026-10-acp-client`) |
 | `sandbox` | its own `ports` and `domain`; its adapters use `golang.org/x/sys/unix`. It imports no other module, and none imports it: `acp` declares a port of its own, `Confiner`, which `cmd/umbrald` adapts to the sandbox, building each agent's profile from the data and runtime directories only it knows (T-HRD-15) |
-| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store` and the `gitenv` leaf. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off, and reaches no remote (T-HRD-28). No hook and no fsmonitor runs from the agent's worktree while it is read — the snapshot's `add -A` included, the landing snapshot too — since a relative `core.hooksPath` or `core.fsmonitor` names a file there: hooks point at the null device by an absolute path (`\\.\NUL` on Windows, where `NUL` is relative to git) and fsmonitor is off (T-HRD-29). Landing then runs, in the main copy, the hook files the approved diff brought, as the user's commit would; whether it should is an open question of delta `2026-11-security-audit`. Landing it — the commit, in the main copy — runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
+| `worktrees` | its own `ports` and `domain`, and the `hunks` leaf; its adapters run the `git` binary and use `store` and the `gitenv` leaf. It imports no other module. Its `ports` publish `Worktrees`, the inbound port `api` serves as `worktree.*`; the agents runtime reaches a thread's worktree through a port of its own, `agents/ports.Worktrees`, which `cmd/umbrald` adapts, and decides through `agents/ports.WorktreeThreads` when one may change: never while the thread's turn runs (T-F2-03). Reading a worktree to show it runs with fsmonitor, filter drivers, external diff and textconv off, and reaches no remote (T-HRD-28). No hook and no fsmonitor runs from the agent's worktree while it is read — the snapshot's `add -A` included, the landing snapshot too — since a relative `core.hooksPath` or `core.fsmonitor` names a file there: hooks point at the null device by an absolute path (`\\.\NUL` on Windows, where `NUL` is relative to git) and fsmonitor is off (T-HRD-29). Landing then runs, in the main copy, the hook or fsmonitor files the approved diff brought, as the user's commit would (REQ-WT-004); `worktree.diff` and `worktree.reject_hunks` read the main repository's `core.hooksPath` and `core.fsmonitor` (resolving relative paths, repo-local absolute paths, symlinks inside the repo and shell-wrapped fsmonitor commands, ignoring booleans and bare `PATH` names) and warn on every added or modified file they reach so the reviewer sees it before merging (T-HRD-41). Landing it — the commit, in the main copy — runs as the user's `git commit` would — hooks and signing included — in a session with no terminal, killed whole at `[worktrees] commit_timeout` (delta `2026-10-worktree-engine`) |
 | `security` | stdlib, `go-keyring` in its adapter, `bus` in its ports (to name `rules.update_rejected`) and the root `llmgw/domain` (for the egress record a rejection writes). Its root holds policy.explain, which reads a thread's mode, directory and rules through its own `ExplainSource` port and asks the same pure `Decide` a turn uses; `cmd/umbrald` adapts the agent thread store to that port and hands both the runtime and the explainer one `isRepo`, so an explanation and a turn agree about the write root (delta `2026-10-policy-explain`). Its root also holds the `Rules` manager of signed bundles (DD-016), which reaches storage through its own `RuleStore` port and replaces the active set's base through `RuleBase`. `tools/rulesign` depends on `security/domain` only (delta `2026-10-signed-rule-bundles`) |
 | `context` | its own `ports` and `domain`, `store`, `bus` and the `gitenv` leaf in its adapters, and `bus` in its ports, to name `skill.changed` (delta `2026-10-skill-store`) |
 | `mcp` | its own `ports` and `domain`, plus `bus`. `tools/adapters` may use `mcp/domain`, for `mcptools`, which offers a server's tools; `api` the `ports` and `domain` of `mcp`; only `cmd/*` wires the manager to the registry (delta `2026-10-mcp-client`) |
@@ -1882,9 +1882,13 @@ Umbral's packages it imports `internal/client`, `internal/desktop` and its frame
   `thread.attention_changed` and `thread.turn_finished`, focuses the thread it shows and
   unfocuses it when it leaves. A merge needs the worktree's diff read first, asks, and passes
   its revision.
-- **Review and files (REQ-DSK-002, REQ-DSK-003; delta `2026-10-hunks-file-tree`).** The page
+- **Review and files (REQ-DSK-002, REQ-DSK-003; delta `2026-10-hunks-file-tree`, T-HRD-41).** The page
   never applies a diff itself. A worktree's diff and an approval's `hunks` show each hunk with a
-  checkbox, all checked. "Reject unchecked" sends `worktree.reject_hunks` with the diff's
+  checkbox, all checked. When `worktree.diff` or `worktree.reject_hunks` returns `warnings`
+  (files under `core.hooksPath` or named by `core.fsmonitor`), the Worktrees view draws a
+  warning banner above the diff, marks each offending file header, and repeats the warned paths
+  in the Merge confirmation prompt; rejecting the offending hunks clears the warning on the
+  refreshed diff. "Reject unchecked" sends `worktree.reject_hunks` with the diff's
   revision and draws the diff it answers, so a merge then lands only the accepted hunks; an
   approval approved once with some unchecked sends the checked ids in `approval.respond`'s
   `hunks`, and one approved for the thread must keep every hunk. The Files view lists the active
@@ -2206,6 +2210,10 @@ directory of API Spec §2), `--daemon-path PATH` (default: `PATH`, then the dire
 **`umb block last`** prints a block's command and cwd with every control and format rune
 written as a Go escape: both come from the PTY stream, which any output can forge, and go
 straight to the user's terminal (T-HRD-38). `--json` carries them as the daemon sent them.
+
+**`umb worktree diff`** and **`umb worktree merge`** print every `worktree.diff` landing
+warning (`warning: …`, escaped through `printable`) above the `revision` line — directly above
+the merge confirmation prompt — and `--json` preserves `warnings` (T-HRD-41).
 
 **`umb ai`** (REQ-CLI-001; delta `2026-10-umb-ai`). `umb ai PROMPT… [--model M] [--timeout D]`;
 positionals are joined with spaces and may come before or after the flags, and an empty prompt
@@ -2687,3 +2695,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.120 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.3's destructive list gains `umb_mcp_trust`; §9.4 `umb mcp trust` |
 | 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
 | 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only; the xvfb smoke trusts a held fake MCP server from the tab |
+| 1.123 | 2026-12-02 | E. Crespo (assisted draft) | T-HRD-41 (delta `2026-11-security-audit`, addendum J): §5.2 `worktrees`, §5.3h and §9.4 — `worktree.diff` and `worktree.reject_hunks` warn on added or modified files under `core.hooksPath` or named by `core.fsmonitor` inside the repository; `umb worktree diff`/`merge` and the desktop's Worktrees review show the warning |

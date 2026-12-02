@@ -152,3 +152,60 @@ func TestTheDesktopReviewsHunksAgainstARealDaemon_REQ_DSK_002(t *testing.T) {
 }
 
 func slices30(s []string) []string { return append([]string(nil), s...) }
+
+// TestTheDesktopReceivesLandingWarnings_REQ_WT_003: over a desktop connection to a real daemon,
+// worktree.diff warns when a relative core.hooksPath covers a file the diff adds and sends no
+// warning when it does not (T-HRD-41).
+func TestTheDesktopReceivesLandingWarnings_REQ_WT_003(t *testing.T) {
+	repo, env := gitRepo(t)
+	runGit(t, repo, env, "config", "core.hooksPath", ".hooks")
+	srv := (&scriptedOllama{}).server(t)
+	stream, ctx := agentDaemon(t, srv.URL, env...)
+	var thread struct {
+		WorktreeID string `json:"worktree_id"`
+	}
+	if err := stream.Call(ctx, "thread.create", map[string]any{"cwd": repo, "worktree": true}, &thread); err != nil {
+		t.Fatal(err)
+	}
+	var wt struct{ Path string }
+	if err := stream.Call(ctx, "worktree.get", map[string]any{"worktree_id": thread.WorktreeID}, &wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wt.Path, ".hooks"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(wt.Path, ".hooks", "pre-commit"), "#!/bin/sh\necho hi\n")
+
+	c, err := client.Connect(ctx, client.Options{
+		SocketPath: filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "umbral", "umbral.sock"), NoAutostart: true, ClientKind: client.ClientKindDesktop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := desktop.New(client.NewUnboundedStream(c), &recordingEmitter{ch: make(chan recorded, 64)}, vtframe.New)
+	t.Cleanup(func() { _ = b.Close() })
+
+	raw, err := json.Marshal(map[string]any{"worktree_id": thread.WorktreeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := b.Call("worktree.diff", raw)
+	if err != nil {
+		t.Fatalf("worktree.diff: %v", err)
+	}
+	var diff struct {
+		Warnings []struct {
+			Kind    string `json:"kind"`
+			Path    string `json:"path"`
+			Setting string `json:"setting"`
+			Message string `json:"message"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal(res, &diff); err != nil {
+		t.Fatal(err)
+	}
+	if len(diff.Warnings) != 1 || diff.Warnings[0].Kind != "hook" || diff.Warnings[0].Path != ".hooks/pre-commit" ||
+		diff.Warnings[0].Setting != "core.hooksPath" || !strings.Contains(diff.Warnings[0].Message, "landing will run") {
+		t.Fatalf("desktop diff warnings = %+v, want one hook warning for .hooks/pre-commit", diff.Warnings)
+	}
+}

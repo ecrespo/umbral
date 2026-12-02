@@ -31,6 +31,13 @@ type worktreeDiff struct {
 			Lines  []string `json:"lines"`
 		} `json:"hunks"`
 	} `json:"files"`
+	Warnings []struct {
+		Kind    string `json:"kind"`
+		Path    string `json:"path"`
+		Setting string `json:"setting"`
+		Value   string `json:"value"`
+		Message string `json:"message"`
+	} `json:"warnings,omitempty"`
 }
 
 // cmdWorktree is `umb worktree` (REQ-WT-003…005, API Spec §5.41): read a thread's worktree, and
@@ -195,6 +202,13 @@ func printDiff(out *printer, d worktreeDiff) {
 				out.println(printable(line))
 			}
 		}
+	}
+	for _, w := range d.Warnings {
+		msg := w.Message
+		if msg == "" {
+			msg = fmt.Sprintf("landing will run %s (%s=%s)", w.Path, w.Setting, w.Value)
+		}
+		out.printf("warning: %s\n", printable(msg))
 	}
 	out.printf("revision %s\n", d.Revision)
 }

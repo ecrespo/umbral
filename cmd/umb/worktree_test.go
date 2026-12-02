@@ -129,3 +129,52 @@ func TestUmbWorktreeWaitsForALongMerge_REQ_WT_004(t *testing.T) {
 		t.Error("worktree.list runs without a deadline")
 	}
 }
+
+// TestUmbWorktreeDiffWarnsOfLandingExecution_REQ_WT_003: `umb worktree diff` and `umb worktree
+// merge` show every landing warning returned by `worktree.diff` with control characters escaped,
+// and `--json` preserves them on the wire (T-HRD-41).
+func TestUmbWorktreeDiffWarnsOfLandingExecution_REQ_WT_003(t *testing.T) {
+	defer func(prev func(io.Reader) bool) { stdinIsTerminal = prev }(stdinIsTerminal)
+	stdinIsTerminal = func(io.Reader) bool { return false }
+	replies := worktreeReplies(func(map[string]any) (any, string) {
+		return map[string]any{"commit": "c0ffee", "worktree": map[string]any{"id": "wtr_1", "state": "merged"}}, ""
+	})
+	replies["worktree.diff"] = func(map[string]any) (any, string) {
+		return map[string]any{
+			"worktree_id": "wtr_1", "revision": "rev9",
+			"files": []any{map[string]any{
+				"path": ".hooks/pre-commit", "status": "added", "binary": false,
+				"hunks": []any{map[string]any{"id": "h1", "header": "@@ -0,0 +1 @@", "lines": []any{"+#!/bin/sh"}}},
+			}},
+			"warnings": []any{map[string]any{
+				"kind": "hook", "path": ".hooks/pre-commit", "setting": "core.hooksPath",
+				"value": ".hooks", "message": "landing will run .hooks/pre-commit (core.hooksPath=.hooks\x1b[2J)",
+			}},
+		}, ""
+	}
+	d := serveRecordingDaemon(t, replies)
+	sock := []string{"--socket", d.socket, "--no-autostart"}
+
+	var out, errOut bytes.Buffer
+	requireExit(t, runIO(append([]string{"worktree", "diff", "wtr_1"}, sock...), strings.NewReader(""), &out, &errOut), exitOK, &errOut)
+	if !strings.Contains(out.String(), "warning:") || !strings.Contains(out.String(), "landing will run .hooks/pre-commit") {
+		t.Errorf("diff output lacks the landing warning:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Errorf("diff warning wrote a raw terminal escape: %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	requireExit(t, runIO(append([]string{"worktree", "diff", "--json", "wtr_1"}, sock...), strings.NewReader(""), &out, &errOut), exitOK, &errOut)
+	if !strings.Contains(out.String(), `"warnings"`) || !strings.Contains(out.String(), `"core.hooksPath"`) {
+		t.Errorf("diff --json dropped warnings:\n%s", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	requireExit(t, runIO(append([]string{"worktree", "merge", "wtr_1"}, sock...), strings.NewReader(""), &out, &errOut), exitFailure, &errOut)
+	if !strings.Contains(errOut.String(), "warning:") || !strings.Contains(errOut.String(), "landing will run .hooks/pre-commit") {
+		t.Errorf("merge stderr lacks the landing warning:\n%s", errOut.String())
+	}
+}

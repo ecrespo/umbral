@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.73 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.74 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -1451,10 +1451,18 @@ branch has gone is answered, and stored, `missing` (REQ-WT-006).
   `revision` they were read as:
   ```json
   {"worktree_id":"wtr_…","revision":"4b825d…","files":[{"path":"a.go","status":"modified","binary":false,
-   "hunks":[{"id":"3f9a1c0d2e4b5a6c","header":"@@ -1,3 +1,3 @@","lines":[" package a","-old","+new"]}]}]}
+   "hunks":[{"id":"3f9a1c0d2e4b5a6c","header":"@@ -1,3 +1,3 @@","lines":[" package a","-old","+new"]}]}],
+   "warnings":[{"kind":"hook","path":".hooks/pre-commit","setting":"core.hooksPath","value":".hooks",
+   "message":"landing will run .hooks/pre-commit (core.hooksPath=.hooks)"}]}
   ```
   `status` is `added`, `modified` or `deleted`; a binary file has no hunks. A hunk's `id` stays the
-  same while the hunk does, whatever happens to the hunks before it (REQ-WT-003).
+  same while the hunk does, whatever happens to the hunks before it (REQ-WT-003). `warnings` is
+  present only when the diff adds or modifies a file that landing (`merge`) will execute in the
+  main copy under the repository's own git configuration — a file under a configured
+  `core.hooksPath` that resolves inside the repository (`kind: "hook"`), or a file named by
+  `core.fsmonitor` (or an ancestor replaced by the diff) inside the repository
+  (`kind: "fsmonitor"`), deleted files excluded (T-HRD-41). `reject_hunks` recomputes `warnings`
+  on the refreshed diff.
 - **`merge`** squashes the worktree into one commit on its origin branch in the main working copy,
   with `message` or a generated one, running the repository's hooks and signing, without checking
   out anything; then it removes the worktree's directory and branch and answers
@@ -1982,3 +1990,4 @@ printf '%s\n' \
 | 1.71 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum H (T-HRD-36): §2 *An agent's terminal* — a thread's exited shell counts while its POSIX session holds a live process, on Linux |
 | 1.72 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-layout-env-consent` (T-HRD-34): §5.8 — `apply_env`; without it a layout's `env` is dropped with a warning |
 | 1.73 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.27 — `mcp.server.tools` and `mcp.server.trust`; a server is added untrusted and its tools are held until trusted, pinned to a digest; `McpServer.held`; §2 — both for `cli`, `trust` refused to an agent's terminal |
+| 1.74 | 2026-12-02 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum J (T-HRD-41): §5.41 — `worktree.diff` and `worktree.reject_hunks` carry optional `warnings` when the diff adds or modifies a file under `core.hooksPath` or named by `core.fsmonitor` inside the repository |

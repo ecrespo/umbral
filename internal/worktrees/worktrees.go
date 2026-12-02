@@ -240,7 +240,30 @@ func (s *Service) Diff(ctx context.Context, id string) (domain.DiffResult, error
 	if err != nil {
 		return domain.DiffResult{}, err
 	}
-	return domain.DiffResult{Files: domain.ParseUnifiedDiff(text), Revision: revision}, nil
+	return s.diffResult(ctx, w.RepoRoot, text, revision)
+}
+
+func (s *Service) diffResult(ctx context.Context, repoRoot, text, revision string) (domain.DiffResult, error) {
+	files := domain.ParseUnifiedDiff(text)
+	res := domain.DiffResult{Files: files, Revision: revision}
+	if !hasAddedOrModified(files) {
+		return res, nil
+	}
+	cfg, err := s.o.Git.LandingConfig(ctx, repoRoot)
+	if err != nil {
+		return domain.DiffResult{}, err
+	}
+	res.Warnings = domain.LandingWarnings(files, cfg)
+	return res, nil
+}
+
+func hasAddedOrModified(files []domain.FileDiff) bool {
+	for _, f := range files {
+		if f.Status != "deleted" {
+			return true
+		}
+	}
+	return false
 }
 
 // Merge squashes the worktree into its origin branch in the main copy, then removes the
