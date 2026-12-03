@@ -1,0 +1,515 @@
+package fyneapp
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/internal/desktop"
+)
+
+const (
+	threadPageLimit = 1000
+	ulidAlphabet    = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	stateConfined   = "confined"
+	paramThreadID   = "thread_id"
+)
+
+// ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
+type ThreadDetail struct {
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	State            string `json:"state"`
+	AttentionState   string `json:"attention_state"`
+	Mode             string `json:"mode"`
+	Model            string `json:"model"`
+	Agent            string `json:"agent"`
+	Sandbox          string `json:"sandbox"`
+	EgressVisibility string `json:"egress_visibility"`
+}
+
+// ThreadMessage is one normalized transcript message displayed in the thread view.
+type ThreadMessage struct {
+	Role string
+	Text string
+}
+
+type rawThreadMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+	Text    string          `json:"text"`
+}
+
+type threadGetResponse struct {
+	ThreadDetail
+	Messages   []rawThreadMessage `json:"messages"`
+	NextCursor *string            `json:"next_cursor"`
+}
+
+type threadDeltaPayload struct {
+	ThreadID string `json:"thread_id"`
+	Kind     string `json:"kind"`
+	Text     string `json:"text"`
+}
+
+// ThreadsView renders workspace-scoped threads (REQ-ORC-003), thread transcripts, prompt input,
+// cancellation, and sandbox confinement disclosure (REQ-SBX-003, REQ-SBX-006).
+type ThreadsView struct {
+	bridge BridgeClient
+	status *StatusBar
+
+	mu             sync.RWMutex
+	workspaceID    string
+	rows           []desktop.ThreadRow
+	activeThreadID string
+	activeDetail   ThreadDetail
+	messages       []ThreadMessage
+	confinement    string
+	cwdProvider    func() string
+
+	content *fyne.Container
+	scroll  *container.Scroll
+}
+
+// NewThreadsView constructs the Threads side-panel view over bridge.
+func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
+	content := container.NewVBox(widget.NewLabel("No workspace is focused."))
+	return &ThreadsView{
+		bridge:  bridge,
+		status:  status,
+		content: content,
+		scroll:  container.NewVScroll(content),
+	}
+}
+
+// SetCWDProvider registers a callback providing the default directory for NewThread.
+func (v *ThreadsView) SetCWDProvider(fn func() string) {
+	v.mu.Lock()
+	v.cwdProvider = fn
+	v.mu.Unlock()
+}
+
+// Object returns the top-level scrollable Threads widget.
+func (v *ThreadsView) Object() fyne.CanvasObject { return v.scroll }
+
+// Rows returns the last fetched workspace-scoped thread rows.
+func (v *ThreadsView) Rows() []desktop.ThreadRow {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]desktop.ThreadRow, len(v.rows))
+	copy(out, v.rows)
+	return out
+}
+
+// ActiveThreadID returns the currently opened thread ID, or "" when showing the list.
+func (v *ThreadsView) ActiveThreadID() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.activeThreadID
+}
+
+// Messages returns the loaded messages for the currently opened thread.
+func (v *ThreadsView) Messages() []ThreadMessage {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]ThreadMessage, len(v.messages))
+	copy(out, v.messages)
+	return out
+}
+
+// ConfinementNotice returns the active thread's sandbox/egress disclosure text.
+func (v *ThreadsView) ConfinementNotice() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.confinement
+}
+
+// Refresh fetches workspace-scoped threads via Bridge.Threads (REQ-ORC-003) and renders the list.
+func (v *ThreadsView) Refresh(workspaceID string) error {
+	v.mu.Lock()
+	v.workspaceID = workspaceID
+	active := v.activeThreadID
+	v.mu.Unlock()
+
+	if active != "" {
+		return v.OpenThread(active)
+	}
+	if workspaceID == "" {
+		v.mu.Lock()
+		v.rows = nil
+		v.mu.Unlock()
+		v.renderList()
+		return nil
+	}
+	if v.bridge == nil {
+		return nil
+	}
+
+	rows, err := v.bridge.Threads(workspaceID)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	v.mu.Lock()
+	v.rows = rows
+	v.mu.Unlock()
+
+	v.renderList()
+	return nil
+}
+
+// OpenThread paginates thread.get, focuses the thread via thread.focus, and renders the transcript
+// with its sandbox confinement notice (REQ-SBX-003, REQ-SBX-006).
+func (v *ThreadsView) OpenThread(threadID string) error {
+	if v.bridge == nil || threadID == "" {
+		return nil
+	}
+	var detail ThreadDetail
+	msgs := make([]ThreadMessage, 0)
+	cursor := ""
+	for {
+		params := map[string]any{
+			paramThreadID:      threadID,
+			"include_messages": true,
+			"limit":            threadPageLimit,
+		}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		var resp threadGetResponse
+		if err := callJSON(v.bridge, "thread.get", params, &resp); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		detail = resp.ThreadDetail
+		for _, m := range resp.Messages {
+			msgs = append(msgs, ThreadMessage{
+				Role: SanitizeLine(m.Role, 24),
+				Text: SanitizeMultiline(extractMessageText(m)),
+			})
+		}
+		if resp.NextCursor == nil || *resp.NextCursor == "" {
+			break
+		}
+		cursor = *resp.NextCursor
+	}
+
+	notice := BuildConfinementNotice(detail)
+	v.mu.Lock()
+	prev := v.activeThreadID
+	v.activeThreadID = threadID
+	v.activeDetail = detail
+	v.messages = msgs
+	v.confinement = notice
+	v.mu.Unlock()
+
+	if prev != threadID {
+		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
+	}
+
+	v.renderDetail()
+	return nil
+}
+
+// LeaveThread unfocuses the currently viewed thread so its turns stop ending idle on this client.
+func (v *ThreadsView) LeaveThread() {
+	v.mu.Lock()
+	had := v.activeThreadID
+	v.activeThreadID = ""
+	v.messages = nil
+	v.confinement = ""
+	wsID := v.workspaceID
+	v.mu.Unlock()
+
+	if had != "" && v.bridge != nil {
+		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: nil}, nil)
+	}
+	if wsID != "" {
+		_ = v.Refresh(wsID)
+	} else {
+		v.renderList()
+	}
+}
+
+// SendPrompt submits text to the currently opened thread with a fresh ULID client_msg_id.
+func (v *ThreadsView) SendPrompt(text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("prompt cannot be empty")
+	}
+	threadID := v.ActiveThreadID()
+	if threadID == "" {
+		return errors.New("no thread is open")
+	}
+	if v.bridge == nil {
+		return nil
+	}
+	if err := callJSON(v.bridge, "thread.send", map[string]any{
+		paramThreadID:   threadID,
+		"text":          text,
+		"client_msg_id": newClientMsgID(),
+	}, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.OpenThread(threadID)
+}
+
+// Cancel sends thread.cancel for the currently opened thread.
+func (v *ThreadsView) Cancel() error {
+	threadID := v.ActiveThreadID()
+	if threadID == "" || v.bridge == nil {
+		return nil
+	}
+	if err := callJSON(v.bridge, "thread.cancel", map[string]string{paramThreadID: threadID}, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return nil
+}
+
+// HandleDelta appends a live text delta if it belongs to the currently opened thread.
+func (v *ThreadsView) HandleDelta(raw json.RawMessage) {
+	var p threadDeltaPayload
+	if err := json.Unmarshal(raw, &p); err != nil || p.Kind != "text" || p.Text == "" {
+		return
+	}
+	v.mu.Lock()
+	if p.ThreadID != v.activeThreadID {
+		v.mu.Unlock()
+		return
+	}
+	clean := SanitizeMultiline(p.Text)
+	if n := len(v.messages); n > 0 && v.messages[n-1].Role == "assistant" {
+		v.messages[n-1].Text += clean
+	} else {
+		v.messages = append(v.messages, ThreadMessage{Role: "assistant", Text: clean})
+	}
+	v.mu.Unlock()
+	v.renderDetail()
+}
+
+func (v *ThreadsView) renderList() {
+	v.mu.RLock()
+	wsID := v.workspaceID
+	rows := make([]desktop.ThreadRow, len(v.rows))
+	copy(rows, v.rows)
+	v.mu.RUnlock()
+
+	objs := make([]fyne.CanvasObject, 0, len(rows)*2+2)
+	newBtn := widget.NewButton("New thread", func() {
+		if v.bridge == nil {
+			return
+		}
+		cwd := "/"
+		v.mu.RLock()
+		if v.cwdProvider != nil {
+			if c := v.cwdProvider(); c != "" {
+				cwd = c
+			}
+		}
+		v.mu.RUnlock()
+		params := map[string]string{paramCWD: cwd}
+		if wsID != "" {
+			params["workspace"] = wsID
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := callJSON(v.bridge, "thread.create", params, &created); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return
+		}
+		if created.ID != "" {
+			_ = v.OpenThread(created.ID)
+		}
+	})
+	objs = append(objs, newBtn)
+
+	if wsID == "" {
+		objs = append(objs, widget.NewLabel("No workspace is focused."))
+	} else if len(rows) == 0 {
+		objs = append(objs, widget.NewLabel("No threads in this workspace."))
+	}
+
+	for _, r := range rows {
+		title := SanitizeLine(r.Title, 80)
+		if title == "" {
+			title = r.ID
+		}
+		tid := r.ID
+		btn := widget.NewButton(title, func() {
+			_ = v.OpenThread(tid)
+		})
+		btn.Alignment = widget.ButtonAlignLeading
+		meta := widget.NewLabel(FormatThreadMeta(r))
+		meta.Wrapping = fyne.TextWrapWord
+		objs = append(objs, btn, meta)
+	}
+
+	v.content.Objects = objs
+	v.content.Refresh()
+}
+
+func (v *ThreadsView) renderDetail() {
+	v.mu.RLock()
+	d := v.activeDetail
+	notice := v.confinement
+	msgs := make([]ThreadMessage, len(v.messages))
+	copy(msgs, v.messages)
+	v.mu.RUnlock()
+
+	objs := make([]fyne.CanvasObject, 0, len(msgs)+8)
+	objs = append(objs, widget.NewButton("← threads", func() { v.LeaveThread() }))
+
+	title := SanitizeLine(d.Title, 100)
+	if title == "" {
+		title = d.ID
+	}
+	objs = append(objs, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+
+	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.Model)
+	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 160)))
+
+	if notice != "" {
+		nl := widget.NewLabel(notice)
+		nl.Wrapping = fyne.TextWrapWord
+		objs = append(objs, nl)
+	}
+	objs = append(objs, widget.NewSeparator())
+
+	for _, m := range msgs {
+		line := widget.NewLabel(fmt.Sprintf("%s: %s", m.Role, m.Text))
+		line.Wrapping = fyne.TextWrapWord
+		objs = append(objs, line)
+	}
+
+	entry := widget.NewMultiLineEntry()
+	entry.SetPlaceHolder("Message the agent")
+	sendBtn := widget.NewButton("Send", func() {
+		if err := v.SendPrompt(entry.Text); err == nil {
+			entry.SetText("")
+		}
+	})
+	cancelBtn := widget.NewButton("Cancel", func() {
+		_ = v.Cancel()
+	})
+	objs = append(objs, entry, container.NewHBox(sendBtn, cancelBtn))
+
+	v.content.Objects = objs
+	v.content.Refresh()
+}
+
+// FormatThreadMeta formats one workspace thread row with REQ-ORC-003 fields: attention state,
+// queued marker, worktree, pending approvals, state, mode, and agent.
+func FormatThreadMeta(r desktop.ThreadRow) string {
+	parts := make([]string, 0, 7)
+	if r.Attention != "" {
+		parts = append(parts, SanitizeLine(r.Attention, 24))
+	}
+	if r.Queued {
+		parts = append(parts, "queued")
+	}
+	if r.WorktreeID != "" {
+		parts = append(parts, SanitizeLine(r.WorktreeID, 40))
+	} else {
+		parts = append(parts, "no worktree")
+	}
+	if r.Pending == 1 {
+		parts = append(parts, "1 approval")
+	} else if r.Pending > 1 {
+		parts = append(parts, fmt.Sprintf("%d approvals", r.Pending))
+	}
+	parts = append(parts, nonEmpty(r.State, r.Mode, r.Agent)...)
+	return SanitizeLine(strings.Join(parts, " · "), 200)
+}
+
+// BuildConfinementNotice returns the exact sandbox and egress disclosure text required by
+// REQ-SBX-003, REQ-SBX-005, REQ-SBX-006, and REQ-ACP-007.
+func BuildConfinementNotice(d ThreadDetail) string {
+	switch d.EgressVisibility {
+	case stateConfined:
+		return "This agent runs behind Umbral's relay: its model calls go through Umbral and are recorded when they leave the machine, and it reaches nothing else over the network but its relay's port and its own port — and a terminal it opens unasked in full-auto has no network. Umbral does not record its file reads. The kernel confines the agent: it can write this thread's directory only, so it cannot commit, and cannot read Umbral's data or any other thread's worktree; it can still read the repository's main copy."
+	case "unobserved":
+		base := "This agent's own traffic and file reads are not recorded by Umbral. "
+		switch d.Sandbox {
+		case stateConfined:
+			return base + "The kernel confines the agent: it can write this thread's directory only, so it cannot commit, and cannot read Umbral's data or any other thread's worktree; it can still read the repository's main copy and reach the network."
+		case "unconfined":
+			return base + "The agent can read the repository's main copy and every other thread's worktree, and runs unconfined: nothing but its own asking keeps it from other files."
+		default:
+			return base + "The agent can read the repository's main copy and every other thread's worktree."
+		}
+	}
+	if d.Agent == "" && d.Sandbox != "" {
+		if d.Sandbox == stateConfined {
+			return "full-auto: this thread's commands run without asking. The kernel confines its shell: it can write this thread's worktree only, so it cannot commit, and cannot read Umbral's data; it can still read the rest of your files and reach the network."
+		}
+		return "full-auto: this thread's commands run without asking, and its shell runs unconfined: a command can write outside the worktree."
+	}
+	return ""
+}
+
+func extractMessageText(m rawThreadMessage) string {
+	if len(m.Content) > 0 {
+		var s string
+		if err := json.Unmarshal(m.Content, &s); err == nil {
+			return s
+		}
+		var parts []struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(m.Content, &parts); err == nil {
+			var b strings.Builder
+			for _, p := range parts {
+				b.WriteString(p.Text)
+			}
+			return b.String()
+		}
+	}
+	return m.Text
+}
+
+func nonEmpty(vals ...string) []string {
+	out := make([]string, 0, len(vals))
+	for _, s := range vals {
+		if s != "" {
+			out = append(out, SanitizeLine(s, 64))
+		}
+	}
+	return out
+}
+
+// newClientMsgID returns a 26-character Crockford base32 ULID for thread.send idempotency.
+func newClientMsgID() string {
+	var out [26]byte
+	ms := uint64(time.Now().UnixMilli())
+	for i := 9; i >= 0; i-- {
+		out[i] = ulidAlphabet[ms%32]
+		ms /= 32
+	}
+	var rnd [16]byte
+	_, _ = rand.Read(rnd[:])
+	for i := range 16 {
+		out[10+i] = ulidAlphabet[rnd[i]%32]
+	}
+	return string(out[:])
+}

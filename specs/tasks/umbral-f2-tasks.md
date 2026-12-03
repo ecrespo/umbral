@@ -483,6 +483,46 @@ Each of these is detailed — What, Files, Done, test names — by a delta when 
 - **REQ:** REQ-PKG-007
 - **Depends on:** slice F2a
 
+### [x] 2026-12-02 T-FYN-01 · Fyne module bootstrap, Art. 9 dependency check, Umbral theme, and window identity (`WM_CLASS` / `app_id`)
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-PKG-004, REQ-PKG-006
+- **Depends on:** T-F2-31, T-PKG-04
+
+### [x] 2026-12-02 T-FYN-02 · Custom Fyne VT terminal pane widget over `vtframe.Frame`
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-FTU-002
+- **Depends on:** T-FYN-01
+
+### [x] 2026-12-02 T-FYN-03 · Workspaces, tabs, recursive split panes, blocks, notifications, and live-handoff reconnect
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-HND-001, REQ-NTF-001
+- **Depends on:** T-FYN-02
+
+### [x] 2026-12-02 T-FYN-04 · Threads, approvals (per-hunk), and sandbox confinement disclosure
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-002, REQ-ORC-003, REQ-SBX-003, REQ-SBX-006
+- **Depends on:** T-FYN-03
+
+### [x] 2026-12-03 T-FYN-05 · Worktree per-hunk review, landing hook/`fsmonitor` warnings, and file tree editor
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-002, REQ-DSK-003, REQ-WT-003, REQ-WT-004
+- **Depends on:** T-FYN-04
+
+### [x] 2026-12-03 T-FYN-06 · MCP servers tab with digest-pinned trust
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-SEC-006
+- **Depends on:** T-FYN-03
+
+### [x] 2026-12-03 T-FYN-07 · End-to-end `xvfb` + Mesa smoke test, Windows `.exe` build check, and macOS build check
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-PKG-004, REQ-PKG-005, REQ-SEC-006
+- **Depends on:** T-FYN-05, T-FYN-06
+
+### [x] 2026-12-03 T-FYN-08 · Remove Wails v3 remnants, update specs, QA walk, and documentation
+- **Slice:** F2c (delta `2026-12-desktop-fyne`, `ADR-0003`)
+- **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-PKG-015
+- **Depends on:** T-FYN-07
+
 ### [x] 2026-10-31 T-F2-40 · Live PTY handoff between daemon versions
 - **Slice:** F2d
 - **REQ:** REQ-HND-001, REQ-HND-002
@@ -581,9 +621,10 @@ Each of these is detailed — What, Files, Done, test names — by a delta when 
 | REQ-AAI-001 | T-F2-22 | `TestAFailedBlockGetsASuggestion_REQ_AAI_001`, `TestSuggestionsAreRateLimited_REQ_AAI_001`, `TestTheOutputTailStartsAtALine_REQ_AAI_001`, `TestActiveAIIsReadFromConfig_REQ_AAI_001`, `TestADaemonSuggestsOnAFailedBlock_REQ_AAI_001` |
 | REQ-AAI-002 | T-F2-22 | `TestAcceptingASuggestionOpensADraft_REQ_AAI_002` |
 | REQ-AAI-003 | T-F2-22 | `TestALocalOnlyCallNeverReachesARemoteProvider_REQ_AAI_003`, `TestActiveAIAsksTheRouterLocalOnly_REQ_AAI_003`, `TestNoLocalModelNoSuggestion_REQ_AAI_003` |
-| REQ-DSK-001 | T-F2-30 | `TestAFrameIsTheVisibleScreenAsText_REQ_DSK_001`, `TestTheDesktopBridgeDrivesADaemon_REQ_DSK_001`, `TestOutputTheSnapshotHeldIsNotAppliedAgain_REQ_DSK_001`, `TestATerminalSizeIsOneTheDaemonTakes_REQ_DSK_001`, and `scripts/desktop_smoke.sh` in CI's `desktop` job |
-| REQ-DSK-002 | T-F2-31 | `TestHunkIDsAreTheSameFromEitherDiff_REQ_DSK_002`, `TestApplyingChosenHunks_REQ_DSK_002`, `TestRejectedHunksLeaveTheWorktree_REQ_DSK_002`, `TestAnApprovalAcceptsSomeHunks_REQ_DSK_002`, `TestAWriteRunsWithTheAcceptedHunks_REQ_DSK_002`, `TestTheReviewMethodsAreTheUsers_REQ_DSK_002`, `TestAnApprovalsHunksReachTheWire_REQ_DSK_002`, `TestTheDesktopReviewsHunksAgainstARealDaemon_REQ_DSK_002`; the page's views by hand (delta residual) |
-| REQ-DSK-003 | T-F2-31 | `TestTheWorktreesFileTree_REQ_DSK_003`, `TestTheDesktopReviewsHunksAgainstARealDaemon_REQ_DSK_002` (the Files view's calls); the view by hand |
+| REQ-DSK-001 | T-F2-30, T-FYN-01, T-FYN-02, T-FYN-03, T-FYN-04, T-FYN-06, T-FYN-07, T-FYN-08 | `TestAFrameIsTheVisibleScreenAsText_REQ_DSK_001`, `TestTheDesktopBridgeDrivesADaemon_REQ_DSK_001`, `TestOutputTheSnapshotHeldIsNotAppliedAgain_REQ_DSK_001`, `TestATerminalSizeIsOneTheDaemonTakes_REQ_DSK_001`, `TestUmbralThemeDefaultsToDarkPalette_REQ_DSK_001`, `TestWorkspaceSplitsAndReconnect_REQ_DSK_001`, `TestSmokeDriverRunsShellAndMCPTrust_REQ_DSK_001`, and `scripts/desktop_smoke.sh` in CI's `desktop` job |
+| REQ-DSK-002 | T-F2-31, T-FYN-04, T-FYN-05 | `TestHunkIDsAreTheSameFromEitherDiff_REQ_DSK_002`, `TestApplyingChosenHunks_REQ_DSK_002`, `TestRejectedHunksLeaveTheWorktree_REQ_DSK_002`, `TestAnApprovalAcceptsSomeHunks_REQ_DSK_002`, `TestAWriteRunsWithTheAcceptedHunks_REQ_DSK_002`, `TestTheReviewMethodsAreTheUsers_REQ_DSK_002`, `TestAnApprovalsHunksReachTheWire_REQ_DSK_002`, `TestTheDesktopReviewsHunksAgainstARealDaemon_REQ_DSK_002`, `TestApprovalHunkSelection_REQ_DSK_002`, `TestWorktreeReviewLandingWarnings_REQ_WT_003` |
+| REQ-DSK-003 | T-F2-31, T-FYN-05 | `TestTheWorktreesFileTree_REQ_DSK_003`, `TestTheDesktopReviewsHunksAgainstARealDaemon_REQ_DSK_002`, `TestFileTreeReadAndSaveLock_REQ_DSK_003` |
+| REQ-DSK-004 | T-FYN-01, T-FYN-02, T-FYN-03, T-FYN-06, T-FYN-07, T-FYN-08 | `TestDispatcherMarshalsBridgeEventsOntoFyneMainThread_REQ_DSK_004`, `TestTerminalWidgetRendersVTFrame_REQ_DSK_004`, `TestTerminalWidgetEncodesKeysAndResize_REQ_DSK_004`, `TestFyneMcpTabTrustsDisplayedDigest_REQ_SEC_006`, `scripts/desktop_smoke.sh` (live `xvfb` + Mesa + zero WebKitGTK `ldd` check), and Windows/macOS desktop CI builds |
 | REQ-PKG-004 | T-PKG-04 | `scripts/desktop_smoke.sh` reads the live window's `WM_CLASS` (CI `desktop` job); the Wayland `app_id` and the dock icon, `docs/qa/f2-desktop.md` step 1 (manual, F2c's walk) |
 | REQ-PKG-005 | T-PKG-04, T-F2-50 | `TestTheWindowsResourceCarriesTheKitIcon_REQ_PKG_005`, `TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005` (CI's `windows` job) |
 | REQ-PKG-007 | T-PKG-05 | a test that the built bundle carries `Assets.car` and `CFBundleIconName = appicon`; the Icon Composer compile is manual (PRD F2 §11) |
@@ -637,3 +678,4 @@ Each of these is detailed — What, Files, Done, test names — by a delta when 
 | 2026-10-31 | T-F2-61 | done | Pane graphics (delta `2026-10-pane-graphics`). A client lists `graphics` among its own `capabilities` in `system.hello`; the daemon advertises it when it serves `sessions`. For every other client a per-subscription byte-level filter takes Kitty graphics escapes out of `session.output` and of the subscribe snapshot and writes `[image]` where one is displayed (`a=T` on its last chunk, `a=p`; not `U=1`), with no payload buffered; the filter's table runs whole and byte by byte. The relay asks a host for `graphics` exactly when its client did. Mutations reddened their tests: the relay not passing the capability, the live and snapshot filters skipped, and continuation chunks read without their first chunk's action. Neither the TUI nor the desktop asks for graphics, so both see the placeholder. This closes F2f's tasks. |
 | 2026-10-31 | T-F2-41 | done | Remote daemons over ssh. A supervisor per host asks the host's `umb remote endpoint` for the socket and token, forwards the socket with `ssh -N -L` (0600, no TCP port, the destination always after `--`) and reconnects after 1, 2, 4, 8, 16 then every 30 s. The relay lives in `api`: ids of a host cross as `name/id`, a request carrying them (or `host`) goes to that host over a connection per client, authenticated with the host's token and the client's kind, after the local agent's-terminal check; `session.snapshot` merges the connected hosts' trees with `name: label` workspaces; a dropped link unsubscribes its sessions as `remote_disconnected`, and the TUI and the desktop subscribe again when `remote.state_changed` says `connected`. Against three real daemons and a fake ssh, a thread created through the relay lives in the host's database only, a killed ssh leaves the host's session alive while another host keeps working, and the pane resumes from a snapshot. Eight mutations each reddened a test, two against real daemons (no `remote_disconnected`, the relay before the agent check). The spec-guardian review then found a closing connection could wait on a stalled client's writer from the fan-out (REQ-API-006) and a host daemon restarting behind a live forward was never followed; both are fixed — a link ending on a closing connection writes nothing, and the relay redials the host and tells the connection `connected` — along with a probe before `connected` (ssh opens the remote socket per connection), no shared ssh master, a parent-death signal on Linux, relayed notifications through the connection's queue, a host's `remote.*`/`system.*` dropped, a prefixed id beside an unprefixed one refused, a request answered once when its write fails, the snapshot's hosts asked at once, and the `umb_remote_change` destructive pattern. A turn sent through the relay runs on nas against nas's model, and its approval, answered through the relay, is recorded on nas only. Seven more mutations reddened their tests. Delta `2026-10-remote-hosts`, self-approved under the standing F2 instruction, folded into API 1.58, Tech 1.84 and Data Model 1.27. |
 | 2026-11-17 | T-F2-40 | fixed | A refusal at `hello` could be reported as a broken pipe. The old daemon refuses a peer inside an agent's terminal, or any peer when systemd runs it, without reading the new daemon's hello, and hangs up; when that close won, `umbrald --takeover` failed its own send and never read the refusal, so the user was not told to restart the unit (DD-014). `greet` now reads the answer whatever the send returned. Found by the systemd smoke on `develop` (CI run 41269885667); the test hangs the old side up first and was red on the broken pipe. No delta: DD-014 already says what the refusal tells the user. |
+| 2026-12-03 | T-FYN-01…08 | done | Pure-Go Fyne v2 desktop client (`ADR-0003`, delta `2026-12-desktop-fyne`), replacing Wails v3 and removing all GTK 4 / WebKitGTK 6.0 / WebView2 dependencies. `cmd/umbral-desktop/fyneapp` hosts the pure-Go UI (`UmbralTheme` dark default, embedded kit icon checked against `CHECKSUMS.sha256`, `fyne.Do` dispatcher, custom `Terminal` widget over `ports.Frame`, `WorkspaceView` recursive splits + reconnect, `BlocksView`, `ThreadsView` + `ApprovalsView` per-hunk picker, `WorktreesView` with `T-HRD-41` landing warnings, `FilesView` with optimistic `sha256` save lock, `MCPView` with `T-HRD-40` digest-pinned trust, and `RunSmoke`), all verified under `go test -race ./...` with headless `fyne.io/fyne/v2/test` and mutation teeth checks. `cmd/umbral-desktop/main.go` + `wmclass_linux.go` (`XSetClassHint`) build inside Debian 12 OpenGL `packaging/desktop/Dockerfile` with zero WebKitGTK/GTK deps (`ldd`), passing `scripts/desktop_smoke.sh` (live shell roundtrip, `WM_CLASS = io.github.ecrespo.Umbral`, and MCP trust of `fake_mcp_server.py`) under `xvfb` + Mesa `llvmpipe`. Delta folded into PRD F2 0.28, PRD MVP 1.29, and Tech 1.125 and archived under `changes/_archive/2026-12-desktop-fyne/`. |

@@ -908,7 +908,7 @@ num_ctx = 4096
 | `tui` | `client`, its own `ports`, and the `domain` packages; never `api`, and never its own adapters — `cmd/umbral-tui` wires those, as `cmd/umbrald` does for the daemon |
 | `tui/ports` | `sessions/domain`, for the size and cursor types the daemon already defines |
 | `tui/adapters/**` | its own `ports`, `client`, `sessions/domain` and external libraries, like every other module's adapters. The `client` allowance is what keeps method names and parameter shapes in one adapter instead of in the model |
-| `desktop` | `client`, its own `ports` and `sessions/domain`; no external library. It is the Wails client's core, which `cmd/umbral-desktop` — a module of its own — binds to a page (delta `2026-10-desktop-client`) |
+| `desktop` | `client`, its own `ports` and `sessions/domain`; no external library. It is the desktop client's core, which `cmd/umbral-desktop` — a module of its own on pure-Go Fyne v2 — binds directly in Go (delta `2026-10-desktop-client`, `2026-12-desktop-fyne`, `ADR-0003`) |
 | `desktop/ports` | `sessions/domain`, for the terminal size |
 | `desktop/adapters/**` | its own `ports`, `sessions/domain` and libghostty, for the frame renderer |
 | `tools/adapters` | also `sessions/ports`, for `AgentTerminal` and `AgentKeys` alone: `run_command` and `terminal_interact` run in the thread's PTY, which the sessions module owns (T-F1-10, T-F2-20) |
@@ -1843,78 +1843,88 @@ the model loop for one `session/prompt` (delta `2026-10-acp-client`).
   for the chord in `session.input`.
 - **A cancelled turn** ends its call; a program the agent started stays in the foreground.
 
-### 5.3h The desktop client (T-F2-30)
+### 5.3h The desktop client (T-F2-30, T-FYN-01…08, ADR-0003)
 
-The Wails v3 client is two halves (delta `2026-10-desktop-client`). `internal/desktop` is its
-core: a bridge over a `desktop` connection that the page calls and that tells the page what
-happens, tested by the daemon's suite against a real daemon. `cmd/umbral-desktop` is a Go module
-of its own on Wails v3.0.0, GTK 4 and WebKitGTK 6.0, built in `packaging/desktop/Dockerfile`
-(`task desktop`) and in CI's `desktop` job, never by `go build ./...`; it binds the bridge to a
-page of plain HTML and JavaScript, with no npm step. `go-arch-lint` excludes the module, and
-`scripts/desktop_imports.sh` (in `task arch`, with a selftest) is its boundary rule: of
-Umbral's packages it imports `internal/client`, `internal/desktop` and its frame renderer only.
+The desktop client is two halves (`delta 2026-10-desktop-client`, migrated from Wails v3 to pure-Go
+Fyne v2 in `delta 2026-12-desktop-fyne` / `ADR-0003`). `internal/desktop` is its core: a bridge
+over a `desktop` connection that the UI calls and that emits daemon/frame/reconnect events, tested
+by the daemon's suite against a real daemon. `cmd/umbral-desktop` is a Go module of its own on
+`fyne.io/fyne/v2` (`v2.8.3`), built in `packaging/desktop/Dockerfile` (Debian 12 `glibc 2.36` with
+OpenGL/X11/Wayland headers and **zero GTK 4 or WebKitGTK 6.0 dependency**, `task desktop`) and in
+CI's `desktop`, `windows`, and macOS jobs, never by root `go build ./...`. Its UI lives in pure Go
+under `cmd/umbral-desktop/fyneapp` (decoupled from GLFW/OpenGL and `libghostty-vt` via
+`BridgeClient` and `internal/desktop/ports.Frame`), enabling fast headless `fyne.io/fyne/v2/test`
+UI tests under `go test -race ./...`. `go-arch-lint` excludes the module, and
+`scripts/desktop_imports.sh` (in `task arch`, with a selftest) is its boundary rule: of Umbral's
+packages it imports `internal/client`, `internal/desktop`, `internal/desktop/ports`, and
+`internal/desktop/adapters/vtframe` only.
 
-- **Calls.** The page calls `Call` with one of `desktop.Methods` — the methods its views of
-  REQ-DSK-001 use — `Attach`, `Detach`, `Input` and `Resize` for terminals, and `Threads` for
-  the threads view. A method outside the list is
-  refused unsent; configuration, keys, rules, skills, adding and removing MCP servers, and
-  limits stay with `umb`. The list holds `mcp.server.list`, and never `mcp.server.tools` or
-  `mcp.server.trust`, which go through the trust step below.
-- **Events.** `daemon` carries every notification as the daemon sent it, `frame` a terminal's
-  screen, and `disconnected` the connection's end.
+- **Calls.** `fyneapp` calls `Bridge.Call` with one of `desktop.Methods` — the methods its views of
+  REQ-DSK-001 use — `Attach`, `Detach`, `Input` and `Resize` for terminals, `Threads` for the
+  threads view, and `McpTools`/`TrustMcp` for MCP trust. A method outside the allowlist is refused
+  unsent; configuration, keys, rules, skills, adding and removing MCP servers, and limits stay with
+  `umb`. The list holds `mcp.server.list`, and never `mcp.server.tools` or `mcp.server.trust`.
+- **Events & main-thread marshaling (REQ-DSK-004).** `fyneapp.Dispatcher` receives `desktop.Bridge`
+  events (`daemon`, `frame`, `reconnecting`, `reconnected`, `disconnected`) from background
+  goroutines and marshals every UI update onto Fyne's main thread via `fyne.Do`.
 - **Following the daemon (REQ-HND-001, delta `2026-10-client-reconnect`).** When the daemon
   closes the stream, as on a live handoff, the bridge emits `reconnecting` and dials again
   through `client.Redial`, for up to 30 s and without autostart. On the new connection it
   attaches every terminal again at its size, then emits `reconnected` with `lost`, the
-  sessions it could not attach. The page then reads its tree and view again. The TUI's adapter
-  does the same: its model subscribes every pane again, reads the thread list with its `seq`
-  floor reset, and focuses its thread again on the new connection.
-- **Terminals.** The client runs libghostty, as the TUI does, and sends frames: visible rows of
-  styled runs, the cursor and the default colours, drawn with `textContent` under a CSP that
-  allows only the page's own files, at most every 16 ms. Attaching resizes, subscribes and
-  replays the snapshot into an empty screen; output at or below its `seq` is dropped, and
-  `session.unsubscribed` re-attaches.
-- **The tree.** The page reads `session.snapshot` again on every tree notification and draws the
-  focused tab's layout; it keeps no cache.
+  sessions it could not attach. `WorkspaceView` updates the status bar and re-attaches from a fresh
+  `session.snapshot`. The TUI's adapter does the same: its model subscribes every pane again, reads
+  the thread list with its `seq` floor reset, and focuses its thread again on the new connection.
+- **Native VT terminal widget (REQ-DSK-004).** The client runs `libghostty-vt` via `vtframe.New`,
+  as the TUI does, and delivers `ports.Frame` (visible rows of styled runs, 256/truecolor fg/bg,
+  bold/italic/underline/strikethrough, and cursor) directly into `fyneapp.Terminal`, a custom Fyne
+  `widget.BaseWidget` with zero WebView. `Terminal` coalesces repaints on `fyne.Do`, computes
+  `(cols, rows)` from monospace font metrics to debounce `Bridge.Resize`, and encodes keyboard
+  input (`TypedRune`, `TypedKey`, Ctrl/Alt chords, copy/paste, and `ctrl+]` take-over) into VT
+  bytes via `Bridge.Input`. Attaching resizes, subscribes and replays the snapshot into an empty
+  screen; output at or below its `seq` is dropped, and `session.unsubscribed` re-attaches.
+- **The tree & theme.** `WorkspaceView` reads `session.snapshot` on every tree notification and
+  renders the sidebar (with workspace `attention_state` rollups) and the focused tab's recursive
+  `container.Split` layout; it keeps no cache. `UmbralTheme` defaults to Umbral's dark palette
+  (matching `umbral-tui`) with an optional light variant, and embeds the verified 256 px kit icon
+  (`REQ-PKG-006`).
 - **Threads (REQ-ORC-003).** `Bridge.Threads` lists the threads whose `workspace_id` is the
   focused workspace, from one `session.snapshot` and the pending approvals, each with its
-  attention state, `queued`, worktree and pending count; the page reads it again on
-  `thread.attention_changed` and `thread.turn_finished`, focuses the thread it shows and
-  unfocuses it when it leaves. A merge needs the worktree's diff read first, asks, and passes
-  its revision.
-- **Review and files (REQ-DSK-002, REQ-DSK-003; delta `2026-10-hunks-file-tree`, T-HRD-41).** The page
-  never applies a diff itself. A worktree's diff and an approval's `hunks` show each hunk with a
-  checkbox, all checked. When `worktree.diff` or `worktree.reject_hunks` returns `warnings`
-  (files under `core.hooksPath` or named by `core.fsmonitor`), the Worktrees view draws a
-  warning banner above the diff, marks each offending file header, and repeats the warned paths
-  in the Merge confirmation prompt; rejecting the offending hunks clears the warning on the
-  refreshed diff. "Reject unchecked" sends `worktree.reject_hunks` with the diff's
-  revision and draws the diff it answers, so a merge then lands only the accepted hunks; an
-  approval approved once with some unchecked sends the checked ids in `approval.respond`'s
-  `hunks`, and one approved for the thread must keep every hunk. The Files view lists the active
-  worktree's `worktree.files`, changed paths marked, and opens a file through
-  `worktree.read_file` in a text area, read-only unless `editable`; "Save" sends
-  `worktree.write_file` with the `sha256` it read, so a file changed since is refused.
-- **MCP servers (REQ-SEC-006; T-HRD-40, delta `2026-12-mcp-trust-pin` decision 7).** The MCP
-  tab lists every server with its state and its held tools. While a server's tools are open,
-  only an `mcp.server_state` naming that server draws the tab again; otherwise every one does.
-  Its label counts the servers with tools held, from start. `Bridge.McpTools` reads
-  `mcp.server.tools` and records the digest it hands the page. Every string goes out with its
-  control and format characters taken out, newline and tab kept. `Bridge.TrustMcp` takes back
-  the digest the page drew and sends `mcp.server.trust` only when it is the one last handed.
-  Each attempt consumes the recorded digest, whatever its outcome. The page clears a server's
-  tools before reading them again, and draws each tool's name, description and schema as text
-  wrapped anywhere, with "Trust these tools" after the last one. A `CONFLICT` trusts nothing
-  and clears the tools; they are read again only by "Show tools", so a second click aimed at
-  the old tools cannot trust new ones.
-- **Smoke.** `scripts/desktop_smoke.sh` runs the window under xvfb against a real daemon: the
-  page types `echo smoke-$((<marker>+1))` into its first pane and quits once its own DOM shows
-  the sum, which only the shell can print. Before the window opens, `umb mcp add` adds
-  `scripts/fake_mcp_server.py`, a stdio MCP server listing one tool. The page then opens its MCP
-  tab, waits for the server to show held, presses "Show tools" and "Trust these tools", and
-  reports once the tab shows it trusted. `umb mcp list` must then read it trusted from the
-  daemon (T-HRD-40). xvfb has no GPU, so the script has WebKit render with Mesa in software. A
-  `notification.posted` the window receives as foreground client is shown in its status line.
+  attention state, `queued`, worktree and pending count; `ThreadsView` refreshes on
+  `thread.attention_changed` and `thread.turn_finished`, focuses the thread it shows, unfocuses it
+  when it leaves, and displays sandbox/egress confinement notices (`REQ-SBX-003`/`006`).
+- **Review and files (REQ-DSK-002, REQ-DSK-003; delta `2026-10-hunks-file-tree`, T-HRD-41).**
+  The UI never applies a diff itself. `HunkPicker` renders each hunk with a checkbox (all checked)
+  in both `WorktreesView` and `ApprovalsView`. When `worktree.diff` or `worktree.reject_hunks`
+  returns `warnings` (files under `core.hooksPath` or named by `core.fsmonitor`), `WorktreesView`
+  draws a prominent warning banner above the diff, marks each offending file header, and repeats
+  every warned path in the Merge confirmation dialog; rejecting the offending hunks clears the
+  warning on the refreshed diff. "Reject unchecked" sends `worktree.reject_hunks` with the diff's
+  revision and renders the updated diff; an approval approved once with some unchecked sends the
+  checked ids in `approval.respond`'s `hunks`, and approve-for-thread requires every hunk checked.
+  `FilesView` renders a `widget.Tree` over `worktree.files` with changed-file markers (`[M]`, `[A]`,
+  `[D]`), opens files through `worktree.read_file` (read-only unless `editable`), and "Save" sends
+  `worktree.write_file` with the optimistic-lock `expected_sha256` while preserving local edits on
+  `CONFLICT`.
+- **MCP servers (REQ-SEC-006; T-HRD-40, T-FYN-06).** `MCPView` lists every server with its state
+  and held tools, and exposes a tab badge counting held servers from start. While a server's tools
+  are open, only an `mcp.server_state` naming that server redraws the tab; neighbor server events
+  leave the open listing intact. `Bridge.McpTools` reads `mcp.server.tools` and records the digest
+  it hands the view. Every string is sanitized (`SanitizeLine`/`SanitizeMultiline`, control and
+  bidi format runes removed). `MCPView.ShowTools` clears prior tools and digest before fetching,
+  draws each tool's name, description, and schema wrapped, and places "Trust these tools" strictly
+  after the last tool. `MCPView.Trust` consumes the single-use digest before calling
+  `Bridge.TrustMcp` and refuses locally with `ErrNotShown` if no digest is displayed. A `CONFLICT`
+  (`ErrMcpToolsChanged`) or error trusts nothing and clears the listing until a fresh "Show tools".
+- **Headless tests & live smoke (REQ-DSK-004).** `cmd/umbral-desktop/fyneapp` verifies theme,
+  icon checksum (`REQ-PKG-006`), `fyne.Do` dispatcher, VT terminal rendering/encoding, workspace
+  splits/reconnect, blocks sanitization, threads/approvals per-hunk selection, worktree landing
+  warnings, file tree save-lock conflicts, MCP digest-pinned trust, and the smoke driver via
+  headless `fyne.io/fyne/v2/test` under `-race`. In addition, `scripts/desktop_smoke.sh` verifies
+  zero WebKitGTK/GTK linkage (`ldd`), runs `bin/umbral-desktop` under `xvfb` with Mesa `llvmpipe`
+  software OpenGL against a real `umbrald`, confirms X11 `WM_CLASS = io.github.ecrespo.Umbral`,
+  types `echo smoke-$((<marker>+1))` into the first pane and verifies the shell's computed output
+  is drawn, and trusts held `scripts/fake_mcp_server.py` from the MCP tab (`umb mcp list` agrees).
+  A `notification.posted` received as foreground client is shown in the top `StatusBar`.
 
 ### 5.3i Windows (T-F2-50)
 
@@ -2461,10 +2471,12 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
   `packaging/desktop/syso_test.go` walks each object's resource directory — its machine, one icon group, each entry's
   RT_ICON holding the kit's image byte for byte — and CI's `desktop` job regenerates and compares them (`--check`); the
   `windows` job builds `umbral-desktop.exe` and reads the same group out of it (delta `2026-10-wails-icons`, §5.3i).
-- **Window id (REQ-PKG-004):** `io.github.ecrespo.Umbral` is the GTK application id and
-  program name, so the Wayland `app_id` and the X11 `WM_CLASS`; `scripts/desktop_smoke.sh`
-  reads the live window's class with `xwininfo` under xvfb; the Wayland `app_id` and the dock's
-  icon are step 1 of `docs/qa/f2-desktop.md`, F2c's walk.
+- **Window id (REQ-PKG-004):** `app.NewWithID("io.github.ecrespo.Umbral")` sets the Wayland
+  `app_id` natively via Fyne's GLFW driver, and `cmd/umbral-desktop/wmclass_linux.go` calls
+  `XSetClassHint` via `driver.NativeWindow` on X11 so `WM_CLASS` equals
+  `("io.github.ecrespo.Umbral", "io.github.ecrespo.Umbral")`; `scripts/desktop_smoke.sh` verifies
+  the live window's `WM_CLASS` with `xwininfo` under `xvfb`, and the Wayland `app_id` and dock icon
+  are step 1 of `docs/qa/f2-desktop.md`.
 - **macOS (F2):** the layers in `macos/icon-composer-layers/` are assembled in Icon Composer
   into `appicon.icon`; `umbral.icns` is the fallback for macOS ≤ 15.
 - **Debian package (release 0.1, delta `2026-10-deb-package`):** one package, `umbral`, built by
@@ -2703,3 +2715,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only; the xvfb smoke trusts a held fake MCP server from the tab |
 | 1.123 | 2026-12-02 | E. Crespo (assisted draft) | T-HRD-41 (delta `2026-11-security-audit`, addendum J): §5.2 `worktrees`, §5.3h and §9.4 — `worktree.diff` and `worktree.reject_hunks` warn on added or modified files under `core.hooksPath` or named by `core.fsmonitor` inside the repository; `umb worktree diff`/`merge` and the desktop's Worktrees review show the warning |
 | 1.124 | 2026-12-02 | E. Crespo (assisted draft) | Ratifies delta `2026-12-distribution-packages` (`T-PKG-09` … `T-PKG-15`): §9 and §9.3 — 0.1.0 multi-platform packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`), glibc baseline, and CLI/TUI (`umbral`) vs. Desktop (`umbral-desktop`) separation on Linux and macOS |
+| 1.125 | 2026-12-03 | E. Crespo (assisted draft) | Folds ratified delta `2026-12-desktop-fyne` (`ADR-0003`, `T-FYN-01` … `T-FYN-08`): §5.2, §5.3h, and §9.3 — replaces Wails v3 / GTK 4 / WebKitGTK 6.0 with pure-Go Fyne v2 (`cmd/umbral-desktop/fyneapp`), `fyne.Do` marshaling, native VT widget, headless `fyne/v2/test` suite, X11 `XSetClassHint` + Wayland `app_id`, and Debian 12 OpenGL container |

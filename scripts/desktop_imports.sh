@@ -12,6 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ALLOWED=(
   github.com/ecrespo/umbral/internal/client
   github.com/ecrespo/umbral/internal/desktop
+  github.com/ecrespo/umbral/internal/desktop/ports
   github.com/ecrespo/umbral/internal/desktop/adapters/vtframe
 )
 
@@ -23,7 +24,11 @@ check() {
     return 1
   fi
   while read -r imp; do
-    case "$imp" in github.com/ecrespo/umbral/*) ;; *) continue ;; esac
+    case "$imp" in
+      github.com/ecrespo/umbral/cmd/umbral-desktop|github.com/ecrespo/umbral/cmd/umbral-desktop/*) continue ;;
+      github.com/ecrespo/umbral/*) ;;
+      *) continue ;;
+    esac
     local ok=0
     for a in "${ALLOWED[@]}"; do [ "$imp" = "$a" ] && ok=1; done
     if [ $ok = 0 ]; then echo "desktop_imports: cmd/umbral-desktop imports $imp" >&2; bad=1; fi

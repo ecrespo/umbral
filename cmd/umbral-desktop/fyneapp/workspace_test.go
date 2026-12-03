@@ -1,0 +1,357 @@
+package fyneapp_test
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"unicode"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/test"
+
+	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
+	"github.com/ecrespo/umbral/internal/desktop"
+	deskports "github.com/ecrespo/umbral/internal/desktop/ports"
+)
+
+type fakeBridge struct {
+	mu         sync.Mutex
+	handlers   map[string]func(json.RawMessage) (json.RawMessage, error)
+	threadsFn  func(string) ([]desktop.ThreadRow, error)
+	mcpToolsFn func(string) (desktop.McpListing, error)
+	trustMcpFn func(string, string) (json.RawMessage, error)
+	onInput    func(string, string)
+	calls      []string
+	attached   []string
+	detached   []string
+	inputs     []string
+	resizes    []string
+}
+
+func newFakeBridge() *fakeBridge {
+	return &fakeBridge{
+		handlers: make(map[string]func(json.RawMessage) (json.RawMessage, error)),
+	}
+}
+
+func (f *fakeBridge) Call(method string, params json.RawMessage) (json.RawMessage, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, method)
+	h := f.handlers[method]
+	f.mu.Unlock()
+	if h == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	return h(params)
+}
+
+func (f *fakeBridge) Attach(sessionID string, _, _ int) error {
+	f.mu.Lock()
+	f.attached = append(f.attached, sessionID)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeBridge) Detach(sessionID string) error {
+	f.mu.Lock()
+	f.detached = append(f.detached, sessionID)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeBridge) Input(sessionID, data string) error {
+	f.mu.Lock()
+	f.inputs = append(f.inputs, sessionID+":"+data)
+	fn := f.onInput
+	f.mu.Unlock()
+	if fn != nil {
+		fn(sessionID, data)
+	}
+	return nil
+}
+
+func (f *fakeBridge) Resize(sessionID string, _, _ int) error {
+	f.mu.Lock()
+	f.resizes = append(f.resizes, sessionID)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeBridge) Threads(workspaceID string) ([]desktop.ThreadRow, error) {
+	f.mu.Lock()
+	fn := f.threadsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn(workspaceID)
+}
+
+func (f *fakeBridge) McpTools(name string) (desktop.McpListing, error) {
+	f.mu.Lock()
+	fn := f.mcpToolsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.McpListing{}, nil
+	}
+	return fn(name)
+}
+
+func (f *fakeBridge) TrustMcp(name, digest string) (json.RawMessage, error) {
+	f.mu.Lock()
+	fn := f.trustMcpFn
+	f.mu.Unlock()
+	if fn == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	return fn(name, digest)
+}
+
+func (f *fakeBridge) callCount(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == method {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeBridge) detachedList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.detached))
+	copy(out, f.detached)
+	return out
+}
+
+func (f *fakeBridge) attachedList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.attached))
+	copy(out, f.attached)
+	return out
+}
+
+func TestWorkspaceSplitsAndReconnect_REQ_DSK_001(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	closedAt := int64(1700000000000)
+	snap := fyneapp.Snapshot{
+		Focused: fyneapp.FocusState{WorkspaceID: "w1", TabID: "w1:t1", PaneID: "w1:p1"},
+		Workspaces: []fyneapp.WorkspaceInfo{
+			{ID: "w1", Label: "api", AttentionState: "blocked"},
+			{ID: "w2", Label: "ops", AttentionState: "idle"},
+			{ID: "w3", Label: "closed-ws", ClosedAt: &closedAt},
+		},
+		Tabs: []fyneapp.TabInfo{
+			{ID: "w1:t1", WorkspaceID: "w1", Label: "dev"},
+			{ID: "w1:t2", WorkspaceID: "w1", Label: "logs"},
+			{ID: "w2:t1", WorkspaceID: "w2", Label: "main"},
+		},
+		Panes: []fyneapp.PaneInfo{
+			{ID: "w1:p1", TabID: "w1:t1", SessionID: "ses_1", Label: "shell", CWD: "/srv/api"},
+			{ID: "w1:p2", TabID: "w1:t1", SessionID: "ses_2", Label: "tests", CWD: "/srv/api"},
+			{ID: "w1:p3", TabID: "w1:t1", SessionID: "ses_3", Label: "server", CWD: "/srv/api"},
+			{ID: "w1:p4", TabID: "w1:t2", SessionID: "ses_4", Label: "journal", CWD: "/var/log"},
+		},
+		Layouts: []fyneapp.LayoutInfo{
+			{
+				TabID:         "w1:t1",
+				FocusedPaneID: "w1:p1",
+				Root: &fyneapp.LayoutNode{
+					Type:      "split",
+					Direction: "right",
+					Ratio:     0.6,
+					First:     &fyneapp.LayoutNode{Type: "pane", PaneID: "w1:p1"},
+					Second: &fyneapp.LayoutNode{
+						Type:      "split",
+						Direction: "down",
+						Ratio:     0.35,
+						First:     &fyneapp.LayoutNode{Type: "pane", PaneID: "w1:p2"},
+						Second:    &fyneapp.LayoutNode{Type: "pane", PaneID: "w1:p3"},
+					},
+				},
+			},
+			{
+				TabID:         "w1:t2",
+				FocusedPaneID: "w1:p4",
+				Root:          &fyneapp.LayoutNode{Type: "pane", PaneID: "w1:p4"},
+			},
+		},
+	}
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(json.RawMessage) (json.RawMessage, error) {
+		raw, err := json.Marshal(snap)
+		return raw, err
+	}
+
+	statusBar := fyneapp.NewStatusBar("0.1.0-test")
+	ws := fyneapp.NewWorkspaceView(fb, statusBar, "/home/tester")
+
+	if err := ws.Refresh(); err != nil {
+		t.Fatalf("Refresh() error: %v", err)
+	}
+
+	// Closed workspace excluded; active workspace shows attention badge.
+	summaries := ws.WorkspaceSummaries()
+	if len(summaries) != 2 {
+		t.Fatalf("WorkspaceSummaries() len = %d (%v), want 2", len(summaries), summaries)
+	}
+	if !strings.Contains(summaries[0], "api") || !strings.Contains(summaries[0], "blocked") {
+		t.Fatalf("first workspace summary = %q, want api + blocked", summaries[0])
+	}
+
+	// Verify recursive split tree: outer horizontal (0.6), inner vertical (0.35).
+	outer, ok := ws.PanesRoot().(*container.Split)
+	if !ok {
+		t.Fatalf("PanesRoot() = %T, want *container.Split", ws.PanesRoot())
+	}
+	if !outer.Horizontal || outer.Offset != 0.6 {
+		t.Fatalf("outer split Horizontal=%v Offset=%v, want true, 0.6", outer.Horizontal, outer.Offset)
+	}
+	inner, ok := outer.Trailing.(*container.Split)
+	if !ok {
+		t.Fatalf("outer.Trailing = %T, want nested *container.Split", outer.Trailing)
+	}
+	if inner.Horizontal || inner.Offset != 0.35 {
+		t.Fatalf("inner split Horizontal=%v Offset=%v, want false, 0.35", inner.Horizontal, inner.Offset)
+	}
+
+	// Deliver a live frame event to ses_2 and verify Terminal updates.
+	ws.HandleEvent(fyneapp.Event{
+		Name: desktop.EventFrame,
+		Data: desktop.Frame{
+			SessionID: "ses_2",
+			Frame: deskports.Frame{
+				Cols: 80,
+				Rows: [][]deskports.Run{{{Text: "PASS ok"}}},
+			},
+		},
+	})
+	term2 := ws.Terminal("ses_2")
+	if term2 == nil {
+		t.Fatal("Terminal(ses_2) is nil")
+	}
+	if got := term2.PlainText(); got != "PASS ok" {
+		t.Fatalf("Terminal(ses_2).PlainText() = %q, want %q", got, "PASS ok")
+	}
+
+	// Foreground notification sanitized into status bar (REQ-NTF-001).
+	ws.HandleEvent(fyneapp.Event{
+		Name: desktop.EventDaemon,
+		Data: desktop.Notification{
+			Method: "notification.posted",
+			Params: json.RawMessage(`{"title":"Build\u001b[31m","body":"done\nspoof\u202e"}`),
+		},
+	})
+	notice := statusBar.StatusText()
+	if !strings.Contains(notice, "Build") || !strings.Contains(notice, "done") {
+		t.Fatalf("status bar notice = %q, want title and body", notice)
+	}
+	assertNoUnsafeRunes(t, notice)
+
+	// Switching tabs detaches old sessions and focuses the new tab.
+	ws.FocusTab("w1:t2")
+	if ws.FocusedTabID() != "w1:t2" {
+		t.Fatalf("FocusedTabID() = %q, want w1:t2", ws.FocusedTabID())
+	}
+	if fb.callCount("tab.focus") != 1 {
+		t.Fatalf("tab.focus calls = %d, want 1", fb.callCount("tab.focus"))
+	}
+	detached := fb.detachedList()
+	if len(detached) != 3 {
+		t.Fatalf("detached sessions = %v, want 3 (ses_1, ses_2, ses_3)", detached)
+	}
+
+	// Live handoff reconnect sequence (REQ-HND-001).
+	snapBefore := fb.callCount("session.snapshot")
+	ws.HandleEvent(fyneapp.Event{Name: desktop.EventReconnecting})
+	if !strings.Contains(strings.ToLower(statusBar.StatusText()), "reconnect") {
+		t.Fatalf("status during reconnecting = %q, want reconnecting text", statusBar.StatusText())
+	}
+	ws.HandleEvent(fyneapp.Event{Name: desktop.EventReconnected, Data: map[string]any{"lost": []string{}}})
+	if fb.callCount("session.snapshot") <= snapBefore {
+		t.Fatal("expected session.snapshot refresh on EventReconnected")
+	}
+	if got := statusBar.StatusText(); got != "connected" {
+		t.Fatalf("status after clean reconnect = %q, want connected", got)
+	}
+	if len(fb.attachedList()) == 0 {
+		t.Fatal("expected active terminal sessions to be attached")
+	}
+
+	// Disconnected event updates status bar cleanly.
+	ws.HandleEvent(fyneapp.Event{Name: desktop.EventDisconnected})
+	if !strings.Contains(strings.ToLower(statusBar.StatusText()), "disconnect") {
+		t.Fatalf("status after disconnect = %q, want disconnected text", statusBar.StatusText())
+	}
+}
+
+func TestBlocksViewSanitizesForgedCommandsAndLoadsPlainOutput_REQ_TUI_001(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	fb := newFakeBridge()
+	fb.handlers["block.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[
+			{"id":"blk_1","command":"echo hi\u001b[31m\nFAKE\u202e\u200b","state":"finished","exit_code":0,"cwd":"/srv/\u001b[2Japp"},
+			{"id":"blk_2","command":"","state":"running","cwd":"/srv/app"}
+		]}`), nil
+	}
+	fb.handlers["block.get"] = func(params json.RawMessage) (json.RawMessage, error) {
+		var req struct {
+			BlockID string `json:"block_id"`
+			Include string `json:"include"`
+		}
+		_ = json.Unmarshal(params, &req)
+		if req.BlockID != "blk_1" || req.Include != "plain" {
+			t.Errorf("block.get params = %+v, want block_id=blk_1 include=plain", req)
+		}
+		return json.RawMessage(`{"output_plain":"hello\nworld\t42\u001b[31m"}`), nil
+	}
+
+	bv := fyneapp.NewBlocksView(fb, nil)
+	if err := bv.Refresh("ses_1"); err != nil {
+		t.Fatalf("BlocksView.Refresh() error: %v", err)
+	}
+
+	rows := bv.Items()
+	if len(rows) != 2 {
+		t.Fatalf("BlocksView.Items() len = %d, want 2", len(rows))
+	}
+	assertNoUnsafeRunes(t, rows[0].Command)
+	assertNoUnsafeRunes(t, rows[0].Meta)
+	if !strings.Contains(rows[0].Command, "echo hi") {
+		t.Fatalf("sanitized command = %q, want echo hi", rows[0].Command)
+	}
+	if rows[1].Command != "(no command)" {
+		t.Fatalf("empty command fallback = %q, want (no command)", rows[1].Command)
+	}
+
+	out, err := bv.SelectBlock("blk_1")
+	if err != nil {
+		t.Fatalf("SelectBlock(blk_1) error: %v", err)
+	}
+	if !strings.Contains(out, "hello\nworld\t42") || strings.Contains(out, "\x1b") {
+		t.Fatalf("block plain output = %q, want newlines/tabs kept and ESC stripped", out)
+	}
+	_ = fyne.NewSize(100, 100)
+}
+
+func assertNoUnsafeRunes(t *testing.T, s string) {
+	t.Helper()
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
+			t.Fatalf("string %q contains unsafe control/format rune %U", s, r)
+		}
+	}
+}

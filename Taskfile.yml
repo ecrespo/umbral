@@ -237,7 +237,7 @@ tasks:
       - UMBRALD={{.BIN}}/umbrald UMB={{.BIN}}/umb ./scripts/cli_roundtrip.sh
 
   desktop:
-    desc: 'REQ-DSK-001: build bin/umbral-desktop in a container with GTK 4 and WebKitGTK 6.0 (needs docker)'
+    desc: 'REQ-DSK-001 / REQ-DSK-004: build pure-Go Fyne bin/umbral-desktop in a Debian 12 OpenGL container with zero WebKitGTK (needs docker)'
     cmds:
       - ./packaging/desktop/build.sh
 
@@ -247,10 +247,10 @@ tasks:
       - ./packaging/desktop/syso.sh {{.CLI_ARGS}}
 
   desktop:smoke:
-    desc: 'REQ-DSK-001: the window draws a real daemon''s pane under xvfb (CI; WebKit''s sandbox needs user namespaces)'
+    desc: 'REQ-DSK-001 / REQ-DSK-004: the Fyne window draws a real daemon pane and trusts a held MCP server under xvfb + Mesa'
     deps: [build, desktop]
     cmds:
-      - UMBRALD={{.BIN}}/umbrald DESKTOP={{.BIN}}/umbral-desktop ./scripts/desktop_smoke.sh
+      - UMBRALD={{.BIN}}/umbrald UMB={{.BIN}}/umb DESKTOP={{.BIN}}/umbral-desktop ./scripts/desktop_smoke.sh
 
   clean:
     desc: Remove build and coverage artifacts

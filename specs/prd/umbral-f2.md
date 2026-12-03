@@ -92,7 +92,7 @@ The two MVP personas, plus:
 - [ ] Full Terminal Use: the `terminal_interact` tool and the input ownership lock with take-over.
 - [ ] Embedded model through yzma for the `fast` class.
 - [ ] Active AI: one-line suggestions on failed blocks from a local model.
-- [ ] Wails v3 desktop client: panes, blocks, threads, per-hunk diff approval, file tree.
+- [ ] Pure-Go Fyne v2 desktop client: panes, blocks, threads, per-hunk diff approval, file tree, MCP digest-pinned trust.
 - [ ] Live PTY handoff between daemon versions.
 - [ ] Remote daemons over SSH and federation of several machines in one client.
 - [ ] Windows: ConPTY, named pipe, PowerShell integration.
@@ -200,9 +200,10 @@ makes it ask (spike T-F2-00). So Umbral:
 
 ### 6.8 Desktop client (DSK) — F2c
 
-- **REQ-DSK-001** · MUST · ubiquitous — THE SYSTEM SHALL provide a Wails v3 desktop client that is a thin client of `umbrald` (DD-001): workspaces, tabs, split panes rendered from the daemon's screen state, blocks, threads, approvals and worktrees, using only the published protocol.
+- **REQ-DSK-001** · MUST · ubiquitous — THE SYSTEM SHALL provide a **Fyne v2 pure-Go** desktop client that is a thin client of `umbrald` (DD-001): workspaces, tabs, split panes rendered from the daemon's screen state (`vtframe`), blocks, threads, approvals, worktrees, and MCP server trust, using only the published protocol and requiring no embedded browser or OS WebView runtime.
 - **REQ-DSK-002** · MUST · event — WHEN an approval carries a diff, or the user opens a worktree's diff, the desktop client SHALL show it per hunk and let the user accept or reject individual hunks; THE SYSTEM SHALL apply only the accepted hunks.
 - **REQ-DSK-003** · MUST · ubiquitous — the desktop client SHALL show the thread's worktree as a file tree with changed files marked, and open a file read-only, or editable when the file is inside a worktree.
+- **REQ-DSK-004** · MUST · ubiquitous — THE SYSTEM's desktop client SHALL render `vtframe.Frame` terminal screens (styled runs, 256/truecolor foreground and background, cursor position, selection/copy-paste, keyboard input, and resize) natively in Fyne without a WebView, SHALL marshal all asynchronous daemon and frame callbacks onto Fyne's main thread (`fyne.Do`), and SHALL verify every primary view and security flow (terminal roundtrip, per-hunk worktree review + landing warnings, file editor save conflict, and MCP digest-pinned trust) with automated headless Fyne UI tests (`fyne.io/fyne/v2/test`) in addition to the live-daemon `xvfb` window smoke test.
 - **REQ-PKG-004** · MUST · event — WHEN the desktop client creates its window, THE SYSTEM SHALL set the Wayland `app_id` and the X11 `WM_CLASS` to `io.github.ecrespo.Umbral`.
 - **REQ-PKG-005** · MUST · ubiquitous — THE SYSTEM SHALL embed in the Windows executable an `.ico` with entries at 16, 20, 24, 32, 40, 48, 64 and 256 px, where the 16 and 24 px entries come from the hand-drawn sources.
 - **REQ-PKG-007** · MUST · ubiquitous — THE SYSTEM SHALL, on macOS, include an `Assets.car` compiled from `appicon.icon` (Icon Composer) with `CFBundleIconName = appicon`, and a fallback `icons.icns` for macOS ≤ 15.
@@ -332,7 +333,7 @@ Decided by the Tech Lead on 2026-10-22:
   `active` clears `full-auto` and leaves the thread's own mode (REQ-ORC-004).
 
 Still open, with the draft's default:
-- **Q-F2-06 — Wails v3 maturity.** v3 is still beta; F2c starts after F2a either way.
+- **Q-F2-06 — Desktop toolkit (decided 2026-12-02, ADR-0003):** Replaced Wails v3 with pure-Go Fyne v2 (`T-FYN-01` … `T-FYN-08`), eliminating WebKitGTK 6.0 and WebView2 runtime dependencies.
 - **Q-F2-07 — Semantic index.** Kept in F3 unless decided otherwise.
 
 ## 11. Constitution check
@@ -389,3 +390,4 @@ Still open, with the draft's default:
 | 0.25 | 2026-11-21 | E. Crespo (assisted draft) | Delta `2026-11-model-relay` (T-HRD-20), piece c: REQ-ACP-007's `confined` and its disclosure, REQ-ACP-009's `relay` entry |
 | 0.26 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-acp-permission-coverage` (T-HRD-26, lead L03 of the 2026-11-30 audit): REQ-ACP-004 — an approved permission covers the location its approval showed and those its own decision allowed; any other listed location is decided again |
 | 0.27 | 2026-12-01 | E. Crespo (assisted draft) | T-HRD-30 (lead L07 of the 2026-11-30 audit, addendum C of delta `2026-11-security-audit`): REQ-SBX-001 — an agent whose directory or `[sandbox] write` holds or lies inside a `.git` found walking up from it, or holds a repository below it, cannot be confined and is not launched |
+| 0.28 | 2026-12-03 | E. Crespo (assisted draft) | Folds ratified delta `2026-12-desktop-fyne` (`ADR-0003`, `T-FYN-01` … `T-FYN-08`): §6.8 amends `REQ-DSK-001` to pure-Go Fyne v2 (zero WebView/WebKitGTK/WebView2), adds `REQ-DSK-004` (native VT widget, `fyne.Do` marshaling, headless `fyne/v2/test` suite + `xvfb` smoke), and closes `Q-F2-06` |

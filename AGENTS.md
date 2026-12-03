@@ -6,7 +6,7 @@ repo. `CLAUDE.md` imports this file.
 ## What this repo is
 Umbral is a local-first agentic terminal in Go. It consists of:
 - `umbrald`: a daemon with PTY, VT (libghostty), blocks, agent, model gateway and MCP;
-- thin clients: Bubble Tea v2 TUI, `umb` CLI and, from F2, a Wails v3 desktop app.
+- thin clients: Bubble Tea v2 TUI, `umb` CLI and, from F2, a pure-Go Fyne v2 desktop app (`ADR-0003`).
 
 The specification package is complete and **phase F0 is closed (2026-09-26)**. `T-F0-01` …
 `T-F0-27` are implemented: the daemon, the store, JSON-RPC, PTY sessions, streaming, blocks,
@@ -42,7 +42,7 @@ written.
 | The socket-using packages under a macOS-length `TMPDIR` | `task test:portability` | now |
 | Build the `.deb` and verify it (T-PKG-03; needs `dpkg-deb`, `desktop-file-utils`) | `task deb` | now |
 | Install and use the `.deb` in a clean Ubuntu 26.04 container (needs docker) | `task deb:smoke` | now |
-| Build `bin/umbral-desktop` in a GTK 4 / WebKitGTK 6.0 container (needs docker) | `task desktop` | now |
+| Build `bin/umbral-desktop` in a Debian 12 OpenGL container with zero WebKitGTK (needs docker) | `task desktop` | now |
 | The desktop window draws a real daemon's pane under xvfb (CI) | `task desktop:smoke` | now |
 | Everything the pipeline runs | `task ci` | now |
 | Install the Go tools the gate needs | `task tools:install` | now |

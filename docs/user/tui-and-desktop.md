@@ -2,7 +2,7 @@
 
 Umbral ships two interactive clients over the same `umbrald` daemon:
 - **`umbral-tui`**: a fast terminal client built with Bubble Tea v2 and `libghostty-vt`.
-- **`umbral-desktop`**: a native Wails v3 window (GTK 4 / WebKitGTK 6.0 on Linux, native webviews on macOS/Windows) with per-hunk diff review and a file editor.
+- **`umbral-desktop`**: a native pure-Go Fyne v2 window (OpenGL/X11/Wayland on Linux, Cocoa on macOS, Win32 on Windows — zero WebView/WebKitGTK/WebView2) with Umbral's dark theme by default, per-hunk diff review, a file tree editor, and MCP digest-pinned trust.
 
 Both clients stay thin: `umbrald` owns all PTYs, blocks, workspaces, and agent threads. Closing either client leaves your sessions running, and both automatically reconnect across a live daemon handoff (`umbrald --takeover`).
 
@@ -75,7 +75,7 @@ When `[active_ai] enabled = true` in `config.toml`, a failed shell command produ
 
 ---
 
-## `umbral-desktop` (Wails v3)
+## `umbral-desktop` (Fyne v2)
 
 Launch the desktop window:
 
@@ -100,5 +100,5 @@ The window layout has three regions:
 ### Security properties of the desktop bridge
 
 - `internal/desktop.Bridge` exposes only an explicit allowlist of protocol methods (`desktop.Methods`); configuration, rule keys, skills, and adding/removing MCP servers remain CLI-only (`umb`).
-- Trusting an MCP server goes through dedicated `McpTools` / `TrustMcp` bridge methods that verify the digest drawn on screen matches the last listing handed to the page and disarm immediately on `CONFLICT`.
-- All daemon text is rendered via `textContent` under a strict Content Security Policy; navigation and drag-and-drop are blocked.
+- Trusting an MCP server goes through dedicated `McpTools` / `TrustMcp` bridge methods that verify the digest drawn on screen matches the last listing handed to `MCPView` and disarm immediately on `CONFLICT` or error.
+- All untrusted daemon and PTY metadata (block commands, tool names/descriptions/schemas, notifications) is sanitized (`SanitizeLine` / `SanitizeMultiline`, stripping control and Unicode bidi format runes) and rendered as native Fyne widgets with zero HTML/JavaScript execution surface.

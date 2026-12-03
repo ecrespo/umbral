@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds bin/umbral-desktop in the container of this directory's Dockerfile, with the host's Go
-# toolchain, module cache and libghostty-vt mounted at their own paths (the .pc file names an
-# absolute prefix). Run by `task desktop`. VERSION sets main.version.
+# Builds bin/umbral-desktop in the Debian 12 OpenGL container of this directory's Dockerfile
+# (zero GTK 4 / WebKitGTK 6.0 dependency, glibc >= 2.36 portability per ADR-0003 / REQ-DSK-004),
+# with the host's Go toolchain, module cache and libghostty-vt mounted at their own paths.
+# Run by `task desktop`. VERSION sets main.version.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -20,4 +21,8 @@ docker run --rm \
   -e PKG_CONFIG_PATH="$ghostty/share/pkgconfig" \
   -u "$(id -u):$(id -g)" umbral-desktop-build \
   sh -c "/goroot/bin/go vet ./... && /goroot/bin/go build -ldflags '-s -w -X main.version=$version' -o /src/bin/umbral-desktop ."
+if command -v ldd >/dev/null && ldd bin/umbral-desktop 2>/dev/null | grep -qiE 'webkit|gtk'; then
+  echo "desktop: FAIL — bin/umbral-desktop links WebKitGTK or GTK (violates REQ-DSK-004)" >&2
+  exit 1
+fi
 echo "desktop: bin/umbral-desktop"
