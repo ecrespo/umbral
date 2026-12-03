@@ -16,6 +16,8 @@ type BridgeClient interface {
 	Input(sessionID, data string) error
 	Resize(sessionID string, cols, rows int) error
 	Threads(workspaceID string) ([]desktop.ThreadRow, error)
+	McpTools(name string) (desktop.McpListing, error)
+	TrustMcp(name, digest string) (json.RawMessage, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

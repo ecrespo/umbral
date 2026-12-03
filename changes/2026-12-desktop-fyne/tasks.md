@@ -42,7 +42,7 @@
 - **Depends on:** T-FYN-04
 - **Done:** Headless `fyne/v2/test` suite verifies hunk rejection, landing warning banner + merge dialog warning list (clearing after rejecting the offending hunk), read-only vs. editable file open, and `sha256` save/conflict handling (`TestWorktreeReviewLandingWarnings_REQ_WT_003`, `TestFileTreeReadAndSaveLock_REQ_DSK_003`).
 
-### [ ] T-FYN-06 · MCP servers tab with digest-pinned trust
+### [x] 2026-12-03 T-FYN-06 · MCP servers tab with digest-pinned trust
 - **What:** Implement the MCP tab over `Bridge.McpTools` and `Bridge.TrustMcp` (`REQ-SEC-006`, parity with `T-HRD-40`): tab badge counting held servers from start, per-server status rows, `"Show tools"` clearing prior tools and displaying sanitized wrapped tool name/description/schema + `sha256:` digest, `"Trust these tools"` positioned after the last tool and submitting the exact rendered digest, and automatic clear + re-read requirement on `CONFLICT` or error.
 - **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-SEC-006
 - **Files:** `cmd/umbral-desktop/ui/mcp.go`, `cmd/umbral-desktop/ui/mcp_test.go`

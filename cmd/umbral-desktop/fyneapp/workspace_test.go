@@ -17,14 +17,16 @@ import (
 )
 
 type fakeBridge struct {
-	mu        sync.Mutex
-	handlers  map[string]func(json.RawMessage) (json.RawMessage, error)
-	threadsFn func(string) ([]desktop.ThreadRow, error)
-	calls     []string
-	attached  []string
-	detached  []string
-	inputs    []string
-	resizes   []string
+	mu         sync.Mutex
+	handlers   map[string]func(json.RawMessage) (json.RawMessage, error)
+	threadsFn  func(string) ([]desktop.ThreadRow, error)
+	mcpToolsFn func(string) (desktop.McpListing, error)
+	trustMcpFn func(string, string) (json.RawMessage, error)
+	calls      []string
+	attached   []string
+	detached   []string
+	inputs     []string
+	resizes    []string
 }
 
 func newFakeBridge() *fakeBridge {
@@ -80,6 +82,26 @@ func (f *fakeBridge) Threads(workspaceID string) ([]desktop.ThreadRow, error) {
 		return nil, nil
 	}
 	return fn(workspaceID)
+}
+
+func (f *fakeBridge) McpTools(name string) (desktop.McpListing, error) {
+	f.mu.Lock()
+	fn := f.mcpToolsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.McpListing{}, nil
+	}
+	return fn(name)
+}
+
+func (f *fakeBridge) TrustMcp(name, digest string) (json.RawMessage, error) {
+	f.mu.Lock()
+	fn := f.trustMcpFn
+	f.mu.Unlock()
+	if fn == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	return fn(name, digest)
 }
 
 func (f *fakeBridge) callCount(method string) int {

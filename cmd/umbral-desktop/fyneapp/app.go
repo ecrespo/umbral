@@ -38,6 +38,7 @@ type Shell struct {
 	approvals *ApprovalsView
 	worktrees *WorktreesView
 	files     *FilesView
+	mcp       *MCPView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -59,6 +60,9 @@ func (s *Shell) WorktreesView() *WorktreesView { return s.worktrees }
 
 // FilesView returns the mounted Files tree/editor side panel, or nil in standalone shell mode.
 func (s *Shell) FilesView() *FilesView { return s.files }
+
+// MCPView returns the mounted MCP servers side panel, or nil in standalone shell mode.
+func (s *Shell) MCPView() *MCPView { return s.mcp }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -99,6 +103,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	wv := NewWorktreesView(bridge, s.status)
 	wv.SetWindow(w)
 	fv := NewFilesView(bridge, s.status)
+	mv := NewMCPView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
@@ -115,17 +120,21 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			}
 		case "approval.requested":
 			_ = av.Refresh()
+		case "mcp.server_state":
+			mv.HandleServerState(params)
 		}
 	})
 
 	approvalsTab := container.NewTabItem("Approvals", av.Object())
 	worktreesTab := container.NewTabItem("Worktrees", wv.Object())
 	filesTab := container.NewTabItem("Files", fv.Object())
+	mcpTab := container.NewTabItem("MCP", mv.Object())
 	sideTabs := container.NewAppTabs(
 		container.NewTabItem("Threads", tv.Object()),
 		approvalsTab,
 		worktreesTab,
 		filesTab,
+		mcpTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
 	av.SetOnBadge(func(count int) {
@@ -133,6 +142,14 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			approvalsTab.Text = fmt.Sprintf("Approvals (%d)", count)
 		} else {
 			approvalsTab.Text = "Approvals"
+		}
+		sideTabs.Refresh()
+	})
+	mv.SetOnBadge(func(count int) {
+		if count > 0 {
+			mcpTab.Text = fmt.Sprintf("MCP (%d)", count)
+		} else {
+			mcpTab.Text = "MCP"
 		}
 		sideTabs.Refresh()
 	})
@@ -146,6 +163,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = wv.Refresh(ws.FocusedWorkspaceID())
 		case ti == filesTab:
 			_ = fv.Refresh(ws.FocusedWorkspaceID(), tv.ActiveThreadID())
+		case ti == mcpTab:
+			_ = mv.Refresh()
 		case ti.Text == "Blocks":
 			_ = bv.Refresh(ws.FocusedSessionID())
 		}
@@ -163,6 +182,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.approvals = av
 	s.worktrees = wv
 	s.files = fv
+	s.mcp = mv
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)
