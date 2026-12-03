@@ -5,7 +5,7 @@
 > Plan: `changes/2026-12-desktop-fyne/plan.md`.
 > Every task follows TDD-first: write failing headless Fyne tests (`fyne.io/fyne/v2/test`) or smoke assertions before implementation and verify mutations redden them.
 
-### [ ] T-FYN-01 · Fyne module bootstrap, Art. 9 dependency check, Umbral theme, and window identity (`WM_CLASS` / `app_id`)
+### [x] 2026-12-02 T-FYN-01 · Fyne module bootstrap, Art. 9 dependency check, Umbral theme, and window identity (`WM_CLASS` / `app_id`)
 - **What:** Pin `fyne.io/fyne/v2` (≥ v2.6) in `cmd/umbral-desktop/go.mod` (Art. 9 license/CVE check), create the Fyne app shell (`io.github.ecrespo.Umbral`), custom Umbral dark/light `fyne.Theme`, embedded kit icon (`//go:embed` verified against `CHECKSUMS.sha256`, no regeneration per `REQ-PKG-006`), `fyne.Do` event dispatcher over `desktop.Bridge`, and update `packaging/desktop/Dockerfile` from GTK4/WebKitGTK to OpenGL/X11/Wayland dev headers on the `glibc ≥ 2.36` baseline. Verify `WM_CLASS` (`xwininfo` under `xvfb`) and `set_app_id` (`WAYLAND_DEBUG=client`) equal `io.github.ecrespo.Umbral`.
 - **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-PKG-004, REQ-PKG-006
 - **Files:** `cmd/umbral-desktop/go.mod`, `cmd/umbral-desktop/go.sum`, `cmd/umbral-desktop/main.go`, `cmd/umbral-desktop/theme.go`, `cmd/umbral-desktop/icon_check_test.go`, `packaging/desktop/Dockerfile`, `scripts/desktop_imports.sh`

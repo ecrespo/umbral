@@ -162,11 +162,11 @@ jobs:
       - name: Build libghostty-vt (cgo dependency of the client's emulator)
         run: ./scripts/build_libghostty.sh
       - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
-      # The module of its own needs what Wails v3 links on Linux, and the smoke a display.
-      - name: GTK 4, WebKitGTK 6.0 and a virtual display
+      # The module of its own needs Wails v3 (until T-FYN-08) and Fyne v2 OpenGL/X11 headers on Linux.
+      - name: GTK 4, WebKitGTK 6.0, OpenGL/X11 and a virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth dbus-x11 x11-utils
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dri xvfb xauth dbus-x11 x11-utils
       # The runner's AppArmor forbids unprivileged user namespaces, and WebKit's web process
       # sandbox (bubblewrap) needs them: without this it aborts at start. A user's desktop
       # allows them for WebKit; the sandbox stays on.
@@ -194,6 +194,9 @@ jobs:
           go build -o bin/umbrald ./cmd/umbrald
           go build -o bin/umb ./cmd/umb
           (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop .)
+          (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop-fyne ./fyne)
+      - name: The Fyne window reports WM_CLASS io.github.ecrespo.Umbral (T-FYN-01, REQ-PKG-004)
+        run: ./scripts/fyne_wmclass_smoke.sh
       - name: The window draws a real daemon's pane and trusts a held MCP server
         run: ./scripts/desktop_smoke.sh
 
