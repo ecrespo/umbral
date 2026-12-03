@@ -47,13 +47,13 @@ mkdir -p "$WORK/run" "$WORK/data" "$WORK/config" "$WORK/state" "$WORK/cache" "$W
 chmod 700 "$WORK/run"
 export XDG_RUNTIME_DIR="$WORK/run" XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" \
   XDG_STATE_HOME="$WORK/state" XDG_CACHE_HOME="$WORK/cache" HOME="$WORK/home"
-unset UMBRAL_SESSION_ID
+unset UMBRAL_SESSION_ID WAYLAND_DISPLAY XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS
 
 fail() { echo "desktop_smoke: FAIL — $*" >&2; [ -f "$WORK/daemon.log" ] && tail -20 "$WORK/daemon.log" >&2; exit 1; }
 
-# xvfb has no GPU: WebKit renders with Mesa in software, so a host whose EGL is a GPU vendor's
-# (which aborts with EGL_BAD_PARAMETER on a virtual display) runs the smoke as CI's runner does.
-export LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+# xvfb has no GPU: software Mesa renders both OpenGL (Fyne) and WebKit, so a host whose EGL
+# is a GPU vendor's (which aborts on a virtual display) runs the smoke as CI's runner does.
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WEBKIT_DISABLE_DMABUF_RENDERER=1
 [ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 SOCKET="$XDG_RUNTIME_DIR/umbral/umbral.sock"
@@ -73,14 +73,24 @@ ANSWER=$((MARKER + 1))
 # While it is open, the X11 class of the window titled Umbral is read (REQ-PKG-004): the
 # desktop shows the kit's icon only when it matches the `.desktop` file's name.
 export DESKTOP WORK
+want='"io.github.ecrespo.Umbral" "io.github.ecrespo.Umbral"'
+export WANT_CLASS="$want"
+XVFB_WRAP=()
+if ldd "$DESKTOP" 2>/dev/null | grep -qi webkit; then
+  XVFB_WRAP=(dbus-run-session --)
+fi
 UMBRAL_DESKTOP_SMOKE="$MARKER" UMBRAL_DESKTOP_SMOKE_MCP=smokemcp GTK_A11Y=none \
-  timeout 120 xvfb-run -a dbus-run-session -- bash -c '
+  xvfb-run -a -- "${XVFB_WRAP[@]}" timeout 120 bash -c '
     "$DESKTOP" & pid=$!
-    # Polled for as long as the window lives, so a slow start is not a failure.
+    # Polled for as long as the window lives: keep the last non-empty WM_CLASS and stop once
+    # it matches WANT_CLASS (Fyne updates X11 WM_CLASS right after GLFW maps the window).
     while kill -0 "$pid" 2>/dev/null; do
-      xwininfo -root -tree 2>/dev/null | sed -n "s/^ *0x[0-9a-f]* \"Umbral\": (\(.*\)) .*/\1/p" >"$WORK/class"
-      [ -s "$WORK/class" ] && break
-      sleep 0.1
+      cls="$(xwininfo -root -tree 2>/dev/null | sed -n "s/^ *0x[0-9a-f]* \"Umbral\": (\(.*\)) .*/\1/p" | head -1)"
+      if [ -n "$cls" ]; then
+        printf "%s\n" "$cls" >"$WORK/class"
+        [ "$cls" = "$WANT_CLASS" ] && break
+      fi
+      sleep 0.05
     done
     wait "$pid"' >"$WORK/desktop.log" 2>&1 || {
     cat "$WORK/desktop.log" >&2
@@ -91,7 +101,6 @@ echo "desktop_smoke: the window drew smoke-$ANSWER, the shell's answer, from a r
 grep -q "smoke: mcp trusted" "$WORK/desktop.log" || { cat "$WORK/desktop.log" >&2; fail "the MCP tab did not trust smokemcp"; }
 "$UMB" mcp list | grep "smokemcp" | grep -qw "trusted" || { "$UMB" mcp list >&2; fail "the daemon does not read smokemcp trusted"; }
 echo "desktop_smoke: the MCP tab showed smokemcp held, drew its tool and trusted it; the daemon agrees"
-want='"io.github.ecrespo.Umbral" "io.github.ecrespo.Umbral"'
 class="$(head -1 "$WORK/class" 2>/dev/null || true)"
 [ "$class" = "$want" ] || fail "the window's WM_CLASS is ($class), want ($want)"
 echo "desktop_smoke: the window's WM_CLASS is ($class)"

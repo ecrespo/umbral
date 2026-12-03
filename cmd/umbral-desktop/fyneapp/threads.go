@@ -325,7 +325,7 @@ func (v *ThreadsView) renderList() {
 			}
 		}
 		v.mu.RUnlock()
-		params := map[string]string{"cwd": cwd}
+		params := map[string]string{paramCWD: cwd}
 		if wsID != "" {
 			params["workspace"] = wsID
 		}

@@ -252,6 +252,12 @@ tasks:
     cmds:
       - DESKTOP={{.BIN}}/umbral-desktop-fyne ./scripts/fyne_wmclass_smoke.sh
 
+  desktop:fyne:smoke:
+    desc: 'T-FYN-07 / REQ-DSK-004: the Fyne window draws a real daemon pane and trusts a held MCP server under xvfb + Mesa'
+    deps: [build, desktop:fyne]
+    cmds:
+      - UMBRALD={{.BIN}}/umbrald UMB={{.BIN}}/umb DESKTOP={{.BIN}}/umbral-desktop-fyne ./scripts/desktop_smoke.sh
+
   desktop:syso:
     desc: 'REQ-PKG-005: regenerate the Windows resource objects from the kit''s icon (runs the pinned go-winres; CLI_ARGS=--check compares instead)'
     cmds:

@@ -49,7 +49,7 @@
 - **Depends on:** T-FYN-03
 - **Done:** Headless `fyne/v2/test` suite verifies held badge count, sanitized rendering, digest-pinned trust success, and clearing/refusal on `CONFLICT` or stale digest (`TestFyneMcpTabTrustsDisplayedDigest_REQ_SEC_006`).
 
-### [ ] T-FYN-07 · End-to-end `xvfb` + Mesa smoke test, Windows `.exe` build check, and macOS build check
+### [x] 2026-12-03 T-FYN-07 · End-to-end `xvfb` + Mesa smoke test, Windows `.exe` build check, and macOS build check
 - **What:** Port the smoke-test driver hook (`--smoke-marker`, `--smoke-mcp` or env vars) into the Fyne client and update `scripts/desktop_smoke.sh`, `Taskfile.yml`, and `.github/workflows/ci.yml`:
   - Run `go test -race ./...` inside `cmd/umbral-desktop` (headless Fyne UI tests).
   - Run `scripts/desktop_smoke.sh` under `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1` against a real `umbrald`, verifying `WM_CLASS = io.github.ecrespo.Umbral`, live shell roundtrip (`echo smoke-$((marker+1))`), and trusting `scripts/fake_mcp_server.py` from the MCP tab.

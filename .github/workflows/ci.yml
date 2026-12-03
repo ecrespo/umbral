@@ -197,6 +197,8 @@ jobs:
           (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop-fyne ./fyne)
       - name: The Fyne window reports WM_CLASS io.github.ecrespo.Umbral (T-FYN-01, REQ-PKG-004)
         run: ./scripts/fyne_wmclass_smoke.sh
+      - name: The Fyne window draws a real daemon's pane and trusts a held MCP server (T-FYN-07)
+        run: DESKTOP=bin/umbral-desktop-fyne ./scripts/desktop_smoke.sh
       - name: The window draws a real daemon's pane and trusts a held MCP server
         run: ./scripts/desktop_smoke.sh
 
@@ -339,6 +341,7 @@ jobs:
           GOFLAGS: -tags=dynamic
         run: |
           (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -o "$RUNNER_TEMP/umbral-desktop.exe" .)
+          (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -o "$RUNNER_TEMP/umbral-desktop-fyne.exe" ./fyne)
           UMBRAL_DESKTOP_EXE="$(cygpath -w "$RUNNER_TEMP/umbral-desktop.exe")" \
             go test ./packaging/desktop/ -run TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 -v
 
@@ -396,6 +399,9 @@ jobs:
         run: go vet ./... && go test -race ./...
       - name: Build every binary
         run: go build ./...
+      - name: Build the Fyne desktop client on macOS (T-FYN-07, REQ-DSK-004)
+        if: runner.os == 'macOS'
+        run: (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop-fyne ./fyne)
       - name: F0 exit criterion 4 — the CLI round trip against a real daemon (T-F0-20)
         run: |
           go build -o bin/umbrald ./cmd/umbrald

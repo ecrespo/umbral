@@ -22,6 +22,7 @@ type fakeBridge struct {
 	threadsFn  func(string) ([]desktop.ThreadRow, error)
 	mcpToolsFn func(string) (desktop.McpListing, error)
 	trustMcpFn func(string, string) (json.RawMessage, error)
+	onInput    func(string, string)
 	calls      []string
 	attached   []string
 	detached   []string
@@ -63,7 +64,11 @@ func (f *fakeBridge) Detach(sessionID string) error {
 func (f *fakeBridge) Input(sessionID, data string) error {
 	f.mu.Lock()
 	f.inputs = append(f.inputs, sessionID+":"+data)
+	fn := f.onInput
 	f.mu.Unlock()
+	if fn != nil {
+		fn(sessionID, data)
+	}
 	return nil
 }
 

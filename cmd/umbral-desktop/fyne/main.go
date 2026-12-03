@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 
 	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
@@ -27,16 +29,19 @@ func main() {
 }
 
 func run(ver string) error {
+	smokeMarker := os.Getenv("UMBRAL_DESKTOP_SMOKE")
+	smokeMCP := os.Getenv("UMBRAL_DESKTOP_SMOKE_MCP")
+	if smokeMarker != "" {
+		if _, err := fyneapp.ValidateSmokeMarker(smokeMarker); err != nil {
+			return err
+		}
+	}
+
 	a := app.NewWithID(fyneapp.AppID)
 	fyneapp.ConfigureApp(a)
 	w, shell := fyneapp.NewShellWindow(a, ver)
 
-	// Set X11 WM_CLASS = io.github.ecrespo.Umbral once the native window handle is mapped
-	// (REQ-PKG-004); Wayland app_id is already set from AppID by Fyne's GLFW driver.
-	a.Lifecycle().SetOnStarted(func() {
-		applyWindowClass(w, fyneapp.AppID)
-	})
-
+	var bridge *desktop.Bridge
 	if os.Getenv("UMBRAL_FYNE_NO_DAEMON") == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		c, err := client.Connect(ctx, client.Options{ClientKind: client.ClientKindDesktop})
@@ -57,14 +62,14 @@ func run(ver string) error {
 			}
 			return client.NewUnboundedStream(rc), nil
 		}
-		bridge := desktop.NewReconnecting(stream, redial, dispatcher, vtframe.New)
+		bridge = desktop.NewReconnecting(stream, redial, dispatcher, vtframe.New)
 		homeDir, err := os.UserHomeDir()
 		if err != nil {
 			homeDir = "/"
 		}
 		shell.MountWorkspace(w, bridge, homeDir)
 		shell.SetStatus("connected")
-		_ = shell.WorkspaceView().Refresh()
+		_ = shell.WorkspaceView().EnsureInitialWorkspace()
 		_ = shell.ApprovalsView().Refresh()
 		_ = shell.MCPView().Refresh()
 		defer func() {
@@ -75,6 +80,34 @@ func run(ver string) error {
 		shell.SetStatus("standalone")
 	}
 
+	smokeDone := make(chan error, 1)
+	// Set X11 WM_CLASS = io.github.ecrespo.Umbral once the native window handle is mapped
+	// (REQ-PKG-004); Wayland app_id is already set from AppID by Fyne's GLFW driver.
+	a.Lifecycle().SetOnStarted(func() {
+		applyWindowClass(w, fyneapp.AppID)
+		if smokeMarker != "" && bridge != nil {
+			go func() {
+				// Allow one beat for the X11 WM_CLASS property to settle for xwininfo.
+				time.Sleep(200 * time.Millisecond)
+				err := fyneapp.RunSmoke(context.Background(), shell, bridge, fyneapp.SmokeConfig{
+					Marker:  smokeMarker,
+					MCPName: smokeMCP,
+					OnLog:   func(msg string) { log.Print(msg) },
+				})
+				if err != nil {
+					log.Printf("smoke: %v", err)
+				}
+				smokeDone <- err
+				fyne.Do(a.Quit)
+			}()
+		}
+	})
+
 	w.ShowAndRun()
-	return nil
+	select {
+	case err := <-smokeDone:
+		return err
+	default:
+		return nil
+	}
 }

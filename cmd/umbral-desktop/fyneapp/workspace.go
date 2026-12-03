@@ -21,6 +21,7 @@ const (
 	defaultAttachCols = 80
 	defaultAttachRows = 24
 	paramPaneID       = "pane_id"
+	paramCWD          = "cwd"
 )
 
 // Snapshot mirrors the `session.snapshot` payload returned by umbrald (API §5.3).
@@ -224,6 +225,33 @@ func (v *WorkspaceView) Refresh() error {
 	}
 	v.ApplySnapshot(snap)
 	return nil
+}
+
+// EnsureInitialWorkspace refreshes the snapshot and creates a starter workspace in the user's
+// home directory when the daemon currently has no open workspaces (REQ-DSK-001).
+func (v *WorkspaceView) EnsureInitialWorkspace() error {
+	if err := v.Refresh(); err != nil {
+		return err
+	}
+	v.mu.RLock()
+	hasOpen := false
+	for _, ws := range v.snap.Workspaces {
+		if ws.ClosedAt == nil {
+			hasOpen = true
+			break
+		}
+	}
+	v.mu.RUnlock()
+	if hasOpen || v.bridge == nil {
+		return nil
+	}
+	if err := callJSON(v.bridge, "workspace.create", map[string]string{paramCWD: v.focusedCWD()}, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.Refresh()
 }
 
 // ApplySnapshot updates the sidebar and active tab split tree from snap.
@@ -451,7 +479,7 @@ func (v *WorkspaceView) rebuildTree() {
 			return
 		}
 		cwd := v.focusedCWD()
-		if err := callJSON(v.bridge, "workspace.create", map[string]string{"cwd": cwd}, nil); err != nil && v.status != nil {
+		if err := callJSON(v.bridge, "workspace.create", map[string]string{paramCWD: cwd}, nil); err != nil && v.status != nil {
 			v.status.ShowError(err)
 			return
 		}
