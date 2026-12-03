@@ -2195,8 +2195,10 @@ enforces both rules, with `mustCases` pinned to the 20 MUST rows above.
 ## 9. Migration / Rollout Plan
 
 - New project, no data migration.
-- 0.1 distribution:
-  - Linux binaries (tar.gz + `.deb`) and macOS (tar.gz, unsigned in 0.1);
+- 0.1 distribution (ratified delta `2026-12-distribution-packages`, `REQ-PKG-010` … `REQ-PKG-016`):
+  - **Linux (headless CLI/TUI vs. Desktop split):** Debian & Ubuntu `.deb` (`umbral` + `umbral-desktop`), Fedora `.rpm` (`umbral` + `umbral-desktop`), universal desktop formats (Flatpak `.flatpak`, Snap `.snap` classic, AppImage `.AppImage`), and generic `.tar.gz`;
+  - **macOS (headless CLI/TUI vs. Desktop split):** `arm64` `.tar.gz` (CLI/TUI + daemon + `launchd`) and `.dmg` (`Umbral.app` desktop bundle), attested via Sigstore and unsigned/unnotarized in 0.1;
+  - **Windows 11:** `x86_64` per-user `.exe` installer (attested via Sigstore; Authenticode optional in 0.1);
   - `umbrald` as a user service (`systemd --user` / `launchd`).
 - Compatibility: `protocol_version = 1`, N and N-1 supported (API Spec §9).
 
@@ -2553,6 +2555,10 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
   (a prerelease's `~` becomes `-`; the control file keeps `0.1.0~rc.1`), and the check refuses
   any asset whose name GitHub would change. The macOS archive is attested and not notarised.
   Its first run, T-REL-03 on `v0.1.0-rc.1`, found that rename.
+- **Multi-platform 0.1.0 packages (`T-PKG-09` … `T-PKG-15`, ratified delta `2026-12-distribution-packages`):**
+  - **CLI/TUI vs. Desktop split:** on Linux (`.deb`, `.rpm`) the headless `umbral` package ships only `umbrald`, `umb`, `umbral-tui`, icons, the TUI `.desktop`, and `umbrald.service` (no GTK/WebKit dependency), while `umbral-desktop` is a separate package depending on `umbral` and the desktop runtime. On macOS, `.tar.gz` stays headless CLI/TUI + `launchd`, while `.dmg` ships `Umbral.app`. Flatpak (`.flatpak`), Snap (`.snap`, `confinement: classic`), and AppImage (`.AppImage`, bundling `libffi.so.8`) are self-contained Linux desktop packages that also expose `umb`/`umbrald`/`umbral-tui`. Windows ships a per-user `x86_64` `.exe` installer (`%LOCALAPPDATA%\Programs\Umbral`, user `PATH`, Start Menu, WebView2 check, optional desktop component).
+  - **Linux glibc baseline:** release Linux binaries for `.deb`, `.rpm`, and `.AppImage` compile against a Debian-stable glibc baseline (`glibc ≥ 2.36`) so one binary set installs cleanly across Debian 12/13, Ubuntu 24.04/26.04, and Fedora.
+  - **Verification & release:** each format adds `packaging/<format>/` build, check, selftest, and clean-container/runner smoke scripts, plus `SHA256SUMS` and Sigstore provenance + CycloneDX SBOM attestations in `.github/workflows/release.yml` (`REQ-PKG-009`).
 
 ## 10. Open Questions
 
@@ -2696,3 +2702,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.121 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-39): §5.3e — the extensions view marks held tools, and ctrl+w / ctrl+v trust a server from the agent panel, pinned to the digest the frame drew whole in cells, re-armed by ctrl+w after a refused trust |
 | 1.122 | 2026-12-01 | E. Crespo (assisted draft) | Delta `2026-12-mcp-trust-pin` decision 7 (T-HRD-40): §5.3h — the desktop's MCP tab, `Bridge.McpTools` and `Bridge.TrustMcp`, a digest the bridge recorded and the page drew; `desktop.Methods` gains `mcp.server.list` only; the xvfb smoke trusts a held fake MCP server from the tab |
 | 1.123 | 2026-12-02 | E. Crespo (assisted draft) | T-HRD-41 (delta `2026-11-security-audit`, addendum J): §5.2 `worktrees`, §5.3h and §9.4 — `worktree.diff` and `worktree.reject_hunks` warn on added or modified files under `core.hooksPath` or named by `core.fsmonitor` inside the repository; `umb worktree diff`/`merge` and the desktop's Worktrees review show the warning |
+| 1.124 | 2026-12-02 | E. Crespo (assisted draft) | Ratifies delta `2026-12-distribution-packages` (`T-PKG-09` … `T-PKG-15`): §9 and §9.3 — 0.1.0 multi-platform packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`), glibc baseline, and CLI/TUI (`umbral`) vs. Desktop (`umbral-desktop`) separation on Linux and macOS |

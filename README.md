@@ -55,8 +55,9 @@ detailed status.
   (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
   `umbral-desktop` is built and smoke-tested in CI.
 - **Packaging.** A `.deb` with a `systemd --user` unit, and tar.gz archives for Linux and
-  macOS, each built and checked in CI. A release workflow that signs what a tag builds, and
-  checks the checksums and attestations before it publishes, is written and has not run yet.
+  macOS, each built and checked in CI. The release workflow (`T-REL-03`) has been verified
+  end-to-end on draft release `v0.1.0-rc.2` (checksums, SLSA and CycloneDX attestations, and
+  stray-commit tag refusal).
 - **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
   shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
   and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
@@ -80,14 +81,10 @@ detailed status.
 **What is open** — the [hardening tasks](specs/tasks/umbral-hardening-tasks.md):
 
 - **Release 0.1 gates, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`),
-  the F1 manual QA walk (`T-REL-02`), and the release workflow's first run (`T-REL-03`), a
-  `v0.1.0-rc.1` tag whose draft release is read and one download checked.
-- **The rule-signing key's last check** (`T-HRD-01`): the trust seed carries the project's key;
-  what is left is a bundle signed with it accepted by a daemon and one signed with another
-  key refused.
-- **A warning in the worktree review** (`T-HRD-41`): when an approved diff brings a git hook
-  or fsmonitor file the user's configuration names by a relative path, the review says that
-  landing will run it.
+  and the F1 manual QA walk (`T-REL-02`).
+- **The rule-signing key's last check** (`T-HRD-01`): the trust seed carries the project's key
+  and a bundle signed by another key is verified refused; what is left is signing a test bundle
+  with the offline release key and confirming a daemon accepts it.
 - **Smaller items:** the macOS app icon (`T-PKG-05`), and the fourteen areas the audit left
   for a second run (Windows IPC, `internal/integrations`, the OpenRouter adapter, among others).
 - **Verdicts still to give:** the F2b … F2f slices are built and not yet closed, and the F2b
@@ -184,6 +181,11 @@ flowchart LR
 
 | Document | Purpose |
 |---|---|
+| [`docs/index.md`](docs/index.md) | full documentation home: user guides, CLI/daemon/config/protocol references, and architecture |
+| [`docs/user/installation.md`](docs/user/installation.md) & [`quickstart.md`](docs/user/quickstart.md) | install Umbral (Linux, macOS, Windows, or from source) and run your first session |
+| [`docs/reference/cli.md`](docs/reference/cli.md) | complete `umb` CLI reference (commands, flags, exit codes, scripting) |
+| [`docs/reference/configuration.md`](docs/reference/configuration.md) | `config.toml` and `models.toml` schema, defaults, and bounds |
+| [`docs/reference/protocol.md`](docs/reference/protocol.md) | JSON-RPC 2.0 transport, handshake, error codes, notifications, and live schema |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | research (Warp, Wave, Crush, Zed/ACP) and conceptual architecture |
 | [`docs/adr/`](docs/adr/) | architectural style (ADR-0001) and orchestration surface (ADR-0002) |
 | [`specs/constitution.md`](specs/constitution.md) | non-negotiable principles |
