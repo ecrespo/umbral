@@ -111,6 +111,7 @@ type WorkspaceView struct {
 	workspaceSummaries []string
 	panesRoot          fyne.CanvasObject
 	onPaneFocus        func(paneID, sessionID string)
+	onDaemonNotify     func(method string, params []byte)
 
 	treeBox    *fyne.Container
 	treeScroll *container.Scroll
@@ -137,6 +138,13 @@ func NewWorkspaceView(bridge BridgeClient, status *StatusBar, homeDir string) *W
 func (v *WorkspaceView) SetOnPaneFocus(fn func(paneID, sessionID string)) {
 	v.mu.Lock()
 	v.onPaneFocus = fn
+	v.mu.Unlock()
+}
+
+// SetOnDaemonNotification registers a listener for daemon notifications (threads, approvals, MCP).
+func (v *WorkspaceView) SetOnDaemonNotification(fn func(method string, params []byte)) {
+	v.mu.Lock()
+	v.onDaemonNotify = fn
 	v.mu.Unlock()
 }
 
@@ -360,6 +368,12 @@ func (v *WorkspaceView) handleDaemonNotification(data any) {
 
 	if isTreeNotification(n.Method) {
 		_ = v.Refresh()
+	}
+	v.mu.RLock()
+	cb := v.onDaemonNotify
+	v.mu.RUnlock()
+	if cb != nil {
+		cb(n.Method, n.Params)
 	}
 }
 

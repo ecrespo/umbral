@@ -26,7 +26,7 @@
 - **Depends on:** T-FYN-02
 - **Done:** Headless `fyne/v2/test` suite verifies workspace switching, recursive split rendering, block sanitization (no control/bidi escapes), foreground notification display, and re-attach after `reconnecting` → `reconnected` (`TestWorkspaceSplitsAndReconnect_REQ_DSK_001`).
 
-### [ ] T-FYN-04 · Threads, approvals (per-hunk), and sandbox confinement disclosure
+### [x] 2026-12-02 T-FYN-04 · Threads, approvals (per-hunk), and sandbox confinement disclosure
 - **What:** Implement the Threads & Approvals view over `Bridge.Threads` (`REQ-ORC-003`): workspace-scoped thread list with `attention_state`, `queued` count, worktree indicator, message stream, prompt input, cancel button, sandbox confinement/degraded notice (`REQ-SBX-003`/`006`), and approval cards with per-hunk checkboxes sending selected hunk IDs on approve-once (`approval.respond`) while requiring all hunks on approve-for-thread.
 - **REQ:** REQ-DSK-001, REQ-DSK-002, REQ-ORC-003, REQ-SBX-003, REQ-SBX-006
 - **Files:** `cmd/umbral-desktop/ui/threads.go`, `cmd/umbral-desktop/ui/approvals.go`, `cmd/umbral-desktop/ui/threads_test.go`

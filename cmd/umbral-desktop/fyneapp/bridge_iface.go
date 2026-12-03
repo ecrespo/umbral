@@ -3,6 +3,8 @@ package fyneapp
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/ecrespo/umbral/internal/desktop"
 )
 
 // BridgeClient is the narrow RPC and terminal surface satisfied by *internal/desktop.Bridge
@@ -13,6 +15,7 @@ type BridgeClient interface {
 	Detach(sessionID string) error
 	Input(sessionID, data string) error
 	Resize(sessionID string, cols, rows int) error
+	Threads(workspaceID string) ([]desktop.ThreadRow, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

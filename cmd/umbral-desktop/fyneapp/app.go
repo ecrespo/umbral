@@ -1,6 +1,8 @@
 package fyneapp
 
 import (
+	"fmt"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
@@ -32,6 +34,8 @@ func ConfigureApp(a fyne.App) *UmbralTheme {
 type Shell struct {
 	status    *StatusBar
 	workspace *WorkspaceView
+	threads   *ThreadsView
+	approvals *ApprovalsView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -41,6 +45,12 @@ func (s *Shell) StatusBar() *StatusBar { return s.status }
 
 // WorkspaceView returns the mounted workspace/split controller, or nil in standalone shell mode.
 func (s *Shell) WorkspaceView() *WorkspaceView { return s.workspace }
+
+// ThreadsView returns the mounted Threads side panel, or nil in standalone shell mode.
+func (s *Shell) ThreadsView() *ThreadsView { return s.threads }
+
+// ApprovalsView returns the mounted Approvals side panel, or nil in standalone shell mode.
+func (s *Shell) ApprovalsView() *ApprovalsView { return s.approvals }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -76,14 +86,53 @@ func NewShellWindow(a fyne.App, version string) (fyne.Window, *Shell) {
 // MountWorkspace wires the 3-column workspace shell (sidebar | split panes | side panel) to bridge.
 func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir string) {
 	ws := NewWorkspaceView(bridge, s.status, homeDir)
+	tv := NewThreadsView(bridge, s.status)
+	av := NewApprovalsView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
+
+	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
 	ws.SetOnPaneFocus(func(_, sessionID string) {
 		_ = bv.Refresh(sessionID)
 	})
+	ws.SetOnDaemonNotification(func(method string, params []byte) {
+		switch method {
+		case "thread.delta":
+			tv.HandleDelta(params)
+		case "thread.attention_changed", "thread.turn_finished":
+			if tv.ActiveThreadID() == "" {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+			}
+		case "approval.requested":
+			_ = av.Refresh()
+		}
+	})
 
+	approvalsTab := container.NewTabItem("Approvals", av.Object())
 	sideTabs := container.NewAppTabs(
+		container.NewTabItem("Threads", tv.Object()),
+		approvalsTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
+	av.SetOnBadge(func(count int) {
+		if count > 0 {
+			approvalsTab.Text = fmt.Sprintf("Approvals (%d)", count)
+		} else {
+			approvalsTab.Text = "Approvals"
+		}
+		sideTabs.Refresh()
+	})
+	sideTabs.OnSelected = func(ti *container.TabItem) {
+		switch ti.Text {
+		case "Threads":
+			_ = tv.Refresh(ws.FocusedWorkspaceID())
+		case "Blocks":
+			_ = bv.Refresh(ws.FocusedSessionID())
+		default:
+			if ti == approvalsTab {
+				_ = av.Refresh()
+			}
+		}
+	}
 
 	centerRight := container.NewHSplit(ws.PanesObject(), sideTabs)
 	centerRight.SetOffset(0.72)
@@ -93,6 +142,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 
 	root := container.NewBorder(s.status.Object(), nil, nil, nil, mainSplit)
 	s.workspace = ws
+	s.threads = tv
+	s.approvals = av
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)

@@ -17,13 +17,14 @@ import (
 )
 
 type fakeBridge struct {
-	mu       sync.Mutex
-	handlers map[string]func(json.RawMessage) (json.RawMessage, error)
-	calls    []string
-	attached []string
-	detached []string
-	inputs   []string
-	resizes  []string
+	mu        sync.Mutex
+	handlers  map[string]func(json.RawMessage) (json.RawMessage, error)
+	threadsFn func(string) ([]desktop.ThreadRow, error)
+	calls     []string
+	attached  []string
+	detached  []string
+	inputs    []string
+	resizes   []string
 }
 
 func newFakeBridge() *fakeBridge {
@@ -69,6 +70,16 @@ func (f *fakeBridge) Resize(sessionID string, _, _ int) error {
 	f.resizes = append(f.resizes, sessionID)
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeBridge) Threads(workspaceID string) ([]desktop.ThreadRow, error) {
+	f.mu.Lock()
+	fn := f.threadsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn(workspaceID)
 }
 
 func (f *fakeBridge) callCount(method string) int {
