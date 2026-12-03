@@ -33,7 +33,7 @@
 - **Depends on:** T-FYN-03
 - **Done:** Headless `fyne/v2/test` suite verifies thread focus/unfocus lifecycle, partial hunk approval payload (`hunks` field), approve-for-thread all-hunks invariant, and confinement disclosure text (`TestApprovalHunkSelection_REQ_DSK_002`, `TestThreadsViewTracksWorkspaceAttention_REQ_ORC_003`).
 
-### [ ] T-FYN-05 · Worktree per-hunk review, landing hook/`fsmonitor` warnings, and file tree editor
+### [x] 2026-12-03 T-FYN-05 · Worktree per-hunk review, landing hook/`fsmonitor` warnings, and file tree editor
 - **What:** Implement the Worktrees review view (`REQ-DSK-002`, `REQ-WT-003`, `T-HRD-41`) and Files view (`REQ-DSK-003`):
   - Worktrees: unified diff grouped by file and hunk with checkboxes, `"Reject unchecked"` (`worktree.reject_hunks` with `revision`), landing warning banner + offending file markers when `warnings` is present, Merge confirmation dialog repeating every warned path, and Discard confirmation.
   - Files: `widget.Tree` over `worktree.files` with changed-file badges, file viewer/editor backed by `worktree.read_file` (read-only unless `editable`), and `"Save"` sending `worktree.write_file` with optimistic-lock `sha256` and conflict feedback.

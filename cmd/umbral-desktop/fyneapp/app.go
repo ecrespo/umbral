@@ -36,6 +36,8 @@ type Shell struct {
 	workspace *WorkspaceView
 	threads   *ThreadsView
 	approvals *ApprovalsView
+	worktrees *WorktreesView
+	files     *FilesView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -51,6 +53,12 @@ func (s *Shell) ThreadsView() *ThreadsView { return s.threads }
 
 // ApprovalsView returns the mounted Approvals side panel, or nil in standalone shell mode.
 func (s *Shell) ApprovalsView() *ApprovalsView { return s.approvals }
+
+// WorktreesView returns the mounted Worktrees review side panel, or nil in standalone shell mode.
+func (s *Shell) WorktreesView() *WorktreesView { return s.worktrees }
+
+// FilesView returns the mounted Files tree/editor side panel, or nil in standalone shell mode.
+func (s *Shell) FilesView() *FilesView { return s.files }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -88,6 +96,9 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	ws := NewWorkspaceView(bridge, s.status, homeDir)
 	tv := NewThreadsView(bridge, s.status)
 	av := NewApprovalsView(bridge, s.status)
+	wv := NewWorktreesView(bridge, s.status)
+	wv.SetWindow(w)
+	fv := NewFilesView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
@@ -108,9 +119,13 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	})
 
 	approvalsTab := container.NewTabItem("Approvals", av.Object())
+	worktreesTab := container.NewTabItem("Worktrees", wv.Object())
+	filesTab := container.NewTabItem("Files", fv.Object())
 	sideTabs := container.NewAppTabs(
 		container.NewTabItem("Threads", tv.Object()),
 		approvalsTab,
+		worktreesTab,
+		filesTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
 	av.SetOnBadge(func(count int) {
@@ -122,15 +137,17 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		sideTabs.Refresh()
 	})
 	sideTabs.OnSelected = func(ti *container.TabItem) {
-		switch ti.Text {
-		case "Threads":
+		switch {
+		case ti.Text == "Threads":
 			_ = tv.Refresh(ws.FocusedWorkspaceID())
-		case "Blocks":
+		case ti == approvalsTab:
+			_ = av.Refresh()
+		case ti == worktreesTab:
+			_ = wv.Refresh(ws.FocusedWorkspaceID())
+		case ti == filesTab:
+			_ = fv.Refresh(ws.FocusedWorkspaceID(), tv.ActiveThreadID())
+		case ti.Text == "Blocks":
 			_ = bv.Refresh(ws.FocusedSessionID())
-		default:
-			if ti == approvalsTab {
-				_ = av.Refresh()
-			}
 		}
 	}
 
@@ -144,6 +161,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.workspace = ws
 	s.threads = tv
 	s.approvals = av
+	s.worktrees = wv
+	s.files = fv
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)
