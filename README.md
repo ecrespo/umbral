@@ -47,7 +47,7 @@ detailed status.
     mediated, and a policy router.
   - *F2b:* `terminal_interact` on the thread's PTY, an embedded llama.cpp provider, and Active
     AI suggestions from a local model.
-  - *F2c:* a Wails v3 desktop client with per-hunk review and a file tree.
+  - *F2c:* a pure-Go Fyne v2 desktop client (zero WebView/WebKitGTK/WebView2) with per-hunk review, a file tree editor, and MCP digest-pinned trust.
   - *F2d:* live handoff of running sessions to a new daemon, and remote daemons over ssh.
   - *F2e:* Windows 11 (named pipe, ConPTY, Job Objects, PowerShell 7).
   - *F2f:* declarative plugins and pane graphics.
@@ -170,7 +170,7 @@ flowchart LR
 | F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ✅ closed 2026-10-22 |
 | F2a Orchestration | worktrees, parallel threads, `full-auto`, ACP-hosted agents, policy router | ✅ closed 2026-10-24 |
 | F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | 🧪 built, awaiting close |
-| F2c Desktop | Wails v3 client, per-hunk review, file tree | 🧪 built, awaiting close |
+| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust | 🧪 built & smoke-tested, awaiting Wayland QA walk |
 | F2d Handoff and remote | live PTY handoff, remote daemons over ssh | 🧪 built, awaiting close |
 | F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
 | F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |

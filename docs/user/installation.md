@@ -1,6 +1,6 @@
 # Installation
 
-Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbral-tui` (terminal UI) — plus the optional `umbral-desktop` (Wails v3) desktop client.
+Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbral-tui` (terminal UI) — plus the optional `umbral-desktop` (pure-Go Fyne v2) desktop client.
 
 ## System and runtime requirements
 
@@ -23,16 +23,16 @@ Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbra
   - **Shell integration (command blocks):** `bash`, `zsh`, `fish` (Linux/macOS), or **PowerShell 7** (`pwsh` on Windows).
   - **Git ≥ 2.34** (recommended): required for git context awareness and per-thread git worktrees (`umb worktree`).
   - **OS Keyring** (recommended for remote model API keys): Secret Service (`gnome-keyring` / `kwallet` / `libsecret`) on Linux, Keychain on macOS, or Windows Credential Manager. Headless servers without a keyring can opt in to `[secrets] allow_env = true` in `config.toml`.
-- **Desktop client (`umbral-desktop`):**
-  - **Linux:** GTK 4 and WebKitGTK 6.0 (provided by the OS or Flatpak GNOME runtime).
-  - **macOS:** Built-in WKWebView.
-  - **Windows:** Microsoft Edge WebView2 Runtime (pre-installed on Windows 11; checked by the `.exe` installer).
+- **Desktop client (`umbral-desktop` — pure-Go Fyne v2, zero WebView):**
+  - **Linux:** Standard OpenGL (`libGL`) and X11/Wayland system libraries (no GTK 4 or WebKitGTK 6.0 required).
+  - **macOS:** Native Cocoa/Metal/OpenGL system frameworks (no WKWebView).
+  - **Windows:** Native Win32/OpenGL (no Microsoft Edge WebView2 Runtime required).
 - **Local AI models (optional):**
   - Ollama, `llama.cpp` (`llama-server --jinja`), LM Studio, or embedded GGUF via `task deps:llama`. Recommended ≥ 16 GB RAM (or VRAM) for local 7B–20B coding models; Umbral itself holds ~38 MiB RSS at idle with 5 live panes.
 
 ## Package matrix (release 0.1.0)
 
-On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbral`)** packages from **Desktop GUI (`umbral-desktop`)** packages so servers and terminal-only installs never pull GTK 4 / WebKitGTK 6.0 or GUI app bundles.
+On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbral`)** packages from **Desktop GUI (`umbral-desktop`)** packages so servers and terminal-only installs never pull GUI/OpenGL runtime libraries or desktop app bundles.
 
 | Format | Target platform | Scope | Status | Requirement / Task |
 |---|---|---|---|---|
@@ -205,7 +205,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.github.ecrespo.umbr
 Once `T-PKG-14` (`REQ-PKG-015`) ships:
 
 1. Download and verify `Umbral-<version>-windows-amd64-setup.exe`.
-2. Run the installer. By default it installs per-user into `%LOCALAPPDATA%\Programs\Umbral` (no administrator elevation required), adds the directory to your user `PATH`, creates Start Menu shortcuts with the embedded multi-resolution Umbral icon (`REQ-PKG-005`), checks for the Microsoft Edge WebView2 Runtime, and registers clean uninstallation in *Apps & Features*.
+2. Run the installer. By default it installs per-user into `%LOCALAPPDATA%\Programs\Umbral` (no administrator elevation required), adds the directory to your user `PATH`, creates Start Menu shortcuts with the embedded multi-resolution Umbral icon (`REQ-PKG-005`), requires no WebView2 Runtime, and registers clean uninstallation in *Apps & Features*.
 3. For automated/unattended installs, the installer supports silent installation and uninstallation.
 
 ### Building on Windows 11 today
@@ -226,7 +226,7 @@ Windows support uses ConPTY, Job Objects, PowerShell 7 (`pwsh`), and a user-priv
 - **Zig ≥ 0.16** (to build the static `libghostty-vt` C dependency once)
 - **Git ≥ 2.34** (required by the worktree engine)
 - **[Task](https://taskfile.dev)** (optional, recommended — all workflows are in `Taskfile.yml`)
-- **Docker** (only if building `umbral-desktop` in the GTK 4 / WebKitGTK 6.0 container or running container smoke tests)
+- **Docker** (only if building `umbral-desktop` in the Debian 12 OpenGL container or running container smoke tests)
 
 ### Core binaries (`umbrald`, `umb`, `umbral-tui`)
 
@@ -248,7 +248,7 @@ Without `task`, run `./scripts/build_libghostty.sh`, export `PKG_CONFIG_PATH="$H
 
 ### Desktop client (`umbral-desktop`)
 
-`cmd/umbral-desktop` is a separate Go module using Wails v3, GTK 4, and WebKitGTK 6.0 so its cgo dependencies stay isolated from the core binaries. Build it into `bin/umbral-desktop`:
+`cmd/umbral-desktop` is a separate Go module using pure-Go Fyne v2 (`OpenGL`/X11/Wayland, zero WebKitGTK) so its GUI cgo dependencies stay isolated from the core binaries. Build it into `bin/umbral-desktop`:
 
 ```bash
 task desktop

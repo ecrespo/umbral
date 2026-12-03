@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | `APPROVED 2026-12-02 by the Tech Lead` ("Si ratifico ejecutar T-FYN-01 al T-FYN-08 antes de los T-PKG-09 al T-PKG-15. Con tema oscuro por defecto para umbral."); remains active in `changes/` during `T-FYN-01` … `T-FYN-08` and folds into `specs/` on `T-FYN-08` |
+| **Status** | `ARCHIVED 2026-12-03` — ratified 2026-12-02 by the Tech Lead, implemented (`T-FYN-01` … `T-FYN-08`), and folded into `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, and `specs/tasks/umbral-f2-tasks.md` |
 | **Date** | 2026-12-02 |
 | **ADR** | `docs/adr/ADR-0003-desktop-toolkit-fyne.md` |
 | **Tasks** | `T-FYN-01` … `T-FYN-08` (in `changes/2026-12-desktop-fyne/tasks.md`) |

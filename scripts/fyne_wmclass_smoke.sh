@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DESKTOP="${DESKTOP:-bin/umbral-desktop-fyne}"
+DESKTOP="${DESKTOP:-bin/umbral-desktop}"
 command -v xvfb-run >/dev/null || { echo "fyne_wmclass_smoke: xvfb-run is not installed" >&2; exit 1; }
 command -v xwininfo >/dev/null || { echo "fyne_wmclass_smoke: xwininfo (x11-utils) is not installed" >&2; exit 1; }
 [ -x "$DESKTOP" ] || { echo "fyne_wmclass_smoke: $DESKTOP is not built" >&2; exit 1; }
@@ -24,7 +24,7 @@ export DESKTOP WORK
 want='"io.github.ecrespo.Umbral" "io.github.ecrespo.Umbral"'
 export WANT_CLASS="$want"
 
-timeout -k 5 30 xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+xvfb-run -a -s "-screen 0 1280x800x24" -- timeout -k 5 30 bash -c '
   "$DESKTOP" >"$WORK/fyne.log" 2>&1 &
   pid=$!
   for _ in $(seq 100); do

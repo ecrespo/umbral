@@ -59,7 +59,7 @@
 - **Depends on:** T-FYN-05, T-FYN-06
 - **Done:** All desktop CI jobs (`desktop` on Linux, `windows`, `macos`) pass green with both headless Fyne tests and the live-daemon `xvfb` smoke test.
 
-### [ ] T-FYN-08 · Remove Wails v3 remnants, update specs, QA walk, and documentation
+### [x] 2026-12-03 T-FYN-08 · Remove Wails v3 remnants, update specs, QA walk, and documentation
 - **What:** Remove `cmd/umbral-desktop/frontend/` (`index.html`, `style.css`, `app.js`) and all `github.com/wailsapp/wails/v3` references; fold ratified delta `2026-12-desktop-fyne` into `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, and `specs/technical/umbral-architecture.md` §5.3h/§9.3; update `docs/qa/f2-desktop.md`, `docs/user/installation.md`, `docs/user/tui-and-desktop.md`, and `docs/index.md` (linking `ADR-0003`); archive `changes/2026-12-desktop-fyne/`.
 - **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-PKG-015
 - **Files:** `cmd/umbral-desktop/**`, `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/qa/f2-desktop.md`, `docs/user/installation.md`, `docs/user/tui-and-desktop.md`, `docs/index.md`

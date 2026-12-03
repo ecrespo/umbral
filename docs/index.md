@@ -2,7 +2,7 @@
 
 > *Umbral* is Spanish for **threshold**: the stone step under a door, the exact point between inside and outside.
 
-Umbral is a **local-first agentic terminal** written in Go. A single background daemon (`umbrald`) owns durable PTY sessions, VT emulation (`libghostty-vt`), command blocks, workspaces, git worktrees, the permissioned agent runtime, the model gateway, and MCP/ACP integrations. Thin clients — `umbral-tui` (Bubble Tea v2), `umb` (scriptable CLI), and `umbral-desktop` (Wails v3) — connect over a local `0600` JSON-RPC 2.0 socket or Windows named pipe.
+Umbral is a **local-first agentic terminal** written in Go. A single background daemon (`umbrald`) owns durable PTY sessions, VT emulation (`libghostty-vt`), command blocks, workspaces, git worktrees, the permissioned agent runtime, the model gateway, and MCP/ACP integrations. Thin clients — `umbral-tui` (Bubble Tea v2), `umb` (scriptable CLI), and `umbral-desktop` (pure-Go Fyne v2) — connect over a local `0600` JSON-RPC 2.0 socket or Windows named pipe.
 
 ```mermaid
 flowchart LR
@@ -48,7 +48,7 @@ flowchart LR
 |---|---|
 | [Installation](user/installation.md) | System requirements, signed release verification, packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`/`.tar.gz`), and building from source. |
 | [Quickstart](user/quickstart.md) | Launch `umbral-tui`, connect a local Ollama model, inspect command blocks, run `umb ai`, and approve an agent action. |
-| [TUI and Desktop Clients](user/tui-and-desktop.md) | Keyboard shortcuts, tabs, splits, block list, agent panel, MCP trust, terminal take-over (`ctrl+]`), and the Wails v3 desktop window. |
+| [TUI and Desktop Clients](user/tui-and-desktop.md) | Keyboard shortcuts, tabs, splits, block list, agent panel, MCP trust, terminal take-over (`ctrl+]`), and the pure-Go Fyne v2 desktop window. |
 
 ### User guides
 
@@ -74,7 +74,7 @@ flowchart LR
 
 ### Architecture, Operations, and Specifications
 
-- **Architecture:** [Conceptual architecture & research](ARCHITECTURE.md), [ADR-0001 (Modular Monolith)](adr/ADR-0001-architectural-style.md), [ADR-0002 (Orchestration Surface)](adr/ADR-0002-orchestration-surface.md), and [Architecture Diagram](diagrams/README.md).
+- **Architecture:** [Conceptual architecture & research](ARCHITECTURE.md), [ADR-0001 (Modular Monolith)](adr/ADR-0001-architectural-style.md), [ADR-0002 (Orchestration Surface)](adr/ADR-0002-orchestration-surface.md), [ADR-0003 (Desktop Toolkit — Fyne v2)](adr/ADR-0003-desktop-toolkit-fyne.md), and [Architecture Diagram](diagrams/README.md).
 - **Security & Operations:** [Rule-Signing Runbook](runbooks/rule-signing.md), [2026-11-30 Security Audit & Fixes](security/audit-2026-11-30/README.md), and [External Agent Integration Prompts](integration-prompts.md).
 - **Specifications (normative SDD truth):** [`specs/constitution.md`](../specs/constitution.md), [`specs/prd/umbral-mvp.md`](../specs/prd/umbral-mvp.md), [`specs/prd/umbral-f2.md`](../specs/prd/umbral-f2.md), [`specs/api/umbral-daemon-api-v1.md`](../specs/api/umbral-daemon-api-v1.md), [`specs/technical/umbral-architecture.md`](../specs/technical/umbral-architecture.md), and [`specs/data-model/umbral-schema.md`](../specs/data-model/umbral-schema.md).
 - **QA Checklists & Contributing:** [F0 TUI QA](qa/f0-tui.md), [F1 TUI QA](qa/f1-tui.md), [F2 Desktop QA](qa/f2-desktop.md), and [Developer Getting Started](GETTING-STARTED.md).

@@ -146,7 +146,7 @@ jobs:
         run: plutil -lint packaging/launchd/io.github.ecrespo.umbral.umbrald.plist
 
   desktop:
-    name: Desktop client (T-F2-30, REQ-DSK-001)
+    name: Desktop client (Fyne v2, REQ-DSK-001, REQ-DSK-004)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -162,16 +162,11 @@ jobs:
       - name: Build libghostty-vt (cgo dependency of the client's emulator)
         run: ./scripts/build_libghostty.sh
       - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
-      # The module of its own needs Wails v3 (until T-FYN-08) and Fyne v2 OpenGL/X11 headers on Linux.
-      - name: GTK 4, WebKitGTK 6.0, OpenGL/X11 and a virtual display
+      # Pure-Go Fyne v2 needs only standard OpenGL/X11/Wayland headers — zero GTK 4 or WebKitGTK 6.0.
+      - name: OpenGL, X11, Wayland dev headers and virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dri xvfb xauth dbus-x11 x11-utils
-      # The runner's AppArmor forbids unprivileged user namespaces, and WebKit's web process
-      # sandbox (bubblewrap) needs them: without this it aborts at start. A user's desktop
-      # allows them for WebKit; the sandbox stays on.
-      - name: Let WebKit's sandbox create its namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get install -y libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dri xvfb xauth x11-utils
       - name: Vet, test and check the client's module
         working-directory: cmd/umbral-desktop
         run: |
@@ -189,17 +184,12 @@ jobs:
       # The committed .syso files are what the kit's icon generates (REQ-PKG-005).
       - name: The Windows resource objects match the kit's icon
         run: ./packaging/desktop/syso.sh --check
-      - name: Build umbrald, umb and the client
+      - name: Build umbrald, umb and the Fyne desktop client
         run: |
           go build -o bin/umbrald ./cmd/umbrald
           go build -o bin/umb ./cmd/umb
           (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop .)
-          (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop-fyne ./fyne)
-      - name: The Fyne window reports WM_CLASS io.github.ecrespo.Umbral (T-FYN-01, REQ-PKG-004)
-        run: ./scripts/fyne_wmclass_smoke.sh
-      - name: The Fyne window draws a real daemon's pane and trusts a held MCP server (T-FYN-07)
-        run: DESKTOP=bin/umbral-desktop-fyne ./scripts/desktop_smoke.sh
-      - name: The window draws a real daemon's pane and trusts a held MCP server
+      - name: The window draws a real daemon's pane, reports WM_CLASS and trusts a held MCP server
         run: ./scripts/desktop_smoke.sh
 
   lint:
@@ -341,7 +331,6 @@ jobs:
           GOFLAGS: -tags=dynamic
         run: |
           (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -o "$RUNNER_TEMP/umbral-desktop.exe" .)
-          (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -o "$RUNNER_TEMP/umbral-desktop-fyne.exe" ./fyne)
           UMBRAL_DESKTOP_EXE="$(cygpath -w "$RUNNER_TEMP/umbral-desktop.exe")" \
             go test ./packaging/desktop/ -run TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 -v
 
@@ -399,9 +388,9 @@ jobs:
         run: go vet ./... && go test -race ./...
       - name: Build every binary
         run: go build ./...
-      - name: Build the Fyne desktop client on macOS (T-FYN-07, REQ-DSK-004)
+      - name: Build the Fyne desktop client on macOS (REQ-DSK-004)
         if: runner.os == 'macOS'
-        run: (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop-fyne ./fyne)
+        run: (cd cmd/umbral-desktop && go build -o ../../bin/umbral-desktop .)
       - name: F0 exit criterion 4 — the CLI round trip against a real daemon (T-F0-20)
         run: |
           go build -o bin/umbrald ./cmd/umbrald

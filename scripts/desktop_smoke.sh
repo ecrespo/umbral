@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# The desktop client end to end (REQ-DSK-001): a real `umbrald`, the Wails window under a
-# virtual display, and the page itself typing `echo smoke-$((<marker>+1))` into its first pane and
-# reporting once the sum, which only the shell can print, is drawn. `internal/desktop` is tested against a real daemon by
-# the suite; this is what proves the page, the bindings and the webview work on top of it.
+# The pure-Go Fyne v2 desktop client end to end (REQ-DSK-001, REQ-DSK-004): a real `umbrald`,
+# the Fyne window under a virtual display (`xvfb` + Mesa software OpenGL), typing
+# `echo smoke-$((<marker>+1))` into its first native VT pane and reporting once the sum, which
+# only the shell can print, is drawn. `internal/desktop` and `cmd/umbral-desktop/fyneapp` are
+# tested headlessly; this proves the real OpenGL window, bridge, and daemon work end to end.
 #
 # Hermetic like `cli_roundtrip.sh`: every XDG_* directory and HOME point into a directory this
 # script owns, and the daemon it starts is the one it stops.
 #
 # The window also trusts a held MCP server from its MCP tab (REQ-SEC-006, T-HRD-40): `umb` adds
-# scripts/fake_mcp_server.py, which lists one tool, before the window opens; the page shows it
-# held, draws its tool and presses Trust; `umb mcp list` must then read it trusted.
+# scripts/fake_mcp_server.py, which lists one tool, before the window opens; the MCP tab shows it
+# held, draws its tool and presses "Trust these tools"; `umb mcp list` must then read it trusted.
 #
-# Needs xvfb-run, dbus-run-session, xwininfo (x11-utils) and python3. UMBRALD, UMB and DESKTOP
-# name the binaries.
+# Needs xvfb-run, xwininfo (x11-utils) and python3. UMBRALD, UMB and DESKTOP name the binaries.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -51,9 +51,13 @@ unset UMBRAL_SESSION_ID WAYLAND_DISPLAY XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRES
 
 fail() { echo "desktop_smoke: FAIL — $*" >&2; [ -f "$WORK/daemon.log" ] && tail -20 "$WORK/daemon.log" >&2; exit 1; }
 
-# xvfb has no GPU: software Mesa renders both OpenGL (Fyne) and WebKit, so a host whose EGL
-# is a GPU vendor's (which aborts on a virtual display) runs the smoke as CI's runner does.
-export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WEBKIT_DISABLE_DMABUF_RENDERER=1
+# REQ-DSK-004: the desktop binary must not link WebKitGTK or GTK.
+if command -v ldd >/dev/null && ldd "$DESKTOP" 2>/dev/null | grep -qiE 'webkit|gtk'; then
+  fail "$DESKTOP links WebKitGTK or GTK (violates REQ-DSK-004)"
+fi
+
+# xvfb has no GPU: software Mesa (llvmpipe) renders OpenGL cleanly on a virtual display.
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 [ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 SOCKET="$XDG_RUNTIME_DIR/umbral/umbral.sock"
@@ -75,12 +79,8 @@ ANSWER=$((MARKER + 1))
 export DESKTOP WORK
 want='"io.github.ecrespo.Umbral" "io.github.ecrespo.Umbral"'
 export WANT_CLASS="$want"
-XVFB_WRAP=()
-if ldd "$DESKTOP" 2>/dev/null | grep -qi webkit; then
-  XVFB_WRAP=(dbus-run-session --)
-fi
-UMBRAL_DESKTOP_SMOKE="$MARKER" UMBRAL_DESKTOP_SMOKE_MCP=smokemcp GTK_A11Y=none \
-  xvfb-run -a -- "${XVFB_WRAP[@]}" timeout 120 bash -c '
+UMBRAL_DESKTOP_SMOKE="$MARKER" UMBRAL_DESKTOP_SMOKE_MCP=smokemcp \
+  xvfb-run -a -- timeout 120 bash -c '
     "$DESKTOP" & pid=$!
     # Polled for as long as the window lives: keep the last non-empty WM_CLASS and stop once
     # it matches WANT_CLASS (Fyne updates X11 WM_CLASS right after GLFW maps the window).
