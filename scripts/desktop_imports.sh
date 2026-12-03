@@ -12,6 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ALLOWED=(
   github.com/ecrespo/umbral/internal/client
   github.com/ecrespo/umbral/internal/desktop
+  github.com/ecrespo/umbral/internal/desktop/ports
   github.com/ecrespo/umbral/internal/desktop/adapters/vtframe
 )
 

@@ -12,7 +12,7 @@
 - **Depends on:** Delta `2026-12-desktop-fyne` ratification
 - **Done:** `go test -race ./...` inside `cmd/umbral-desktop` passes with headless `fyne/v2/test`; `scripts/desktop_imports.sh` passes; Docker build produces `bin/umbral-desktop` with zero WebKitGTK dependency; `xwininfo` under `xvfb` reports `WM_CLASS = io.github.ecrespo.Umbral`.
 
-### [ ] T-FYN-02 · Custom Fyne VT terminal pane widget over `vtframe.Frame`
+### [x] 2026-12-02 T-FYN-02 · Custom Fyne VT terminal pane widget over `vtframe.Frame`
 - **What:** Build the native Fyne terminal widget (`cmd/umbral-desktop/ui/terminal.go`) that paints `vtframe.Frame` rows (styled runs, foreground/background RGB/256/default colors, bold/italic/underline/inverse, cursor cell), calculates `(cols, rows)` from monospace font metrics and resizes via `Bridge.Resize`, handles keyboard input (`TypedRune`, `TypedKey`, Ctrl/Alt/arrow/function/escape chords, clipboard copy/paste, `ctrl+]` take-over) via `Bridge.Input`, and throttles repaints cleanly on `fyne.Do`.
 - **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-FTU-002
 - **Files:** `cmd/umbral-desktop/ui/terminal.go`, `cmd/umbral-desktop/ui/terminal_keys.go`, `cmd/umbral-desktop/ui/terminal_test.go`
