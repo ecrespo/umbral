@@ -46,13 +46,8 @@ func run(ver string) error {
 		}
 		stream := client.NewUnboundedStream(c)
 		dispatcher := fyneapp.NewDispatcher(func(ev fyneapp.Event) {
-			switch ev.Name {
-			case desktop.EventReconnecting:
-				shell.SetStatus("reconnecting…")
-			case desktop.EventReconnected:
-				shell.SetStatus("connected")
-			case desktop.EventDisconnected:
-				shell.SetStatus("disconnected")
+			if ws := shell.WorkspaceView(); ws != nil {
+				ws.HandleEvent(ev)
 			}
 		})
 		redial := func(ctx context.Context) (*client.Stream, error) {
@@ -63,7 +58,13 @@ func run(ver string) error {
 			return client.NewUnboundedStream(rc), nil
 		}
 		bridge := desktop.NewReconnecting(stream, redial, dispatcher, vtframe.New)
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			homeDir = "/"
+		}
+		shell.MountWorkspace(w, bridge, homeDir)
 		shell.SetStatus("connected")
+		_ = shell.WorkspaceView().Refresh()
 		defer func() {
 			dispatcher.Close()
 			_ = bridge.Close()

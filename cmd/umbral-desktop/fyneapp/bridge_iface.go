@@ -1,0 +1,40 @@
+package fyneapp
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// BridgeClient is the narrow RPC and terminal surface satisfied by *internal/desktop.Bridge
+// and by fake bridges in headless tests.
+type BridgeClient interface {
+	Call(method string, params json.RawMessage) (json.RawMessage, error)
+	Attach(sessionID string, cols, rows int) error
+	Detach(sessionID string) error
+	Input(sessionID, data string) error
+	Resize(sessionID string, cols, rows int) error
+}
+
+func callJSON(b BridgeClient, method string, params, out any) error {
+	var rawParams json.RawMessage
+	if params == nil {
+		rawParams = json.RawMessage(`{}`)
+	} else {
+		enc, err := json.Marshal(params)
+		if err != nil {
+			return fmt.Errorf("encode %s params: %w", method, err)
+		}
+		rawParams = enc
+	}
+	resp, err := b.Call(method, rawParams)
+	if err != nil {
+		return err
+	}
+	if out == nil || len(resp) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(resp, out); err != nil {
+		return fmt.Errorf("decode %s result: %w", method, err)
+	}
+	return nil
+}

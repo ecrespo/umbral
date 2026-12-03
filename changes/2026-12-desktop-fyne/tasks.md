@@ -19,7 +19,7 @@
 - **Depends on:** T-FYN-01
 - **Done:** Headless `fyne/v2/test` suite verifies styled frame rendering, cursor updates, resize calculations, key-to-VT byte encoding (including Ctrl-C, arrows, UTF-8, `ctrl+]`), and thread-safe `fyne.Do` updates under `-race` (`TestTerminalWidgetRendersVTFrame_REQ_DSK_004`, `TestTerminalWidgetEncodesKeysAndResize_REQ_DSK_004`).
 
-### [ ] T-FYN-03 · Workspaces, tabs, recursive split panes, blocks, notifications, and live-handoff reconnect
+### [x] 2026-12-02 T-FYN-03 · Workspaces, tabs, recursive split panes, blocks, notifications, and live-handoff reconnect
 - **What:** Implement the main workspace shell in Fyne: sidebar with workspace list and `attention_state` rollups, tab bar, recursive horizontal/vertical `container.Split` tree driven by `session.snapshot` (preserving layout ratios and pane focus), block list panel with sanitized single-line commands, status bar displaying `notification.posted` and `reconnecting`/`reconnected` banner across `umbrald --takeover` (`Bridge` + `client.Redial`).
 - **REQ:** REQ-DSK-001, REQ-DSK-004, REQ-HND-001, REQ-NTF-001
 - **Files:** `cmd/umbral-desktop/ui/workspace.go`, `cmd/umbral-desktop/ui/blocks.go`, `cmd/umbral-desktop/ui/status.go`, `cmd/umbral-desktop/ui/workspace_test.go`

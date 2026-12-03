@@ -3,7 +3,6 @@ package fyneapp
 import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -29,44 +28,72 @@ func ConfigureApp(a fyne.App) *UmbralTheme {
 	return th
 }
 
-// Shell holds the top-level chrome widgets of the Umbral desktop window.
+// Shell holds the top-level chrome and primary views of the Umbral desktop window.
 type Shell struct {
-	brand   *widget.Label
-	status  *widget.Label
-	version *widget.Label
-	root    fyne.CanvasObject
+	status    *StatusBar
+	workspace *WorkspaceView
+	blocks    *BlocksView
+	root      fyne.CanvasObject
 }
 
+// StatusBar returns the window's top status bar.
+func (s *Shell) StatusBar() *StatusBar { return s.status }
+
+// WorkspaceView returns the mounted workspace/split controller, or nil in standalone shell mode.
+func (s *Shell) WorkspaceView() *WorkspaceView { return s.workspace }
+
+// BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
+func (s *Shell) BlocksView() *BlocksView { return s.blocks }
+
 // VersionText returns the version text displayed in the top bar.
-func (s *Shell) VersionText() string { return s.version.Text }
+func (s *Shell) VersionText() string { return s.status.VersionText() }
 
 // StatusText returns the status message displayed in the top bar.
-func (s *Shell) StatusText() string { return s.status.Text }
+func (s *Shell) StatusText() string { return s.status.StatusText() }
 
 // SetStatus updates the top bar status message. Must be called on Fyne's UI thread.
 func (s *Shell) SetStatus(msg string) {
-	s.status.SetText(msg)
+	s.status.SetStatus(msg)
 }
 
-// NewShellWindow constructs the main Umbral window and its chrome without starting the event loop.
+// NewShellWindow constructs the main Umbral window and chrome without starting the event loop.
 func NewShellWindow(a fyne.App, version string) (fyne.Window, *Shell) {
 	w := a.NewWindow("Umbral")
 	w.SetIcon(AppIcon())
 	w.Resize(DefaultWindowSize())
 
-	brand := widget.NewLabelWithStyle("Umbral", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	status := widget.NewLabel("connecting…")
-	ver := widget.NewLabel(version)
-
-	topBar := container.NewHBox(brand, widget.NewSeparator(), status, layout.NewSpacer(), ver)
-	body := container.NewCenter(widget.NewLabel("Umbral Fyne shell (T-FYN-01)"))
-	root := container.NewBorder(container.NewVBox(topBar, widget.NewSeparator()), nil, nil, nil, body)
-
+	status := NewStatusBar(version)
+	body := container.NewCenter(widget.NewLabel("Umbral Fyne shell"))
+	root := container.NewBorder(status.Object(), nil, nil, nil, body)
 	w.SetContent(root)
+
 	return w, &Shell{
-		brand:   brand,
-		status:  status,
-		version: ver,
-		root:    root,
+		status: status,
+		root:   root,
 	}
+}
+
+// MountWorkspace wires the 3-column workspace shell (sidebar | split panes | side panel) to bridge.
+func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir string) {
+	ws := NewWorkspaceView(bridge, s.status, homeDir)
+	bv := NewBlocksView(bridge, s.status)
+	ws.SetOnPaneFocus(func(_, sessionID string) {
+		_ = bv.Refresh(sessionID)
+	})
+
+	sideTabs := container.NewAppTabs(
+		container.NewTabItem("Blocks", bv.Object()),
+	)
+
+	centerRight := container.NewHSplit(ws.PanesObject(), sideTabs)
+	centerRight.SetOffset(0.72)
+
+	mainSplit := container.NewHSplit(ws.TreeObject(), centerRight)
+	mainSplit.SetOffset(0.16)
+
+	root := container.NewBorder(s.status.Object(), nil, nil, nil, mainSplit)
+	s.workspace = ws
+	s.blocks = bv
+	s.root = root
+	w.SetContent(root)
 }
