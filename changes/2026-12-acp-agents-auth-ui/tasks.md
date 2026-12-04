@@ -11,7 +11,7 @@
 - **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
 - **Done:** `TestBuiltinACPManifestsEnforceGuardrailsAndRelayEnv_REQ_ACP_010`, `TestHostLaunchesEnvRelayManifestWithSinglePort_REQ_ACP_010`, and `TestBuiltinDetectionIncludesGrok_REQ_XAG_001` pass under `-race`.
 
-### [ ] T-AUI-02 · Multi-provider + OAuth Model Relay (`x-api-key`, `x-goog-api-key`, Bearer, dynamic `AuthService.Token`)
+### [x] 2026-12-04 T-AUI-02 · Multi-provider + OAuth Model Relay (`x-api-key`, `x-goog-api-key`, Bearer, dynamic `AuthService.Token`)
 - **What:** Extend `acpdomain.Upstream` with `AuthScheme` (`bearer`, `anthropic`, `google`), update `internal/acp/adapters/relay/relay.go` to validate the per-thread relay token across `Authorization: Bearer`, `x-api-key`, and `x-goog-api-key`, forward provider protocol headers (`Anthropic-Version`, `Anthropic-Beta`, `X-Goog-Api-Client`, `OpenAI-Organization`, `OpenAI-Project`), and inject upstream credentials per `AuthScheme`. Wire `*security.AuthService` into `cmd/umbrald/relay.go`, `cmd/umbrald/acp.go`, and `cmd/umbrald/main.go` so OAuth providers transparently refresh tokens via `AuthService.Token`.
 - **REQ:** REQ-SBX-009
 - **Files:** `internal/acp/domain/relay.go`, `internal/acp/adapters/relay/relay.go`, `internal/acp/adapters/relay/relay_test.go`, `cmd/umbrald/relay.go`, `cmd/umbrald/relay_test.go`, `cmd/umbrald/acp.go`, `cmd/umbrald/main.go`

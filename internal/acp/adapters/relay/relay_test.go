@@ -731,3 +731,105 @@ func TestWhatCrossesBesidesTheBodyIsRecorded_REQ_SBX_009(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayMultiProviderAuthSchemesAndHeaders_REQ_SBX_009(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		scheme       string
+		agentAuthHdr string
+		agentAuthVal func(tok string) string
+		extraHdr     string
+		extraVal     string
+		upstreamKey  string
+		wantHeader   string
+		wantValue    string
+		wantVersion  string
+		wantStripped string
+	}{
+		{
+			name:         "anthropic x-api-key",
+			scheme:       domain.AuthSchemeAnthropic,
+			agentAuthHdr: "x-api-key",
+			agentAuthVal: func(tok string) string { return tok },
+			extraHdr:     "Anthropic-Beta",
+			extraVal:     "prompt-caching-2024-07-31",
+			upstreamKey:  "sk-ant-real-key-0000000000000000",
+			wantHeader:   "x-api-key",
+			wantValue:    "sk-ant-real-key-0000000000000000",
+			wantVersion:  "2023-06-01",
+			wantStripped: "Authorization",
+		},
+		{
+			name:         "google x-goog-api-key",
+			scheme:       domain.AuthSchemeGoogle,
+			agentAuthHdr: "x-goog-api-key",
+			agentAuthVal: func(tok string) string { return tok },
+			extraHdr:     "X-Goog-Api-Client",
+			extraVal:     "gemini-cli/1.0",
+			upstreamKey:  "AIzaTestRealKey000000000000000000",
+			wantHeader:   "x-goog-api-key",
+			wantValue:    "AIzaTestRealKey000000000000000000",
+			wantStripped: "Authorization",
+		},
+		{
+			name:         "oauth bearer with openai org header",
+			scheme:       domain.AuthSchemeBearer,
+			agentAuthHdr: "Authorization",
+			agentAuthVal: func(tok string) string { return "Bearer " + tok },
+			extraHdr:     "OpenAI-Organization",
+			extraVal:     "org_umbral",
+			upstreamKey:  "oauth-bearer-fresh-token",
+			wantHeader:   "Authorization",
+			wantValue:    "Bearer oauth-bearer-fresh-token",
+			wantStripped: "x-api-key",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorder{}
+			u := newUpstream(t, rec)
+			cfg := remoteConfig(u, rec)
+			cfg.Upstream.AuthScheme = tc.scheme
+			cfg.Keys = keys{cfg.Upstream.Provider: tc.upstreamKey}
+			r := start(t, cfg)
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, r.BaseURL()+"/messages", strings.NewReader(`{"ok":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set(tc.agentAuthHdr, tc.agentAuthVal(r.Token()))
+			req.Header.Set(tc.extraHdr, tc.extraVal)
+			req.Header.Set("Cookie", "session=secret-cookie")
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			u.mu.Lock()
+			got := u.seen[len(u.seen)-1]
+			u.mu.Unlock()
+			if got.Header.Get(tc.wantHeader) != tc.wantValue {
+				t.Errorf("%s = %q, want %q", tc.wantHeader, got.Header.Get(tc.wantHeader), tc.wantValue)
+			}
+			if tc.wantVersion != "" && got.Header.Get("Anthropic-Version") != tc.wantVersion {
+				t.Errorf("Anthropic-Version = %q, want %q", got.Header.Get("Anthropic-Version"), tc.wantVersion)
+			}
+			if got.Header.Get(tc.extraHdr) != tc.extraVal {
+				t.Errorf("%s = %q, want %q", tc.extraHdr, got.Header.Get(tc.extraHdr), tc.extraVal)
+			}
+			if got.Header.Get("Cookie") != "" {
+				t.Errorf("Cookie was not stripped: %q", got.Header.Get("Cookie"))
+			}
+			if tc.wantStripped != "" && got.Header.Get(tc.wantStripped) != "" {
+				t.Errorf("%s should be stripped, got %q", tc.wantStripped, got.Header.Get(tc.wantStripped))
+			}
+		})
+	}
+}

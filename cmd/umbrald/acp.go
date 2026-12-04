@@ -16,6 +16,7 @@ import (
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	"github.com/ecrespo/umbral/internal/config"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
+	"github.com/ecrespo/umbral/internal/security"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/sessions"
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
@@ -27,13 +28,13 @@ import (
 // outlives the machine's session. awaiting is the runtime's word on a pending approval, which
 // is built after the host and so is reached through a function. The files and terminals a turn
 // allows are performed by the file tools' own code and in sessions the thread owns (T-F2-08).
-func newACP(settings config.ACP, runtimeDir string, confiner acpports.Confiner, providers *providerConfig, egress llmports.EgressLog,
+func newACP(settings config.ACP, runtimeDir string, confiner acpports.Confiner, providers *providerConfig, auth *security.AuthService, egress llmports.EgressLog,
 	threads *threadstore.Store, sessions *sessions.Service, awaiting func(string) bool, logger *slog.Logger,
 ) (*acpsdk.Host, error) {
 	return acpsdk.New(acpsdk.Config{
-		// An entry with `relay` reaches its model through the daemon (T-HRD-20c), and its
+		// An entry with `relay` reaches its model through the daemon (T-HRD-20c, T-AUI-02), and its
 		// thread records at each launch whether its network was confined.
-		Relays: acpRelays{providers: providers, egress: egress},
+		Relays: acpRelays{providers: providers, auth: auth, egress: egress},
 		NetworkProfile: func(ctx context.Context, threadID string, confined bool) error {
 			profile := agentsdomain.NetworkOpen
 			if confined {

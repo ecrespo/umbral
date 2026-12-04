@@ -83,10 +83,16 @@ type Relay struct {
 }
 
 // crossing are the only headers of the agent's that reach the endpoint, in the order a
-// recorded request lists them: what a model request needs, and OpenRouter's two attribution
-// headers. Anything else — a credential, a cookie, a header made up to carry data — stays
-// behind.
-var crossing = []string{"Content-Type", "Accept", "User-Agent", "OpenAI-Beta", "HTTP-Referer", "X-Title"}
+// recorded request lists them: what a model request needs across OpenAI, Anthropic, Google,
+// xAI, and OpenRouter. Anything else — a credential, a cookie, a header made up to carry data
+// — stays behind.
+var crossing = []string{
+	"Content-Type", "Accept", "User-Agent",
+	"OpenAI-Beta", "OpenAI-Organization", "OpenAI-Project",
+	"Anthropic-Version", "Anthropic-Beta",
+	"X-Goog-Api-Client",
+	"HTTP-Referer", "X-Title",
+}
 
 type outCtx struct{}
 
@@ -261,10 +267,26 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.proxy.ServeHTTP(w, out)
 }
 
-// authorized reports whether req carries this relay's token as its bearer token.
+// authorized reports whether req carries this relay's token in Authorization: Bearer, or
+// in the provider's native API-key header when configured for that scheme (x-api-key for
+// Anthropic, x-goog-api-key for Google).
 func (r *Relay) authorized(req *http.Request) bool {
-	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(r.token)) == 1
+	if got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
+		if subtle.ConstantTimeCompare([]byte(got), []byte(r.token)) == 1 {
+			return true
+		}
+	}
+	switch r.cfg.Upstream.AuthScheme {
+	case domain.AuthSchemeAnthropic:
+		if got := req.Header.Get("x-api-key"); got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(r.token)) == 1 {
+			return true
+		}
+	case domain.AuthSchemeGoogle:
+		if got := req.Header.Get("x-goog-api-key"); got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(r.token)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // below reports whether u's path is the endpoint's path or under it, written plainly: only
@@ -360,7 +382,17 @@ func (r *Relay) rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.Header = http.Header{}
 	}
 	if out.key != "" {
-		pr.Out.Header.Set("Authorization", "Bearer "+out.key)
+		switch r.cfg.Upstream.AuthScheme {
+		case domain.AuthSchemeAnthropic:
+			pr.Out.Header.Set("x-api-key", out.key)
+			if pr.Out.Header.Get("Anthropic-Version") == "" {
+				pr.Out.Header.Set("Anthropic-Version", "2023-06-01")
+			}
+		case domain.AuthSchemeGoogle:
+			pr.Out.Header.Set("x-goog-api-key", out.key)
+		default:
+			pr.Out.Header.Set("Authorization", "Bearer "+out.key)
+		}
 	}
 }
 
