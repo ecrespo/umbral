@@ -11,7 +11,7 @@
 - **Depends on:** Delta `2026-12-providers-oauth` approval
 - **Done:** `TestOAuthTokenBundleRedactsAndChecksExpiry_REQ_SEC_020`, `TestPKCEChallengeMatchesRFC7636_REQ_SEC_020`, `TestRedactCatchesXAIKey_REQ_SEC_019`, and `TestKeyringSetAndDelete_REQ_SEC_019` pass under `-race` and redden when mutated.
 
-### [ ] T-PRV-02 · Provider configuration schema for `anthropic`, `openai`, `google`, `xai`, and `[providers.oauth]`
+### [x] 2026-12-04 T-PRV-02 · Provider configuration schema for `anthropic`, `openai`, `google`, `xai`, and `[providers.oauth]`
 - **What:** Extend `internal/config/models.go` and `internal/config/models.schema.json` to accept provider types `anthropic`, `openai`, `google`, and `xai` (with default base URLs when omitted or explicit custom URLs, plus provider options like `use_responses_api`, `organization`, `project`, `vertex_project`, `vertex_location`), `auth = "oauth:<id>"` (or `[providers.oauth]` with `preset = "google" | "openrouter" | "custom"`, `flow = "pkce" | "device"`, `client_id`, `auth_url`, `token_url`, `device_url`, `scopes`, optional `client_secret = "keyring:..."`). Keep strict refusal of plaintext secrets in `api_key`, `client_secret`, and `options` (`REQ-SEC-004`). Update `examples/models.toml`.
 - **REQ:** REQ-LLM-001, REQ-LLM-010, REQ-SEC-020
 - **Files:** `internal/config/models.go`, `internal/config/models.schema.json`, `internal/config/models_test.go`, `examples/models.toml`

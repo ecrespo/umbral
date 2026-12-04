@@ -87,6 +87,34 @@ type = "openrouter"
 base_url = "https://openrouter.ai/api/v1"
 api_key = "keyring:umbral/openrouter"
 
+# --- Native remote providers (REQ-LLM-010, REQ-SEC-020) -----------------------------------
+# Store keys with `umb auth set-key <provider>` or sign in with `umb auth login <provider>`.
+#
+# [[providers]]
+# id = "anthropic"
+# type = "anthropic"                       # default base_url: https://api.anthropic.com
+# api_key = "keyring:umbral/anthropic"
+#
+# [[providers]]
+# id = "openai"
+# type = "openai"                          # default base_url: https://api.openai.com/v1
+# api_key = "keyring:umbral/openai"
+# [providers.options]
+# use_responses_api = false
+#
+# [[providers]]
+# id = "gemini"
+# type = "google"                          # default base_url: https://generativelanguage.googleapis.com
+# api_key = "keyring:umbral/google"        # or use [providers.oauth] below:
+# # [providers.oauth]
+# # preset = "google"
+# # client_id = "<your-google-oauth-client-id>"
+#
+# [[providers]]
+# id = "grok"
+# type = "xai"                             # default base_url: https://api.x.ai/v1
+# api_key = "keyring:umbral/xai"
+
 # --- Embedded model (REQ-LLM-009) ---------------------------------------------------------
 # A GGUF model loaded into the daemon itself: no server, no network. `task deps:llama` installs
 # llama.cpp's libraries; every <name>.gguf in models_dir is the model embedded/<name>. Text only,
