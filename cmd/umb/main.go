@@ -109,6 +109,14 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdAgent(ctx, args[1:], out, errOut), out, stderr)
 	case "worktree":
 		return finish(cmdWorktree(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "auth":
+		return finish(cmdAuth(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "provider":
+		return finish(cmdProvider(ctx, args[1:], out, errOut), out, stderr)
+	case "model":
+		return finish(cmdModel(ctx, args[1:], out, errOut), out, stderr)
+	case "config":
+		return finish(cmdConfig(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -184,6 +192,10 @@ Usage:
   umb pane split|list|get|focus|rename|close
   umb layout export|apply        the workspace tree, addressed as w1, w1:t2, w1:p3
                                  (REQ-CLI-005, REQ-CLI-006); "umb <family>" lists each
+  umb auth set-key|delete-key|login|status|logout
+  umb provider list|test         manage provider API keys and OAuth 2.0 sessions (REQ-CLI-010)
+  umb model list|route           inspect discovered models and routing order
+  umb config reload              validate and reload config.toml and models.toml live
   umb version
 
 Flags common to every command:

@@ -27,9 +27,10 @@ const DefaultBaseURL = fopenrouter.DefaultURL
 
 // Config is one provider entry of models.toml, its credential resolved.
 type Config struct {
-	ID      string
-	BaseURL string
-	APIKey  domain.APIKey
+	ID          string
+	BaseURL     string
+	APIKey      domain.APIKey
+	TokenSource fantasyconv.TokenFunc
 	// Egress records every request to a host that is not loopback; without one, such a
 	// request is refused (Art. 4).
 	Egress ports.EgressLog
@@ -67,7 +68,12 @@ func New(cfg Config) (*Provider, error) {
 	}
 	// Egress is recorded innermost, after the rewrite, so the log names the host the request
 	// really goes to.
-	discovery := fantasyconv.Client(cfg.HTTPClient, cfg.ID, cfg.Egress)
+	var discovery *http.Client
+	if cfg.TokenSource != nil {
+		discovery = fantasyconv.AuthClient(cfg.HTTPClient, cfg.ID, cfg.Egress, fantasyconv.AuthBearer, cfg.TokenSource)
+	} else {
+		discovery = fantasyconv.Client(cfg.HTTPClient, cfg.ID, cfg.Egress)
+	}
 	client := discovery
 	base := strings.TrimSuffix(cfg.BaseURL, "/")
 	if base != DefaultBaseURL {
@@ -76,7 +82,9 @@ func New(cfg Config) (*Provider, error) {
 		client = &c
 	}
 	opts := []fopenrouter.Option{fopenrouter.WithName(cfg.ID), fopenrouter.WithHTTPClient(client)}
-	if !cfg.APIKey.IsZero() {
+	if cfg.TokenSource != nil {
+		opts = append(opts, fopenrouter.WithAPIKey("oauth-managed"))
+	} else if !cfg.APIKey.IsZero() {
 		opts = append(opts, fopenrouter.WithAPIKey(cfg.APIKey.Reveal()))
 	}
 	fp, err := fopenrouter.New(opts...)
@@ -113,7 +121,11 @@ func (p *Provider) Models(ctx context.Context) ([]domain.Model, error) {
 	defer cancel()
 	var list modelList
 	url := strings.TrimSuffix(p.cfg.BaseURL, "/") + "/models"
-	if err := fantasyconv.GetJSON(ctx, p.client, p.cfg.ID, url, p.cfg.APIKey.Reveal(), &list); err != nil {
+	apiKey := ""
+	if p.cfg.TokenSource == nil {
+		apiKey = p.cfg.APIKey.Reveal()
+	}
+	if err := fantasyconv.GetJSON(ctx, p.client, p.cfg.ID, url, apiKey, &list); err != nil {
 		return nil, err
 	}
 	out := make([]domain.Model, 0, len(list.Data))

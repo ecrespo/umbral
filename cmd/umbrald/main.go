@@ -39,12 +39,15 @@ import (
 	"github.com/ecrespo/umbral/internal/integrations"
 	"github.com/ecrespo/umbral/internal/integrations/adapters/proctree"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/egresslog"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/fantasyconv"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/modelstore"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/usagelog"
 	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	"github.com/ecrespo/umbral/internal/notify"
 	"github.com/ecrespo/umbral/internal/obs"
+	"github.com/ecrespo/umbral/internal/security"
 	"github.com/ecrespo/umbral/internal/security/adapters/keyring"
+	oauthadapter "github.com/ecrespo/umbral/internal/security/adapters/oauth"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 	"github.com/ecrespo/umbral/internal/sessions"
 	"github.com/ecrespo/umbral/internal/sessions/adapters/blockstore"
@@ -500,10 +503,35 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return exitCantCreate
 	}
 
+	authSvc := security.NewAuthService(security.AuthConfig{
+		Keyring:   providers.keyring,
+		OAuth:     oauthadapter.NewClient(oauthadapter.Config{Egress: egress, IsOffline: providers.Offline}),
+		IsOffline: providers.Offline,
+		OnChange: func(reloadCtx context.Context, _ string) {
+			if _, reloadErr := providers.Reload(reloadCtx); reloadErr != nil {
+				logger.Warn("reload after auth change failed", slog.Any("error", reloadErr))
+			}
+		},
+	})
+	defer authSvc.Close()
+
 	models, err := newGateway(ctx, logger, modelStore, egress, usage, modelTracer{telemetry}, redact)
 	if err != nil {
 		logger.Error("cannot build the model gateway", slog.Any("error", err))
 		return exitCantCreate
+	}
+	models.tokenFor = func(prov config.Provider) fantasyconv.TokenFunc {
+		return func(reqCtx context.Context) (string, error) {
+			oauthCfg, cfgErr := providers.oauthConfigFor(reqCtx, prov)
+			if cfgErr != nil {
+				return "", cfgErr
+			}
+			sec, tokErr := authSvc.Token(reqCtx, oauthCfg)
+			if tokErr != nil {
+				return "", tokErr
+			}
+			return sec.Reveal(), nil
+		}
 	}
 	providers.observe(models.configure)
 
@@ -685,6 +713,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Status:        withMCP(withProviders(statusFromStore(db), providers), mcpClient),
 		Sandbox:       sandboxStatus(sandbox),
 		Configuration: providers,
+		Auth:          newAuthBridge(providers, authSvc, models),
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

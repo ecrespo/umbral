@@ -276,3 +276,160 @@ func TestMaxParallelIsReadPerProvider_REQ_ORC_005(t *testing.T) {
 		}
 	}
 }
+
+func TestModelsConfigAcceptsNativeProvidersAndOAuth_REQ_LLM_010(t *testing.T) {
+	t.Parallel()
+
+	body := `
+[[providers]]
+id = "anthropic"
+type = "anthropic"
+api_key = "keyring:umbral/anthropic"
+
+[[providers]]
+id = "openai"
+type = "openai"
+api_key = "keyring:umbral/openai"
+[providers.options]
+use_responses_api = true
+organization = "org_123"
+
+[[providers]]
+id = "gemini"
+type = "google"
+[providers.oauth]
+preset = "google"
+client_id = "12345.apps.googleusercontent.com"
+
+[[providers]]
+id = "grok"
+type = "xai"
+api_key = "keyring:umbral/xai"
+
+[[providers]]
+id = "openrouter_oauth"
+type = "openrouter"
+base_url = "https://openrouter.ai/api/v1"
+[providers.oauth]
+preset = "openrouter"
+
+[[providers]]
+id = "corp"
+type = "openai"
+base_url = "https://llm.corp.example/v1"
+[providers.oauth]
+preset = "custom"
+flow = "device"
+client_id = "umbral-cli"
+device_url = "https://idp.corp.example/device"
+token_url = "https://idp.corp.example/token"
+client_secret = "keyring:umbral/corp-oauth-secret"
+scopes = ["openid", "llm.read"]
+`
+	m, err := LoadModels(writeModels(t, body))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if len(m.Rejected) != 0 {
+		t.Fatalf("unexpected rejections: %+v", m.Rejected)
+	}
+	byID := map[string]Provider{}
+	for _, p := range m.Providers {
+		byID[p.ID] = p
+	}
+	if byID["anthropic"].BaseURL != "https://api.anthropic.com" {
+		t.Errorf("anthropic default base_url = %q", byID["anthropic"].BaseURL)
+	}
+	if byID["openai"].BaseURL != "https://api.openai.com/v1" {
+		t.Errorf("openai default base_url = %q", byID["openai"].BaseURL)
+	}
+	if byID["gemini"].BaseURL != "https://generativelanguage.googleapis.com" {
+		t.Errorf("google default base_url = %q", byID["gemini"].BaseURL)
+	}
+	if byID["grok"].BaseURL != "https://api.x.ai/v1" {
+		t.Errorf("xai default base_url = %q", byID["grok"].BaseURL)
+	}
+
+	gem := byID["gemini"]
+	if gem.Credential.Kind != CredentialOAuth || gem.Credential.Ref != "umbral/oauth/gemini" {
+		t.Errorf("gemini cred = %+v, want oauth umbral/oauth/gemini", gem.Credential)
+	}
+	if gem.OAuth == nil || gem.OAuth.Preset != "google" || gem.OAuth.Flow != "pkce" || gem.OAuth.TokenURL == "" || gem.OAuth.AuthURL == "" || len(gem.OAuth.Scopes) == 0 {
+		t.Errorf("gemini oauth defaults not populated: %+v", gem.OAuth)
+	}
+
+	or := byID["openrouter_oauth"]
+	if or.Credential.Kind != CredentialOAuth || or.OAuth == nil || or.OAuth.Preset != "openrouter" || or.OAuth.Flow != "pkce" {
+		t.Errorf("openrouter oauth = %+v, cred=%+v", or.OAuth, or.Credential)
+	}
+
+	corp := byID["corp"]
+	if corp.OAuth == nil || corp.OAuth.Flow != "device" || corp.OAuth.ClientSecret.Kind != CredentialKeyring || corp.OAuth.ClientSecret.Ref != "umbral/corp-oauth-secret" {
+		t.Errorf("corp oauth = %+v", corp.OAuth)
+	}
+}
+
+func TestModelsConfigRefusesPlaintextOAuthSecret_REQ_SEC_020(t *testing.T) {
+	t.Parallel()
+
+	// Plaintext oauth.client_secret rejects only that provider without repeating the secret.
+	body := `
+[[providers]]
+id = "ollama"
+type = "ollama"
+base_url = "http://127.0.0.1:11434"
+
+[[providers]]
+id = "bad_oauth"
+type = "openai"
+[providers.oauth]
+preset = "custom"
+flow = "pkce"
+client_id = "cid"
+client_secret = "super-secret-in-clear"
+auth_url = "https://idp.example/auth"
+token_url = "https://idp.example/token"
+`
+	m, err := LoadModels(writeModels(t, body))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if len(m.Providers) != 1 || m.Providers[0].ID != "ollama" {
+		t.Fatalf("providers = %+v, want ollama alone", m.Providers)
+	}
+	if len(m.Rejected) != 1 || m.Rejected[0].ProviderID != "bad_oauth" || m.Rejected[0].Field != "oauth.client_secret" {
+		t.Fatalf("rejected = %+v, want bad_oauth oauth.client_secret", m.Rejected)
+	}
+	if strings.Contains(m.Rejected[0].Issue, "super-secret-in-clear") {
+		t.Fatalf("rejection repeated plaintext secret: %s", m.Rejected[0].Issue)
+	}
+
+	// Both api_key and [providers.oauth] together is invalid.
+	both := `
+[[providers]]
+id = "both"
+type = "google"
+api_key = "keyring:umbral/google"
+[providers.oauth]
+preset = "google"
+client_id = "cid"
+`
+	if _, err := LoadModels(writeModels(t, both)); !errors.Is(err, ErrSettingsInvalid) {
+		t.Errorf("api_key + oauth = %v, want ErrSettingsInvalid", err)
+	}
+
+	// Custom device flow without device_url is invalid.
+	missingDevice := `
+[[providers]]
+id = "nodev"
+type = "openai"
+[providers.oauth]
+preset = "custom"
+flow = "device"
+client_id = "cid"
+token_url = "https://idp.example/token"
+`
+	if _, err := LoadModels(writeModels(t, missingDevice)); !errors.Is(err, ErrSettingsInvalid) {
+		t.Errorf("device flow without device_url = %v, want ErrSettingsInvalid", err)
+	}
+}

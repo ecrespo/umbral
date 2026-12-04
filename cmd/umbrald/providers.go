@@ -79,7 +79,7 @@ func (p *providerConfig) resolve(ctx context.Context, settings config.Settings, 
 	for _, prov := range models.Providers {
 		req := secdomain.CredentialRequest{ProviderID: prov.ID, Ref: prov.Credential.Ref}
 		switch prov.Credential.Kind {
-		case config.CredentialKeyring:
+		case config.CredentialKeyring, config.CredentialOAuth:
 			req.Source, needsKeyring = secdomain.SourceKeyring, true
 		case config.CredentialEnv:
 			// The env fallback depends on whether the keyring works, so it asks too.
@@ -171,6 +171,68 @@ func (p *providerConfig) MaxCostMicroUSD() int64 {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.models.Router.MaxCostMicroUSDPerThread
+}
+
+// Offline reports whether router.offline is currently enabled (REQ-LLM-004, REQ-SEC-020).
+func (p *providerConfig) Offline() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.models.Router.Offline
+}
+
+// Providers returns a snapshot of all accepted providers in models.toml.
+func (p *providerConfig) Providers() []config.Provider {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := make([]config.Provider, len(p.models.Providers))
+	copy(out, p.models.Providers)
+	return out
+}
+
+// ProviderByID looks up one configured provider by ID.
+func (p *providerConfig) ProviderByID(id string) (config.Provider, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, prov := range p.models.Providers {
+		if prov.ID == id {
+			return prov, true
+		}
+	}
+	return config.Provider{}, false
+}
+
+// oauthConfigFor builds a security/ports.OAuthConfig for a configured OAuth provider,
+// resolving any optional client_secret reference from the keyring/env.
+func (p *providerConfig) oauthConfigFor(ctx context.Context, prov config.Provider) (secports.OAuthConfig, error) {
+	if prov.OAuth == nil {
+		return secports.OAuthConfig{}, fmt.Errorf("provider %q has no [providers.oauth] configuration", prov.ID)
+	}
+	cfg := secports.OAuthConfig{
+		ProviderID:  prov.ID,
+		Preset:      prov.OAuth.Preset,
+		Flow:        prov.OAuth.Flow,
+		ClientID:    prov.OAuth.ClientID,
+		AuthURL:     prov.OAuth.AuthURL,
+		TokenURL:    prov.OAuth.TokenURL,
+		DeviceURL:   prov.OAuth.DeviceURL,
+		Scopes:      append([]string(nil), prov.OAuth.Scopes...),
+		KeyringPath: prov.OAuth.KeyringPath,
+	}
+	if prov.OAuth.ClientSecret.Kind != config.CredentialNone {
+		req := secdomain.CredentialRequest{ProviderID: prov.ID, Ref: prov.OAuth.ClientSecret.Ref}
+		switch prov.OAuth.ClientSecret.Kind {
+		case config.CredentialKeyring:
+			req.Source = secdomain.SourceKeyring
+		case config.CredentialEnv:
+			req.Source = secdomain.SourceEnv
+		}
+		res := p.credential(ctx, req)
+		if res.Health == secdomain.HealthDown {
+			return secports.OAuthConfig{}, fmt.Errorf("provider %q oauth.client_secret unavailable: %s", prov.ID, res.Reason)
+		}
+		cfg.ClientSecret = res.Secret
+	}
+	return cfg, nil
 }
 
 // fileInvalid is a file that does not parse: one details entry that names the file, so a

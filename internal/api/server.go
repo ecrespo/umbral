@@ -171,6 +171,9 @@ type Config struct {
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService
+	// Auth serves auth.* and provider.test (REQ-SEC-019, REQ-SEC-020, REQ-CLI-010). A nil
+	// value leaves them answering NOT_IMPLEMENTED.
+	Auth AuthManager
 	// Models serves model.list. A nil value leaves it answering NOT_IMPLEMENTED.
 	Models ModelService
 	// ModelRoutes is model.route (REQ-RTR-003). A nil value leaves it answering NOT_IMPLEMENTED.

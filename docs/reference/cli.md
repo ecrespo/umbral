@@ -209,6 +209,49 @@ umb remote endpoint
 
 ---
 
+## Providers, models, and authentication
+
+### `umb auth`
+Manage provider API keys and OAuth 2.0 sessions inside the OS keyring (`REQ-SEC-019`, `REQ-SEC-020`, `REQ-CLI-010`). Raw secrets are never accepted as positional CLI arguments and are never printed.
+
+```bash
+umb auth set-key PROVIDER [--stdin] [--json]
+umb auth delete-key PROVIDER [--json]
+umb auth login PROVIDER [--no-browser] [--timeout DURATION] [--json]
+umb auth status [--json]
+umb auth logout PROVIDER [--json]
+```
+
+- `set-key` prompts without echo on a TTY or reads one line from `--stdin`.
+- `login` drives a daemon-owned OAuth 2.0 PKCE loopback or RFC 8628 Device Code flow, opening the browser unless `--no-browser` is passed.
+
+### `umb provider`
+Inspect configured providers and probe live connectivity and model discovery:
+
+```bash
+umb provider list [--json]
+umb provider test PROVIDER_ID [--json]
+```
+
+### `umb model`
+Inspect the live model catalog or dry-run the router's ordered candidates for a task class:
+
+```bash
+umb model list [--refresh] [--json]
+umb model route CLASS [--json]
+```
+
+- `CLASS` is one of `fast`, `code`, `plan`, or `embed`.
+
+### `umb config reload`
+Validate `config.toml` and `models.toml` and apply provider, router, and credential changes live without restarting `umbrald`:
+
+```bash
+umb config reload [--json]
+```
+
+---
+
 ## Security, policy, notifications, and API diagnostics
 
 ### `umb policy explain`
