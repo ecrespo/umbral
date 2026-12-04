@@ -240,6 +240,22 @@ tasks:
       - packaging/deb/smoke.sh {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
       - packaging/deb/smoke_systemd.sh {{.ROOT_DIR}}/dist/umbral_*.deb
 
+  rpm:
+    desc: 'T-PKG-10: build Fedora x86_64 split umbral and umbral-desktop .rpm packages into ./dist and verify them (REQ-PKG-011)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/umbral-*.rpm
+      - packaging/rpm/build.sh --require-desktop {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/rpm/check.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm
+      - packaging/rpm/check.sh {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+      - packaging/rpm/check_selftest.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+
+  rpm:smoke:
+    desc: 'T-PKG-10: install and smoke-test Fedora split .rpm packages in a clean fedora:latest container (needs docker)'
+    deps: [rpm]
+    cmds:
+      - packaging/rpm/smoke.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+
   roundtrip:
     desc: F0 exit criterion 4 against a real daemon, using only the CLI (T-F0-20)
     deps: [build]

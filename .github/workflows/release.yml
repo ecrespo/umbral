@@ -86,6 +86,13 @@ jobs:
           packaging/deb/check.sh dist/umbral_*.deb
           packaging/deb/check.sh dist/umbral-desktop_*.deb
           packaging/deb/smoke.sh dist/umbral_*.deb dist/umbral-desktop_*.deb
+      - name: The split Fedora .rpm packages, checked and smoke-tested on Fedora
+        if: runner.os == 'Linux'
+        run: |
+          packaging/rpm/build.sh --require-desktop bin "$VERSION" dist
+          packaging/rpm/check.sh dist/umbral-[0-9]*.rpm
+          packaging/rpm/check.sh dist/umbral-desktop-*.rpm
+          packaging/rpm/smoke.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
       - name: The SBOM of the module graph the binaries were built from
         if: runner.os == 'Linux'
         run: |
@@ -119,14 +126,16 @@ jobs:
       - name: Asset names GitHub serves unchanged
         working-directory: dist
         run: |
-          for f in umbral_*.deb umbral-desktop_*.deb; do
-            if [[ "$f" == *"~"* ]]; then mv -v "$f" "${f//\~/-}"; fi
+          for f in umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm; do
+            safe="${f//\~/-}"
+            safe="${safe//\^/-}"
+            if [[ "$f" != "$safe" ]]; then mv -v "$f" "$safe"; fi
           done
       - name: SHA256SUMS over every package
         working-directory: dist
         run: |
           ls -l
-          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-*.tar.gz > SHA256SUMS
+          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm umbral-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Build provenance for every package
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -134,6 +143,8 @@ jobs:
           subject-path: |
             dist/umbral_*.deb
             dist/umbral-desktop_*.deb
+            dist/umbral-[0-9]*.rpm
+            dist/umbral-desktop-*.rpm
             dist/umbral-*.tar.gz
       - name: Find the SBOM
         run: echo "SBOM=$(ls dist/umbral-*.cdx.json)" >> "$GITHUB_ENV"
@@ -143,6 +154,8 @@ jobs:
           subject-path: |
             dist/umbral_*.deb
             dist/umbral-desktop_*.deb
+            dist/umbral-[0-9]*.rpm
+            dist/umbral-desktop-*.rpm
             dist/umbral-*.tar.gz
           sbom-path: ${{ env.SBOM }}
       # Nothing above checks what it made: without this step a run whose attestation step was
@@ -158,9 +171,9 @@ jobs:
           for asset in *; do
             [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "release: GitHub would rename $asset; SHA256SUMS would not match a download" >&2; exit 1; }
           done
-          packages=(umbral_*.deb umbral-desktop_*.deb umbral-*.tar.gz)
-          if [ "${#packages[@]}" -ne 4 ] || [ "$(wc -l < SHA256SUMS)" -ne 4 ]; then
-            echo "release: want the split .debs and two tar.gz archives, each in SHA256SUMS; have ${packages[*]}" >&2
+          packages=(umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm umbral-*.tar.gz)
+          if [ "${#packages[@]}" -ne 6 ] || [ "$(wc -l < SHA256SUMS)" -ne 6 ]; then
+            echo "release: want the split .debs, split .rpms, and two tar.gz archives, each in SHA256SUMS; have ${packages[*]}" >&2
             exit 1
           fi
           signer="$GITHUB_REPOSITORY/.github/workflows/release.yml"
@@ -181,4 +194,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
             --title "Umbral ${GITHUB_REF_NAME#v}" \
             --notes "Verify a download: \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`." \
-            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json
+            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json

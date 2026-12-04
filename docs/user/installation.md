@@ -37,7 +37,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 | Format | Target platform | Scope | Status | Requirement / Task |
 |---|---|---|---|---|
 | **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (Debian 12/13 & Ubuntu 24.04/26.04 smoke) | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
-| **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Ratified for 0.1.0** | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
+| **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (`fedora:latest` smoke) | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
 | **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Ratified for 0.1.0** | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
 | **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
 | **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
@@ -92,7 +92,7 @@ systemctl --user enable --now umbrald.service
 
 > Note: When `umbrald` runs under `systemd --user`, live handoff (`umbrald --takeover`) is refused because stopping the old daemon would end the unit's cgroup and its adopted shells. Restart the unit with `systemctl --user restart umbrald.service` instead.
 
-### Fedora (`.rpm`) — *Ratified for 0.1.0 (`T-PKG-10`)*
+### Fedora (`.rpm`)
 
 Install the headless CLI/TUI + daemon package, and optionally add `umbral-desktop` for the GUI client:
 

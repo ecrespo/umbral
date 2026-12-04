@@ -108,6 +108,36 @@ jobs:
       - name: Start umbrald from its systemd --user unit in a container booted with systemd (T-PKG-06)
         run: packaging/deb/smoke_systemd.sh dist/umbral_*.deb
 
+  rpm:
+    name: Fedora RPM packages (T-PKG-10, REQ-PKG-011)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build Debian-12-baseline binaries and split Fedora umbral + umbral-desktop RPMs
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/rpm/build.sh --require-desktop bin "$version" dist
+      - name: Verify umbral and umbral-desktop RPMs and prove check.sh rejects mutants
+        run: |
+          packaging/rpm/check.sh dist/umbral-[0-9]*.rpm
+          packaging/rpm/check.sh dist/umbral-desktop-*.rpm
+          packaging/rpm/check_selftest.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
+      - name: Install and smoke-test split RPMs in a clean fedora:latest container
+        run: packaging/rpm/smoke.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
+
   archives:
     name: tar.gz archives (T-PKG-07, REQ-PKG-001, 002)
     runs-on: ${{ matrix.os }}
