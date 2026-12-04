@@ -35,9 +35,9 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '26'
       # `umb` links no cgo, so the protocol schema can be generated here without building
       # libghostty. The same comparison also runs inside `go test` as
       # TestSchemaMatchesSpec_REQ_API_004; this job is where it fails with its own name.
@@ -375,7 +375,7 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@"$GOVULNCHECK_VERSION"
           govulncheck ./...
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
