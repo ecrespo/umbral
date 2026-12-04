@@ -44,7 +44,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 | **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
 | **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Built & verified** (`windows-latest` CI install/uninstall) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
 | **macOS `.tar.gz`** | macOS 13+ (`arm64`) | Headless CLI/TUI + daemon + `launchd` | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Ratified for 0.1.0** | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
+| **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Built & verified** (`macos-latest` CI `hdiutil` + `plutil`) | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
 
 See the ratified packaging specification in [`changes/_archive/2026-12-distribution-packages/delta-spec.md`](../../changes/_archive/2026-12-distribution-packages/delta-spec.md) and [`specs/tasks/umbral-hardening-tasks.md`](../../specs/tasks/umbral-hardening-tasks.md).
 
@@ -155,9 +155,7 @@ Ensure `~/.local/bin` is on your `PATH` and that `libffi.so.8` (`libffi8` on Deb
 
 ## macOS (Apple Silicon)
 
-### macOS Desktop disk image (`.dmg`) — *Ratified for 0.1.0 (`T-PKG-15`)*
-
-Once `T-PKG-15` (`REQ-PKG-016`) ships:
+### macOS Desktop disk image (`.dmg`)
 
 1. Download and verify `Umbral-<version>-darwin-arm64.dmg`.
 2. Open the `.dmg` and drag **Umbral.app** (`io.github.ecrespo.Umbral`) into **Applications**.

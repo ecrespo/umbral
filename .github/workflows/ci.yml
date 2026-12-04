@@ -258,6 +258,36 @@ jobs:
         if: runner.os == 'macOS'
         run: plutil -lint packaging/launchd/io.github.ecrespo.umbral.umbrald.plist
 
+  macos-dmg:
+    name: macOS .dmg desktop disk image (T-PKG-15, REQ-PKG-016)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build macOS binaries and Umbral.app .dmg
+        run: |
+          version="$(git describe --tags --always)"
+          for bin in umbrald umb umbral-tui; do
+            go build -trimpath -ldflags "-s -w -X main.version=$version" -o "bin/$bin" "./cmd/$bin"
+          done
+          (cd cmd/umbral-desktop && go build -trimpath -ldflags "-s -w -X main.version=$version" -o ../../bin/umbral-desktop .)
+          packaging/macos/build_dmg.sh bin "$version" dist
+      - name: Verify .dmg (hdiutil, plutil, icons.icns checksum, binary versions) and mutant rejection
+        run: |
+          packaging/macos/check_dmg.sh dist/Umbral-*-darwin-*.dmg
+          packaging/macos/check_selftest.sh dist/Umbral-*-darwin-*.dmg
+
   desktop:
     name: Desktop client (Fyne v2, REQ-DSK-001, REQ-DSK-004)
     runs-on: ubuntu-latest
