@@ -36,7 +36,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 
 | Format | Target platform | Scope | Status | Requirement / Task |
 |---|---|---|---|---|
-| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **`umbral` built** · split & multi-distro Debian+Ubuntu smoke in progress | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
+| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (Debian 12/13 & Ubuntu 24.04/26.04 smoke) | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
 | **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Ratified for 0.1.0** | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
 | **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Ratified for 0.1.0** | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
 | **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
@@ -75,7 +75,7 @@ Umbral splits headless CLI/TUI (`umbral`) and Desktop (`umbral-desktop`) so serv
 # Headless CLI + TUI + daemon (required)
 sudo apt install ./umbral_<version>_amd64.deb
 
-# Optional desktop GUI client (once T-PKG-09 ships)
+# Optional desktop GUI client (pure-Go Fyne v2, zero WebKitGTK)
 sudo apt install ./umbral-desktop_<version>_amd64.deb
 ```
 

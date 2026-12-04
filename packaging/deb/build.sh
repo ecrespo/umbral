@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Builds umbral_<version>_<arch>.deb from binaries already built (T-PKG-03).
+# Builds Debian packages from binaries already built (T-PKG-03, T-PKG-09, REQ-PKG-010):
+#   - umbral_<version>_<arch>.deb          (headless: umbrald, umb, umbral-tui, icons, TUI .desktop, systemd --user unit)
+#   - umbral-desktop_<version>_<arch>.deb  (pure-Go Fyne v2 desktop GUI depending on umbral + OpenGL/X11/Wayland)
 #
-#   packaging/deb/build.sh BIN_DIR VERSION OUT_DIR
+#   packaging/deb/build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR
 #   packaging/deb/build.sh --version-of GIT_DESCRIBE    (prints the Debian version only)
 #
-# BIN_DIR holds umbrald, umb and umbral-tui; VERSION is what `git describe` printed. The icons
-# and the .desktop file are copied from the branding kit as they are — REQ-PKG-006 forbids
-# regenerating them — so the package ships exactly what the `icons` job verified.
+# BIN_DIR holds umbrald, umb, umbral-tui, and optionally umbral-desktop (required when
+# --require-desktop is passed). Icons and the TUI .desktop file are copied from the branding
+# kit as they are — REQ-PKG-006 forbids regenerating them.
 #
 # libghostty-vt is linked statically (its -static pkg-config file), so the only shared library
-# the binaries link is libc; Depends names the newest glibc symbol version they reference. It
-# also names libffi8, which no binary links: yzma's purego bindings open libffi.so.8 when
-# umbrald starts, whether or not an embedded provider is configured, and the daemon panics
-# without it (delta `2026-11-deb-libffi`).
+# the headless binaries link is libc; Depends names the newest glibc symbol version they
+# reference plus libffi8 (opened dynamically by yzma at startup, delta `2026-11-deb-libffi`).
 set -euo pipefail
 
 # deb_version maps what `git describe --tags --always --dirty` printed to a Debian version that
@@ -43,13 +43,20 @@ if [[ "${1:-}" == "--version-of" ]]; then
   exit 0
 fi
 
-bin_dir="${1:?usage: build.sh BIN_DIR VERSION OUT_DIR}"
-version="${2:?usage: build.sh BIN_DIR VERSION OUT_DIR}"
-out_dir="${3:?usage: build.sh BIN_DIR VERSION OUT_DIR}"
+require_desktop=0
+if [[ "${1:-}" == "--require-desktop" ]]; then
+  require_desktop=1
+  shift
+fi
+
+bin_dir="${1:?usage: build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR}"
+version="${2:?usage: build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR}"
+out_dir="${3:?usage: build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR}"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 KIT="$root/assets/branding/umbral-icons/linux/share"
+DESKTOP_ENTRY="$root/packaging/desktop/io.github.ecrespo.Umbral-desktop.desktop"
 
 deb_version="$(deb_version "$version")"
 
@@ -60,11 +67,18 @@ arch="${ARCH:-$(dpkg --print-architecture)}"
 # one commit produce the same package.
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}"
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-chmod 0755 "$stage"
+stage_base="$(mktemp -d)"
+trap 'rm -rf "$stage_base"' EXIT
 
-install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/doc/umbral"
+max_glibc_of() {
+  for b in "$@"; do
+    objdump -T "$b" | grep -o 'GLIBC_[0-9.]*' || true
+  done | sed 's/GLIBC_//' | sort -uV | tail -1
+}
+
+# --- 1. Headless package: umbral --------------------------------------------------------
+stage="$stage_base/umbral"
+install -d -m 0755 "$stage" "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/doc/umbral"
 for bin in umbrald umb umbral-tui; do
   install -m 0755 "$bin_dir/$bin" "$stage/usr/bin/$bin"
 done
@@ -75,11 +89,8 @@ install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/umbral/copyright"
 # The systemd --user unit, not enabled: nothing in DEBIAN/ calls systemctl (T-PKG-06).
 install -D -m 0644 "$root/packaging/systemd/umbrald.service" "$stage/usr/lib/systemd/user/umbrald.service"
 
-glibc="$(for bin in umbrald umb umbral-tui; do
-  objdump -T "$stage/usr/bin/$bin" | grep -o 'GLIBC_[0-9.]*' || true
-done | sed 's/GLIBC_//' | sort -uV | tail -1)"
-
-[[ -n "$glibc" ]] || { echo "build.sh: no GLIBC symbol version found in the binaries" >&2; exit 1; }
+glibc="$(max_glibc_of "$stage/usr/bin/umbrald" "$stage/usr/bin/umb" "$stage/usr/bin/umbral-tui")"
+[[ -n "$glibc" ]] || { echo "build.sh: no GLIBC symbol version found in headless binaries" >&2; exit 1; }
 
 installed_kib="$(du -sk --exclude=DEBIAN "$stage" | cut -f1)"
 
@@ -100,10 +111,48 @@ Description: local-first agentic terminal
  thin clients of that daemon.
 EOF
 install -m 0755 "$here/postinst" "$here/postrm" "$stage/DEBIAN/"
-
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
 mkdir -p "$out_dir"
 deb="$out_dir/umbral_${deb_version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$deb" >/dev/null
 echo "$deb"
+
+# --- 2. Desktop GUI package: umbral-desktop (REQ-PKG-010, REQ-DSK-004) ------------------
+if [[ -x "$bin_dir/umbral-desktop" ]]; then
+  dstage="$stage_base/umbral-desktop"
+  install -d -m 0755 "$dstage" "$dstage/DEBIAN" "$dstage/usr/bin" \
+    "$dstage/usr/share/applications" "$dstage/usr/share/doc/umbral-desktop"
+  install -m 0755 "$bin_dir/umbral-desktop" "$dstage/usr/bin/umbral-desktop"
+  install -m 0644 "$DESKTOP_ENTRY" "$dstage/usr/share/applications/io.github.ecrespo.Umbral-desktop.desktop"
+  install -m 0644 "$root/LICENSE" "$dstage/usr/share/doc/umbral-desktop/copyright"
+
+  desk_glibc="$(max_glibc_of "$dstage/usr/bin/umbral-desktop")"
+  [[ -n "$desk_glibc" ]] || { echo "build.sh: no GLIBC symbol version found in umbral-desktop" >&2; exit 1; }
+  desk_kib="$(du -sk --exclude=DEBIAN "$dstage" | cut -f1)"
+
+  # Pure-Go Fyne v2 runtime libraries: standard OpenGL + X11/Wayland, zero GTK 4 / WebKitGTK 6.0.
+  cat > "$dstage/DEBIAN/control" <<EOF
+Package: umbral-desktop
+Version: $deb_version
+Architecture: $arch
+Maintainer: Ernesto Crespo <ecrespo@users.noreply.github.com>
+Installed-Size: $desk_kib
+Depends: umbral (= $deb_version), libc6 (>= $desk_glibc), libgl1, libx11-6, libwayland-client0, libxcursor1, libxrandr2, libxinerama1, libxi6, libxkbcommon0
+Section: utils
+Priority: optional
+Homepage: https://github.com/ecrespo/umbral
+Description: local-first agentic terminal (desktop GUI client)
+ Native pure-Go Fyne v2 desktop client for Umbral with split terminal panes,
+ threads, per-hunk diff review, worktree file editor, and MCP digest-pinned trust.
+EOF
+  install -m 0755 "$here/postinst" "$here/postrm" "$dstage/DEBIAN/"
+  find "$dstage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+
+  ddeb="$out_dir/umbral-desktop_${deb_version}_${arch}.deb"
+  dpkg-deb --root-owner-group -Zxz --build "$dstage" "$ddeb" >/dev/null
+  echo "$ddeb"
+elif [[ "$require_desktop" -eq 1 ]]; then
+  echo "build.sh: --require-desktop set but $bin_dir/umbral-desktop is missing or not executable" >&2
+  exit 1
+fi

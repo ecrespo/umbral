@@ -204,13 +204,20 @@ tasks:
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbral-tui ./cmd/umbral-tui
 
   deb:
-    desc: 'T-PKG-03: build umbral_<version>_<arch>.deb into ./dist and verify it (REQ-PKG-001/002/003)'
+    desc: 'T-PKG-03/09: build umbral (and umbral-desktop when built) .deb packages into ./dist and verify them (REQ-PKG-001/002/003/010)'
     deps: [build]
     cmds:
-      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb
+      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
       - packaging/deb/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
       - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral_*.deb
-      - packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - |
+        set -- {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+        if [ -f "$1" ]; then
+          packaging/deb/check.sh "$1"
+          packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb "$1"
+        else
+          packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+        fi
 
   tar:
     desc: 'T-PKG-07: build this OS''s umbral-<version>-<os>-<arch>.tar.gz into ./dist and verify it'
@@ -222,10 +229,15 @@ tasks:
       - packaging/tar/check_selftest.sh {{.ROOT_DIR}}/dist/umbral-*.tar.gz
 
   deb:smoke:
-    desc: 'T-PKG-03/06: install the .deb in a clean Ubuntu 26.04 container and use it, autostarted and from its systemd --user unit (needs docker)'
-    deps: [deb]
+    desc: 'T-PKG-03/06/09: build Debian-12-baseline split .debs and smoke-test them on Debian 12/13, Ubuntu 24.04/26.04, and systemd (needs docker)'
     cmds:
-      - packaging/deb/smoke.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/build.sh --require-desktop {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/smoke.sh {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
       - packaging/deb/smoke_systemd.sh {{.ROOT_DIR}}/dist/umbral_*.deb
 
   roundtrip:
