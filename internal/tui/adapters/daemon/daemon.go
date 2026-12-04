@@ -338,6 +338,137 @@ func (d *Daemon) HandBack(ctx context.Context, threadID string) error {
 	return d.current().Call(ctx, "thread.hand_back", map[string]any{paramThreadID: threadID}, nil)
 }
 
+const (
+	paramProviderID = "provider_id"
+	paramFlowID     = "flow_id"
+)
+
+// AuthStatus returns all configured providers and their live auth status (`auth.status`).
+func (d *Daemon) AuthStatus(ctx context.Context) ([]ports.ProviderAuth, error) {
+	var out struct {
+		Providers []struct {
+			ProviderID    string `json:"provider_id"`
+			Type          string `json:"type"`
+			Kind          string `json:"kind"`
+			KeyringPath   string `json:"keyring_path"`
+			Authenticated bool   `json:"authenticated"`
+			ExpiresAtMs   int64  `json:"expires_at_ms"`
+			HasRefresh    bool   `json:"has_refresh"`
+			Reason        string `json:"reason"`
+		} `json:"providers"`
+	}
+	if err := d.current().Call(ctx, "auth.status", nil, &out); err != nil {
+		return nil, err
+	}
+	res := make([]ports.ProviderAuth, 0, len(out.Providers))
+	for _, p := range out.Providers {
+		res = append(res, ports.ProviderAuth{
+			ProviderID:    p.ProviderID,
+			Type:          p.Type,
+			Kind:          p.Kind,
+			KeyringPath:   p.KeyringPath,
+			Authenticated: p.Authenticated,
+			ExpiresAtMs:   p.ExpiresAtMs,
+			HasRefresh:    p.HasRefresh,
+			Reason:        p.Reason,
+		})
+	}
+	return res, nil
+}
+
+// SetProviderKey stores an API key in the OS keyring (`auth.set_key`).
+func (d *Daemon) SetProviderKey(ctx context.Context, providerID, secret string) error {
+	return d.current().Call(ctx, "auth.set_key", map[string]any{
+		paramProviderID: providerID,
+		"secret":        secret,
+	}, nil)
+}
+
+// DeleteProviderKey removes an API key from the OS keyring (`auth.delete_key`).
+func (d *Daemon) DeleteProviderKey(ctx context.Context, providerID string) error {
+	return d.current().Call(ctx, "auth.delete_key", map[string]any{paramProviderID: providerID}, nil)
+}
+
+type wireOAuthFlow struct {
+	FlowID          string `json:"flow_id"`
+	ProviderID      string `json:"provider_id"`
+	Flow            string `json:"flow"`
+	State           string `json:"state"`
+	AuthURL         string `json:"auth_url"`
+	VerificationURI string `json:"verification_uri"`
+	UserCode        string `json:"user_code"`
+	ExpiresAtMs     int64  `json:"expires_at_ms"`
+	Error           string `json:"error"`
+}
+
+func (w wireOAuthFlow) toPort() ports.OAuthFlow {
+	return ports.OAuthFlow{
+		FlowID:          w.FlowID,
+		ProviderID:      w.ProviderID,
+		Flow:            w.Flow,
+		State:           w.State,
+		AuthURL:         w.AuthURL,
+		VerificationURI: w.VerificationURI,
+		UserCode:        w.UserCode,
+		ExpiresAtMs:     w.ExpiresAtMs,
+		Error:           w.Error,
+	}
+}
+
+// StartOAuth initiates a daemon-owned OAuth 2.0 login flow (`auth.oauth.start`).
+func (d *Daemon) StartOAuth(ctx context.Context, providerID string) (ports.OAuthFlow, error) {
+	var out wireOAuthFlow
+	if err := d.current().Call(ctx, "auth.oauth.start", map[string]any{paramProviderID: providerID}, &out); err != nil {
+		return ports.OAuthFlow{}, err
+	}
+	return out.toPort(), nil
+}
+
+// OAuthStatus polls an active OAuth 2.0 login flow (`auth.oauth.status`).
+func (d *Daemon) OAuthStatus(ctx context.Context, flowID string) (ports.OAuthFlow, error) {
+	var out wireOAuthFlow
+	if err := d.current().Call(ctx, "auth.oauth.status", map[string]any{paramFlowID: flowID}, &out); err != nil {
+		return ports.OAuthFlow{}, err
+	}
+	return out.toPort(), nil
+}
+
+// CancelOAuth cancels an in-flight OAuth 2.0 login flow (`auth.oauth.cancel`).
+func (d *Daemon) CancelOAuth(ctx context.Context, flowID string) error {
+	return d.current().Call(ctx, "auth.oauth.cancel", map[string]any{paramFlowID: flowID}, nil)
+}
+
+// LogoutProvider removes a provider's keyring or OAuth credential (`auth.logout`).
+func (d *Daemon) LogoutProvider(ctx context.Context, providerID string) error {
+	return d.current().Call(ctx, "auth.logout", map[string]any{paramProviderID: providerID}, nil)
+}
+
+// TestProvider probes connectivity and model discovery for one provider (`provider.test`).
+func (d *Daemon) TestProvider(ctx context.Context, providerID string) (ports.ProviderTestResult, error) {
+	var out struct {
+		ProviderID  string `json:"provider_id"`
+		OK          bool   `json:"ok"`
+		ModelsCount int    `json:"models_count"`
+		LatencyMs   int64  `json:"latency_ms"`
+		Error       string `json:"error"`
+	}
+	if err := d.current().Call(ctx, "provider.test", map[string]any{paramProviderID: providerID}, &out); err != nil {
+		return ports.ProviderTestResult{}, err
+	}
+	return ports.ProviderTestResult{
+		ProviderID:  out.ProviderID,
+		OK:          out.OK,
+		ModelsCount: out.ModelsCount,
+		LatencyMs:   out.LatencyMs,
+		Error:       out.Error,
+	}, nil
+}
+
+// ReloadConfig live-reloads `config.toml` and `models.toml` (`config.reload`).
+func (d *Daemon) ReloadConfig(ctx context.Context) error {
+	return d.current().Call(ctx, "config.reload", nil, nil)
+}
+
 // Focus tells the daemon which thread this client views, none for "" (API Spec §5.23).
 func (d *Daemon) Focus(ctx context.Context, threadID string) error {
 	var id any

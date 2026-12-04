@@ -206,6 +206,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case mcpTrustedMsg:
 		return m, m.mcpTrusted(msg)
 
+	case providersLoadedMsg:
+		m.providersLoaded(msg)
+		return m, nil
+
+	case providerOpDoneMsg:
+		return m, m.providerOpDone(msg)
+
+	case providerOAuthStartedMsg:
+		return m, m.providerOAuthStarted(msg)
+
+	case providerOAuthTickMsg:
+		return m, m.pollProviderOAuthCmd(msg.flowID)
+
+	case providerOAuthPolledMsg:
+		return m, m.providerOAuthPolled(msg)
+
+	case providerTestedMsg:
+		m.providerTested(msg)
+		return m, nil
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil

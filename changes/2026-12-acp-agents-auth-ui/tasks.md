@@ -32,7 +32,7 @@
 - **Depends on:** T-AUI-03
 - **Done:** `TestFyneProvidersViewAPIKeyOAuthAndTest_REQ_DSK_005` and `scripts/desktop_imports.sh` pass under `-race`.
 
-### [ ] T-AUI-05 · Bubble Tea v2 TUI Providers & Auth view (`alt+p`)
+### [x] 2026-12-04 T-AUI-05 · Bubble Tea v2 TUI Providers & Auth view (`alt+p`)
 - **What:** Extend `internal/tui/ports/ports.go` and `internal/tui/adapters/daemon/daemon.go` with auth/provider methods, implement the `alt+p` Providers & Auth view in `internal/tui/providers.go` (wired into `internal/tui/agent.go` and `internal/tui/update.go`), supporting masked API key input (`k`), OAuth login (`l`) + polling + cancel (`c`), provider test (`t`), delete/logout (`d`), and config reload (`r`) with zero raw secret rendering.
 - **REQ:** REQ-TUI-005
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/adapters/daemon/daemon_test.go`, `internal/tui/providers.go`, `internal/tui/providers_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model_test.go`
