@@ -12,17 +12,20 @@ desk_rpm="${2:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-if ! command -v rpmbuild >/dev/null 2>&1 || ! command -v rpmdev-vercmp >/dev/null 2>&1; then
-  rpm_abs="$(realpath "$rpm_file")"
-  mounts=(-v "$root:/src:ro" -v "$(dirname "$rpm_abs"):/in-rpm:ro")
-  args=("/in-rpm/$(basename "$rpm_abs")")
+rpm_file="$(realpath "$rpm_file")"
+if [[ -n "$desk_rpm" ]]; then
+  desk_rpm="$(realpath "$desk_rpm")"
+fi
+
+if ! command -v rpmbuild >/dev/null 2>&1 || ! command -v rpmdev-vercmp >/dev/null 2>&1 || ! command -v desktop-file-validate >/dev/null 2>&1; then
+  mounts=(-v "$root:/src:ro" -v "$(dirname "$rpm_file"):/in-rpm:ro")
+  args=("/in-rpm/$(basename "$rpm_file")")
   if [[ -n "$desk_rpm" ]]; then
-    desk_abs="$(realpath "$desk_rpm")"
-    if [[ "$(dirname "$desk_abs")" != "$(dirname "$rpm_abs")" ]]; then
-      mounts+=(-v "$(dirname "$desk_abs"):/in-drpm:ro")
-      args+=("/in-drpm/$(basename "$desk_abs")")
+    if [[ "$(dirname "$desk_rpm")" != "$(dirname "$rpm_file")" ]]; then
+      mounts+=(-v "$(dirname "$desk_rpm"):/in-drpm:ro")
+      args+=("/in-drpm/$(basename "$desk_rpm")")
     else
-      args+=("/in-rpm/$(basename "$desk_abs")")
+      args+=("/in-rpm/$(basename "$desk_rpm")")
     fi
   fi
   docker build -q -t umbral-rpm-build "$here" >/dev/null

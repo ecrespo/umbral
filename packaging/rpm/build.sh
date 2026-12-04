@@ -41,19 +41,19 @@ out_dir="${3:?usage: build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR}"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
+mkdir -p "$out_dir"
+bin_dir="$(cd "$bin_dir" && pwd)"
+out_dir="$(cd "$out_dir" && pwd)"
 
 if ! command -v rpmbuild >/dev/null 2>&1; then
-  mkdir -p "$out_dir"
-  bin_abs="$(cd "$bin_dir" && pwd)"
-  out_abs="$(cd "$out_dir" && pwd)"
   sde="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}"
   docker build -q -t umbral-rpm-build "$here" >/dev/null
   flag=()
   [[ "$require_desktop" -eq 1 ]] && flag=(--require-desktop)
   docker run --rm \
     -v "$root:/src:ro" \
-    -v "$bin_abs:/in-bin:ro" \
-    -v "$out_abs:/out-rpm" \
+    -v "$bin_dir:/in-bin:ro" \
+    -v "$out_dir:/out-rpm" \
     -e "SOURCE_DATE_EPOCH=$sde" \
     -e "ARCH=${ARCH:-x86_64}" \
     -u "$(id -u):$(id -g)" \

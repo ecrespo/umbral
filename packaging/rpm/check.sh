@@ -14,7 +14,7 @@ rpm_abs="$(realpath "$rpm_file")"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-if ! command -v rpm >/dev/null 2>&1 || ! command -v rpm2cpio >/dev/null 2>&1; then
+if ! command -v rpm >/dev/null 2>&1 || ! command -v rpm2cpio >/dev/null 2>&1 || ! command -v desktop-file-validate >/dev/null 2>&1; then
   docker build -q -t umbral-rpm-build "$here" >/dev/null
   docker run --rm \
     -v "$root:/src:ro" \
