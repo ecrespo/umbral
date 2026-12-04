@@ -18,7 +18,7 @@
 - **Depends on:** T-AUI-01
 - **Done:** `TestRelayMultiProviderAuthSchemesAndHeaders_REQ_SBX_009` and `TestRelayKeysResolvesOAuthTokenAndScheme_REQ_SBX_009` pass under `-race`.
 
-### [ ] T-AUI-03 · Typed Desktop Bridge auth and provider methods
+### [x] 2026-12-04 T-AUI-03 · Typed Desktop Bridge auth and provider methods
 - **What:** Add `AuthStatus`, `AuthSetKey`, `AuthDeleteKey`, `AuthStartOAuth`, `AuthOAuthStatus`, `AuthCancelOAuth`, `AuthLogout`, `ProviderTest`, and `ConfigReload` methods on `*desktop.Bridge` in `internal/desktop/auth.go` with control-character sanitization and zero secret caching, keeping `desktop.Methods` narrow.
 - **REQ:** REQ-DSK-005
 - **Files:** `internal/desktop/auth.go`, `internal/desktop/auth_test.go`
