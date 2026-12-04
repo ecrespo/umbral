@@ -42,7 +42,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 | **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Built & verified** (`snap pack` + squashfs check) | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
 | **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Built & verified** (no-`libffi8` container smoke) | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
 | **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Ratified for 0.1.0** (source build available now) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
+| **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Built & verified** (`windows-latest` CI install/uninstall) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
 | **macOS `.tar.gz`** | macOS 13+ (`arm64`) | Headless CLI/TUI + daemon + `launchd` | **Built** | `T-PKG-07`, `REQ-PKG-009` |
 | **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Ratified for 0.1.0** | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
 
@@ -200,9 +200,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.github.ecrespo.umbr
 
 ## Windows 11
 
-### Windows installer (`.exe`) — *Ratified for 0.1.0 (`T-PKG-14`)*
-
-Once `T-PKG-14` (`REQ-PKG-015`) ships:
+### Windows installer (`.exe`)
 
 1. Download and verify `Umbral-<version>-windows-amd64-setup.exe`.
 2. Run the installer. By default it installs per-user into `%LOCALAPPDATA%\Programs\Umbral` (no administrator elevation required), adds the directory to your user `PATH`, creates Start Menu shortcuts with the embedded multi-resolution Umbral icon (`REQ-PKG-005`), requires no WebView2 Runtime, and registers clean uninstallation in *Apps & Features*.

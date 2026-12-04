@@ -40,7 +40,10 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -60,14 +63,31 @@ jobs:
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
+      - name: pkg-config on Windows
+        if: runner.os == 'Windows'
+        run: choco install -y --no-progress pkgconfiglite
       - name: Build libghostty-vt (cgo dependency of the sessions emulator)
-        run: ./scripts/build_libghostty.sh
-      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            GHOSTTY_ZIG_FLAGS=-Dsimd=false ./scripts/build_libghostty.sh "$RUNNER_TEMP/ghostty-vt"
+            echo "PKG_CONFIG_PATH=$(cygpath -w "$RUNNER_TEMP/ghostty-vt/share/pkgconfig")" >> "$GITHUB_ENV"
+            cygpath -w "$RUNNER_TEMP/ghostty-vt/bin" >> "$GITHUB_PATH"
+          else
+            ./scripts/build_libghostty.sh
+            echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+          fi
       - name: Build the binaries
         run: |
           version="$(git describe --tags --always)"
           if [ "$RUNNER_OS" = "Linux" ]; then
             packaging/linux/build_binaries.sh bin "$version"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p bin
+            GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umbrald.exe ./cmd/umbrald
+            go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umb.exe ./cmd/umb
+            GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umbral-tui.exe ./cmd/umbral-tui
+            (cd cmd/umbral-desktop && GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o ../../bin/umbral-desktop.exe .)
+            cp "$RUNNER_TEMP/ghostty-vt/bin/ghostty-vt.dll" bin/ghostty-vt.dll
           else
             for bin in umbrald umb umbral-tui; do
               go build -trimpath -ldflags "-s -w -X main.version=$version" -o "bin/$bin" "./cmd/$bin"
@@ -75,9 +95,17 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: The tar.gz archive, checked
+        if: runner.os != 'Windows'
         run: |
           packaging/tar/build.sh bin "$VERSION" dist
           packaging/tar/check.sh dist/umbral-*.tar.gz
+      - name: The Windows .exe installer, checked (REQ-PKG-015)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p dist
+          pwsh -File packaging/windows/build.ps1 -BinDir "$(cygpath -w "$PWD/bin")" -Version "$VERSION" -OutDir "$(cygpath -w "$PWD/dist")"
+          setup_exe="$(ls dist/Umbral-*-windows-amd64-setup.exe)"
+          pwsh -File packaging/windows/check.ps1 -Installer "$(cygpath -w "$setup_exe")"
       - name: The split .deb packages, checked and smoke-tested on Debian and Ubuntu
         if: runner.os == 'Linux'
         run: |
@@ -152,7 +180,7 @@ jobs:
         working-directory: dist
         run: |
           ls -l
-          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage umbral-*.tar.gz > SHA256SUMS
+          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage Umbral-*-windows-amd64-setup.exe umbral-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Build provenance for every package
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -165,6 +193,7 @@ jobs:
             dist/io.github.ecrespo.Umbral-*.flatpak
             dist/umbral_*.snap
             dist/Umbral-*-x86_64.AppImage
+            dist/Umbral-*-windows-amd64-setup.exe
             dist/umbral-*.tar.gz
       - name: Find the SBOM
         run: echo "SBOM=$(ls dist/umbral-*.cdx.json)" >> "$GITHUB_ENV"
@@ -179,6 +208,7 @@ jobs:
             dist/io.github.ecrespo.Umbral-*.flatpak
             dist/umbral_*.snap
             dist/Umbral-*-x86_64.AppImage
+            dist/Umbral-*-windows-amd64-setup.exe
             dist/umbral-*.tar.gz
           sbom-path: ${{ env.SBOM }}
       # Nothing above checks what it made: without this step a run whose attestation step was
@@ -194,9 +224,9 @@ jobs:
           for asset in *; do
             [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "release: GitHub would rename $asset; SHA256SUMS would not match a download" >&2; exit 1; }
           done
-          packages=(umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage umbral-*.tar.gz)
-          if [ "${#packages[@]}" -ne 9 ] || [ "$(wc -l < SHA256SUMS)" -ne 9 ]; then
-            echo "release: want 9 packages, each in SHA256SUMS; have ${packages[*]}" >&2
+          packages=(umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage Umbral-*-windows-amd64-setup.exe umbral-*.tar.gz)
+          if [ "${#packages[@]}" -ne 10 ] || [ "$(wc -l < SHA256SUMS)" -ne 10 ]; then
+            echo "release: want 10 packages, each in SHA256SUMS; have ${packages[*]}" >&2
             exit 1
           fi
           signer="$GITHUB_REPOSITORY/.github/workflows/release.yml"
@@ -217,4 +247,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
             --title "Umbral ${GITHUB_REF_NAME#v}" \
             --notes "Verify a download: \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`." \
-            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm dist/io.github.ecrespo.Umbral-*.flatpak dist/umbral_*.snap dist/Umbral-*-x86_64.AppImage dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json
+            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm dist/io.github.ecrespo.Umbral-*.flatpak dist/umbral_*.snap dist/Umbral-*-x86_64.AppImage dist/Umbral-*-windows-amd64-setup.exe dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json
