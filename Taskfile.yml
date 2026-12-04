@@ -256,6 +256,15 @@ tasks:
     cmds:
       - packaging/rpm/smoke.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
 
+  flatpak:
+    desc: 'T-PKG-11: build io.github.ecrespo.Umbral-<version>-x86_64.flatpak desktop bundle and verify AppStream + assets (REQ-PKG-012)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.flatpak
+      - packaging/flatpak/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/flatpak/check.sh {{.ROOT_DIR}}/dist/*.flatpak
+      - packaging/flatpak/check_selftest.sh {{.ROOT_DIR}}/dist/*.flatpak
+
   roundtrip:
     desc: F0 exit criterion 4 against a real daemon, using only the CLI (T-F0-20)
     deps: [build]

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ecrespo.Umbral</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Umbral</name>
+  <summary>Local-first agentic terminal with durable sessions and worktree isolation</summary>
+  <developer id="io.github.ecrespo">
+    <name>Ernesto Crespo</name>
+  </developer>
+  <description>
+    <p>
+      Umbral is a local-first agentic terminal written in Go. A single background daemon
+      (umbrald) owns durable PTY sessions, libghostty-vt emulation, command blocks,
+      workspaces, git worktrees, a permissioned agent runtime, local and remote model
+      gateways, and digest-pinned MCP server trust.
+    </p>
+    <p>
+      This Flatpak bundles the native pure-Go Fyne desktop client (umbral-desktop) alongside
+      umbrald, umb, and umbral-tui with no WebKitGTK or browser runtime dependency.
+    </p>
+    <p>
+      Flatpak sandbox boundary: Flatpak runs inside Bubblewrap, which can restrict nested
+      Landlock/seccomp sandboxing and isolates host toolchains unless invoked through
+      flatpak-spawn --host. Umbral never hides degraded confinement: system.status and
+      umb status report the live kernel sandbox probe result accurately.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ecrespo.Umbral.desktop</launchable>
+  <url type="homepage">https://github.com/ecrespo/umbral</url>
+  <url type="bugtracker">https://github.com/ecrespo/umbral/issues</url>
+  <url type="vcs-browser">https://github.com/ecrespo/umbral</url>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+    <category>Development</category>
+  </categories>
+  <provides>
+    <binary>umbral-desktop</binary>
+    <binary>umbrald</binary>
+    <binary>umb</binary>
+    <binary>umbral-tui</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-03">
+      <description>
+        <p>Initial release with pure-Go Fyne desktop client, TUI, CLI, and permissioned agent daemon.</p>
+      </description>
+    </release>
+  </releases>
+</component>

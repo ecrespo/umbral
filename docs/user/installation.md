@@ -38,7 +38,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 |---|---|---|---|---|
 | **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (Debian 12/13 & Ubuntu 24.04/26.04 smoke) | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
 | **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (`fedora:latest` smoke) | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
-| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Ratified for 0.1.0** | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
+| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Built & verified** (`appstreamcli` + bundle check) | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
 | **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
 | **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
 | **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
@@ -103,9 +103,9 @@ sudo dnf install ./umbral-desktop-<version>-1.x86_64.rpm   # optional desktop GU
 
 Like the `.deb` package, the RPM installs binaries into `/usr/bin/`, icons into `/usr/share/icons/hicolor/`, the `.desktop` entry into `/usr/share/applications/`, and `/usr/lib/systemd/user/umbrald.service` disabled by default.
 
-### Flatpak (`.flatpak`) — *Ratified for 0.1.0 (`T-PKG-11`)*
+### Flatpak (`.flatpak`)
 
-Once `T-PKG-11` (`REQ-PKG-012`) ships, install the verified `.flatpak` bundle (`io.github.ecrespo.Umbral`):
+Install the verified `.flatpak` bundle (`io.github.ecrespo.Umbral`):
 
 ```bash
 flatpak install --user ./io.github.ecrespo.Umbral-<version>-x86_64.flatpak

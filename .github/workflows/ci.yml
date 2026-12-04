@@ -138,6 +138,33 @@ jobs:
       - name: Install and smoke-test split RPMs in a clean fedora:latest container
         run: packaging/rpm/smoke.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
 
+  flatpak:
+    name: Flatpak bundle (T-PKG-11, REQ-PKG-012)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build Debian-12-baseline binaries and .flatpak desktop bundle
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/flatpak/build.sh bin "$version" dist
+      - name: Validate AppStream metainfo, bundle contents, live status, and mutant rejection
+        run: |
+          packaging/flatpak/check.sh dist/*.flatpak
+          packaging/flatpak/check_selftest.sh dist/*.flatpak
+
   archives:
     name: tar.gz archives (T-PKG-07, REQ-PKG-001, 002)
     runs-on: ${{ matrix.os }}
