@@ -46,7 +46,7 @@
 - **Depends on:** T-PRV-05
 - **Done:** `TestUmbAuthSetKeyReadsStdinAndNeverEchoes_REQ_CLI_010`, `TestUmbAuthLoginPollsAndPrintsStatus_REQ_CLI_010`, `TestUmbProviderModelAndConfigReload_REQ_CLI_010` pass under `-race`.
 
-### [ ] T-PRV-07 · End-to-end integration tests, spec fold, and user docs
+### [x] 2026-12-04 T-PRV-07 · End-to-end integration tests, spec fold, and user docs
 - **What:** Add real-daemon integration tests covering end-to-end `umb auth set-key` + `umb auth login` (mock OAuth PKCE/Device Code server) + transparent token refresh + streaming completion across mock `anthropic`, `openai`, `google`, and `xai` servers + `egress_log` redaction + `offline = true` blocking. Fold Delta 1 into `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/user/providers.md`, and `docs/reference/cli.md`; verify `task ci` and `lat check`.
 - **REQ:** REQ-LLM-001, REQ-LLM-010, REQ-SEC-019, REQ-SEC-020, REQ-CLI-010
 - **Files:** `cmd/umbrald/providers_oauth_e2e_test.go`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/user/providers.md`, `docs/reference/cli.md`

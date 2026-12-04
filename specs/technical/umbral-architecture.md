@@ -794,7 +794,7 @@ code = ["ollama/gpt-oss:20b", "openrouter/moonshotai/kimi-k2"]
 
 [[providers]]
 id = "ollama"                   # [a-z0-9_-], unique
-type = "ollama"                 # ollama | openai-compat | lmstudio | llamacpp | openrouter | yzma
+type = "ollama"                 # ollama | openai-compat | lmstudio | llamacpp | openrouter | yzma | anthropic | openai | google | xai
 base_url = "http://127.0.0.1:11434"
 max_parallel = 1                # REQ-ORC-005: calls sent at once, 1-64; absent = 1 local, no limit remote
 [providers.options]             # passed to the adapter, e.g. num_ctx, keep_alive
@@ -837,11 +837,18 @@ num_ctx = 4096
   `degraded` with `env_secret` (REQ-SEC-012); anywhere else it is `down` with
   `env_secret_not_allowed`. A resolved key lives in memory in a type that prints as
   `[REDACTED]` under every format verb.
-- **The catalog** (T-F1-05, `internal/llmgw`). Each provider becomes an adapter —
+- **The catalog** (T-F1-05, T-PRV-04, `internal/llmgw`). Each provider becomes an adapter —
+  `anthropic` (`/v1/messages`, `x-api-key` + `anthropic-version` or OAuth Bearer, `/v1/models`),
+  `openai` (Chat Completions or optional `use_responses_api`, `organization`/`project`, `/v1/models`),
+  `google` (Gemini Developer API via `x-goog-api-key` or Vertex AI / Google OAuth Bearer, `/v1beta/models`),
+  `xai` (Grok, defaulting to `https://api.x.ai/v1`, `/v1/models`),
   `openai-compat`, `lmstudio` and `llamacpp` through Fantasy's openaicompat provider, `openrouter`
   through its OpenRouter provider (whose built-in URL the adapter's HTTP client rewrites to
-  `base_url`), `ollama` through the native adapter of DD-005, and `yzma` in process (below). A provider down for its credential gets no adapter at all, so nothing can
-  call it. Discovery reads `<base_url>/models` (`/api/tags` for `ollama`) at start and after every reload, in the background,
+  `base_url`), `ollama` through the native adapter of DD-005, and `yzma` in process (below).
+  Every native remote provider wraps `fantasyconv.EgressTransport` with `fantasyconv.AuthTransport`,
+  injecting static API keys or dynamic per-request OAuth tokens (`TokenSource`) without letting credentials
+  enter `egress_log`. A provider down for its credential gets no adapter at all, so nothing can
+  call it. Discovery reads `<base_url>/models` (`/api/tags` for `ollama`, `/v1beta/models` for `google`) at start and after every reload, in the background,
   and stores the result in `models`, one row per id: a provider that lists one id twice — Ollama 0.40
   does for a model pulled for two backends — keeps its first entry, in the catalog and for `num_ctx`
   alike (delta `2026-10-duplicate-models`); the models of a provider that does not answer stay, `down`
@@ -887,6 +894,20 @@ num_ctx = 4096
   refuse refuses the reload, with one `details` entry per entry, or one naming the file that
   does not parse. It applies the providers, the `[router]` table and `allow_env`; the other keys
   of `config.toml` still need a restart, as above.
+- **Daemon-owned authentication and OAuth 2.0** (T-PRV-01…07, REQ-SEC-019, REQ-SEC-020, REQ-CLI-010,
+  delta `2026-12-providers-oauth`). `internal/security/ports.Keyring` supports `Set` and `Delete`
+  against the OS keyring (`zalando/go-keyring`), and `internal/security/domain` defines
+  `OAuthTokenBundle` (with redacted `String`/`Format`), pure stdlib RFC 7636 PKCE S256 helpers, and
+  `xai_key` (`xai-...`) redaction. `internal/security/adapters/oauth` implements PKCE loopback
+  (`127.0.0.1:0` with constant-time CSRF `state` validation), OpenRouter PKCE key exchange, RFC 8628
+  Device Code polling, and refresh-token rotation, routing every non-loopback token exchange through
+  fail-closed `egress_log` redaction and refusing calls while `router.offline = true`.
+  `security.AuthService` owns active login flows, stores tokens exclusively in the OS keyring
+  (`umbral/oauth/<provider>`), performs single-flight per-provider refresh (`sync.Mutex` per provider)
+  with keyring write-back, and triggers `providerConfig.Reload` on credential changes. JSON-RPC
+  methods `auth.set_key`, `auth.delete_key`, `auth.oauth.start|status|cancel`, `auth.logout`,
+  `auth.status`, `provider.test`, and `config.reload` are open to `interactive` and `cli` clients
+  and marked `userOnly` so hosted agent peers receive `PERMISSION_DENIED` (`REQ-ORC-004`).
 - **The cost cap** (delta `2026-10-cost-cap`). The agent runtime reads
   `max_cost_usd_per_thread` live (`agents.Config.MaxCostMicroUSD`). `Store.BeginTurn` refuses a
   send to a thread whose `cost_micro_usd` has reached it, in the same transaction as the token
@@ -2716,3 +2737,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.123 | 2026-12-02 | E. Crespo (assisted draft) | T-HRD-41 (delta `2026-11-security-audit`, addendum J): §5.2 `worktrees`, §5.3h and §9.4 — `worktree.diff` and `worktree.reject_hunks` warn on added or modified files under `core.hooksPath` or named by `core.fsmonitor` inside the repository; `umb worktree diff`/`merge` and the desktop's Worktrees review show the warning |
 | 1.124 | 2026-12-02 | E. Crespo (assisted draft) | Ratifies delta `2026-12-distribution-packages` (`T-PKG-09` … `T-PKG-15`): §9 and §9.3 — 0.1.0 multi-platform packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`), glibc baseline, and CLI/TUI (`umbral`) vs. Desktop (`umbral-desktop`) separation on Linux and macOS |
 | 1.125 | 2026-12-03 | E. Crespo (assisted draft) | Folds ratified delta `2026-12-desktop-fyne` (`ADR-0003`, `T-FYN-01` … `T-FYN-08`): §5.2, §5.3h, and §9.3 — replaces Wails v3 / GTK 4 / WebKitGTK 6.0 with pure-Go Fyne v2 (`cmd/umbral-desktop/fyneapp`), `fyne.Do` marshaling, native VT widget, headless `fyne/v2/test` suite, X11 `XSetClassHint` + Wayland `app_id`, and Debian 12 OpenGL container |
+| 1.126 | 2026-12-04 | E. Crespo (assisted draft) | Folds approved delta `2026-12-providers-oauth` (`T-PRV-01` … `T-PRV-07`): §5.1 — native `anthropic`, `openai`, `google`, and `xai` adapters with `AuthTransport`, `[providers.oauth]` (`google`, `openrouter`, `custom` PKCE + Device Code), OS keyring R/W, daemon `AuthService` with single-flight refresh, `egress_log` + `offline` guard, `userOnly` `auth.*`/`provider.test`/`config.reload` RPCs, and `umb auth`/`provider`/`model`/`config reload` |
