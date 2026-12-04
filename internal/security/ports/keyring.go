@@ -14,4 +14,9 @@ type Keyring interface {
 	Probe(ctx context.Context) error
 	// Get reads one secret.
 	Get(ctx context.Context, path string) (string, error)
+	// Set stores or overwrites one secret in the OS keyring (REQ-SEC-019).
+	Set(ctx context.Context, path, value string) error
+	// Delete removes one secret from the OS keyring (REQ-SEC-019). Returns
+	// domain.ErrSecretNotFound when the entry does not exist.
+	Delete(ctx context.Context, path string) error
 }

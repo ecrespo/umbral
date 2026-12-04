@@ -4,7 +4,7 @@
 > Plan: `changes/2026-12-providers-oauth/plan.md`.
 > Every task follows TDD-first: write failing tests citing the REQ ID before implementation, verify `go test -race ./...`, and kill mutations.
 
-### [ ] T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
+### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Extend `internal/security/domain` with `OAuthTokenBundle` (JSON serialization, expiry/skew check, redacted `String()`), pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction in `redact.go`. Extend `internal/security/ports.Keyring` with `Set` and `Delete`, and implement them in `internal/security/adapters/keyring` (`zalando/go-keyring`) plus fake keyrings used in tests.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
 - **Files:** `internal/security/domain/oauth.go`, `internal/security/domain/oauth_test.go`, `internal/security/domain/redact.go`, `internal/security/domain/redact_test.go`, `internal/security/ports/keyring.go`, `internal/security/adapters/keyring/keyring.go`, `internal/security/adapters/keyring/keyring_test.go`

@@ -34,6 +34,7 @@ var DefaultRedactionRules = []RedactionRule{
 	{Name: "anthropic_key", Expr: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_\-]{20,}`)},
 	{Name: "openrouter_key", Expr: regexp.MustCompile(`\bsk-or-v1-[A-Za-z0-9]{20,}`)},
 	{Name: "openai_key", Expr: regexp.MustCompile(`\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}`)},
+	{Name: "xai_key", Expr: regexp.MustCompile(`\bxai-[A-Za-z0-9]{20,}`)},
 	{Name: "github_token", Expr: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})`)},
 	{Name: "gitlab_token", Expr: regexp.MustCompile(`\bgl(?:pat|dt|rt|ptt|cbt)-[A-Za-z0-9_\-]{20,}`)},
 	{Name: "huggingface_token", Expr: regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}`)},
