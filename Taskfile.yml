@@ -265,6 +265,15 @@ tasks:
       - packaging/flatpak/check.sh {{.ROOT_DIR}}/dist/*.flatpak
       - packaging/flatpak/check_selftest.sh {{.ROOT_DIR}}/dist/*.flatpak
 
+  snap:
+    desc: 'T-PKG-12: build umbral_<version>_amd64.snap (confinement: classic) and verify squashfs + assets (REQ-PKG-013)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.snap
+      - packaging/snap/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/snap/check.sh {{.ROOT_DIR}}/dist/*.snap
+      - packaging/snap/check_selftest.sh {{.ROOT_DIR}}/dist/*.snap
+
   roundtrip:
     desc: F0 exit criterion 4 against a real daemon, using only the CLI (T-F0-20)
     deps: [build]
