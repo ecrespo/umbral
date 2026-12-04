@@ -18,6 +18,15 @@ type BridgeClient interface {
 	Threads(workspaceID string) ([]desktop.ThreadRow, error)
 	McpTools(name string) (desktop.McpListing, error)
 	TrustMcp(name, digest string) (json.RawMessage, error)
+	AuthStatus() ([]desktop.ProviderAuthView, error)
+	AuthSetKey(providerID, secret string) error
+	AuthDeleteKey(providerID string) error
+	AuthStartOAuth(providerID string) (desktop.OAuthFlowView, error)
+	AuthOAuthStatus(flowID string) (desktop.OAuthFlowView, error)
+	AuthCancelOAuth(flowID string) error
+	AuthLogout(providerID string) error
+	ProviderTest(providerID string) (desktop.ProviderTestResult, error)
+	ConfigReload() error
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

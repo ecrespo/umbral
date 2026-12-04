@@ -25,7 +25,7 @@
 - **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
 - **Done:** `TestDesktopBridgeAuthAndProviderMethods_REQ_DSK_005` passes under `-race`.
 
-### [ ] T-AUI-04 · Fyne Desktop `Providers` tab (API key password entry, OAuth login/poll/cancel, test, reload)
+### [x] 2026-12-04 T-AUI-04 · Fyne Desktop `Providers` tab (API key password entry, OAuth login/poll/cancel, test, reload)
 - **What:** Extend `cmd/umbral-desktop/fyneapp/bridge_iface.go`, implement `ProvidersView` in `cmd/umbral-desktop/fyneapp/providers.go`, mount the `Providers` tab in `cmd/umbral-desktop/fyneapp/app.go`, update fake bridges in existing tests, and add headless `fyne/v2/test` coverage in `cmd/umbral-desktop/fyneapp/providers_test.go` verifying masked API key input, OAuth login/polling/cancel, provider test, logout/delete, config reload, and zero secret echo.
 - **REQ:** REQ-DSK-005
 - **Files:** `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/providers.go`, `cmd/umbral-desktop/fyneapp/providers_test.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/app_test.go`

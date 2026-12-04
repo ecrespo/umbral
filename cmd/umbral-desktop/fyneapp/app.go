@@ -39,6 +39,7 @@ type Shell struct {
 	worktrees *WorktreesView
 	files     *FilesView
 	mcp       *MCPView
+	providers *ProvidersView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -63,6 +64,9 @@ func (s *Shell) FilesView() *FilesView { return s.files }
 
 // MCPView returns the mounted MCP servers side panel, or nil in standalone shell mode.
 func (s *Shell) MCPView() *MCPView { return s.mcp }
+
+// ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
+func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -104,6 +108,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	wv.SetWindow(w)
 	fv := NewFilesView(bridge, s.status)
 	mv := NewMCPView(bridge, s.status)
+	pv := NewProvidersView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
@@ -129,12 +134,14 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	worktreesTab := container.NewTabItem("Worktrees", wv.Object())
 	filesTab := container.NewTabItem("Files", fv.Object())
 	mcpTab := container.NewTabItem("MCP", mv.Object())
+	providersTab := container.NewTabItem("Providers", pv.Object())
 	sideTabs := container.NewAppTabs(
 		container.NewTabItem("Threads", tv.Object()),
 		approvalsTab,
 		worktreesTab,
 		filesTab,
 		mcpTab,
+		providersTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
 	av.SetOnBadge(func(count int) {
@@ -165,6 +172,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = fv.Refresh(ws.FocusedWorkspaceID(), tv.ActiveThreadID())
 		case ti == mcpTab:
 			_ = mv.Refresh()
+		case ti == providersTab:
+			_ = pv.Refresh()
 		case ti.Text == "Blocks":
 			_ = bv.Refresh(ws.FocusedSessionID())
 		}
@@ -183,6 +192,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.worktrees = wv
 	s.files = fv
 	s.mcp = mv
+	s.providers = pv
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)
