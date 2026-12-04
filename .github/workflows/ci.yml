@@ -189,7 +189,7 @@ jobs:
           version="$(git describe --tags --always)"
           packaging/linux/build_binaries.sh bin "$version"
           packaging/snap/build.sh bin "$version" dist
-      - name: Verify snap contents, confinement: classic, kit icons, and mutant rejection
+      - name: "Verify snap contents, confinement: classic, kit icons, and mutant rejection"
         run: |
           packaging/snap/check.sh dist/*.snap
           packaging/snap/check_selftest.sh dist/*.snap
