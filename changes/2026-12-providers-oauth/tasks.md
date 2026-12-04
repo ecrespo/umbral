@@ -39,7 +39,7 @@
 - **Depends on:** T-PRV-03, T-PRV-04
 - **Done:** `TestAuthRPCsStoreInKeyringAndRefuseHostedAgents_REQ_SEC_019`, `TestAuthOAuthRPCsDriveLoginLifecycle_REQ_SEC_020`, `TestProviderTestAndConfigReloadAllowedForCLI_REQ_CLI_010`, and `task schema` pass under `-race`.
 
-### [ ] T-PRV-06 · CLI commands: `umb auth`, `umb provider`, `umb model`, and `umb config reload`
+### [x] 2026-12-04 T-PRV-06 · CLI commands: `umb auth`, `umb provider`, `umb model`, and `umb config reload`
 - **What:** Implement `umb auth set-key <provider> [--stdin]`, `umb auth login <provider> [--no-browser] [--timeout D]`, `umb auth status [--json]`, `umb auth logout <provider>`, `umb provider list [--json]`, `umb provider test <id> [--json]`, `umb model list [--json]`, `umb model route <class> [--json]`, and `umb config reload [--json]` in `cmd/umb/`. Refuse secrets passed as CLI arguments; read keys strictly via no-echo TTY prompt or `--stdin`; follow `REQ-CLI-004` formatting and exit codes.
 - **REQ:** REQ-CLI-010, REQ-SEC-019, REQ-SEC-020
 - **Files:** `cmd/umb/main.go`, `cmd/umb/auth.go`, `cmd/umb/auth_test.go`, `cmd/umb/provider.go`, `cmd/umb/provider_test.go`
