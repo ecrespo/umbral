@@ -36,14 +36,14 @@ func (s *Server) registry() map[string]method {
 		methodHello:     {handle: handleHello, beforeHello: true, params: helloParams{}, result: helloResult{}},
 		"system.status": {handle: handleStatus, params: emptyResult{}, result: StatusResult{}},
 
-		// The configuration and its providers (API Spec §5.28). Interactive clients only:
-		// §2 gives `umb` limits.* and not config.*.
+		// The configuration and its providers (API Spec §5.28). config.get stays interactive-
+		// only; config.reload is widened to cli (still userOnly, REQ-CLI-010, REQ-ORC-004).
 		"config.get": {
 			handle: handleConfigGet, kinds: interactiveClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
 		"config.reload": {
-			handle: handleConfigReload, kinds: interactiveClients, available: configWired,
+			handle: handleConfigReload, userOnly: true, kinds: treeClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
 
@@ -156,6 +156,11 @@ func (s *Server) registry() map[string]method {
 	for name, m := range integrationMethods() {
 		m.available = hasIntegrations
 		m.capability = capabilityIntegrations
+		table[name] = m
+	}
+	for name, m := range authMethods() {
+		m.available = hasAuth
+		m.capability = capabilityAuth
 		table[name] = m
 	}
 	return table

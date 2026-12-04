@@ -713,6 +713,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Status:        withMCP(withProviders(statusFromStore(db), providers), mcpClient),
 		Sandbox:       sandboxStatus(sandbox),
 		Configuration: providers,
+		Auth:          newAuthBridge(providers, authSvc, models),
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

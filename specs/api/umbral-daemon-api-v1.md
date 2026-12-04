@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -161,6 +161,8 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
 `mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
+`config.reload`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
+`auth.oauth.cancel`, `auth.logout`, `auth.status`, `provider.test`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
 `tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
@@ -1730,6 +1732,40 @@ to the right with the command's `argv` and focused.
   or any contribution its own check refuses is `VALIDATION_ERROR`. A changed digest, or a
   plugin, server or skill name or a key already taken, is `CONFLICT`, found before anything is
   written. An unknown plugin, or a command it does not declare, is `NOT_FOUND`.
+
+### 5.46 `auth.set_key` / `auth.delete_key` / `auth.oauth.start` / `auth.oauth.status` / `auth.oauth.cancel` / `auth.logout` / `auth.status` / `provider.test` — REQ-SEC-019, REQ-SEC-020, REQ-CLI-010
+
+Provider authentication and connectivity checks (capability `auth`, delta `2026-12-providers-oauth`).
+Every client kind (`tui`, `desktop`, `cli`) may call them (§2), and every method in this section
+is `userOnly` — refused with `PERMISSION_DENIED` to any peer inside an agent's terminal or hosted
+ACP agent (`REQ-ORC-004`). No reply ever returns a raw secret, API key, or OAuth token.
+
+`auth.set_key` params: `{provider_id, secret}`. **Result:** `{}`. Stores `secret` in the OS keyring
+under the provider's configured `keyring:` path (or `umbral/<provider_id>`) and reloads the gateway.
+
+`auth.delete_key` params: `{provider_id}`. **Result:** `{}`. Deletes the provider's API key from
+the OS keyring (`NOT_FOUND` if absent) and reloads the gateway.
+
+`auth.oauth.start` params: `{provider_id}`. **Result:**
+`{flow_id, provider_id, flow, state, auth_url?, verification_uri?, user_code?, expires_at_ms?, error?}`.
+Starts a PKCE loopback (`127.0.0.1:0`) or RFC 8628 Device Code login inside `umbrald`. Returns
+`PROVIDER_UNAVAILABLE` when `router.offline = true` (Art. 4) or the OS keyring is unreachable.
+
+`auth.oauth.status` params: `{flow_id}`. **Result:** same `OAuthFlowView` shape (`NOT_FOUND` for an
+unknown `flow_id`).
+
+`auth.oauth.cancel` params: `{flow_id}`. **Result:** `{}`. Cancels a pending login flow and closes
+its loopback listener.
+
+`auth.logout` params: `{provider_id}`. **Result:** `{}`. Deletes the provider's stored OAuth bundle
+or API key from the OS keyring and reloads the gateway.
+
+`auth.status` params: `{}`. **Result:**
+`{providers: [{provider_id, type, kind, keyring_path?, authenticated, expires_at_ms?, has_refresh?, reason?}]}`.
+
+`provider.test` params: `{provider_id}`. **Result:**
+`{provider_id, ok, models_count, latency_ms, error?}`. Refreshes discovery and reports whether the
+provider responds with available models.
 
 ## 6. Notifications (daemon → client)
 

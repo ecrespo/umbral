@@ -11,7 +11,11 @@ import (
 
 // agentRefused is API §2 "An agent's terminal": every method a client inside one is refused.
 var agentRefused = []string{
-	"approval.respond", "layout.apply", "mcp.server.add", "mcp.server.remove", "mcp.server.trust", "pane.split", "plugin.install", "plugin.remove", "plugin.run",
+	"approval.respond",
+	"auth.delete_key", "auth.logout", "auth.oauth.cancel", "auth.oauth.start", "auth.oauth.status", "auth.set_key", "auth.status",
+	"config.reload",
+	"layout.apply", "mcp.server.add", "mcp.server.remove", "mcp.server.trust", "pane.split", "plugin.install", "plugin.remove", "plugin.run",
+	"provider.test",
 	"remote.add", "remote.remove", "rules.key.add",
 	"rules.key.remove", "rules.key.rotate", "rules.reset", "rules.rollback", "session.create", "session.input",
 	"skill.install", "skill.remove", "skill.set_enabled", "tab.create", "thread.hand_back", "thread.take_over",

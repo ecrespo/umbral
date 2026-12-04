@@ -32,7 +32,7 @@
 - **Depends on:** T-PRV-02, T-PRV-03
 - **Done:** `TestAnthropicAdapterStreamsWithAPIKeyAndOAuth_REQ_LLM_010`, `TestOpenAIAdapterStreamsAndDiscovers_REQ_LLM_010`, `TestGoogleGeminiAdapterSupportsAPIKeyAndOAuth_REQ_LLM_010`, `TestXAIAdapterStreamsGrokAndLogsEgress_REQ_LLM_010`, and `TestNativeProvidersWiredInGateway_REQ_LLM_001` pass under `-race`; `task arch` passes.
 
-### [ ] T-PRV-05 · JSON-RPC `auth.*`, `provider.test`, and `cli` access to `config.reload`
+### [x] 2026-12-04 T-PRV-05 · JSON-RPC `auth.*`, `provider.test`, and `cli` access to `config.reload`
 - **What:** Add JSON-RPC handlers and schema types for `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`, `auth.oauth.cancel`, `auth.logout`, `auth.status`, and `provider.test` in `internal/api/`, wired to `AuthService` and the gateway in `cmd/umbrald/`. Widen `config.reload` in API §2 from interactive-only to interactive + `cli`. Enforce `userOnly` on all `auth.*`, `provider.test`, and `config.reload` methods so hosted agent peers receive `PERMISSION_DENIED` (`REQ-ORC-004`). Update `specs/api/umbral-daemon-api-v1.md` so `task schema` stays green.
 - **REQ:** REQ-SEC-019, REQ-SEC-020, REQ-CLI-010
 - **Files:** `internal/api/auth.go`, `internal/api/auth_test.go`, `internal/api/config.go`, `internal/api/jsonrpc.go`, `internal/api/system.go`, `cmd/umbrald/main.go`, `cmd/umbrald/auth.go`, `specs/api/umbral-daemon-api-v1.md`
