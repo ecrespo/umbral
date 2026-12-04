@@ -177,12 +177,24 @@ const maxDiscoveryBody = 32 << 20
 // GetJSON fetches url with an optional bearer key and decodes the body into out. A status
 // other than 200 is a ProviderError with that status.
 func GetJSON(ctx context.Context, client *http.Client, provider, rawURL, apiKey string, out any) error {
+	var headers map[string]string
+	if apiKey != "" {
+		headers = map[string]string{"Authorization": "Bearer " + apiKey}
+	}
+	return GetJSONWithHeaders(ctx, client, provider, rawURL, headers, out)
+}
+
+// GetJSONWithHeaders fetches url with explicit provider headers (such as x-api-key +
+// anthropic-version or x-goog-api-key) and decodes the JSON body into out.
+func GetJSONWithHeaders(ctx context.Context, client *http.Client, provider, rawURL string, headers map[string]string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return &domain.ProviderError{Provider: provider, Err: err}
 	}
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
+	for k, v := range headers {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

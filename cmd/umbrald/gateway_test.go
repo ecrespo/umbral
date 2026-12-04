@@ -47,7 +47,7 @@ func TestEveryProviderTypeGetsItsAdapter_REQ_LLM_001(t *testing.T) {
 		{ProviderID: "or", Health: secdomain.HealthDegraded, Reason: secdomain.ReasonEnvSecret, Secret: secdomain.NewSecret("k")},
 		{ProviderID: "hf", Health: secdomain.HealthDown, Reason: secdomain.ReasonKeyringUnavailable},
 	}
-	entries := buildEntries(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, models, resolved)
+	entries := buildEntries(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, models, resolved)
 	byID := map[string]struct {
 		adapter bool
 		health  llmdomain.Health
@@ -423,7 +423,7 @@ func TestPresetsGetTheOpenAICompatAdapter_REQ_LLM_007(t *testing.T) {
 	t.Parallel()
 
 	for _, preset := range config.Presets {
-		p, err := adapterFor(preset.Provider, llmdomain.APIKey{}, nil)
+		p, err := adapterFor(preset.Provider, llmdomain.APIKey{}, nil, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", preset.Name, err)
 		}
@@ -440,7 +440,7 @@ func TestPresetsGetTheOpenAICompatAdapter_REQ_LLM_007(t *testing.T) {
 	for _, p := range models.Providers {
 		resolved = append(resolved, secdomain.ResolvedCredential{ProviderID: p.ID, Health: secdomain.HealthUnknown})
 	}
-	for _, e := range buildEntries(slog.New(slog.DiscardHandler), nil, models, resolved) {
+	for _, e := range buildEntries(slog.New(slog.DiscardHandler), nil, nil, models, resolved) {
 		if e.Provider == nil {
 			t.Errorf("example provider %s has no adapter: %s", e.ID, e.Reason)
 		}

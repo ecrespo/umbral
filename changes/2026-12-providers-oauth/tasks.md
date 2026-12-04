@@ -25,7 +25,7 @@
 - **Depends on:** T-PRV-01, T-PRV-02
 - **Done:** `TestOAuthPKCELoginStoresBundleInKeyringAndLogsEgress_REQ_SEC_020`, `TestOAuthDeviceCodeFlowAndSingleFlightRefresh_REQ_SEC_020`, `TestOAuthBlockedWhenOffline_REQ_SEC_020`, and `TestAuthServiceNeverLeaksSecrets_REQ_SEC_019` pass under `-race`; `task arch` and `task arch:selftest` pass.
 
-### [ ] T-PRV-04 · Native `anthropic`, `openai`, `google`, and `xai` LLM adapters + dynamic `AuthTransport`
+### [x] 2026-12-04 T-PRV-04 · Native `anthropic`, `openai`, `google`, and `xai` LLM adapters + dynamic `AuthTransport`
 - **What:** Add `fantasyconv.AuthTransport` (dynamic `TokenSource` per-request header injection for `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` layered cleanly with `EgressTransport` so credentials never reach `egress_log`) and header-aware `fantasyconv.GetJSON`. Implement `internal/llmgw/adapters/{anthropic,openai,google,xai}` wrapping `charm.land/fantasy v0.45.2` (zero new external modules), including native discovery (`/v1/models`, `/v1beta/models`), streaming, tool calls, and usage/cost reporting. Wire all 10 provider types and dynamic `TokenSource` resolution in `cmd/umbrald/{gateway.go,providers.go}` and `.go-arch-lint.yml`.
 - **REQ:** REQ-LLM-001, REQ-LLM-010
 - **Files:** `internal/llmgw/adapters/fantasyconv/**`, `internal/llmgw/adapters/anthropic/**`, `internal/llmgw/adapters/openai/**`, `internal/llmgw/adapters/google/**`, `internal/llmgw/adapters/xai/**`, `cmd/umbrald/gateway.go`, `cmd/umbrald/providers.go`, `.go-arch-lint.yml`

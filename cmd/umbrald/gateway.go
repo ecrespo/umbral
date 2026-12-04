@@ -9,9 +9,14 @@ import (
 	"github.com/ecrespo/umbral/internal/api"
 	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/llmgw"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/anthropic"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/fantasyconv"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/google"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/ollama"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/openai"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/openaicompat"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/openrouter"
+	"github.com/ecrespo/umbral/internal/llmgw/adapters/xai"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/yzma"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
@@ -24,11 +29,12 @@ import (
 // through (T-F1-07): it redacts with the rules in force (REQ-SEC-001, REQ-SEC-010) and records every call
 // in usage (REQ-LLM-005).
 type gateway struct {
-	ctx     context.Context
-	logger  *slog.Logger
-	catalog *llmgw.Catalog
-	router  *llmgw.Router
-	egress  llmports.EgressLog
+	ctx      context.Context
+	logger   *slog.Logger
+	catalog  *llmgw.Catalog
+	router   *llmgw.Router
+	egress   llmports.EgressLog
+	tokenFor func(config.Provider) fantasyconv.TokenFunc
 }
 
 func newGateway(ctx context.Context, logger *slog.Logger, store llmports.ModelStore, egress llmports.EgressLog, usage llmports.UsageLog, tracer llmports.Tracer, redact func(string) string) (*gateway, error) {
@@ -61,7 +67,7 @@ func (g *gateway) configure(models config.Models, resolved []secdomain.ResolvedC
 		BreakerFailures: models.Router.BreakerFailures,
 		BreakerCooldown: time.Duration(models.Router.BreakerCooldownS) * time.Second,
 	})
-	g.catalog.Configure(models.Router.Offline, buildEntries(g.logger, g.egress, models, resolved))
+	g.catalog.Configure(models.Router.Offline, buildEntries(g.logger, g.egress, g.tokenFor, models, resolved))
 	go func() {
 		if err := g.catalog.Refresh(g.ctx); err != nil && g.ctx.Err() == nil {
 			g.logger.Warn("model discovery was incomplete", slog.Any("error", err))
@@ -72,7 +78,7 @@ func (g *gateway) configure(models config.Models, resolved []secdomain.ResolvedC
 // buildEntries turns each configured provider into a catalog entry: an adapter with its
 // credential, or no adapter and the reason it may not run. A provider whose credential could
 // not be resolved gets no adapter at all, so nothing can call it (REQ-SEC-008).
-func buildEntries(logger *slog.Logger, egress llmports.EgressLog, models config.Models, resolved []secdomain.ResolvedCredential) []llmgw.Entry {
+func buildEntries(logger *slog.Logger, egress llmports.EgressLog, tokenFor func(config.Provider) fantasyconv.TokenFunc, models config.Models, resolved []secdomain.ResolvedCredential) []llmgw.Entry {
 	byID := make(map[string]secdomain.ResolvedCredential, len(resolved))
 	for _, r := range resolved {
 		byID[r.ProviderID] = r
@@ -88,7 +94,11 @@ func buildEntries(logger *slog.Logger, egress llmports.EgressLog, models config.
 		if e.Health == "" {
 			e.Health = llmdomain.HealthUnknown
 		}
-		provider, err := adapterFor(p, llmdomain.NewAPIKey(cred.Secret.Reveal()), egress)
+		var tokFn fantasyconv.TokenFunc
+		if p.Credential.Kind == config.CredentialOAuth && tokenFor != nil {
+			tokFn = tokenFor(p)
+		}
+		provider, err := adapterFor(p, llmdomain.NewAPIKey(cred.Secret.Reveal()), tokFn, egress)
 		switch {
 		case err != nil:
 			logger.Error("a provider could not be built", slog.String("provider", p.ID), slog.Any("error", err))
@@ -107,12 +117,20 @@ func buildEntries(logger *slog.Logger, egress llmports.EgressLog, models config.
 // adapterFor builds the adapter for a provider type, or nil for a type this build has none
 // for. Every adapter records its requests to hosts that are not loopback (Art. 4); `yzma`
 // makes none.
-func adapterFor(p config.Provider, key llmdomain.APIKey, egress llmports.EgressLog) (llmports.Provider, error) {
+func adapterFor(p config.Provider, key llmdomain.APIKey, tokenFn fantasyconv.TokenFunc, egress llmports.EgressLog) (llmports.Provider, error) {
 	switch p.Type {
+	case "anthropic":
+		return anthropic.New(anthropic.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, TokenSource: tokenFn, Egress: egress})
+	case "openai":
+		return openai.New(openai.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, TokenSource: tokenFn, Options: p.Options, Egress: egress})
+	case "google":
+		return google.New(google.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, TokenSource: tokenFn, Options: p.Options, Egress: egress})
+	case "xai":
+		return xai.New(xai.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, TokenSource: tokenFn, Egress: egress})
 	case "openai-compat", "lmstudio", "llamacpp":
 		return openaicompat.New(openaicompat.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, Egress: egress})
 	case "openrouter":
-		return openrouter.New(openrouter.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, Egress: egress})
+		return openrouter.New(openrouter.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, TokenSource: tokenFn, Egress: egress})
 	case "ollama":
 		return ollama.New(ollama.Config{ID: p.ID, BaseURL: p.BaseURL, APIKey: key, Options: p.Options, Egress: egress})
 	case "yzma":
