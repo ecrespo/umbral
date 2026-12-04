@@ -18,7 +18,7 @@
 - **Depends on:** T-PRV-01
 - **Done:** `TestModelsConfigAcceptsNativeProvidersAndOAuth_REQ_LLM_010` and `TestModelsConfigRefusesPlaintextOAuthSecret_REQ_SEC_020` pass under `-race`; `examples/models.toml` still loads strictly via its existing test.
 
-### [ ] T-PRV-03 · Daemon `AuthService`, OAuth 2.0 adapter (PKCE + Device Code), and single-flight `TokenSource`
+### [x] 2026-12-04 T-PRV-03 · Daemon `AuthService`, OAuth 2.0 adapter (PKCE + Device Code), and single-flight `TokenSource`
 - **What:** Add `internal/security/ports/oauth.go`, `internal/security/adapters/oauth/` (loopback `127.0.0.1:0` PKCE callback server with CSRF `state` check, RFC 8628 Device Code polling, OpenRouter PKCE API-key exchange, Google OAuth preset, custom OIDC/OAuth2 endpoints, and refresh-token exchange — all routed through an offline-checking, egress-logging HTTP transport), and `internal/security/auth.go` (`AuthService`: `SetKey`, `DeleteKey`, `StartOAuth`, `OAuthStatus`, `CancelOAuth`, `Logout`, `Status`, and single-flight `TokenSource` with keyring write-back on refresh). Update `.go-arch-lint.yml`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
 - **Files:** `internal/security/ports/oauth.go`, `internal/security/adapters/oauth/**`, `internal/security/auth.go`, `internal/security/auth_test.go`, `.go-arch-lint.yml`
