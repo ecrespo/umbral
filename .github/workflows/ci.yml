@@ -75,7 +75,7 @@ jobs:
         run: ./scripts/icons_check.sh
 
   deb:
-    name: Debian package (T-PKG-03, REQ-PKG-001, 002, 003)
+    name: Debian & Ubuntu packages (T-PKG-03/09, REQ-PKG-001/002/003/010)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -93,21 +93,134 @@ jobs:
       - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
       - name: The .desktop validator
         run: sudo apt-get update && sudo apt-get install -y desktop-file-utils
-      - name: Build the binaries and the package
+      - name: Build Debian-12-baseline binaries and split umbral + umbral-desktop .deb packages
         run: |
           version="$(git describe --tags --always)"
-          for bin in umbrald umb umbral-tui; do
-            go build -ldflags "-s -w -X main.version=$version" -o "bin/$bin" "./cmd/$bin"
-          done
-          packaging/deb/build.sh bin "$version" dist
-      - name: dpkg -c lists the 11 icons and the .desktop file, and the checker still bites
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/deb/build.sh --require-desktop bin "$version" dist
+      - name: Verify umbral and umbral-desktop .debs and prove check.sh rejects mutants
         run: |
           packaging/deb/check.sh dist/umbral_*.deb
-          packaging/deb/check_selftest.sh dist/umbral_*.deb
-      - name: Install and use it in a clean Ubuntu 26.04 container
-        run: packaging/deb/smoke.sh dist/umbral_*.deb
+          packaging/deb/check.sh dist/umbral-desktop_*.deb
+          packaging/deb/check_selftest.sh dist/umbral_*.deb dist/umbral-desktop_*.deb
+      - name: Install and smoke-test split .debs on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04
+        run: packaging/deb/smoke.sh dist/umbral_*.deb dist/umbral-desktop_*.deb
       - name: Start umbrald from its systemd --user unit in a container booted with systemd (T-PKG-06)
         run: packaging/deb/smoke_systemd.sh dist/umbral_*.deb
+
+  rpm:
+    name: Fedora RPM packages (T-PKG-10, REQ-PKG-011)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build Debian-12-baseline binaries and split Fedora umbral + umbral-desktop RPMs
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/rpm/build.sh --require-desktop bin "$version" dist
+      - name: Verify umbral and umbral-desktop RPMs and prove check.sh rejects mutants
+        run: |
+          packaging/rpm/check.sh dist/umbral-[0-9]*.rpm
+          packaging/rpm/check.sh dist/umbral-desktop-*.rpm
+          packaging/rpm/check_selftest.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
+      - name: Install and smoke-test split RPMs in a clean fedora:latest container
+        run: packaging/rpm/smoke.sh dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm
+
+  flatpak:
+    name: Flatpak bundle (T-PKG-11, REQ-PKG-012)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build Debian-12-baseline binaries and .flatpak desktop bundle
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/flatpak/build.sh bin "$version" dist
+      - name: Validate AppStream metainfo, bundle contents, live status, and mutant rejection
+        run: |
+          packaging/flatpak/check.sh dist/*.flatpak
+          packaging/flatpak/check_selftest.sh dist/*.flatpak
+
+  snap:
+    name: Snap package (T-PKG-12, REQ-PKG-013)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Install squashfs-tools and desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools desktop-file-utils
+      - name: Build Debian-12-baseline binaries and .snap package
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/snap/build.sh bin "$version" dist
+      - name: "Verify snap contents, confinement: classic, kit icons, and mutant rejection"
+        run: |
+          packaging/snap/check.sh dist/*.snap
+          packaging/snap/check_selftest.sh dist/*.snap
+
+  appimage:
+    name: Linux AppImage (T-PKG-13, REQ-PKG-014)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build Debian-12-baseline binaries and AppImage
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          packaging/appimage/build.sh bin "$version" dist
+      - name: Verify AppImage contents, mutant rejection, and clean-container smoke without libffi8
+        run: |
+          packaging/appimage/check.sh dist/*.AppImage
+          packaging/appimage/check_selftest.sh dist/*.AppImage
+          packaging/appimage/smoke.sh dist/*.AppImage
 
   archives:
     name: tar.gz archives (T-PKG-07, REQ-PKG-001, 002)
@@ -144,6 +257,36 @@ jobs:
       - name: The launchd plist passes plutil -lint
         if: runner.os == 'macOS'
         run: plutil -lint packaging/launchd/io.github.ecrespo.umbral.umbrald.plist
+
+  macos-dmg:
+    name: macOS .dmg desktop disk image (T-PKG-15, REQ-PKG-016)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build macOS binaries and Umbral.app .dmg
+        run: |
+          version="$(git describe --tags --always)"
+          for bin in umbrald umb umbral-tui; do
+            go build -trimpath -ldflags "-s -w -X main.version=$version" -o "bin/$bin" "./cmd/$bin"
+          done
+          (cd cmd/umbral-desktop && go build -trimpath -ldflags "-s -w -X main.version=$version" -o ../../bin/umbral-desktop .)
+          packaging/macos/build_dmg.sh bin "$version" dist
+      - name: Verify .dmg (hdiutil, plutil, icons.icns checksum, binary versions) and mutant rejection
+        run: |
+          packaging/macos/check_dmg.sh dist/Umbral-*-darwin-*.dmg
+          packaging/macos/check_selftest.sh dist/Umbral-*-darwin-*.dmg
 
   desktop:
     name: Desktop client (Fyne v2, REQ-DSK-001, REQ-DSK-004)
@@ -324,15 +467,28 @@ jobs:
           go build -o "$RUNNER_TEMP/smoke/umb.exe" ./cmd/umb
           UMBRALD="$RUNNER_TEMP/smoke/umbrald.exe" UMB="$RUNNER_TEMP/smoke/umb.exe" ./scripts/windows_smoke.sh
       # REQ-PKG-005's last check: the .exe the linker produced carries the kit's icon group,
-      # taken from cmd/umbral-desktop's rsrc_windows_amd64.syso (T-PKG-04, T-F2-50).
-      - name: The desktop builds for Windows and embeds the kit's icon
+      # taken from cmd/umbral-desktop's rsrc_windows_amd64.syso (T-PKG-04, T-F2-50), and T-PKG-14's
+      # Inno Setup per-user installer bundles all Windows binaries + ghostty-vt.dll without WebView2.
+      - name: Build and verify Windows desktop .exe and per-user .exe installer (REQ-PKG-005, REQ-PKG-015)
         if: success() || failure()
         env:
           GOFLAGS: -tags=dynamic
         run: |
-          (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -o "$RUNNER_TEMP/umbral-desktop.exe" .)
-          UMBRAL_DESKTOP_EXE="$(cygpath -w "$RUNNER_TEMP/umbral-desktop.exe")" \
+          version="$(git describe --tags --always)"
+          mkdir -p "$RUNNER_TEMP/win-bin" "$RUNNER_TEMP/win-dist"
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbrald.exe" ./cmd/umbrald
+          go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umb.exe" ./cmd/umb
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbral-tui.exe" ./cmd/umbral-tui
+          (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbral-desktop.exe" .)
+          cp "$RUNNER_TEMP/ghostty-vt/bin/ghostty-vt.dll" "$RUNNER_TEMP/win-bin/ghostty-vt.dll"
+          UMBRAL_DESKTOP_EXE="$(cygpath -w "$RUNNER_TEMP/win-bin/umbral-desktop.exe")" \
             go test ./packaging/desktop/ -run TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 -v
+          pwsh -File packaging/windows/build.ps1 \
+            -BinDir "$(cygpath -w "$RUNNER_TEMP/win-bin")" \
+            -Version "$version" \
+            -OutDir "$(cygpath -w "$RUNNER_TEMP/win-dist")"
+          setup_exe="$(ls "$RUNNER_TEMP/win-dist"/Umbral-*-windows-amd64-setup.exe)"
+          pwsh -File packaging/windows/check.ps1 -Installer "$(cygpath -w "$setup_exe")"
 
   test:
     name: Tests with the race detector (Art. 2)

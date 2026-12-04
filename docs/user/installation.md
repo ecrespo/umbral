@@ -36,15 +36,15 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 
 | Format | Target platform | Scope | Status | Requirement / Task |
 |---|---|---|---|---|
-| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **`umbral` built** · split & multi-distro Debian+Ubuntu smoke in progress | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
-| **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Ratified for 0.1.0** | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
-| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Ratified for 0.1.0** | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
-| **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
-| **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
+| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (Debian 12/13 & Ubuntu 24.04/26.04 smoke) | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
+| **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (`fedora:latest` smoke) | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
+| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Built & verified** (`appstreamcli` + bundle check) | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
+| **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Built & verified** (`snap pack` + squashfs check) | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
+| **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Built & verified** (no-`libffi8` container smoke) | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
 | **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Ratified for 0.1.0** (source build available now) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
+| **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Built & verified** (`windows-latest` CI install/uninstall) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
 | **macOS `.tar.gz`** | macOS 13+ (`arm64`) | Headless CLI/TUI + daemon + `launchd` | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Ratified for 0.1.0** | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
+| **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Built & verified** (`macos-latest` CI `hdiutil` + `plutil`) | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
 
 See the ratified packaging specification in [`changes/_archive/2026-12-distribution-packages/delta-spec.md`](../../changes/_archive/2026-12-distribution-packages/delta-spec.md) and [`specs/tasks/umbral-hardening-tasks.md`](../../specs/tasks/umbral-hardening-tasks.md).
 
@@ -75,7 +75,7 @@ Umbral splits headless CLI/TUI (`umbral`) and Desktop (`umbral-desktop`) so serv
 # Headless CLI + TUI + daemon (required)
 sudo apt install ./umbral_<version>_amd64.deb
 
-# Optional desktop GUI client (once T-PKG-09 ships)
+# Optional desktop GUI client (pure-Go Fyne v2, zero WebKitGTK)
 sudo apt install ./umbral-desktop_<version>_amd64.deb
 ```
 
@@ -92,7 +92,7 @@ systemctl --user enable --now umbrald.service
 
 > Note: When `umbrald` runs under `systemd --user`, live handoff (`umbrald --takeover`) is refused because stopping the old daemon would end the unit's cgroup and its adopted shells. Restart the unit with `systemctl --user restart umbrald.service` instead.
 
-### Fedora (`.rpm`) — *Ratified for 0.1.0 (`T-PKG-10`)*
+### Fedora (`.rpm`)
 
 Install the headless CLI/TUI + daemon package, and optionally add `umbral-desktop` for the GUI client:
 
@@ -103,9 +103,9 @@ sudo dnf install ./umbral-desktop-<version>-1.x86_64.rpm   # optional desktop GU
 
 Like the `.deb` package, the RPM installs binaries into `/usr/bin/`, icons into `/usr/share/icons/hicolor/`, the `.desktop` entry into `/usr/share/applications/`, and `/usr/lib/systemd/user/umbrald.service` disabled by default.
 
-### Flatpak (`.flatpak`) — *Ratified for 0.1.0 (`T-PKG-11`)*
+### Flatpak (`.flatpak`)
 
-Once `T-PKG-11` (`REQ-PKG-012`) ships, install the verified `.flatpak` bundle (`io.github.ecrespo.Umbral`):
+Install the verified `.flatpak` bundle (`io.github.ecrespo.Umbral`):
 
 ```bash
 flatpak install --user ./io.github.ecrespo.Umbral-<version>-x86_64.flatpak
@@ -114,9 +114,9 @@ flatpak run io.github.ecrespo.Umbral
 
 > Sandbox note: Flatpak runs inside Bubblewrap. Because Umbral is a developer terminal and agent daemon, the Flatpak manifest documents host-command execution (`flatpak-spawn --host`) and `umb status` reports accurately whether nested Landlock/seccomp confinement is active.
 
-### Snap (`.snap`) — *Ratified for 0.1.0 (`T-PKG-12`)*
+### Snap (`.snap`)
 
-Once `T-PKG-12` (`REQ-PKG-013`) ships, install the classic-confinement Snap (classic confinement is required so terminal sessions can invoke arbitrary host compilers, shells, `git`, and toolchains):
+Install the classic-confinement Snap (classic confinement is required so terminal sessions can invoke arbitrary host compilers, shells, `git`, and toolchains):
 
 ```bash
 sudo snap install --classic ./umbral_<version>_amd64.snap
@@ -124,9 +124,9 @@ sudo snap install --classic ./umbral_<version>_amd64.snap
 
 The Snap exposes `umbral`, `umbral.umb`, and `umbral.umbrald`.
 
-### AppImage (`.AppImage`) — *Ratified for 0.1.0 (`T-PKG-13`)*
+### AppImage (`.AppImage`)
 
-Once `T-PKG-13` (`REQ-PKG-014`) ships, download the self-contained AppImage (which bundles `libffi.so.8` so no system libraries need to be installed):
+Download the self-contained AppImage (which bundles `libffi.so.8` so no system libraries need to be installed):
 
 ```bash
 chmod +x Umbral-<version>-x86_64.AppImage
@@ -155,9 +155,7 @@ Ensure `~/.local/bin` is on your `PATH` and that `libffi.so.8` (`libffi8` on Deb
 
 ## macOS (Apple Silicon)
 
-### macOS Desktop disk image (`.dmg`) — *Ratified for 0.1.0 (`T-PKG-15`)*
-
-Once `T-PKG-15` (`REQ-PKG-016`) ships:
+### macOS Desktop disk image (`.dmg`)
 
 1. Download and verify `Umbral-<version>-darwin-arm64.dmg`.
 2. Open the `.dmg` and drag **Umbral.app** (`io.github.ecrespo.Umbral`) into **Applications**.
@@ -200,9 +198,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.github.ecrespo.umbr
 
 ## Windows 11
 
-### Windows installer (`.exe`) — *Ratified for 0.1.0 (`T-PKG-14`)*
-
-Once `T-PKG-14` (`REQ-PKG-015`) ships:
+### Windows installer (`.exe`)
 
 1. Download and verify `Umbral-<version>-windows-amd64-setup.exe`.
 2. Run the installer. By default it installs per-user into `%LOCALAPPDATA%\Programs\Umbral` (no administrator elevation required), adds the directory to your user `PATH`, creates Start Menu shortcuts with the embedded multi-resolution Umbral icon (`REQ-PKG-005`), requires no WebView2 Runtime, and registers clean uninstallation in *Apps & Features*.

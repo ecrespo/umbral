@@ -13,7 +13,7 @@ modcache="$(go env GOMODCACHE)"
 version="${VERSION:-$(git describe --tags --always 2>/dev/null || echo 0.0.0-dev)}"
 
 docker build -q -t umbral-desktop-build packaging/desktop >/dev/null
-mkdir -p bin
+mkdir -p bin "$modcache"
 docker run --rm \
   -v "$goroot:/goroot:ro" -v "$modcache:/gomod" -v "$ghostty:$ghostty:ro" -v "$PWD:/src" \
   -w /src/cmd/umbral-desktop \

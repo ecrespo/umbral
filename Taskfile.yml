@@ -204,13 +204,20 @@ tasks:
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbral-tui ./cmd/umbral-tui
 
   deb:
-    desc: 'T-PKG-03: build umbral_<version>_<arch>.deb into ./dist and verify it (REQ-PKG-001/002/003)'
+    desc: 'T-PKG-03/09: build umbral (and umbral-desktop when built) .deb packages into ./dist and verify them (REQ-PKG-001/002/003/010)'
     deps: [build]
     cmds:
-      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb
+      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
       - packaging/deb/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
       - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral_*.deb
-      - packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - |
+        set -- {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+        if [ -f "$1" ]; then
+          packaging/deb/check.sh "$1"
+          packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb "$1"
+        else
+          packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+        fi
 
   tar:
     desc: 'T-PKG-07: build this OS''s umbral-<version>-<os>-<arch>.tar.gz into ./dist and verify it'
@@ -222,11 +229,75 @@ tasks:
       - packaging/tar/check_selftest.sh {{.ROOT_DIR}}/dist/umbral-*.tar.gz
 
   deb:smoke:
-    desc: 'T-PKG-03/06: install the .deb in a clean Ubuntu 26.04 container and use it, autostarted and from its systemd --user unit (needs docker)'
-    deps: [deb]
+    desc: 'T-PKG-03/06/09: build Debian-12-baseline split .debs and smoke-test them on Debian 12/13, Ubuntu 24.04/26.04, and systemd (needs docker)'
     cmds:
-      - packaging/deb/smoke.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/build.sh --require-desktop {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+      - packaging/deb/check.sh {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/check_selftest.sh {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
+      - packaging/deb/smoke.sh {{.ROOT_DIR}}/dist/umbral_*.deb {{.ROOT_DIR}}/dist/umbral-desktop_*.deb
       - packaging/deb/smoke_systemd.sh {{.ROOT_DIR}}/dist/umbral_*.deb
+
+  rpm:
+    desc: 'T-PKG-10: build Fedora x86_64 split umbral and umbral-desktop .rpm packages into ./dist and verify them (REQ-PKG-011)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/umbral-*.rpm
+      - packaging/rpm/build.sh --require-desktop {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/rpm/check.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm
+      - packaging/rpm/check.sh {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+      - packaging/rpm/check_selftest.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+
+  rpm:smoke:
+    desc: 'T-PKG-10: install and smoke-test Fedora split .rpm packages in a clean fedora:latest container (needs docker)'
+    deps: [rpm]
+    cmds:
+      - packaging/rpm/smoke.sh {{.ROOT_DIR}}/dist/umbral-[0-9]*.rpm {{.ROOT_DIR}}/dist/umbral-desktop-*.rpm
+
+  flatpak:
+    desc: 'T-PKG-11: build io.github.ecrespo.Umbral-<version>-x86_64.flatpak desktop bundle and verify AppStream + assets (REQ-PKG-012)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.flatpak
+      - packaging/flatpak/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/flatpak/check.sh {{.ROOT_DIR}}/dist/*.flatpak
+      - packaging/flatpak/check_selftest.sh {{.ROOT_DIR}}/dist/*.flatpak
+
+  snap:
+    desc: 'T-PKG-12: build umbral_<version>_amd64.snap (confinement: classic) and verify squashfs + assets (REQ-PKG-013)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.snap
+      - packaging/snap/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/snap/check.sh {{.ROOT_DIR}}/dist/*.snap
+      - packaging/snap/check_selftest.sh {{.ROOT_DIR}}/dist/*.snap
+
+  appimage:
+    desc: 'T-PKG-13: build Umbral-<version>-x86_64.AppImage bundling libffi.so.8 and verify it (REQ-PKG-014)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.AppImage
+      - packaging/appimage/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/appimage/check.sh {{.ROOT_DIR}}/dist/*.AppImage
+      - packaging/appimage/check_selftest.sh {{.ROOT_DIR}}/dist/*.AppImage
+
+  appimage:smoke:
+    desc: 'T-PKG-13: smoke-test AppImage in a bare debian:12-slim container without libffi8 (needs docker)'
+    deps: [appimage]
+    cmds:
+      - packaging/appimage/smoke.sh {{.ROOT_DIR}}/dist/*.AppImage
+
+  dmg:
+    desc: 'T-PKG-15: build Umbral-<version>-darwin-<arch>.dmg (Umbral.app + /Applications symlink) and verify it (REQ-PKG-016; macOS)'
+    deps: [build]
+    cmds:
+      - (cd cmd/umbral-desktop && go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbral-desktop .)
+      - rm -f {{.ROOT_DIR}}/dist/Umbral-*-darwin-*.dmg
+      - packaging/macos/build_dmg.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/macos/check_dmg.sh {{.ROOT_DIR}}/dist/Umbral-*-darwin-*.dmg
+      - packaging/macos/check_selftest.sh {{.ROOT_DIR}}/dist/Umbral-*-darwin-*.dmg
 
   roundtrip:
     desc: F0 exit criterion 4 against a real daemon, using only the CLI (T-F0-20)

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Flatpak entrypoint for io.github.ecrespo.Umbral (REQ-PKG-012).
+# Dispatches subcommands (`umb`, `umbrald`, `umbral-tui`, `umbral-desktop`) or launches
+# `umbral-desktop` by default.
+set -eu
+BIN_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export PATH="$BIN_DIR:$PATH"
+
+case "${1:-}" in
+  umb | umbrald | umbral-tui | umbral-desktop)
+    cmd="$1"
+    shift
+    exec "$BIN_DIR/$cmd" "$@"
+    ;;
+  *)
+    exec "$BIN_DIR/umbral-desktop" "$@"
+    ;;
+esac
