@@ -255,6 +255,7 @@ Format: **ID** · priority · EARS pattern — criterion. Every MUST has a task 
 - **REQ-TUI-002** · MUST · event — WHEN the user presses the mode shortcut (`ctrl+space` by default), the TUI SHALL toggle input between shell and agent.
 - **REQ-TUI-003** · MUST · event — WHEN the user picks "attach to agent" on a block, the TUI SHALL open the agent panel with `@block:<id>` preloaded in the input.
 - **REQ-TUI-004** · MUST · state — WHILE the agent panel is open, THE SYSTEM SHALL show the configured MCP servers with their current state and the installed skills with whether they are enabled, and, for each turn, which MCP tools were called and which skills were loaded.
+- **REQ-TUI-005** · MUST · event — WHEN the user toggles the Providers & Auth view inside the Bubble Tea v2 TUI agent panel (`alt+p`), THE SYSTEM SHALL list configured providers with live auth status and expiry over `tui/ports.Daemon`, SHALL support masked API key entry (`k`), OAuth login (`l`) with URL/user-code display, polling, and cancellation (`c`), live provider testing (`t`), credential removal / logout (`d`), and live config reload (`r`), and SHALL never render raw API keys or OAuth tokens in `View()`.
 
 ### 6.9 Workspaces, tabs and panes (WS)
 
@@ -522,6 +523,7 @@ TUI as text:
 | 1.28 | 2026-12-02 | E. Crespo (assisted draft) | Ratifies delta `2026-12-distribution-packages` (`T-PKG-09` … `T-PKG-15`): §6.14 gains `REQ-PKG-010` … `REQ-PKG-016` for release 0.1.0 multi-platform packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`) with headless CLI/TUI (`umbral`) separated from `umbral-desktop` on Linux and macOS |
 | 1.29 | 2026-12-03 | E. Crespo (assisted draft) | Folds ratified delta `2026-12-desktop-fyne` (`ADR-0003`, `T-FYN-01` … `T-FYN-08`): §6.14 removes the WebView2 Runtime dependency from `REQ-PKG-015` and notes standard OpenGL/X11/Wayland runtime libraries (zero WebKitGTK) for `umbral-desktop` in `REQ-PKG-010`/`011` |
 | 1.30 | 2026-12-04 | E. Crespo (assisted draft) | Folds approved delta `2026-12-providers-oauth` (`T-PRV-01` … `T-PRV-07`): §6.5 amends `REQ-LLM-001` and adds `REQ-LLM-010` for native `anthropic`, `openai`, `google`, and `xai` providers; §6.6 adds `REQ-SEC-019` (OS keyring R/W, `xai-` redaction, `userOnly` `auth.*`) and `REQ-SEC-020` (daemon OAuth 2.0 PKCE + Device Code + single-flight refresh); §6.8 adds `REQ-CLI-010` (`umb auth`, `umb provider`, `umb model`, `umb config reload`) |
+| 1.31 | 2026-12-04 | E. Crespo (assisted draft) | Folds approved delta `2026-12-acp-agents-auth-ui` (`T-AUI-01` … `T-AUI-06`): §6.8 adds `REQ-TUI-005` (TUI Providers & Auth view via `alt+p` inside agent mode with masked API key input, OAuth login/polling/cancel, provider test, logout/delete, and config reload) |
 
 ## Approvals
 

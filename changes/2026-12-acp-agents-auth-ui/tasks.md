@@ -39,7 +39,7 @@
 - **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
 - **Done:** `TestTUIProvidersViewMaskedKeyOAuthAndTest_REQ_TUI_005` passes under `-race`.
 
-### [ ] T-AUI-06 · Spec fold, documentation, full CI verification, and PR
+### [x] 2026-12-04 T-AUI-06 · Spec fold, documentation, full CI verification, and PR
 - **What:** Fold Delta 2 into `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, and `docs/user/providers.md`; run `task specs`, `task schema`, `task arch`, `task arch:selftest`, `lat check`, `golangci-lint`, `gitleaks`, and `go test -race` across all touched packages (including `cmd/umbral-desktop`); open PR to `develop`.
 - **REQ:** REQ-ACP-010, REQ-SBX-009, REQ-XAG-001, REQ-DSK-005, REQ-TUI-005
 - **Files:** `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/user/providers.md`, `changes/2026-12-acp-agents-auth-ui/tasks.md`

@@ -164,6 +164,22 @@ Tokens are stored exclusively in the OS keyring (`umbral/oauth/<provider>`), ref
 automatically in single-flight before expiry, logged in `egress_log` (with secrets redacted), and
 strictly refused while `router.offline = true`.
 
+## Managing providers from Desktop and TUI
+
+- **Fyne Desktop (`umbral-desktop`):** open the **Providers** tab in the right side panel to view
+  every configured provider's live auth status, enter API keys through a masked password input,
+  start or cancel OAuth 2.0 logins with live polling, run **Test** probes, revoke credentials, and
+  trigger **Reload Config**.
+- **Bubble Tea TUI (`umbral-tui`):** enter agent mode (`ctrl+space`) and press `alt+p` to open the
+  **Providers & Auth** view. Use `up`/`down` to pick a provider, `k` for masked API key entry, `l`
+  for OAuth login (`c` to cancel), `t` to test connectivity, `d` to delete key / logout, `r` to
+  reload configuration, and `esc` to close.
+- **Hosted ACP agents behind Model Relay:** `claude-code`, `codex`, `gemini-cli`, `grok`, and
+  `opencode` ship with built-in ACP manifests. Setting `relay = "<provider-id>"` on an
+  `[[acp.agents]]` entry routes the agent's model traffic through Umbral's per-thread loopback
+  relay with native Anthropic (`x-api-key`), Google (`x-goog-api-key`), OpenAI/xAI (`Bearer`), and
+  dynamic OAuth token injection so the hosted agent never receives your real credential.
+
 **A key written in the clear refuses its own entry, not the file.** That provider is left out,
 reported `down` with `plaintext_secret`, and the log names the field and what to write instead.
 It never repeats the value. Every other provider still loads. An option whose name looks like a
