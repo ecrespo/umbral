@@ -274,6 +274,21 @@ tasks:
       - packaging/snap/check.sh {{.ROOT_DIR}}/dist/*.snap
       - packaging/snap/check_selftest.sh {{.ROOT_DIR}}/dist/*.snap
 
+  appimage:
+    desc: 'T-PKG-13: build Umbral-<version>-x86_64.AppImage bundling libffi.so.8 and verify it (REQ-PKG-014)'
+    cmds:
+      - packaging/linux/build_binaries.sh {{.BIN}} {{.VERSION}}
+      - rm -f {{.ROOT_DIR}}/dist/*.AppImage
+      - packaging/appimage/build.sh {{.BIN}} {{.VERSION}} {{.ROOT_DIR}}/dist
+      - packaging/appimage/check.sh {{.ROOT_DIR}}/dist/*.AppImage
+      - packaging/appimage/check_selftest.sh {{.ROOT_DIR}}/dist/*.AppImage
+
+  appimage:smoke:
+    desc: 'T-PKG-13: smoke-test AppImage in a bare debian:12-slim container without libffi8 (needs docker)'
+    deps: [appimage]
+    cmds:
+      - packaging/appimage/smoke.sh {{.ROOT_DIR}}/dist/*.AppImage
+
   roundtrip:
     desc: F0 exit criterion 4 against a real daemon, using only the CLI (T-F0-20)
     deps: [build]

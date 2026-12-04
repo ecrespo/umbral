@@ -40,7 +40,7 @@ On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbra
 | **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (`fedora:latest` smoke) | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
 | **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Built & verified** (`appstreamcli` + bundle check) | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
 | **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Built & verified** (`snap pack` + squashfs check) | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
-| **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Ratified for 0.1.0** | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
+| **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Built & verified** (no-`libffi8` container smoke) | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
 | **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
 | **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Ratified for 0.1.0** (source build available now) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
 | **macOS `.tar.gz`** | macOS 13+ (`arm64`) | Headless CLI/TUI + daemon + `launchd` | **Built** | `T-PKG-07`, `REQ-PKG-009` |
@@ -124,9 +124,9 @@ sudo snap install --classic ./umbral_<version>_amd64.snap
 
 The Snap exposes `umbral`, `umbral.umb`, and `umbral.umbrald`.
 
-### AppImage (`.AppImage`) — *Ratified for 0.1.0 (`T-PKG-13`)*
+### AppImage (`.AppImage`)
 
-Once `T-PKG-13` (`REQ-PKG-014`) ships, download the self-contained AppImage (which bundles `libffi.so.8` so no system libraries need to be installed):
+Download the self-contained AppImage (which bundles `libffi.so.8` so no system libraries need to be installed):
 
 ```bash
 chmod +x Umbral-<version>-x86_64.AppImage
