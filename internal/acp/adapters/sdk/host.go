@@ -187,7 +187,7 @@ func (h *Host) Check(agent, dir string) error {
 // is known to be one the relay can serve: a manifest that can be pointed at a relay, a provider
 // models.toml has, and an endpoint of the entry's that is that provider's (REQ-ACP-009).
 func (h *Host) relayUpstream(e domain.Entry, m domain.Manifest) (string, error) {
-	if m.Relay == nil || m.PortFlag == "" {
+	if !m.SupportsRelay() {
 		return "", &domain.Refusal{
 			Reason: domain.ReasonRelay,
 			Detail: fmt.Sprintf("agent %q: manifest %q cannot be pointed at a relay", e.Name, m.Name),
@@ -204,8 +204,14 @@ func (h *Host) relayUpstream(e domain.Entry, m domain.Manifest) (string, error) 
 		return "", &domain.Refusal{Reason: domain.ReasonRelay, Detail: fmt.Sprintf("agent %q: relay %q: %v", e.Name, e.Relay, err)}
 	}
 	// The relay's address is not known yet; any origin shows whether the entry can be pointed.
-	if _, err := m.Relay(e.Config, upstream, "http://127.0.0.1:1", "x"); err != nil {
-		return "", err
+	if m.Relay != nil && m.PortFlag != "" {
+		if _, err := m.Relay(e.Config, upstream, "http://127.0.0.1:1", "x"); err != nil {
+			return "", err
+		}
+	} else if m.RelayEnv != nil {
+		if _, err := m.RelayEnv(upstream, "http://127.0.0.1:1", "x"); err != nil {
+			return "", err
+		}
 	}
 	return upstream, nil
 }
@@ -385,8 +391,9 @@ func (h *Host) launch(ctx context.Context, req Request) (*process, error) {
 	config := entry.Config
 	argv := append([]string{entry.Command}, entry.Args...)
 	var (
-		relay   ports.Relay
-		network *domain.Net
+		relay    ports.Relay
+		network  *domain.Net
+		relayEnv map[string]string
 	)
 	// Whatever fails before the agent is running closes the relay with it.
 	launched := false
@@ -400,23 +407,38 @@ func (h *Host) launch(ctx context.Context, req Request) (*process, error) {
 		if err != nil {
 			return nil, err
 		}
-		pair, err := loopbackPorts(ctx, 2)
+		needsOwnPort := m.PortFlag != "" && m.Relay != nil
+		portCount := 1
+		if needsOwnPort {
+			portCount = 2
+		}
+		pair, err := loopbackPorts(ctx, portCount)
 		if err != nil {
 			return nil, err
 		}
-		relayPort, own := pair[0], pair[1]
+		relayPort := pair[0]
 		relay, err = h.cfg.Relays.Start(ctx, req.ThreadID, entry.Relay, relayPort)
 		if err != nil {
 			return nil, fmt.Errorf("%w: start the relay of %s: %w", domain.ErrAgent, entry.Name, err)
 		}
-		if config, err = m.Relay(entry.Config, upstream, relay.Origin(), relay.Token()); err != nil {
-			return nil, err
-		}
-		argv = append(argv, m.PortFlag, strconv.Itoa(int(own)))
-		// Only a network the sandbox enforces is asked for: one it cannot would launch
-		// nothing, and the agent would still be better off behind the relay.
-		if h.cfg.Confiner != nil && h.cfg.Confiner.ConfinesNetwork() {
-			network = &domain.Net{Connect: []uint16{relayPort, own}, Bind: []uint16{own}}
+		if needsOwnPort {
+			own := pair[1]
+			if config, err = m.Relay(entry.Config, upstream, relay.Origin(), relay.Token()); err != nil {
+				return nil, err
+			}
+			argv = append(argv, m.PortFlag, strconv.Itoa(int(own)))
+			// Only a network the sandbox enforces is asked for: one it cannot would launch
+			// nothing, and the agent would still be better off behind the relay.
+			if h.cfg.Confiner != nil && h.cfg.Confiner.ConfinesNetwork() {
+				network = &domain.Net{Connect: []uint16{relayPort, own}, Bind: []uint16{own}}
+			}
+		} else {
+			if relayEnv, err = m.RelayEnv(upstream, relay.Origin(), relay.Token()); err != nil {
+				return nil, err
+			}
+			if h.cfg.Confiner != nil && h.cfg.Confiner.ConfinesNetwork() {
+				network = &domain.Net{Connect: []uint16{relayPort}}
+			}
 		}
 	}
 	generated, err := m.Generate(config)
@@ -467,7 +489,7 @@ func (h *Host) launch(ctx context.Context, req Request) (*process, error) {
 	// Not CommandContext: the process outlives the request that launched it, and ends by kill.
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:noctx,gosec // outlives the request; the user's own [[acp.agents]] entry, behind the sandbox's helper
 	cmd.Dir = req.Dir
-	cmd.Env = domain.Environment(h.cfg.Environ(), iso, m, refs)
+	cmd.Env = domain.EnvironmentWithExtra(h.cfg.Environ(), iso, m, refs, relayEnv)
 	// Its own session, and so its own process group: the shells and servers it starts end with
 	// it, and a process it leaves behind is still known by its session for REQ-ORC-004.
 	if err := isolateTree(cmd); err != nil {

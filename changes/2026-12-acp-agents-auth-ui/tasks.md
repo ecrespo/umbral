@@ -4,7 +4,7 @@
 > Plan: `changes/2026-12-acp-agents-auth-ui/plan.md`.
 > Every task follows TDD-first: write failing tests citing the REQ ID before implementation, verify `go test -race ./...`, and kill mutations.
 
-### [ ] T-AUI-01 · Built-in ACP hosting manifests (`claude-code`, `codex`, `gemini-cli`, `grok`), `RelayEnv`, and `grok` detection
+### [x] 2026-12-04 T-AUI-01 · Built-in ACP hosting manifests (`claude-code`, `codex`, `gemini-cli`, `grok`), `RelayEnv`, and `grok` detection
 - **What:** Add `RelayEnv` support to `internal/acp/domain/manifest.go`, `internal/acp/domain/env.go`, and `internal/acp/adapters/sdk/host.go` (single-port loopback confinement when `PortFlag == ""`), ship built-in ACP manifests for `claude-code`, `codex`, `gemini-cli`, and `grok` alongside `opencode`, and add the `grok` built-in detection manifest in `internal/integrations/domain/agents.go`.
 - **REQ:** REQ-ACP-010, REQ-XAG-001
 - **Files:** `internal/acp/domain/manifest.go`, `internal/acp/domain/env.go`, `internal/acp/domain/relay_entry_test.go`, `internal/acp/adapters/sdk/host.go`, `internal/acp/adapters/sdk/relay_test.go`, `internal/integrations/domain/agents.go`, `internal/integrations/domain/agents_test.go`

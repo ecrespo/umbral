@@ -14,9 +14,29 @@ func TestBuiltinManifestsCompile_REQ_XAG_001(t *testing.T) {
 			t.Errorf("%s: origin %q", m.Name, m.Origin)
 		}
 	}
-	for _, want := range []string{"opencode", "claude-code", "gemini-cli", "codex", "goose"} {
+	for _, want := range []string{"opencode", "claude-code", "gemini-cli", "codex", "goose", "grok"} {
 		if !names[want] {
 			t.Errorf("no built-in manifest for %s", want)
+		}
+	}
+}
+
+func TestBuiltinDetectionIncludesGrok_REQ_XAG_001(t *testing.T) {
+	t.Parallel()
+
+	for argv, want := range map[string]string{
+		"/usr/local/bin/grok":                      "grok",
+		"grok --model grok-3":                      "grok",
+		"node /usr/lib/node_modules/@xai/grok/cli": "grok",
+		"vim grok.md":                              "",
+	} {
+		d, ok := Detect(Builtins(), []Process{{PID: 9, Argv: splitArgv(argv)}})
+		got := ""
+		if ok {
+			got = d.Manifest.Name
+		}
+		if got != want {
+			t.Errorf("%q: detected %q, want %q", argv, got, want)
 		}
 	}
 }

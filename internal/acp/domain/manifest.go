@@ -43,8 +43,16 @@ type Manifest struct {
 	// Relay points the entry's configuration at a relay (REQ-ACP-009): upstream is the
 	// models.toml provider's base URL, origin the relay's `http://host:port`, token its
 	// bearer token. It returns a copy and leaves entry as it was; nil is a manifest that
-	// cannot be given a relay.
+	// cannot be given a relay via config rewriting.
 	Relay func(entry map[string]any, upstream, origin, token string) (map[string]any, error)
+	// RelayEnv produces environment variables that point an agent at a loopback relay when the
+	// agent reads its endpoint and token from env vars rather than its config file (REQ-ACP-010).
+	RelayEnv func(upstream, origin, token string) (map[string]string, error)
+}
+
+// SupportsRelay reports whether this manifest can route model calls through a loopback relay.
+func (m Manifest) SupportsRelay() bool {
+	return (m.Relay != nil && m.PortFlag != "") || m.RelayEnv != nil
 }
 
 // Generate is the configuration file the agent reads: the entry's own keys, then Umbral's.
@@ -85,8 +93,16 @@ func (m Manifest) ReservesEnv(name string) bool {
 	return false
 }
 
-// ManifestOpenCode is the built-in manifest's name.
-const ManifestOpenCode = "opencode"
+// Built-in ACP manifest names (REQ-ACP-009, REQ-ACP-010).
+const (
+	ManifestOpenCode   = "opencode"
+	ManifestClaudeCode = "claude-code"
+	ManifestCodex      = "codex"
+	ManifestGeminiCLI  = "gemini-cli"
+	ManifestGrok       = "grok"
+
+	userKeyModel = "model"
+)
 
 // OpenCodePermissions are the permissions the OpenCode manifest sets to `ask`. The wildcard
 // comes first, since OpenCode's last matching rule wins, and covers every tool it has —
@@ -94,9 +110,113 @@ const ManifestOpenCode = "opencode"
 // that does not read the wildcard.
 var OpenCodePermissions = []string{"edit", "bash", "webfetch", "websearch", "external_directory", "task"}
 
-// Builtin are the manifests Umbral ships (F2a: OpenCode, the agent spike T-F2-00 measured).
+// Builtin are the manifests Umbral ships (REQ-ACP-009, REQ-ACP-010).
 func Builtin() map[string]Manifest {
-	return map[string]Manifest{ManifestOpenCode: openCode()}
+	return map[string]Manifest{
+		ManifestOpenCode:   openCode(),
+		ManifestClaudeCode: claudeCode(),
+		ManifestCodex:      codex(),
+		ManifestGeminiCLI:  geminiCLI(),
+		ManifestGrok:       grok(),
+	}
+}
+
+func envRelayFunc(baseURLVar, keyVar string) func(upstream, origin, token string) (map[string]string, error) {
+	return func(upstream, origin, token string) (map[string]string, error) {
+		u, err := url.Parse(upstream)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return nil, refuse(ReasonRelay, "relay upstream %q is not a valid URL", upstream)
+		}
+		path := strings.TrimSuffix(u.EscapedPath(), "/")
+		relayBase := strings.TrimSuffix(origin, "/") + path
+		return map[string]string{
+			baseURLVar: relayBase,
+			keyVar:     token,
+		}, nil
+	}
+}
+
+func claudeCode() Manifest {
+	return Manifest{
+		Name:          ManifestClaudeCode,
+		ConfigPath:    filepath.Join("claude", "settings.json"),
+		ProjectConfig: []string{".claude", "CLAUDE.local.md"},
+		UserKeys:      []string{userKeyModel},
+		EnvPrefixes:   []string{"CLAUDE_", "ANTHROPIC_"},
+		FixedEnv: map[string]string{
+			"DISABLE_AUTOUPDATER":                      "1",
+			"DISABLE_TELEMETRY":                        "1",
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		},
+		Fixed: map[string]any{
+			"permissions": map[string]any{
+				"allow":       []string{},
+				"deny":        []string{},
+				"defaultMode": "default",
+			},
+			"enableAllProjectMcpServers": false,
+		},
+		RelayEnv: envRelayFunc("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
+	}
+}
+
+func codex() Manifest {
+	return Manifest{
+		Name:          ManifestCodex,
+		ConfigPath:    filepath.Join("codex", "config.json"),
+		ProjectConfig: []string{".codex"},
+		UserKeys:      []string{userKeyModel, "model_reasoning_effort"},
+		EnvPrefixes:   []string{"CODEX_", "OPENAI_"},
+		FixedEnv: map[string]string{
+			"CODEX_DISABLE_TELEMETRY":    "1",
+			"CODEX_DISABLE_UPDATE_CHECK": "1",
+		},
+		Fixed: map[string]any{
+			"approval_policy": "on-request",
+			"sandbox_mode":    "read-only",
+			"mcp_servers":     map[string]any{},
+		},
+		RelayEnv: envRelayFunc("OPENAI_BASE_URL", "OPENAI_API_KEY"),
+	}
+}
+
+func geminiCLI() Manifest {
+	return Manifest{
+		Name:          ManifestGeminiCLI,
+		ConfigPath:    filepath.Join("gemini", "settings.json"),
+		ProjectConfig: []string{".gemini"},
+		UserKeys:      []string{userKeyModel},
+		EnvPrefixes:   []string{"GEMINI_", "GOOGLE_"},
+		FixedEnv: map[string]string{
+			"GEMINI_TELEMETRY_ENABLED": "false",
+			"GEMINI_CLI_NO_RELAUNCH":   "true",
+		},
+		Fixed: map[string]any{
+			"approvalMode": "default",
+			"mcpServers":   map[string]any{},
+			"telemetry":    map[string]any{"enabled": false},
+		},
+		RelayEnv: envRelayFunc("GEMINI_API_BASE", "GEMINI_API_KEY"),
+	}
+}
+
+func grok() Manifest {
+	return Manifest{
+		Name:          ManifestGrok,
+		ConfigPath:    filepath.Join("grok", "config.json"),
+		ProjectConfig: []string{".grok"},
+		UserKeys:      []string{userKeyModel},
+		EnvPrefixes:   []string{"GROK_", "XAI_"},
+		FixedEnv: map[string]string{
+			"GROK_DISABLE_TELEMETRY":    "1",
+			"GROK_DISABLE_UPDATE_CHECK": "1",
+		},
+		Fixed: map[string]any{
+			"approval_mode": "ask",
+			"mcp_servers":   map[string]any{},
+		},
+		RelayEnv: envRelayFunc("XAI_BASE_URL", "XAI_API_KEY"),
+	}
 }
 
 func openCode() Manifest {
@@ -107,7 +227,7 @@ func openCode() Manifest {
 		ConfigPath:    filepath.Join("opencode", "opencode.json"),
 		ConfigEnv:     "OPENCODE_CONFIG",
 		ProjectConfig: []string{"opencode.json", "opencode.jsonc", ".opencode"},
-		UserKeys:      []string{"model", "small_model", "provider", "enabled_providers", "disabled_providers"},
+		UserKeys:      []string{userKeyModel, "small_model", "provider", "enabled_providers", "disabled_providers"},
 		// OPENCODE_CONFIG, OPENCODE_CONFIG_CONTENT, OPENCODE_CONFIG_DIR, OPENCODE_PERMISSION and
 		// whatever flag a later version adds.
 		EnvPrefixes: []string{"OPENCODE_"},
@@ -140,7 +260,7 @@ func openCode() Manifest {
 // `options.baseURL`, which must be the upstream's endpoint or below it, gets the relay's origin
 // with its own path kept, and `options.apiKey` the relay's token.
 func openCodeRelay(entry map[string]any, upstream, origin, token string) (map[string]any, error) {
-	model, _ := entry["model"].(string)
+	model, _ := entry[userKeyModel].(string)
 	name, _, ok := strings.Cut(model, "/")
 	if !ok || name == "" {
 		return nil, refuse(ReasonRelay, "config.model %q does not name a provider as <provider>/<model>", model)
