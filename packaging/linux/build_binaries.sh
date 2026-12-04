@@ -18,7 +18,7 @@ ghostty="${GHOSTTY_PREFIX:-$HOME/.local/ghostty-vt}"
 goroot="$(go env GOROOT)"
 modcache="$(go env GOMODCACHE)"
 
-mkdir -p "$out_dir"
+mkdir -p "$out_dir" "$modcache"
 out_abs="$(cd "$out_dir" && pwd)"
 case "$out_abs" in
   "$PWD" | "$PWD"/*) rel_out="${out_abs#"$PWD"/}" ;;
