@@ -103,6 +103,8 @@ components:
   triggers-service: { in: internal/triggers }
   # Phase F3a Background Agents queue & worker (T-F3-01, DD-020).
   background-service: { in: internal/background }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-service: { in: internal/mcpserver }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -232,6 +234,9 @@ components:
   background-domain:     { in: internal/background/domain }
   background-ports:      { in: internal/background/ports }
   background-adapters:   { in: internal/background/adapters/** }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-domain:      { in: internal/mcpserver/domain }
+  mcpserver-ports:       { in: internal/mcpserver/ports }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -832,6 +837,10 @@ deps:
       - background-ports
       - background-adapters
       - background-domain
+      # Phase F3b MCP Server (T-F3-04..05).
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1253,3 +1262,19 @@ deps:
       - background-ports
       - background-domain
       - security-domain
+
+  # --- Phase F3b MCP Server (T-F3-04..05, DD-021) -----------------------------
+  mcpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain

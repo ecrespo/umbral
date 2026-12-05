@@ -35,7 +35,7 @@
 
 ## Slice F3b · MCP Server & ACP Server (Stdio + Loopback Streamable HTTP)
 
-### [ ] T-F3-04 · `internal/mcpserver` JSON-RPC protocol core, tool/resource catalog, redaction, and transports
+### [x] 2026-12-05 T-F3-04 · `internal/mcpserver` JSON-RPC protocol core, tool/resource catalog, redaction, and transports
 - **What:** Implement `internal/mcpserver/{domain,ports,server.go,http.go}` serving MCP `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read` over stdio and opt-in loopback-only (`127.0.0.1`) Streamable HTTP with constant-time bearer auth, exposing Umbral read & policy-mediated mutating surfaces with mandatory secret redaction. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-MCPS-001, REQ-MCPS-002, REQ-MCPS-003
 - **Files:** `internal/mcpserver/**`, `.go-arch-lint.yml`
