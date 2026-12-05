@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"iter"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/agents"
@@ -71,10 +74,12 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	if err != nil {
 		return nil, nil, err
 	}
+	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
 		Fetch:    builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
 		Terminal: d.terminal,
 		Keys:     d.keys,
+		Plans:    runtimePlanUpdater{rt: &rtRef},
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog
@@ -110,7 +115,22 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Harness:            d.harness,
 		HarnessProfile:     d.harnessProfile,
 	})
+	if err == nil {
+		rtRef.Store(rt)
+	}
 	return rt, tools, err
+}
+
+type runtimePlanUpdater struct {
+	rt *atomic.Pointer[agents.Runtime]
+}
+
+func (u runtimePlanUpdater) UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error {
+	rt := u.rt.Load()
+	if rt == nil {
+		return errors.New("agents runtime not initialized")
+	}
+	return rt.UpdatePlanJSON(ctx, threadID, stepsJSON)
 }
 
 // routerModels is the runtime's model gateway: the router, a thread's model or class.

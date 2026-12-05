@@ -50,7 +50,9 @@ type Thread struct {
 	// Umbral's own thread while it is in `full-auto`: `confined` or `unconfined`. Null for
 	// Umbral's own thread in any other mode, which the sandbox does not cover (REQ-SBX-003,
 	// REQ-SBX-006).
-	Sandbox *string `json:"sandbox"`
+	Sandbox        *string                 `json:"sandbox"`
+	ParentThreadID *string                 `json:"parent_thread_id,omitempty"`
+	Plan           []agentsdomain.PlanStep `json:"plan,omitempty"`
 }
 
 // The values of a Thread's `sandbox`.
@@ -83,6 +85,7 @@ func toWireThread(t agentsdomain.Thread) Thread {
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Stalled: t.Stalled, Queued: t.Queued,
 		WorkspaceID: emptyAsNull(t.WorkspaceID), WorktreeID: emptyAsNull(t.WorktreeID),
 		Agent: emptyAsNull(t.Agent), EgressVisibility: t.WireEgress(),
+		ParentThreadID: emptyAsNull(t.ParentThreadID), Plan: t.Plan,
 	}
 }
 
@@ -213,7 +216,38 @@ func threadMethods() map[string]method {
 		// must not hand itself its terminal back.
 		"thread.take_over": {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
 		"thread.hand_back": {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
+		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
 	}
+}
+
+type threadPlanResult struct {
+	ThreadID string                  `json:"thread_id"`
+	Steps    []agentsdomain.PlanStep `json:"steps"`
+}
+
+func handleThreadPlanGet(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.plan.get", ErrNotImplemented)
+	}
+	pt, ok := c.server.cfg.Threads.(agentsports.PlanThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.plan.get", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.plan.get"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	steps, err := pt.Plan(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if steps == nil {
+		steps = []agentsdomain.PlanStep{}
+	}
+	return threadPlanResult{ThreadID: p.ThreadID, Steps: steps}, nil
 }
 
 // hasTerminals is take-over's availability: the agent runtime and the sessions module's

@@ -24,11 +24,15 @@ type Config struct {
 	Keys sessionsports.AgentKeys
 	// Skills reads the installed skills for skill_load; without it skill_load refuses to run.
 	Skills ports.SkillReader
+	// Plans persists a thread's structured checklist for plan_update (REQ-HRN-006).
+	Plans ports.PlanUpdater
+	// Subagents executes scoped child threads for delegate_subagent (REQ-HRN-007).
+	Subagents ports.SubagentRunner
 }
 
 // All returns every built-in tool.
 func All(cfg Config) []ports.Tool {
-	return []ports.Tool{
+	tools := []ports.Tool{
 		runCommand{term: cfg.Terminal},
 		terminalInteract{keys: cfg.Keys},
 		readFile{},
@@ -40,6 +44,10 @@ func All(cfg Config) []ports.Tool {
 		newFetchURL(cfg.Fetch),
 		skillLoad{skills: cfg.Skills},
 	}
+	if cfg.Plans != nil {
+		tools = append(tools, planUpdate{plans: cfg.Plans})
+	}
+	return tools
 }
 
 // resolve makes a path absolute against the call's working directory.
@@ -93,8 +101,11 @@ const (
 	kType        = "type"
 	kDescription = "description"
 	kRequired    = "required"
+	kProperties  = "properties"
+	kEnum        = "enum"
 	kMinimum     = "minimum"
 	kMaximum     = "maximum"
+	tObject      = "object"
 	tString      = "string"
 	tInteger     = "integer"
 	tBoolean     = "boolean"
@@ -110,7 +121,7 @@ func object(required []string, properties map[string]any) map[string]any {
 		req[i] = r
 	}
 	return map[string]any{
-		kType: "object", "properties": properties, kRequired: req, "additionalProperties": false,
+		kType: tObject, kProperties: properties, kRequired: req, "additionalProperties": false,
 	}
 }
 

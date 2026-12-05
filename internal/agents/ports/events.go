@@ -14,6 +14,7 @@ const (
 	KindApprovalRequested  bus.Kind = "approval.requested"
 	KindAttentionChanged   bus.Kind = "thread.attention_changed"
 	KindThreadStalled      bus.Kind = "thread.stalled"
+	KindThreadPlanUpdated  bus.Kind = "thread.plan_updated"
 )
 
 // ThreadAttentionChanged is a thread's attention state after a change (REQ-AGT-016),
@@ -81,7 +82,16 @@ type TurnFinished struct {
 // EventKind implements bus.Event.
 func (TurnFinished) EventKind() bus.Kind { return KindThreadTurnFinished }
 
-// ContextCompacted reports a compaction (REQ-CTX-004).
+// ThreadPlanUpdated reports an updated structured checklist on a thread (REQ-HRN-006).
+type ThreadPlanUpdated struct {
+	ThreadID string
+	Steps    []domain.PlanStep
+}
+
+// EventKind implements bus.Event.
+func (ThreadPlanUpdated) EventKind() bus.Kind { return KindThreadPlanUpdated }
+
+// ContextCompacted announces context compaction.
 type ContextCompacted struct {
 	ThreadID     string
 	BeforeTokens int64

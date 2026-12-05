@@ -122,7 +122,7 @@
 
 ## Phase H2 · Structured Planning, Scoped Subagents & Thread Fork
 
-### [ ] T-SUB-01 · `plan_update` built-in tool, `threads.plan_json` persistence, and `thread.plan.get` RPC
+### [x] 2026-12-05 T-SUB-01 · `plan_update` built-in tool, `threads.plan_json` persistence, and `thread.plan.get` RPC
 - **What:** Implement `plan_update` built-in tool (`ReadOnly` thread-state update) persisting structured checklist items (`pending`/`in_progress`/`done`/`blocked`) into `threads.plan_json`, emitting `thread.plan_updated` bus events, and serving `thread.plan.get`.
 - **REQ:** REQ-HRN-006
 - **Files:** `internal/tools/adapters/builtin/plan.go`, `internal/agents/adapters/threadstore/threadstore.go`, `internal/api/threads.go`, `specs/api/umbral-daemon-api-v1.md`

@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -1819,6 +1819,12 @@ through `llmgw.Router`.
 `eval.compare` params: `{baseline_run_id, candidate_run_id}`. **Result:**
 `{baseline_id, candidate_id, pass_rate_delta, pass_at_k_delta, pass_pow_k_delta, cost_delta_micro_usd, improved, regressed, unchanged, has_regression, case_diffs}`.
 
+### 5.49 `thread.plan.get` — REQ-HRN-006
+
+`thread.plan.get` params: `{thread_id}`. **Result:** `{thread_id, steps: PlanStep[]}`. Returns the
+structured checklist persisted in `threads.plan_json` by the `plan_update` tool (REQ-HRN-006).
+Every client kind (`tui`, `desktop`, `cli`) may call it (§2). An unknown thread is `NOT_FOUND`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1850,6 +1856,7 @@ through `llmgw.Router`.
 | `layout.updated` | `Layout` | REQ-WS-004 |
 | `thread.attention_changed` | `{thread_id, attention_state}` — after every change written: a turn starts (`working`), asks for an approval (`blocked`), is answered (`working`), ends (`done`, or `idle` when viewed or cancelled), or a `done` thread is focused (`idle`). Not sent for the changes Data Model §6 makes at start, before any client connects | REQ-AGT-016 |
 | `thread.stalled` | `{thread_id, turn_id, idle_ms, last_event}` — once per stall of a running turn (§5.33); `last_event` is the last activity seen: `turn_started`, `text`, `reasoning`, `tool_call`, `tool_result`, `output` or `approval` | REQ-AUT-008 |
+| `thread.plan_updated` | `{thread_id, steps: PlanStep[]}` — emitted when the agent persists a structured plan checklist via `plan_update` | REQ-HRN-006 |
 | `skill.changed` | `{name, change}` — `change` one of `installed`, `replaced`, `enabled`, `disabled`, `removed` — once the change is stored (§5.42) | REQ-SKL-007 |
 | `plugin.changed` | `{name, change}` — `change` `installed` or `removed` — once the change is stored (§5.45) | REQ-PLG-001 |
 | `rules.update_rejected` | `{reason, version, source}` — `reason` as §5.34's `last_rejection`, `version` the bundle's own when its signature verified and 0 otherwise — unverified bytes are never parsed — `source` `"remote"`. Sent to every client once per bundle: a bundle already rejected is not announced again. The daemon also raises a user notification for it under its own source `umbral:rules` (§5.35) | REQ-SEC-013 |

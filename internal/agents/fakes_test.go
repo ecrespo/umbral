@@ -81,6 +81,31 @@ func (s *memStore) SetWorktree(_ context.Context, threadID, worktreeID string, n
 	return nil
 }
 
+func (s *memStore) SetPlan(_ context.Context, threadID string, steps []domain.PlanStep, now int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.threads[threadID]
+	if !ok {
+		return fmt.Errorf("%w: %s", domain.ErrNotFound, threadID)
+	}
+	t.Plan = append([]domain.PlanStep(nil), steps...)
+	t.UpdatedAt = now
+	s.threads[threadID] = t
+	return nil
+}
+
+func (s *memStore) Plan(_ context.Context, threadID string) ([]domain.PlanStep, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.threads[threadID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", domain.ErrNotFound, threadID)
+	}
+	out := make([]domain.PlanStep, len(t.Plan))
+	copy(out, t.Plan)
+	return out, nil
+}
+
 func (s *memStore) ThreadsInWorkspace(_ context.Context, workspaceID string) ([]domain.Thread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -59,3 +59,32 @@ type EgressLog interface {
 type SkillReader interface {
 	ReadSkill(ctx context.Context, name, file string) ([]byte, error)
 }
+
+// PlanUpdater persists a thread's structured plan checklist from the built-in `plan_update`
+// tool (REQ-HRN-006).
+type PlanUpdater interface {
+	UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error
+}
+
+// SubagentRequest configures a scoped child thread launched by `delegate_subagent` (REQ-HRN-007).
+type SubagentRequest struct {
+	ParentThreadID string
+	Title          string
+	Prompt         string
+	Mode           string
+	MaxSteps       int
+	BudgetTokens   int64
+}
+
+// SubagentResult returns the distilled summary and taint flag from a child thread.
+type SubagentResult struct {
+	ChildThreadID string
+	StopReason    string
+	Summary       string
+	Tainted       bool
+}
+
+// SubagentRunner executes a scoped child thread on behalf of `delegate_subagent` (REQ-HRN-007).
+type SubagentRunner interface {
+	DelegateSubagent(ctx context.Context, req SubagentRequest) (SubagentResult, error)
+}

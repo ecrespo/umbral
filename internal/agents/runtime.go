@@ -234,6 +234,7 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		Cwd: filepath.Clean(p.Cwd), State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
 		MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: p.Workspace, EgressVisibility: domain.EgressObserved,
+		ParentThreadID: p.ParentThreadID, HarnessProfile: p.HarnessProfile,
 	}
 	if p.Worktree && r.cfg.Worktrees == nil {
 		return domain.Thread{}, fmt.Errorf("%w: worktrees are not available", domain.ErrValidation)
