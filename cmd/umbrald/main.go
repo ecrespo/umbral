@@ -707,6 +707,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger.Error("cannot build the triggers service", slog.Any("error", err))
 		return exitCantCreate
 	}
+	// Phase F3a Background Agents queue & worker (T-F3-03): worktree-isolated, sandbox-gated.
+	sbStatus := sandboxStatus(sandbox)
+	bgService, err := newBackgroundService(ctx, db, eventBus, runtime, func() bool {
+		return sbStatus.State == api.SandboxEnforcing
+	})
+	if err != nil {
+		logger.Error("cannot build the background jobs service", slog.Any("error", err))
+		return exitCantCreate
+	}
 	// Remote daemons over ssh (T-F2-41), linked for this daemon's lifetime.
 	// On Windows the module is not wired in, so remote.* answer NOT_IMPLEMENTED (decision 11);
 	// the interface stays nil rather than holding a nil *Manager.
@@ -737,6 +746,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Traces:        traceService,
 		Evals:         evalService,
 		Triggers:      triggerService,
+		Background:    bgService,
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

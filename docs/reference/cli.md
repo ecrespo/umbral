@@ -290,6 +290,21 @@ umb trigger runs [ID_OR_NAME] [--limit N] [--json]
 - Every trigger is created **disabled** by default and refuses `full-auto` mode (`REQ-TRG-002`).
 - Every `trigger.*` RPC is `userOnly`: an agent running inside its own terminal cannot add, enable, or disable triggers (`REQ-ORC-004`).
 
+### `umb bg`
+Manage persistent, git-worktree-isolated background agent jobs (`REQ-BKG-001`…`003`):
+
+```bash
+umb bg submit [CWD] --prompt TEXT [--title TITLE] [--mode ask|normal|auto-edit|full-auto] [--max-steps N] [--budget-tokens N] [--max-cost-micro-usd N] [--timeout-s N] [--workspace W] [--json]
+umb bg list [--status queued|running|paused|completed|failed|cancelled] [--limit N] [--json]
+umb bg get JOB_ID [--json]
+umb bg pause JOB_ID [--json]
+umb bg resume JOB_ID [--json]
+umb bg cancel JOB_ID [--json]
+```
+
+- Every job requires a git repository for mandatory worktree isolation (`REQ-BKG-001`).
+- `full-auto` is permitted **only** when kernel OS sandbox confinement is actively enforcing (`REQ-BKG-003`).
+
 ---
 
 ## Security, policy, notifications, and API diagnostics

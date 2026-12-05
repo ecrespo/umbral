@@ -123,6 +123,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdEval(ctx, args[1:], out, errOut), out, stderr)
 	case "trigger":
 		return finish(cmdTrigger(ctx, args[1:], out, errOut), out, stderr)
+	case "bg":
+		return finish(cmdBackground(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -197,6 +199,8 @@ Usage:
                                  inspect, label and export redacted traces (REQ-TRC-002)
   umb trigger add|list|enable|disable|remove|runs
                                  manage opt-in Loop 3 local event triggers (REQ-TRG-001, REQ-TRG-002)
+  umb bg submit|list|get|pause|resume|cancel
+                                 manage worktree-isolated background agent jobs (REQ-BKG-001..003)
   umb eval dataset|run|results|compare
                                  curate datasets from traces and run offline evals (REQ-EVL-004)
   umb workspace create|list|focus|rename|close

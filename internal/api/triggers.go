@@ -174,7 +174,7 @@ func handleTriggerRuns(ctx context.Context, c *conn, raw json.RawMessage) (any, 
 		return nil, fmt.Errorf("%w: trigger.runs", ErrNotImplemented)
 	}
 	var p triggerRunsParams
-	if len(raw) > 0 && string(raw) != "null" {
+	if len(raw) > 0 && string(raw) != jsonNull {
 		if err := decode(raw, &p, "trigger.runs"); err != nil {
 			return nil, err
 		}

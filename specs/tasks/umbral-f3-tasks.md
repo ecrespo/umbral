@@ -24,7 +24,7 @@
 - **Depends on:** T-F3-01
 - **Done:** `TestBackgroundWorkerPersistsQueueRecoversRestartAndIsolatesWorktree_REQ_BKG_001` passes under `-race`.
 
-### [ ] T-F3-03 · `background.*` `userOnly` RPCs, `cmd/umbrald` wiring, `umb bg` CLI, and UI visibility
+### [x] 2026-12-05 T-F3-03 · `background.*` `userOnly` RPCs, `cmd/umbrald` wiring, `umb bg` CLI, and UI visibility
 - **What:** Serve `background.submit`, `background.list`, `background.get`, `background.pause`, `background.resume`, and `background.cancel` (all `userOnly`), wire into `cmd/umbrald`, add `umb bg submit|list|get|pause|resume|cancel`, and update `specs/api/umbral-daemon-api-v1.md` and `docs/reference/cli.md`.
 - **REQ:** REQ-BKG-002, REQ-BKG-003
 - **Files:** `internal/api/background.go`, `internal/api/background_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/background.go`, `cmd/umb/bg.go`, `specs/api/umbral-daemon-api-v1.md`
