@@ -16,10 +16,13 @@ const (
 )
 
 // ToolCall is a call the model asked for; Input is its JSON arguments.
+// ThoughtSignature is an optional opaque provider token (such as Gemini 3.x thought_signature)
+// that must be echoed back with the assistant's tool call on subsequent steps.
 type ToolCall struct {
-	ID    string
-	Name  string
-	Input string
+	ID               string
+	Name             string
+	Input            string
+	ThoughtSignature string
 }
 
 // Message is one turn of the conversation sent to a model. A tool message carries the result
