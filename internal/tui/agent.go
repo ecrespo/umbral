@@ -109,6 +109,8 @@ type agentPanel struct {
 	trust *trustView
 	// providers is the open Providers & Auth view (alt+p), nil when closed (providers.go).
 	providers *providersView
+	// traces is the open Trace Inspector overlay (alt+t), nil when closed (traces.go).
+	traces *tracesView
 }
 
 type outgoing struct {
@@ -281,10 +283,15 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.providers != nil {
 		return m.handleProvidersKey(msg)
 	}
+	if a.traces != nil {
+		return m.handleTracesKey(msg)
+	}
 
 	switch key {
 	case "alt+p":
 		return m.openProvidersView()
+	case "alt+t":
+		return m.openTracesView()
 	case "ctrl+w":
 		return m.nextHeldServer()
 	case "ctrl+v":
@@ -1053,6 +1060,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.fitTrustLines(m.trustLines(width), room, width)
 	case a.providers != nil:
 		body = m.renderProvidersLines(width, room)
+	case a.traces != nil:
+		body = m.renderTracesLines(width, room)
 	case len(body) > room:
 		body = body[len(body)-room:]
 	}

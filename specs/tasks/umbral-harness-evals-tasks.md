@@ -51,7 +51,7 @@
 - **Depends on:** T-EVL-05
 - **Done:** `TestBuiltinEvalDatasetsValidateAndGradeDeterministically_REQ_EVL_001` passes under `-race`.
 
-### [ ] T-EVL-07 · Fyne Desktop `Traces & Evals` tab and TUI `alt+t` trace inspector
+### [x] 2026-12-04 T-EVL-07 · Fyne Desktop `Traces & Evals` tab and TUI `alt+t` trace inspector
 - **What:** Add typed trace/eval bridge methods in `internal/desktop/traces.go`, mount `TracesView` in `cmd/umbral-desktop/fyneapp/traces.go` (trajectory timeline, spans, pass/fail annotations, 1-click "Save as Eval Case", eval run comparison, headless `fyne/v2/test`), and add `alt+t` trace summary/annotator in `internal/tui/traces.go`.
 - **REQ:** REQ-TRC-002, REQ-EVL-004
 - **Files:** `internal/desktop/traces.go`, `cmd/umbral-desktop/fyneapp/traces.go`, `cmd/umbral-desktop/fyneapp/traces_test.go`, `internal/tui/traces.go`, `internal/tui/traces_test.go`

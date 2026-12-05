@@ -118,6 +118,10 @@ type Daemon interface {
 	LogoutProvider(ctx context.Context, providerID string) error
 	TestProvider(ctx context.Context, providerID string) (ProviderTestResult, error)
 	ReloadConfig(ctx context.Context) error
+	// Local trace inspection and annotation (REQ-TRC-002).
+	TraceList(ctx context.Context, limit int) ([]TraceTurn, error)
+	TraceGet(ctx context.Context, traceID string) (TraceDetail, error)
+	TraceAnnotate(ctx context.Context, traceID, label string, score *float64, comment string) (TraceAnnotation, error)
 	// Events is closed when the connection ends; the model then shows a disconnected
 	// state instead of a frozen screen.
 	Events() <-chan Event
@@ -355,4 +359,40 @@ type Event struct {
 	// Title and Sound are a notification's, for EventNotification; its body is in Text.
 	Title string
 	Sound string
+}
+
+// TraceTurn is a compact local trace summary displayed in the TUI alt+t overlay (REQ-TRC-002).
+type TraceTurn struct {
+	TurnID       string
+	ThreadID     string
+	TraceID      string
+	Status       string
+	StopReason   string
+	Steps        int
+	InTokens     int
+	OutTokens    int
+	CostMicroUSD int64
+}
+
+// TraceSpan is a span inside a trace detail.
+type TraceSpan struct {
+	Kind   string
+	Name   string
+	Status string
+}
+
+// TraceAnnotation is a human/automated label attached to a trace.
+type TraceAnnotation struct {
+	ID      string
+	TraceID string
+	Label   string
+	Score   *float64
+	Comment string
+}
+
+// TraceDetail is the full trace inspected in the TUI.
+type TraceDetail struct {
+	Turn        TraceTurn
+	Spans       []TraceSpan
+	Annotations []TraceAnnotation
 }

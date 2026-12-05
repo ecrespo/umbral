@@ -27,6 +27,12 @@ type BridgeClient interface {
 	AuthLogout(providerID string) error
 	ProviderTest(providerID string) (desktop.ProviderTestResult, error)
 	ConfigReload() error
+	TraceList(limit int) ([]desktop.TraceTurnView, error)
+	TraceGet(traceID string) (desktop.TraceDetailView, error)
+	TraceAnnotate(traceID, label string, score *float64, comment string) (desktop.TraceAnnotationView, error)
+	EvalCaseFromTrace(dataset, traceID, caseName string) (string, error)
+	EvalListRuns(dataset string, limit int) ([]desktop.EvalRunView, error)
+	EvalCompare(baselineRunID, candidateRunID string) (desktop.EvalComparisonView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {
