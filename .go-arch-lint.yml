@@ -225,6 +225,7 @@ components:
   # Loop 3 opt-in local event triggers (T-TRG-01..03).
   triggers-domain:       { in: internal/triggers/domain }
   triggers-ports:        { in: internal/triggers/ports }
+  triggers-adapters:     { in: internal/triggers/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -815,6 +816,7 @@ deps:
       # Loop 3 opt-in local event triggers (T-TRG-01..03).
       - triggers-service
       - triggers-ports
+      - triggers-adapters
       - triggers-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
@@ -1190,6 +1192,18 @@ deps:
     mayDependOn:
       - triggers-domain
       - security-domain
+  triggers-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - triggers-adapters
+      - triggers-ports
+      - triggers-domain
+      - triggers-service
+      - sessions-ports
+      - sessions-domain
+      - security-domain
+      - bus
+      - store
   triggers-service:
     anyVendorDeps: false
     mayDependOn:

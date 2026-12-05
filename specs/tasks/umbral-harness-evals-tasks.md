@@ -168,7 +168,7 @@
 - **Depends on:** T-HRN-06
 - **Done:** `TestTriggersEnforceRateLimitsOfflineCostCapAndPolicyFloor_REQ_TRG_002` and `task arch` pass under `-race`.
 
-### [ ] T-TRG-02 · Trigger adapters (failed block bus subscriber, local cron, git/fs hook)
+### [x] 2026-12-05 T-TRG-02 · Trigger adapters (failed block bus subscriber, local cron, git/fs hook)
 - **What:** Implement `internal/triggers/adapters/` listening to `block.closed` (exit code / command regex filters), local cron schedules, and git/fs change triggers, launching bounded threads through `agents/ports` and recording every attempt in `trigger_runs`.
 - **REQ:** REQ-TRG-001
 - **Files:** `internal/triggers/adapters/triggerstore/**`, `internal/triggers/adapters/sources/**`, `internal/triggers/adapters/sources/sources_test.go`
