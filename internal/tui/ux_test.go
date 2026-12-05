@@ -298,3 +298,53 @@ func TestAgentPromptHistoryUpDownAndThreadSwitch_REQ_TUI_002(t *testing.T) {
 		t.Fatalf("alt+down threadID = %q, want thr_other", got)
 	}
 }
+
+// TestAgentInputCursorEditLeftRightHomeEndDelete_REQ_TUI_002 verifies inline prompt editing
+// in agent mode with left/right arrows, home/end, backspace, delete, and mid-line insertion.
+func TestAgentInputCursorEditLeftRightHomeEndDelete_REQ_TUI_002(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.m.SetRichChrome(true)
+	h.openSession()
+	h.step(ctrlSpace())
+
+	h.typeText("helo world")
+	// Move left 6 positions (between 'e' and 'l' -> actually after "hel", before "o world" = 7? "helo world" len=10; 10-7=3 -> after "hel").
+	for range 7 {
+		h.step(keyPress(t, "left"))
+	}
+	h.typeText("l") // "hello world"
+	if got := h.m.AgentInput(); got != "hello world" {
+		t.Fatalf("after mid-line insert: input = %q, want %q", got, "hello world")
+	}
+
+	// Home + delete removes 'h', then type 'H'.
+	h.step(tea.KeyPressMsg{Code: tea.KeyHome})
+	h.step(tea.KeyPressMsg{Code: tea.KeyDelete})
+	h.typeText("H")
+	if got := h.m.AgentInput(); got != "Hello world" {
+		t.Fatalf("after home+delete+H: input = %q, want %q", got, "Hello world")
+	}
+
+	// End + type '!' appends at the end.
+	h.step(tea.KeyPressMsg{Code: tea.KeyEnd})
+	h.typeText("!")
+	if got := h.m.AgentInput(); got != "Hello world!" {
+		t.Fatalf("after end+!: input = %q, want %q", got, "Hello world!")
+	}
+
+	// Left + backspace deletes 'd' before '!'.
+	h.step(keyPress(t, "left"))
+	h.step(keyPress(t, "backspace"))
+	if got := h.m.AgentInput(); got != "Hello worl!" {
+		t.Fatalf("after left+backspace: input = %q, want %q", got, "Hello worl!")
+	}
+
+	// Verify hardware cursor tracks the mid-line cursor position (not stuck at end).
+	vMid := h.m.View()
+	h.step(keyPress(t, "right"))
+	vEnd := h.m.View()
+	if vMid.Cursor == nil || vEnd.Cursor == nil || vEnd.Cursor.X != vMid.Cursor.X+1 {
+		t.Fatalf("hardware cursor did not advance with right arrow: mid=%+v end=%+v", vMid.Cursor, vEnd.Cursor)
+	}
+}

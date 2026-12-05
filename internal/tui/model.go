@@ -405,9 +405,22 @@ func (m *Model) viewCursor() *tea.Cursor {
 			return nil
 		}
 		agentX := rightX + 1
-		inputCol := min(2+len(m.agent.input), max(m.agentPanelWidth()-1, 0))
-		y := topRows + max(m.bodyHeight()-1, 0)
-		return tea.NewCursor(agentX+inputCol, y)
+		pw := max(m.agentPanelWidth(), 1)
+		m.agent.clampCursor()
+		line := "> " + string(m.agent.input)
+		if m.agent.cursor == len(m.agent.input) {
+			line += "█"
+		}
+		wrapped := wrap(line, pw)
+		pos := 2 + m.agent.cursor
+		lineRow := pos / pw
+		lineCol := pos % pw
+		if lineRow >= len(wrapped) {
+			lineRow = len(wrapped) - 1
+			lineCol = pw - 1
+		}
+		y := topRows + max(m.bodyHeight()-len(wrapped)+lineRow, 0)
+		return tea.NewCursor(agentX+min(lineCol, pw-1), y)
 	}
 	p := m.focusedPane()
 	if p == nil || p.screen == nil || p.exited {

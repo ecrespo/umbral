@@ -103,7 +103,8 @@ type agentPanel struct {
 	// queued is a message typed before the thread existed, sent once it does.
 	queued *outgoing
 
-	input []rune
+	input  []rune
+	cursor int
 	// promptHistory stores sent user prompts for readline-style up/down recall.
 	promptHistory []string
 	histActive    bool
@@ -252,7 +253,7 @@ func (m *Model) attachBlock() tea.Cmd {
 		m.status = "no block selected: ctrl+b opens the block list"
 		return nil
 	}
-	m.agent.input = []rune("@block:" + blk.ID + " ")
+	m.agent.setInput("@block:" + blk.ID + " ")
 	m.agent.mode = true
 	if !m.agent.open {
 		m.agent.open = true
@@ -280,7 +281,7 @@ func (m *Model) acceptSuggestion(p *pane) tea.Cmd {
 		a.views[a.threadID] = &kept
 	}
 	a.threadView, a.threadID, a.queued = threadView{}, "", nil
-	a.input = []rune("@block:" + sg.blockID + " " + inert(oneLine(sg.text)))
+	a.setInput("@block:" + sg.blockID + " " + inert(oneLine(sg.text)))
 	a.mode, a.creating = true, true
 	cmds := []tea.Cmd{m.createThreadCmd(p.cwd, a.workspace), m.syncView()}
 	if !a.open {
@@ -361,19 +362,39 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.selectThread(-1)
 	case "alt+down":
 		return m.selectThread(+1)
+	case keyLeft:
+		a.clampCursor()
+		if a.cursor > 0 {
+			a.cursor--
+		}
+		return nil
+	case keyRight:
+		a.clampCursor()
+		if a.cursor < len(a.input) {
+			a.cursor++
+		}
+		return nil
+	case "home", "ctrl+a":
+		a.cursor = 0
+		return nil
+	case "end", "ctrl+e":
+		a.cursor = len(a.input)
+		return nil
 	case keyEnter:
 		return m.sendInput()
 	case keyBackspace:
 		a.histActive, a.histDraft = false, nil
-		if n := len(a.input); n > 0 {
-			a.input = a.input[:n-1]
-		}
+		a.backspace()
+		return nil
+	case "delete":
+		a.histActive, a.histDraft = false, nil
+		a.deleteForward()
 		return nil
 	case "ctrl+c":
 		if a.running || len(a.approvals) > 0 {
 			return m.cancelTurn()
 		}
-		a.input = nil
+		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return nil
 	case keyEsc:
@@ -382,21 +403,70 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		if len(a.input) > 0 {
-			a.input = nil
+			a.clearInput()
 			a.histActive, a.histDraft = false, nil
 			return nil
 		}
 		return m.closePanel()
 	case keySpace:
 		a.histActive, a.histDraft = false, nil
-		a.input = append(a.input, ' ')
+		a.insertRunes([]rune{' '})
 		return nil
 	}
 	if text := tea.Key(msg).Text; text != "" {
 		a.histActive, a.histDraft = false, nil
-		a.input = append(a.input, []rune(text)...)
+		a.insertRunes([]rune(text))
 	}
 	return nil
+}
+
+func (a *agentPanel) clampCursor() {
+	if a.cursor < 0 {
+		a.cursor = 0
+	}
+	if a.cursor > len(a.input) {
+		a.cursor = len(a.input)
+	}
+}
+
+func (a *agentPanel) setInput(s string) {
+	a.input = []rune(s)
+	a.cursor = len(a.input)
+}
+
+func (a *agentPanel) clearInput() {
+	a.input = nil
+	a.cursor = 0
+}
+
+func (a *agentPanel) insertRunes(rs []rune) {
+	if len(rs) == 0 {
+		return
+	}
+	a.clampCursor()
+	out := make([]rune, 0, len(a.input)+len(rs))
+	out = append(out, a.input[:a.cursor]...)
+	out = append(out, rs...)
+	out = append(out, a.input[a.cursor:]...)
+	a.input = out
+	a.cursor += len(rs)
+}
+
+func (a *agentPanel) backspace() {
+	a.clampCursor()
+	if a.cursor == 0 {
+		return
+	}
+	a.input = append(a.input[:a.cursor-1], a.input[a.cursor:]...)
+	a.cursor--
+}
+
+func (a *agentPanel) deleteForward() {
+	a.clampCursor()
+	if a.cursor >= len(a.input) {
+		return
+	}
+	a.input = append(a.input[:a.cursor], a.input[a.cursor+1:]...)
 }
 
 // historyStep walks backward (delta < 0) or forward (delta > 0) through sent prompts,
@@ -414,7 +484,7 @@ func (m *Model) historyStep(delta int) {
 		} else if a.histIdx > 0 {
 			a.histIdx--
 		}
-		a.input = []rune(a.promptHistory[a.histIdx])
+		a.setInput(a.promptHistory[a.histIdx])
 		return
 	}
 	if !a.histActive {
@@ -422,11 +492,11 @@ func (m *Model) historyStep(delta int) {
 	}
 	if a.histIdx < len(a.promptHistory)-1 {
 		a.histIdx++
-		a.input = []rune(a.promptHistory[a.histIdx])
+		a.setInput(a.promptHistory[a.histIdx])
 		return
 	}
 	a.histActive = false
-	a.input = append([]rune(nil), a.histDraft...)
+	a.setInput(string(a.histDraft))
 	a.histDraft = nil
 }
 
@@ -435,7 +505,7 @@ func (m *Model) historyStep(delta int) {
 func (m *Model) paste(text string) {
 	text = strings.ReplaceAll(sanitize(text), "\n", " ")
 	m.agent.histActive, m.agent.histDraft = false, nil
-	m.agent.input = append(m.agent.input, []rune(text)...)
+	m.agent.insertRunes([]rune(text))
 }
 
 // sendInput sends the typed line, creating the thread on the first message.
@@ -454,7 +524,7 @@ func (m *Model) sendInput() tea.Cmd {
 		a.promptHistory = append(a.promptHistory, text)
 	}
 	a.histActive, a.histDraft = false, nil
-	a.input = nil
+	a.clearInput()
 	a.entries = append(a.entries, entry{kind: entryUser, text: text})
 	a.running = true
 
@@ -1164,7 +1234,12 @@ func (m *Model) renderAgentPanel(height int) []string {
 	}
 	input := []string{strings.Repeat("─", width)}
 	if a.mode {
-		input = append(input, wrap("> "+string(a.input)+"█", width)...)
+		a.clampCursor()
+		line := "> " + string(a.input)
+		if a.cursor == len(a.input) {
+			line += "█"
+		}
+		input = append(input, wrap(line, width)...)
 	} else {
 		input = append(input, "f2 / ctrl+space to type here")
 	}
