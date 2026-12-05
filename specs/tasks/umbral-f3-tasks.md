@@ -67,7 +67,7 @@
 
 ## Slice F3c · Pure-Go `wazero` WASM Plugins & Platform Closure
 
-### [ ] T-F3-08 · `internal/wasm` pure-Go `wazero` runtime with memory/time caps, WASI confinement & SHA-256 pinning
+### [x] 2026-12-05 T-F3-08 · `internal/wasm` pure-Go `wazero` runtime with memory/time caps, WASI confinement & SHA-256 pinning
 - **What:** Add `github.com/tetratelabs/wazero` and implement `internal/wasm/{domain,ports,adapters/wazero}` with memory page limits, wall-clock execution timeouts, context cancellation, strict WASI confinement (no network sockets, explicit directory mounts only), and mandatory SHA-256 digest verification before compilation. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-WSM-001, REQ-WSM-002
 - **Files:** `go.mod`, `go.sum`, `internal/wasm/**`, `.go-arch-lint.yml`

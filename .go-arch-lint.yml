@@ -242,6 +242,10 @@ components:
   # Phase F3b ACP Server (T-F3-06, DD-021).
   acpserver-domain:      { in: internal/acpserver/domain }
   acpserver-ports:       { in: internal/acpserver/ports }
+  # Phase F3c Pure-Go wazero WASM Plugin Sandbox (T-F3-08, DD-022).
+  wasm-domain:           { in: internal/wasm/domain }
+  wasm-ports:            { in: internal/wasm/ports }
+  wasm-adapters:         { in: internal/wasm/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -850,6 +854,10 @@ deps:
       - acpserver-service
       - acpserver-ports
       - acpserver-domain
+      # Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10).
+      - wasm-ports
+      - wasm-adapters
+      - wasm-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1303,3 +1311,19 @@ deps:
       - acpserver-service
       - acpserver-ports
       - acpserver-domain
+
+  # --- Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10, DD-022) ------------
+  wasm-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - wasm-adapters
+      - wasm-ports
+      - wasm-domain
