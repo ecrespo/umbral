@@ -99,6 +99,8 @@ components:
   evals-service: { in: internal/evals }
   # Composable Agent Harness pipeline & middlewares (T-HRN-01, DD-018).
   harness-service: { in: internal/harness }
+  # Loop 3 opt-in local event triggers (T-TRG-01).
+  triggers-service: { in: internal/triggers }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -220,6 +222,9 @@ components:
   # Composable Agent Harness (T-HRN-01, DD-018).
   harness-domain:        { in: internal/harness/domain }
   harness-ports:         { in: internal/harness/ports }
+  # Loop 3 opt-in local event triggers (T-TRG-01..03).
+  triggers-domain:       { in: internal/triggers/domain }
+  triggers-ports:        { in: internal/triggers/ports }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -583,6 +588,9 @@ deps:
       # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
       - evals-ports
       - evals-domain
+      # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
+      - triggers-ports
+      - triggers-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -804,6 +812,10 @@ deps:
       - harness-service
       - harness-ports
       - harness-domain
+      # Loop 3 opt-in local event triggers (T-TRG-01..03).
+      - triggers-service
+      - triggers-ports
+      - triggers-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1166,3 +1178,22 @@ deps:
       - harness-ports
       - harness-domain
       - llmgw-domain
+
+  # --- Loop 3 opt-in local event triggers (T-TRG-01..03) ----------------------
+  triggers-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-service
+      - triggers-ports
+      - triggers-domain
+      - security-domain

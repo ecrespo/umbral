@@ -161,7 +161,7 @@
 
 ## Phase H4 · Loop 3 Opt-In Event-Driven Automation
 
-### [ ] T-TRG-01 · Migration `0015_triggers.sql` and `internal/triggers` core service with guardrails
+### [x] 2026-12-05 T-TRG-01 · Migration `0015_triggers.sql` and `internal/triggers` core service with guardrails
 - **What:** Add migration `0015_triggers.sql` (`triggers`, `trigger_runs`) and implement `internal/triggers/{domain,ports,service}` with disabled-by-default creation, per-trigger hourly rate limiting, event deduplication, per-run cost/step caps, offline guards, and strict refusal of `full-auto`. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `internal/store/migrations/0015_triggers.sql`, `internal/triggers/domain/**`, `internal/triggers/ports/**`, `internal/triggers/service.go`, `internal/triggers/service_test.go`, `.go-arch-lint.yml`
