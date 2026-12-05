@@ -72,7 +72,8 @@ func TestWASMToolsRegisterWithPolicyAndPropagateTaint_REQ_WSM_003(t *testing.T) 
 		t.Fatalf("registry.New: %v", err)
 	}
 
-	env := domain.Env{ThreadID: "thr_1", Cwd: "/repo", WriteRoot: "/repo"}
+	repoDir := t.TempDir()
+	env := domain.Env{ThreadID: "thr_1", Cwd: repoDir, WriteRoot: repoDir}
 	pol := secdomain.Policy{}
 
 	// Verify policy mediation on WriteFS tool: denied in ask, asks in normal!

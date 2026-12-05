@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,9 +46,10 @@ func TestUmbACPServeBridgesSessionAndRefusesModeEscalation_REQ_ACPS_002(t *testi
 		<-done
 	}()
 
+	repoDir := t.TempDir()
 	stdin := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/repo","mode":"full-auto"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":` + strconv.Quote(repoDir) + `,"mode":"full-auto"}}`,
 	}, "\n") + "\n"
 
 	out.Reset()

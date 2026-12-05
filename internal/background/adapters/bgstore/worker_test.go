@@ -55,12 +55,19 @@ func (r *stubRunner) CancelThread(_ context.Context, _ string) error { return ni
 func TestBackgroundWorkerPersistsQueueRecoversRestartAndIsolatesWorktree_REQ_BKG_001(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "umbral.db")
+	repoDir := t.TempDir()
 
 	// Phase 1: open DB, enqueue a job, and simulate a running job left behind by a crash.
 	db1, err := store.Open(ctx, store.Options{Path: dbPath})
 	if err != nil {
 		t.Fatal(err)
 	}
+	db1Closed := false
+	defer func() {
+		if !db1Closed {
+			_ = db1.Close()
+		}
+	}()
 	st1, err := New(db1)
 	if err != nil {
 		t.Fatal(err)
@@ -70,13 +77,13 @@ func TestBackgroundWorkerPersistsQueueRecoversRestartAndIsolatesWorktree_REQ_BKG
 		t.Fatal(err)
 	}
 	queuedJob, err := svc1.Submit(ctx, domain.SubmitParams{
-		Title: "survives restart", Prompt: "run tests", CWD: "/repo", Mode: secdomain.ModeAutoEdit,
+		Title: "survives restart", Prompt: "run tests", CWD: repoDir, Mode: secdomain.ModeAutoEdit,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	crashedJob, err := svc1.Submit(ctx, domain.SubmitParams{
-		Title: "was running", Prompt: "long migration", CWD: "/repo", Mode: secdomain.ModeAutoEdit,
+		Title: "was running", Prompt: "long migration", CWD: repoDir, Mode: secdomain.ModeAutoEdit,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +93,7 @@ func TestBackgroundWorkerPersistsQueueRecoversRestartAndIsolatesWorktree_REQ_BKG
 		t.Fatal(err)
 	}
 	_ = db1.Close()
+	db1Closed = true
 
 	// Phase 2: reopen DB (simulating daemon restart), recover interrupted jobs, and run worker.
 	db2, err := store.Open(ctx, store.Options{Path: dbPath})
@@ -144,7 +152,7 @@ func TestBackgroundWorkerPersistsQueueRecoversRestartAndIsolatesWorktree_REQ_BKG
 	runner.mu.Unlock()
 
 	cancelJob, err := svc2.Submit(ctx, domain.SubmitParams{
-		Title: "cancel mid-flight", Prompt: "wait forever", CWD: "/repo", Mode: secdomain.ModeNormal,
+		Title: "cancel mid-flight", Prompt: "wait forever", CWD: repoDir, Mode: secdomain.ModeNormal,
 	})
 	if err != nil {
 		t.Fatal(err)

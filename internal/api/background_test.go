@@ -110,15 +110,17 @@ func TestBackgroundRPCsAreUserOnlyAndDriveLifecycle_REQ_BKG_002(t *testing.T) {
 	c := dial(t, s)
 	c.hello(s.Token(), ClientCLI)
 
+	repoDir := t.TempDir()
+
 	// full-auto refused without enforcing sandbox.
 	if bad := c.call(1, "background.submit", map[string]any{
-		"prompt": "unsafe", "cwd": "/repo", "mode": "full-auto",
+		"prompt": "unsafe", "cwd": repoDir, "mode": "full-auto",
 	}); bad.Error == nil {
 		t.Fatal("expected VALIDATION_ERROR for full-auto without sandbox")
 	}
 
 	sub := c.call(2, "background.submit", map[string]any{
-		"title": "refactor", "prompt": "clean up module", "cwd": "/repo", "mode": "auto-edit",
+		"title": "refactor", "prompt": "clean up module", "cwd": repoDir, "mode": "auto-edit",
 	})
 	if sub.Error != nil {
 		t.Fatalf("background.submit: %+v", sub.Error)

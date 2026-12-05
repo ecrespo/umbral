@@ -54,6 +54,7 @@ func (rt *recordingSpanTracer) Span(ctx context.Context, kind, name string, _ in
 // 5. Parent-child subagent span is recorded.
 // 6. Taint from a child tool call propagates upward to the parent turn (REQ-SEC-006).
 func TestSubagentEnforcesDepthNarrowedPolicyBudgetAndTaint_REQ_HRN_007(t *testing.T) {
+	posixLines(t)
 	tracer := &recordingSpanTracer{}
 	r := newRig(t,
 		// Turn 1: parent calls delegate_subagent (auto-edit parent -> child calls tainting read_untrusted)

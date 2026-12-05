@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,10 +62,12 @@ func TestACPServerStreamsSessionsAndEnforcesPolicyAndTraceMediation_REQ_ACPS_001
 		t.Fatal(err)
 	}
 
+	repoDir := t.TempDir()
+	quotedRepo := strconv.Quote(repoDir)
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/repo","mode":"full-auto"}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/repo","mode":"normal","worktree":true}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":` + quotedRepo + `,"mode":"full-auto"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":` + quotedRepo + `,"mode":"normal","worktree":true}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"thr_acp_1","prompt":[{"type":"text","text":"explain main.go"}]}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"session/cancel","params":{"sessionId":"thr_acp_1"}}`,
 	}, "\n") + "\n"

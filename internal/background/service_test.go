@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -120,9 +121,12 @@ func TestBackgroundJobsEnforceWorktreeBudgetAndSandboxPolicyCeiling_REQ_BKG_003(
 		t.Fatal(err)
 	}
 
+	repoDir := t.TempDir()
+	noGitDir := filepath.Join(t.TempDir(), "nogit")
+
 	// 1. full-auto MUST be refused when sandbox is NOT enforcing (REQ-BKG-003).
 	if _, err := svc.Submit(ctx, domain.SubmitParams{
-		Prompt: "refactor repo", CWD: "/repo", Mode: secdomain.ModeFullAuto,
+		Prompt: "refactor repo", CWD: repoDir, Mode: secdomain.ModeFullAuto,
 	}); !errors.Is(err, domain.ErrSandboxRequired) {
 		t.Fatalf("expected ErrSandboxRequired for full-auto without sandbox, got %v", err)
 	}
@@ -130,7 +134,7 @@ func TestBackgroundJobsEnforceWorktreeBudgetAndSandboxPolicyCeiling_REQ_BKG_003(
 	// 2. Non-git directory MUST be refused when worktree isolation fails (REQ-BKG-001).
 	runner.worktreeErr = errors.New("not a git repository")
 	if _, err := svc.Submit(ctx, domain.SubmitParams{
-		Prompt: "refactor repo", CWD: "/tmp/nogit", Mode: secdomain.ModeAutoEdit,
+		Prompt: "refactor repo", CWD: noGitDir, Mode: secdomain.ModeAutoEdit,
 	}); !errors.Is(err, domain.ErrWorktreeRequired) {
 		t.Fatalf("expected ErrWorktreeRequired for non-git dir, got %v", err)
 	}
@@ -138,14 +142,14 @@ func TestBackgroundJobsEnforceWorktreeBudgetAndSandboxPolicyCeiling_REQ_BKG_003(
 
 	// 3. Invalid budget / timeout bounds refused.
 	if _, err := svc.Submit(ctx, domain.SubmitParams{
-		Prompt: "bad timeout", CWD: "/repo", TimeoutS: 2,
+		Prompt: "bad timeout", CWD: repoDir, TimeoutS: 2,
 	}); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("expected ErrValidation for timeout_s < 10, got %v", err)
 	}
 
 	// 4. auto-edit succeeds without sandbox; lifecycle pause -> resume -> cancel works.
 	job, err := svc.Submit(ctx, domain.SubmitParams{
-		Prompt: "fix flaky tests", CWD: "/repo", Mode: secdomain.ModeAutoEdit, MaxSteps: 20, BudgetTokens: 50000,
+		Prompt: "fix flaky tests", CWD: repoDir, Mode: secdomain.ModeAutoEdit, MaxSteps: 20, BudgetTokens: 50000,
 	})
 	if err != nil {
 		t.Fatalf("Submit auto-edit: %v", err)
@@ -169,7 +173,7 @@ func TestBackgroundJobsEnforceWorktreeBudgetAndSandboxPolicyCeiling_REQ_BKG_003(
 	// 5. full-auto IS permitted when OS sandbox IS actively enforcing (REQ-BKG-003).
 	sandboxOn.Store(true)
 	faJob, err := svc.Submit(ctx, domain.SubmitParams{
-		Prompt: "sandboxed full-auto job", CWD: "/repo", Mode: secdomain.ModeFullAuto,
+		Prompt: "sandboxed full-auto job", CWD: repoDir, Mode: secdomain.ModeFullAuto,
 	})
 	if err != nil || faJob.Mode != secdomain.ModeFullAuto {
 		t.Fatalf("expected full-auto allowed under enforcing sandbox, got %+v err=%v", faJob, err)
