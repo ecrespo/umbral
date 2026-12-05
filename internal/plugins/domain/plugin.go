@@ -92,6 +92,19 @@ type Key struct {
 	Command string `json:"command"`
 }
 
+// WASMTool declares a SHA-256 pinned WebAssembly tool bundled in a plugin (DD-022, REQ-WSM-002, REQ-WSM-003).
+type WASMTool struct {
+	Name           string `json:"name"`
+	Description    string `json:"description,omitempty"`
+	ModulePath     string `json:"module_path"`
+	SHA256         string `json:"sha256"`
+	Risk           string `json:"risk,omitempty"` // ReadOnly (default) or WriteFS
+	ReadOnlyMount  bool   `json:"read_only_mount,omitempty"`
+	WriteMount     bool   `json:"write_mount,omitempty"`
+	MaxMemoryPages uint32 `json:"max_memory_pages,omitempty"`
+	TimeoutMs      int    `json:"timeout_ms,omitempty"`
+}
+
 // Manifest is a parsed `umbral-plugin.toml`.
 type Manifest struct {
 	Name        string      `json:"name"`
@@ -102,6 +115,7 @@ type Manifest struct {
 	Skills      []Skill     `json:"skills"`
 	Detection   []Detection `json:"detection"`
 	Keys        []Key       `json:"keys"`
+	WASMTools   []WASMTool  `json:"wasm_tools,omitempty"`
 }
 
 // File is one file of a bundle, as inspect lists it.
@@ -253,6 +267,35 @@ func Check(m Manifest, files map[string][]byte, detection func([]byte) error) (M
 		keys[k.Key] = true
 		if !commands[k.Command] {
 			return bad("key %q names %q, which is not one of the plugin's commands", k.Key, k.Command)
+		}
+	}
+
+	wasmNames := map[string]bool{}
+	for _, wt := range m.WASMTools {
+		if !commandName.MatchString(wt.Name) {
+			return bad("wasm_tool %q: name must be 1-32 chars of a-z, 0-9, '-'", wt.Name)
+		}
+		if wasmNames[wt.Name] {
+			return bad("wasm_tool %q is declared twice", wt.Name)
+		}
+		wasmNames[wt.Name] = true
+		if !isEntry(wt.ModulePath) {
+			return bad("wasm_tool %q: module_path %q is invalid", wt.Name, wt.ModulePath)
+		}
+		if _, ok := files[wt.ModulePath]; !ok {
+			return bad("wasm_tool %q: module_path %q is not a file of the bundle", wt.Name, wt.ModulePath)
+		}
+		if len(strings.TrimSpace(wt.SHA256)) != 64 {
+			return bad("wasm_tool %q: sha256 must be a 64-char hex digest", wt.Name)
+		}
+		switch wt.Risk {
+		case "", "ReadOnly":
+		case "WriteFS":
+			if !wt.WriteMount {
+				return bad("wasm_tool %q: WriteFS risk requires write_mount=true", wt.Name)
+			}
+		default:
+			return bad("wasm_tool %q: risk %q is not allowed (only ReadOnly or WriteFS)", wt.Name, wt.Risk)
 		}
 	}
 	return out, nil

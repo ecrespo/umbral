@@ -74,7 +74,7 @@
 - **Depends on:** T-F3-07
 - **Done:** `TestWazeroSandboxEnforcesDigestMemoryTimeoutAndWASIConfinement_REQ_WSM_001` passes under `-race`.
 
-### [ ] T-F3-09 · WASM tool registration (`wasm_<plugin>_<tool>`) and mandatory taint propagation
+### [x] 2026-12-05 T-F3-09 · WASM tool registration (`wasm_<plugin>_<tool>`) and mandatory taint propagation
 - **What:** Implement `internal/tools/adapters/wasmtools` registering trusted WASM plugin tools under `wasm_<plugin>_<tool>` with declared risk classification (`ReadOnly` default; `WriteFS` only when explicitly granted and mediated by `security.Decide()`) and marking every WASM tool output `tainted = true` (`REQ-SEC-006`). Extend `internal/plugins/domain` manifests with optional `wasm` tool descriptors.
 - **REQ:** REQ-WSM-002, REQ-WSM-003
 - **Files:** `internal/plugins/domain/**`, `internal/tools/adapters/wasmtools/**`, `.go-arch-lint.yml`

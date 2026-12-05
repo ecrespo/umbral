@@ -451,6 +451,9 @@ deps:
       - hunks
       # mcptools offers an MCP server's tools in the mcp module's own types (T-F1-17).
       - mcp-domain
+      # wasmtools adapts pure-Go wazero WASM plugin tools (T-F3-09, DD-022).
+      - wasm-ports
+      - wasm-domain
       # the registry's tests assemble the built-ins (T-F1-09).
       - tools-adapters
       - tools-ports
