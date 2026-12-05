@@ -31,6 +31,7 @@ const (
 	StopCancelled       StopReason = "cancelled"
 	StopMaxSteps        StopReason = "max_steps"
 	StopBudget          StopReason = "budget"
+	StopDoomLoop        StopReason = "doom_loop"
 	StopToolError       StopReason = "tool_error"
 	StopProviderError   StopReason = "provider_error"
 	StopStorageError    StopReason = "storage_error"

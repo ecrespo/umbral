@@ -60,8 +60,10 @@ type turnRun struct {
 	notJSON map[string]bool
 	// invalid is set when this step made an invalid call; repairing, when the step before
 	// did, so this step is its one retry (REQ-AGT-006).
-	invalid   bool
-	repairing bool
+	invalid      bool
+	repairing    bool
+	repairConsec int
+	repairTotal  int
 	// ended is how the tool call running now ended, for its span.
 	ended ports.ToolTrace
 	// known are the registry's tools, the names a span may carry.
@@ -616,6 +618,9 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 
 // finishTool records a call's outcome, publishes it, and adds its result to the history.
 func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status domain.ToolStatus, result, summary string, tainted bool) error {
+	if status == domain.ToolOK {
+		t.repairConsec = 0
+	}
 	t.ended = ports.ToolTrace{Status: status, Risk: c.Risk}
 	ended := t.r.now()
 	c.Status, c.Result, c.ResultSummary, c.Tainted, c.EndedAt = status, result, summary, tainted, &ended

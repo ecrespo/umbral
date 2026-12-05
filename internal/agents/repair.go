@@ -16,8 +16,9 @@ import (
 var errRepairFailed = errors.New("the repaired tool call was invalid again")
 
 // invalidCall records a call whose tool or arguments did not validate and counts it
-// (REQ-OBS-002). The first one is answered with a repair message the model reads on its next
-// step; one in that next step ends the turn (REQ-AGT-006).
+// (REQ-OBS-002). Under the default 1-retry rule (REQ-AGT-006) or a configured harness
+// sliding-window budget (REQ-HRN-003), valid calls reset the consecutive counter while the
+// per-turn cap bounds total repairs.
 func (t *turnRun) invalidCall(ctx context.Context, c domain.ToolCall, action secdomain.Action, cause error) error {
 	// An unknown tool has no risk of its own; it is recorded as the most guarded one.
 	c.Risk = string(secdomain.RiskExec)
@@ -26,7 +27,14 @@ func (t *turnRun) invalidCall(ctx context.Context, c domain.ToolCall, action sec
 	}
 	t.r.cfg.Metrics.ToolCallInvalid(t.servedModel())
 	t.invalid = true
-	if t.repairing {
+	t.repairConsec++
+	t.repairTotal++
+	abort := t.repairing
+	if consecMax := t.r.cfg.HarnessProfile.ToolRepairConsecutive; consecMax > 0 {
+		totalMax := max(t.r.cfg.HarnessProfile.ToolRepairPerTurn, consecMax)
+		abort = t.repairConsec > consecMax || t.repairTotal > totalMax
+	}
+	if abort {
 		if err := t.finishTool(ctx, c, domain.ToolInvalidArgs, "invalid call: "+cause.Error(), "", false); err != nil {
 			return err
 		}

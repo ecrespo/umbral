@@ -76,7 +76,7 @@
 - **Depends on:** T-EVL-08 (or independent after SDD approval)
 - **Done:** `TestHarnessPipelineHookOrderAndPolicySubordination_REQ_HRN_001` and `task arch` pass under `-race`.
 
-### [ ] T-HRN-02 · `DoomLoopMiddleware` and sliding-window `ToolRepairMiddleware`
+### [x] 2026-12-04 T-HRN-02 · `DoomLoopMiddleware` and sliding-window `ToolRepairMiddleware`
 - **What:** Implement `DoomLoopMiddleware` (normalizes tool/target/error fingerprints over a sliding window, injects one structured corrective directive on cycle detection, and stops with `stop_reason = doom_loop` if oscillation persists) and sliding-window `ToolRepairMiddleware` (targeted schema-diff repair feedback with configurable consecutive and per-turn budgets, replacing single-shot `t.repairing` abort in `internal/agents/repair.go`).
 - **REQ:** REQ-HRN-002, REQ-HRN-003
 - **Files:** `internal/harness/doomloop.go`, `internal/harness/doomloop_test.go`, `internal/harness/repair.go`, `internal/harness/repair_test.go`, `internal/agents/repair.go`

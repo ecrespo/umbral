@@ -20,6 +20,8 @@ import (
 	"github.com/ecrespo/umbral/internal/bus"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
+	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/slots"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
@@ -67,8 +69,11 @@ type Config struct {
 	// run at once; a turn over it is held, queued, until one ends (REQ-ORC-002). Zero is
 	// DefaultMaxConcurrentTurns.
 	MaxConcurrentTurns int
-	Now                func() time.Time
-	Logger             *slog.Logger
+	// Harness is the optional composable Loop 1/2 middleware pipeline (REQ-HRN-001…005).
+	Harness        harnessports.Runner
+	HarnessProfile harnessdomain.Profile
+	Now            func() time.Time
+	Logger         *slog.Logger
 }
 
 // Runtime is ports.Threads.
