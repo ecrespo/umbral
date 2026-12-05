@@ -13,6 +13,7 @@ import (
 	"time"
 
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/security/ports"
 )
 
@@ -60,7 +61,13 @@ func NewFetcher(cfg FetchConfig) (*Fetcher, error) {
 		return nil, errors.New("rules: an Updater is required")
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: fetchTimeout}
+		var tr http.RoundTripper
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			cloned := dt.Clone()
+			cloned.TLSClientConfig = secdomain.PQCTLSConfig()
+			tr = cloned
+		}
+		cfg.Client = &http.Client{Timeout: fetchTimeout, Transport: tr}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)

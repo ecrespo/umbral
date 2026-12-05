@@ -62,7 +62,9 @@ type signatureFile struct {
 
 type signatureEntry struct {
 	Fingerprint string `json:"fingerprint"`
+	Alg         string `json:"alg,omitempty"`
 	Sig         string `json:"sig"`
+	PQCSig      string `json:"pqc_sig,omitempty"`
 }
 
 // VerifyBundle checks a bundle's exact bytes against its signature file and the trust store.
@@ -77,7 +79,7 @@ func VerifyBundle(bundle, sig []byte, keys []TrustKey) (TrustKey, RejectReason) 
 	}
 	valid := map[string]TrustKey{}
 	for _, k := range keys {
-		if k.Valid() && len(k.PublicKey) == ed25519.PublicKeySize {
+		if k.Valid() && (len(k.PublicKey) == ed25519.PublicKeySize || len(k.PublicKey) == HybridPublicKeySize) {
 			valid[k.Fingerprint] = k
 		}
 	}
@@ -90,8 +92,15 @@ func VerifyBundle(bundle, sig []byte, keys []TrustKey) (TrustKey, RejectReason) 
 			continue
 		}
 		named = true
-		raw, err := base64.StdEncoding.DecodeString(e.Sig)
-		if err != nil || !ed25519.Verify(k.PublicKey, bundle, raw) {
+		var okSig bool
+		switch len(k.PublicKey) {
+		case HybridPublicKeySize:
+			okSig = verifyHybridEntry(k.PublicKey, bundle, e)
+		case ed25519.PublicKeySize:
+			raw, err := base64.StdEncoding.DecodeString(e.Sig)
+			okSig = err == nil && ed25519.Verify(k.PublicKey, bundle, raw)
+		}
+		if !okSig {
 			continue
 		}
 		if !verified || k.AddedAt > best.AddedAt {

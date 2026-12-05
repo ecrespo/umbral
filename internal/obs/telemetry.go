@@ -135,7 +135,15 @@ func otlp(ctx context.Context, endpoint string) (sdktrace.SpanExporter, sdkmetri
 	// refuse on a plain-text endpoint.
 	var tlsCfg *tls.Config
 	if u.Scheme == "https" {
-		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
+		tlsCfg = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			CurvePreferences: []tls.CurveID{
+				tls.X25519MLKEM768,
+				tls.X25519,
+				tls.CurveP256,
+				tls.CurveP384,
+			},
+		}
 	}
 	const timeout = 10 * time.Second
 

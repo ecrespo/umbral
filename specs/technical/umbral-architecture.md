@@ -662,6 +662,16 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Pure-Go `wazero` preserves cross-platform single-binary builds (Linux/macOS/Windows) without adding native C/Rust runtime dependencies while isolating untrusted plugin code.
 - **Consequence:** WASM tools run strictly subordinate to `security.Decide()` and taint any turn that consumes their output.
 
+### DD-023: Post-Quantum Hybrid Cryptography (`2026-12-post-quantum-crypto`)
+
+- **Decision:** Adopt NIST-standardized hybrid post-quantum cryptography across Umbral's four cryptographic boundaries while preserving 100% backward compatibility with `v0.1.0` keys and peers:
+  1. **Transport (`REQ-SEC-021`):** `security/domain.PQCTLSConfig()` sets `MinVersion: tls.VersionTLS12` and `CurvePreferences` starting with `tls.X25519MLKEM768` (FIPS 203) before classical curves, wired into outbound HTTP clients (`fantasyconv`, `rules/fetch`, `builtin/fetch`, `obs/telemetry`).
+  2. **Rule-bundle signatures (`REQ-SEC-022`):** `security/domain` and `tools/rulesign` support hybrid `ed25519+mldsa65` (Ed25519 + NIST FIPS 204 ML-DSA-65 via pure-Go `cloudflare/circl/sign/mldsa/mldsa65`, permitted in `security-domain` via `.go-arch-lint.yml` `canUse`) with a strict AND-combiner requiring both classical and PQC signatures to pass.
+  3. **Integrity digests (`REQ-SEC-023`):** `security/domain.Digest` and `VerifyDigest` provide constant-time verification for `sha256:`, `sha3-256:`, and `sha3-512:` (FIPS 202).
+  4. **At-rest sealed envelopes (`REQ-SEC-024`):** Pure Go stdlib `X25519 + ML-KEM-768` (`crypto/mlkem` + `crypto/ecdh`) combined via domain-separated `SHA3-256` KDF into `AES-256-GCM` with AAD binding.
+- **Rationale:** Hybrid classical + PQC combiners guarantee security even if either the classical or post-quantum primitive is later broken, with zero cgo and full cross-platform portability (Linux/macOS/Windows).
+- **Consequence:** Existing `Ed25519` trust seeds (`umbral-rules-2026a`) continue verifying unchanged; operators can rotate smoothly to `rulesign keygen --pqc` keys at any time.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -2786,3 +2796,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.127 | 2026-12-04 | E. Crespo (assisted draft) | Folds approved delta `2026-12-acp-agents-auth-ui` (`T-AUI-01` … `T-AUI-06`): §5.3f — built-in ACP manifests for `claude-code`, `codex`, `gemini-cli`, and `grok` with `RelayEnv` single-port confinement, `grok` detection, and multi-provider/OAuth Model Relay (`x-api-key`, `x-goog-api-key`, Bearer, `AuthService.Token`); §5.3h — typed `*desktop.Bridge` auth methods and Fyne Desktop `Providers` tab; §5.3e — Bubble Tea TUI `alt+p` Providers & Auth view |
 | 1.128 | 2026-12-04 | E. Crespo (assisted draft) | Approved SDD package `2026-12-loop-harness-evals` (phases H1–H4): adds DD-018 (Composable Agent Harness & Four-Loop Stack), DD-019 (Local-First Trajectory Store & Go `agentevals` Engine), and §5.2 dependency boundaries for `harness`, `traces`, `evals`, and `triggers` |
 | 1.129 | 2026-12-05 | E. Crespo (assisted draft) | Approved SDD package `2026-12-f3-platform` (Phase F3 Platform): adds DD-020 (Background Agents Queue & Worktree Isolation), DD-021 (MCP Server & ACP Server), DD-022 (Pure-Go `wazero` WASM Plugin Sandbox), and §5.2 boundaries for `background`, `mcpserver`, `acpserver`, and `wasm` |
+| 1.130 | 2026-12-05 | E. Crespo (assisted draft) | Approved delta `2026-12-post-quantum-crypto` (`T-PQC-01` … `T-PQC-04`): adds DD-023 (hybrid TLS `X25519MLKEM768`, hybrid `Ed25519 + ML-DSA-65` FIPS 204 offline signatures, `sha256:`/`sha3-256:`/`sha3-512:` algorithm-agile digests, and `X25519 + ML-KEM-768` + AES-256-GCM sealed envelope) and `.go-arch-lint.yml` `mldsa65` allowance for `security-domain` |

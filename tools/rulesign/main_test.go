@@ -75,3 +75,42 @@ func TestRulesignVerifiesLikeTheDaemon_REQ_SEC_011(t *testing.T) {
 		t.Error("sign ran without a private key on stdin")
 	}
 }
+
+// TestRulesignPQCHybridKeygenSignVerify_REQ_SEC_022 verifies `rulesign keygen --pqc`,
+// signing, and verification with a hybrid Ed25519 + NIST FIPS 204 ML-DSA-65 key.
+func TestRulesignPQCHybridKeygenSignVerify_REQ_SEC_022(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "rules.json")
+	if err := os.WriteFile(bundle, []byte(`{"version": 1, "destructive": [{"name": "nuke", "pattern": "^nuke( |$)"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var privOut, errOut bytes.Buffer
+	if code := run([]string{"keygen", "--pqc"}, nil, &privOut, &errOut); code != 0 {
+		t.Fatalf("keygen --pqc: %d %s", code, errOut.String())
+	}
+	m := regexp.MustCompile(`public key: (ed25519\+mldsa65:\S+)\nfingerprint: (SHA256:\S+)\n`).FindStringSubmatch(errOut.String())
+	if m == nil {
+		t.Fatalf("keygen --pqc stderr %q", errOut.String())
+	}
+	pub := m[1]
+
+	var signErr bytes.Buffer
+	if code := run([]string{"sign", bundle}, strings.NewReader(privOut.String()), &bytes.Buffer{}, &signErr); code != 0 {
+		t.Fatalf("sign (hybrid): %d %s", code, signErr.String())
+	}
+
+	var verOut, verErr bytes.Buffer
+	if code := run([]string{"verify", bundle, pub}, nil, &verOut, &verErr); code != 0 || !strings.HasPrefix(verOut.String(), "ok: version 1") {
+		t.Fatalf("verify (hybrid): %d %q %q", code, verOut.String(), verErr.String())
+	}
+
+	// Tampering with the bundle must fail verification.
+	if err := os.WriteFile(bundle, []byte(`{"version": 2, "destructive": [{"name": "nuke", "pattern": "^nuke( |$)"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"verify", bundle, pub}, nil, &bytes.Buffer{}, &bytes.Buffer{}); code == 0 {
+		t.Fatal("verify (hybrid) accepted a modified bundle")
+	}
+}

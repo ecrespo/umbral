@@ -12,6 +12,7 @@ import (
 
 	"github.com/ecrespo/umbral/internal/llmgw/domain"
 	"github.com/ecrespo/umbral/internal/llmgw/ports"
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
 
 // EgressTransport records every request to a host that is not loopback before sending it
@@ -74,13 +75,22 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Client returns an HTTP client whose every non-loopback request is recorded. base may be
-// nil.
+// Client returns an HTTP client whose every non-loopback request is recorded and whose default
+// TLS transport prefers NIST FIPS 203 hybrid post-quantum key exchange (REQ-SEC-021). base may
+// be nil.
 func Client(base *http.Client, provider string, log ports.EgressLog) *http.Client {
 	c := &http.Client{}
 	if base != nil {
 		*c = *base
 	}
-	c.Transport = EgressTransport{Provider: provider, Log: log, Next: c.Transport}
+	next := c.Transport
+	if next == nil {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := dt.Clone()
+			tr.TLSClientConfig = secdomain.PQCTLSConfig()
+			next = tr
+		}
+	}
+	c.Transport = EgressTransport{Provider: provider, Log: log, Next: next}
 	return c
 }

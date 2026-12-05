@@ -24,7 +24,7 @@ func main() {
 }
 
 const usage = `usage:
-  rulesign keygen                          private key to stdout; public key and fingerprint to stderr
+  rulesign keygen [--pqc]                  private key to stdout; public key and fingerprint to stderr (--pqc: Ed25519+ML-DSA-65)
   rulesign sign BUNDLE [SIGFILE]           private key on stdin; adds its signature to SIGFILE (BUNDLE.sig)
   rulesign verify BUNDLE PUBKEY [SIGFILE]  checks BUNDLE against SIGFILE as the daemon does`
 
@@ -37,6 +37,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch {
 	case args[0] == "keygen" && len(args) == 1:
 		err = keygen(stdout, stderr)
+	case args[0] == "keygen" && len(args) == 2 && args[1] == "--pqc":
+		err = keygenPQC(stdout, stderr)
 	case args[0] == "sign" && (len(args) == 2 || len(args) == 3):
 		err = sign(stdin, args[1], sigPath(args[1], args[2:]), stderr)
 	case args[0] == "verify" && (len(args) == 3 || len(args) == 4):
@@ -73,20 +75,43 @@ func keygen(stdout, stderr io.Writer) error {
 	return err
 }
 
-func readPrivateKey(stdin io.Reader) (ed25519.PrivateKey, error) {
-	line, err := bufio.NewReader(io.LimitReader(stdin, 1024)).ReadString('\n')
+// keygenPQC writes a hybrid Ed25519 + NIST FIPS 204 ML-DSA-65 private seed to stdout and its
+// public key + fingerprint to stderr (REQ-SEC-022, DD-023).
+func keygenPQC(stdout, stderr io.Writer) error {
+	pub, priv, err := domain.GenerateHybridSigningKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(stdout, "%s:%s\n", domain.HybridSigningAlg, base64.StdEncoding.EncodeToString(priv.Seed())); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stderr, "public key: %s\nfingerprint: %s\n", domain.FormatHybridPublicKey(pub), domain.Fingerprint(pub))
+	return err
+}
+
+func readPrivateKey(stdin io.Reader) (ed25519.PrivateKey, *domain.HybridSigningKey, error) {
+	line, err := bufio.NewReader(io.LimitReader(stdin, 4096)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, nil, err
 	}
-	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+	trimmed := strings.TrimSpace(line)
+	if rest, ok := strings.CutPrefix(trimmed, domain.HybridSigningAlg+":"); ok {
+		seed, err := base64.StdEncoding.DecodeString(rest)
+		if err != nil || len(seed) != domain.HybridSeedSize {
+			return nil, nil, errors.New("stdin does not hold a valid hybrid private key from rulesign keygen --pqc")
+		}
+		_, hk, err := domain.NewHybridSigningKeyFromSeed(seed)
+		return nil, hk, err
+	}
+	seed, err := base64.StdEncoding.DecodeString(trimmed)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("stdin does not hold a private key from rulesign keygen")
+		return nil, nil, errors.New("stdin does not hold a private key from rulesign keygen")
 	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return ed25519.NewKeyFromSeed(seed), nil, nil
 }
 
 func sign(stdin io.Reader, bundlePath, sigFile string, stderr io.Writer) error {
-	priv, err := readPrivateKey(stdin)
+	edPriv, hybridPriv, err := readPrivateKey(stdin)
 	if err != nil {
 		return err
 	}
@@ -101,22 +126,37 @@ func sign(stdin io.Reader, bundlePath, sigFile string, stderr io.Writer) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	out, err := domain.SignBundle(priv, bundle, existing)
-	if err != nil {
-		return err
+	var out []byte
+	var fp string
+	if hybridPriv != nil {
+		out, err = domain.SignBundleHybrid(hybridPriv, bundle, existing)
+		if err != nil {
+			return err
+		}
+		pub, err := hybridPriv.PublicBytes()
+		if err != nil {
+			return err
+		}
+		fp = domain.Fingerprint(pub)
+	} else {
+		out, err = domain.SignBundle(edPriv, bundle, existing)
+		if err != nil {
+			return err
+		}
+		pub, _ := edPriv.Public().(ed25519.PublicKey)
+		fp = domain.Fingerprint(pub)
 	}
 	if err := os.WriteFile(sigFile, out, 0o644); err != nil { // #nosec G306 G703 -- a signature is public
 		return err
 	}
-	pub, _ := priv.Public().(ed25519.PublicKey)
-	_, err = fmt.Fprintf(stderr, "signed %s with %s into %s\n", bundlePath, domain.Fingerprint(pub), sigFile)
+	_, err = fmt.Fprintf(stderr, "signed %s with %s into %s\n", bundlePath, fp, sigFile)
 	return err
 }
 
 // verify is the daemon's check: domain.VerifyBundle over the bundle's exact bytes, with the
 // given key as the only one trusted.
 func verify(bundlePath, publicKey, sigFile string, stdout io.Writer) error {
-	pub, err := domain.ParsePublicKey(publicKey)
+	pub, err := domain.ParseAnyPublicKey(publicKey)
 	if err != nil {
 		return err
 	}
