@@ -72,11 +72,12 @@ type providerQueue struct {
 // thread's chosen model (REQ-AGT-010) — and otherwise the class picks them. Request.Model is
 // ignored either way.
 type Call struct {
-	ThreadID string
-	TurnID   string
-	Class    string
-	Model    string
-	Request  domain.Request
+	ThreadID  string
+	TurnID    string
+	StepIndex int
+	Class     string
+	Model     string
+	Request   domain.Request
 	// LocalOnly drops every candidate whose provider is not local before anything is sent:
 	// Active AI's block content never reaches a remote model (REQ-AAI-003).
 	LocalOnly bool
@@ -439,7 +440,8 @@ func (r *Router) attempt(ctx context.Context, call Call, c candidate, req domain
 
 	req.Model = c.model.Name()
 	rec := domain.UsageRecord{
-		ThreadID: call.ThreadID, TurnID: call.TurnID, ModelID: c.model.ID, Provider: c.model.Provider,
+		ThreadID: call.ThreadID, TurnID: call.TurnID, StepIndex: call.StepIndex,
+		ModelID: c.model.ID, Provider: c.model.Provider,
 	}
 	// The timer runs before Stream is called: the adapters send the request inside it, and a
 	// server that never sends its headers — an Ollama loading a model — must time out too.
@@ -511,6 +513,7 @@ func (r *Router) attempt(ctx context.Context, call Call, c candidate, req domain
 	var usage domain.Usage
 	finish := func(err error) {
 		rec.InTokens, rec.OutTokens = usage.InputTokens, usage.OutputTokens
+		rec.CacheReadTokens, rec.ReasoningTokens = usage.CacheReadTokens, usage.ReasoningTokens
 		rec.CostMicroUSD = c.model.Cost(usage.InputTokens, usage.OutputTokens)
 		rec.Status = domain.UsageOK
 		if err != nil {
@@ -576,6 +579,7 @@ func (r *Router) failedBeforeFirst(ctx context.Context, rec domain.UsageRecord, 
 func (r *Router) record(ctx context.Context, rec domain.UsageRecord, start time.Time) {
 	end := r.now()
 	rec.CreatedAt = end.UnixMilli()
+	rec.DurationMS = max(end.Sub(start).Milliseconds(), 0)
 	r.cfg.Tracer.ModelCall(context.WithoutCancel(ctx), rec, start, end)
 	if err := r.cfg.Usage.Record(context.WithoutCancel(ctx), rec); err != nil {
 		r.cfg.Logger.WarnContext(ctx, "a model call could not be recorded in usage",

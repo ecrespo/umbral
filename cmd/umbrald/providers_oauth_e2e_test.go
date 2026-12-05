@@ -336,7 +336,7 @@ scopes = ["https://www.googleapis.com/auth/generative-language.retriever"]
 	}
 	defer func() { _ = telemetry.Shutdown(context.WithoutCancel(t.Context())) }()
 
-	gw, err := newGateway(t.Context(), logger, modelStore, egress, usage, modelTracer{telemetry}, func(s string) string {
+	gw, err := newGateway(t.Context(), logger, modelStore, egress, usage, modelTracer{t: telemetry}, func(s string) string {
 		return secdomain.Redact(s).Text
 	})
 	if err != nil {

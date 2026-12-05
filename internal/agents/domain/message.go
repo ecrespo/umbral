@@ -86,7 +86,9 @@ const (
 
 // Usage is what a turn consumed (`thread.turn_finished`'s usage).
 type Usage struct {
-	InTokens     int64
-	OutTokens    int64
-	CostMicroUSD int64
+	InTokens        int64
+	OutTokens       int64
+	CacheReadTokens int64
+	ReasoningTokens int64
+	CostMicroUSD    int64
 }

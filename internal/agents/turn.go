@@ -48,6 +48,8 @@ type turnRun struct {
 	tools   []llm.ToolSpec
 	tainted bool
 	usage   domain.Usage
+	steps   int
+	stepIdx int
 
 	// model is the catalog id that served the last model call, as the router reports it.
 	model string
@@ -102,7 +104,7 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.
 	case state == domain.StateStopped:
 		endState = string(domain.StateStopped)
 	}
-	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Usage: t.usage})
+	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Steps: t.steps, Usage: t.usage})
 	r.mu.Lock()
 	r.ends.add(thread.ID, turnID, endState)
 	r.mu.Unlock()
@@ -130,22 +132,30 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if t.overCostCap() {
 			return domain.StopBudget
 		}
-		calls, err := t.step(ctx)
-		if err != nil && t.unreadableCall(ctx, err) {
+		t.stepIdx = step + 1
+		t.steps = t.stepIdx
+		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
+		calls, err := t.step(stepCtx)
+		if err != nil && t.unreadableCall(stepCtx, err) {
+			endStep("error", map[string]any{"repair": true})
 			continue
 		}
 		if err != nil {
+			endStep("error", map[string]any{"error": err.Error()})
 			return t.stopFor(ctx, err)
 		}
 		if len(calls) == 0 {
+			endStep("ok", map[string]any{"tool_calls": 0})
 			return domain.StopEndTurn
 		}
 		t.invalid = false
 		for _, c := range calls {
-			if err := t.runTool(ctx, c); err != nil {
+			if err := t.runTool(stepCtx, c); err != nil {
+				endStep("error", map[string]any{"error": err.Error()})
 				return t.stopFor(ctx, err)
 			}
 		}
+		endStep("ok", map[string]any{"tool_calls": len(calls)})
 		t.repairing = t.invalid
 	}
 }
@@ -326,7 +336,7 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		return nil, errBudget
 	}
 	stream, err := t.stream(ctx, ports.ModelCall{
-		ThreadID: t.thread.ID, TurnID: t.turnID, Class: t.thread.ModelClass, Model: t.thread.Model, Request: req,
+		ThreadID: t.thread.ID, TurnID: t.turnID, StepIndex: t.stepIdx, Class: t.thread.ModelClass, Model: t.thread.Model, Request: req,
 	})
 	if err != nil {
 		return nil, err
@@ -372,6 +382,8 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		case llm.EventUsage:
 			t.usage.InTokens += ev.Usage.InputTokens
 			t.usage.OutTokens += ev.Usage.OutputTokens
+			t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
+			t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
 			t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
 			if ev.Usage.Model != "" {
 				t.model = ev.Usage.Model
@@ -419,10 +431,16 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	if fast := cfg.Models.Window(ctx, summaryClass, ""); fast > 0 {
 		budget.SummaryInputTokens = ctxdomain.NewBudget(fast, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
 	}
-	out, compacted, err := ctxdomain.Compact(ctx, req, t.summary, budget, t.summarize)
-	if err != nil || compacted == nil {
+	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact", t.stepIdx, nil)
+	out, compacted, err := ctxdomain.Compact(compactCtx, req, t.summary, budget, t.summarize)
+	if err != nil {
+		endCompact("error", map[string]any{"error": err.Error()})
 		return out, err
 	}
+	if compacted == nil {
+		return out, nil
+	}
+	endCompact("ok", map[string]any{"before_tokens": compacted.BeforeTokens, "after_tokens": compacted.AfterTokens})
 	note := domain.Message{
 		ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
 		Content: compacted.Summary, CreatedAt: t.r.now(),
@@ -467,6 +485,8 @@ func (t *turnRun) summarize(ctx context.Context, transcript string) (string, err
 		case llm.EventUsage:
 			t.usage.InTokens += ev.Usage.InputTokens
 			t.usage.OutTokens += ev.Usage.OutputTokens
+			t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
+			t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
 			t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
 		case llm.EventReasoningDelta, llm.EventToolCall, llm.EventDone:
 		}
@@ -553,7 +573,9 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	}
 	t.r.publish(ports.ThreadToolCall{Call: c})
 
+	_, endPolicy := t.startSpan(ctx, "policy", "security.decide", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
 	decision := cfg.Policy().Decide(action, t.mode, t.rules, t.tainted)
+	endPolicy("ok", map[string]any{"verdict": string(decision.Verdict), "reason": decision.Reason})
 	grant := toolsdomain.Grant{Action: action, Decision: decision}
 	c.Decision = verdictDecision(decision.Verdict)
 	switch decision.Verdict {
@@ -561,10 +583,13 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 		return t.finishTool(ctx, c, domain.ToolDeniedByPolicy, "denied by policy: "+decision.Reason, "", false)
 	case secdomain.VerdictAsk:
 		preview, _ := cfg.Tools.Preview(ctx, env, call)
-		approved, accepted, err := t.awaitApproval(ctx, c, action, decision, preview)
+		apprCtx, endAppr := t.startSpan(ctx, "approval", "approval.wait", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
+		approved, accepted, err := t.awaitApproval(apprCtx, c, action, decision, preview)
 		if err != nil {
+			endAppr("cancelled", map[string]any{"error": err.Error()})
 			return err
 		}
+		endAppr("ok", map[string]any{"approved": approved})
 		if !approved {
 			// REQ-AGT-005: the model reads the refusal and the turn goes on.
 			return t.finishTool(ctx, c, domain.ToolDeniedByUser, "denied_by_user: the user did not allow this call", "", false)
@@ -621,4 +646,12 @@ func verdictDecision(v secdomain.Verdict) string {
 	default:
 		return domain.DecisionAsk
 	}
+}
+
+func (t *turnRun) startSpan(ctx context.Context, kind, name string, stepIndex int, attrs map[string]any) (context.Context, func(status string, extra map[string]any)) {
+	st, ok := t.r.cfg.Tracer.(ports.SpanTracer)
+	if !ok {
+		return ctx, func(string, map[string]any) {}
+	}
+	return st.Span(ctx, kind, name, stepIndex, attrs)
 }

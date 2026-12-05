@@ -113,7 +113,7 @@ type routerModels struct {
 
 func (m routerModels) Stream(ctx context.Context, call agentsports.ModelCall) (iter.Seq2[llmdomain.Event, error], error) {
 	return m.router.Stream(ctx, llmgw.Call{
-		ThreadID: call.ThreadID, TurnID: call.TurnID, Class: call.Class, Model: call.Model, Request: call.Request,
+		ThreadID: call.ThreadID, TurnID: call.TurnID, StepIndex: call.StepIndex, Class: call.Class, Model: call.Model, Request: call.Request,
 	})
 }
 
