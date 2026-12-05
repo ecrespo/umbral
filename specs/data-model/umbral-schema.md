@@ -814,6 +814,167 @@ CREATE TABLE plugins (
 );
 ```
 
+### 2.16 `turns`, `trace_spans`, and `trace_annotations` (Migration `0013_turns_traces.sql`, Phase H3 & H2)
+
+Durable local trajectory storage (`REQ-TRC-001`, `REQ-TRC-002`, `REQ-HRN-006`, `REQ-HRN-007`) plus
+forward-only column extensions on `threads`, `messages`, and `usage`.
+
+```sql
+-- migration 0013 (T-EVL-01 / T-SUB-01)
+ALTER TABLE threads ADD COLUMN parent_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL;
+ALTER TABLE threads ADD COLUMN plan_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(plan_json));
+ALTER TABLE threads ADD COLUMN harness_profile TEXT NOT NULL DEFAULT 'default';
+
+ALTER TABLE messages ADD COLUMN step_index INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN offload_ref TEXT;
+
+ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN step_index INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN trace_id TEXT;
+
+CREATE TABLE turns (
+  id                TEXT PRIMARY KEY CHECK (id LIKE 'trn\_%' ESCAPE '\'),
+  thread_id         TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  trace_id          TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('running','completed','failed','cancelled')),
+  stop_reason       TEXT,
+  steps             INTEGER NOT NULL DEFAULT 0,
+  in_tokens         INTEGER NOT NULL DEFAULT 0,
+  out_tokens        INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens  INTEGER NOT NULL DEFAULT 0,
+  cost_micro_usd    INTEGER NOT NULL DEFAULT 0,
+  harness_profile   TEXT NOT NULL DEFAULT 'default',
+  started_at        INTEGER NOT NULL,
+  ended_at          INTEGER
+);
+CREATE INDEX idx_turns_thread_started ON turns(thread_id, started_at DESC);
+CREATE INDEX idx_turns_trace          ON turns(trace_id);
+
+CREATE TABLE trace_spans (
+  span_id        TEXT PRIMARY KEY,
+  trace_id       TEXT NOT NULL,
+  parent_span_id TEXT,
+  thread_id      TEXT REFERENCES threads(id) ON DELETE CASCADE,
+  turn_id        TEXT REFERENCES turns(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind IN ('turn','step','llm','tool','compact','approval','policy','verify','subagent')),
+  name           TEXT NOT NULL,
+  step_index     INTEGER NOT NULL DEFAULT 0,
+  status         TEXT NOT NULL CHECK (status IN ('ok','error','cancelled')),
+  attrs_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attrs_json)),
+  started_at     INTEGER NOT NULL,
+  ended_at       INTEGER
+);
+CREATE INDEX idx_trace_spans_trace ON trace_spans(trace_id, started_at);
+CREATE INDEX idx_trace_spans_turn  ON trace_spans(turn_id, started_at);
+
+CREATE TABLE trace_annotations (
+  id         TEXT PRIMARY KEY CHECK (id LIKE 'ann\_%' ESCAPE '\'),
+  trace_id   TEXT NOT NULL,
+  turn_id    TEXT REFERENCES turns(id) ON DELETE CASCADE,
+  label      TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
+  score      REAL,
+  comment    TEXT NOT NULL DEFAULT '',
+  author     TEXT NOT NULL DEFAULT 'user',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_trace_annotations_trace ON trace_annotations(trace_id, created_at DESC);
+```
+
+### 2.17 `eval_datasets`, `eval_cases`, `eval_runs`, and `eval_results` (Migration `0014_evals.sql`, Phase H3)
+
+Local-first offline evaluation datasets, reference trajectories, and regression run history
+(`REQ-EVL-001` … `REQ-EVL-004`).
+
+```sql
+-- migration 0014 (T-EVL-03)
+CREATE TABLE eval_datasets (
+  id          TEXT PRIMARY KEY CHECK (id LIKE 'eds\_%' ESCAPE '\'),
+  name        TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64),
+  description TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE eval_cases (
+  id                        TEXT PRIMARY KEY CHECK (id LIKE 'ecs\_%' ESCAPE '\'),
+  dataset_id                TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
+  name                      TEXT NOT NULL,
+  source_trace_id           TEXT,
+  input_json                TEXT NOT NULL CHECK (json_valid(input_json)),
+  reference_trajectory_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(reference_trajectory_json)),
+  graders_json              TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(graders_json)),
+  tags_json                 TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags_json)),
+  created_at                INTEGER NOT NULL,
+  UNIQUE(dataset_id, name)
+);
+CREATE INDEX idx_eval_cases_dataset ON eval_cases(dataset_id);
+
+CREATE TABLE eval_runs (
+  id                   TEXT PRIMARY KEY CHECK (id LIKE 'ern\_%' ESCAPE '\'),
+  dataset_id           TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
+  harness_profile      TEXT NOT NULL DEFAULT 'default',
+  model                TEXT NOT NULL,
+  judge_model          TEXT,
+  git_sha              TEXT NOT NULL DEFAULT '',
+  k                    INTEGER NOT NULL DEFAULT 1 CHECK (k >= 1),
+  pass_rate            REAL NOT NULL DEFAULT 0,
+  pass_at_k            REAL NOT NULL DEFAULT 0,
+  pass_pow_k           REAL NOT NULL DEFAULT 0,
+  total_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+  started_at           INTEGER NOT NULL,
+  ended_at             INTEGER
+);
+CREATE INDEX idx_eval_runs_dataset_started ON eval_runs(dataset_id, started_at DESC);
+
+CREATE TABLE eval_results (
+  id                  TEXT PRIMARY KEY CHECK (id LIKE 'ers\_%' ESCAPE '\'),
+  run_id              TEXT NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
+  case_id             TEXT NOT NULL REFERENCES eval_cases(id) ON DELETE CASCADE,
+  attempt             INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+  trace_id            TEXT,
+  passed              INTEGER NOT NULL CHECK (passed IN (0,1)),
+  score               REAL NOT NULL DEFAULT 0,
+  grader_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(grader_results_json)),
+  duration_ms         INTEGER NOT NULL DEFAULT 0,
+  cost_micro_usd      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_eval_results_run ON eval_results(run_id, case_id, attempt);
+```
+
+### 2.18 `triggers` and `trigger_runs` (Migration `0015_triggers.sql`, Phase H4)
+
+Opt-in local event-driven triggers for Loop 3 (`REQ-TRG-001`, `REQ-TRG-002`).
+
+```sql
+-- migration 0015 (T-TRG-01)
+CREATE TABLE triggers (
+  id                 TEXT PRIMARY KEY CHECK (id LIKE 'trg\_%' ESCAPE '\'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64),
+  kind               TEXT NOT NULL CHECK (kind IN ('block_failed','git_hook','fs_watch','cron')),
+  filter_json        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(filter_json)),
+  prompt_template    TEXT NOT NULL,
+  workspace_id       TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  mode               TEXT NOT NULL DEFAULT 'ask' CHECK (mode IN ('ask','normal','auto-edit')),
+  max_cost_micro_usd INTEGER NOT NULL DEFAULT 100000 CHECK (max_cost_micro_usd >= 0),
+  rate_limit_per_hr  INTEGER NOT NULL DEFAULT 10 CHECK (rate_limit_per_hr BETWEEN 1 AND 120),
+  enabled            INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+  created_at         INTEGER NOT NULL
+);
+
+CREATE TABLE trigger_runs (
+  id          TEXT PRIMARY KEY CHECK (id LIKE 'trr\_%' ESCAPE '\'),
+  trigger_id  TEXT NOT NULL REFERENCES triggers(id) ON DELETE CASCADE,
+  thread_id   TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL CHECK (status IN ('launched','rate_limited','skipped_offline','budget_exceeded','error')),
+  reason      TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_trigger_runs_trigger ON trigger_runs(trigger_id, created_at DESC);
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -901,6 +1062,9 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0010_plugins.sql` | F2 | `plugins` (§2.15): the plugins installed by digest (T-F2-60) |
 | `0011_network_profile.sql` | Hardening | `threads.network_profile` (§2.5): whether a hosted agent's network was confined at its last launch (T-HRD-20c) |
 | `0012_mcp_trust_digest.sql` | Hardening | `mcp_servers.trusted_digest` (§2.13): the digest of the tools a server's trust is pinned to; every server trusted before it starts untrusted (T-HRD-31) |
+| `0013_turns_traces.sql` | H3 / H2 | `turns`, `trace_spans`, `trace_annotations` (§2.16) + `threads` (`parent_thread_id`, `plan_json`, `harness_profile`), `messages` (`step_index`, `offload_ref`), and `usage` (`cache_read_tokens`, `reasoning_tokens`, `duration_ms`, `step_index`, `trace_id`) |
+| `0014_evals.sql` | H3 | `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results` (§2.17): offline datasets, reference trajectories, and regression runs |
+| `0015_triggers.sql` | H4 | `triggers` and `trigger_runs` (§2.18): opt-in local Loop 3 event triggers and audit trail |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -998,3 +1162,4 @@ earlier drafts named.
 | 1.29 | 2026-11-21 | delta `2026-11-model-relay` (T-HRD-20c): migration `0011_network_profile` — §2.5 `threads.network_profile`, §5's 0011 row, §6 step 3 opens every profile |
 | 1.30 | 2026-12-01 | T-HRD-33 (delta `2026-11-security-audit` addendum E): §6 step 5 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted |
 | 1.31 | 2026-12-01 | delta `2026-12-mcp-trust-pin` (T-HRD-31): migration `0012_mcp_trust_digest` — §2.13 `mcp_servers.trusted_digest`, §5's 0012 row |
+| 1.32 | 2026-12-04 | SDD package `2026-12-loop-harness-evals` (H1–H4): migrations `0013_turns_traces`, `0014_evals`, and `0015_triggers` (§2.16–§2.18, §5) for durable local traces, planning/subagents, `agentevals` datasets/runs, and opt-in Loop 3 event triggers |
