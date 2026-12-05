@@ -85,16 +85,19 @@ func (b *Bridge) DefaultModel() (string, error) {
 	defer cancel()
 	var out struct {
 		Candidates []struct {
-			Model string `json:"model"`
+			ModelID string `json:"model_id"`
+			Kept    bool   `json:"kept"`
 		} `json:"candidates"`
 	}
 	if err := b.current().Call(ctx, "model.route", map[string]any{"class": "code"}, &out); err != nil {
 		return "", err
 	}
-	if len(out.Candidates) == 0 {
-		return "", nil
+	for _, c := range out.Candidates {
+		if c.Kept && c.ModelID != "" {
+			return printable(c.ModelID), nil
+		}
 	}
-	return printable(out.Candidates[0].Model), nil
+	return "", nil
 }
 
 // SetThreadModel switches the model on an existing thread (`thread.update`, API §5.22).
