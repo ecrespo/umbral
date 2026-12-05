@@ -29,12 +29,14 @@ Award score=true when the actual trajectory achieves the same verified outcome w
 
 Respond ONLY with JSON matching {"score": true|false, "rating": 0.0..1.0, "comment": "concise rationale"}.`
 
+const schemaKeyType = "type"
+
 var judgeResponseSchema = map[string]any{
-	"type": "object",
+	schemaKeyType: "object",
 	"properties": map[string]any{
-		"score":   map[string]any{"type": "boolean"},
-		"rating":  map[string]any{"type": "number", "minimum": 0, "maximum": 1},
-		"comment": map[string]any{"type": "string"},
+		"score":   map[string]any{schemaKeyType: "boolean"},
+		"rating":  map[string]any{schemaKeyType: "number", "minimum": 0, "maximum": 1},
+		"comment": map[string]any{schemaKeyType: "string"},
 	},
 	"required": []string{"score", "comment"},
 }

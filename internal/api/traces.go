@@ -82,7 +82,7 @@ func handleTraceList(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 		return nil, fmt.Errorf("%w: trace.list", ErrNotImplemented)
 	}
 	var p traceListParams
-	if len(raw) > 0 && string(raw) != "null" {
+	if len(raw) > 0 && string(raw) != jsonNull {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, ValidationError("trace.list parameters are not an object")
 		}
@@ -172,4 +172,4 @@ func handleTraceExport(ctx context.Context, c *conn, raw json.RawMessage) (any, 
 }
 
 // Keep a compile-time check on the port import used by Config.Traces.
-var _ trcports.Service = (trcports.Service)(nil)
+var _ trcports.Service = trcports.Service(nil)

@@ -11,17 +11,17 @@ import (
 // ID prefixes from API Spec §3 and Constitution Art. 6. Every public identifier is a
 // type-prefixed ULID, so a value carries its own type and two tables can never collide.
 const (
-	PrefixSession    = "ses"
-	PrefixBlock      = "blk"
-	PrefixThread     = "thr"
-	PrefixMessage    = "msg"
-	PrefixToolCall   = "tc"
-	PrefixApproval   = "apr"
-	PrefixMcpServer  = "mcp"
-	PrefixConnection = "con"
-	PrefixTrustKey   = "key"
-	PrefixWait       = "wt"
-	PrefixSkill      = "skl"
+	PrefixSession     = "ses"
+	PrefixBlock       = "blk"
+	PrefixThread      = "thr"
+	PrefixMessage     = "msg"
+	PrefixToolCall    = "tc"
+	PrefixApproval    = "apr"
+	PrefixMcpServer   = "mcp"
+	PrefixConnection  = "con"
+	PrefixTrustKey    = "key"
+	PrefixWait        = "wt"
+	PrefixSkill       = "skl"
 	PrefixWorktree    = "wtr" // not "wt", which is a wait's (REQ-WT-001)
 	PrefixPlugin      = "plg"
 	PrefixTurn        = "trn"

@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+const (
+	paramTraceID = "trace_id"
+	paramName    = "name"
+)
+
 // TraceTurnView is one durable turn summary displayed in Desktop's Traces & Evals tab.
 type TraceTurnView struct {
 	TurnID          string `json:"turn_id"`
@@ -105,7 +110,7 @@ func (b *Bridge) TraceGet(traceID string) (TraceDetailView, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	var detail TraceDetailView
-	if err := b.current().Call(ctx, "trace.get", map[string]any{"trace_id": strings.TrimSpace(traceID)}, &detail); err != nil {
+	if err := b.current().Call(ctx, "trace.get", map[string]any{paramTraceID: strings.TrimSpace(traceID)}, &detail); err != nil {
 		return TraceDetailView{}, err
 	}
 	detail.Turn.Status = printable(detail.Turn.Status)
@@ -128,9 +133,9 @@ func (b *Bridge) TraceAnnotate(traceID, label string, score *float64, comment st
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	params := map[string]any{
-		"trace_id": strings.TrimSpace(traceID),
-		"label":    strings.TrimSpace(label),
-		"comment":  comment,
+		paramTraceID: strings.TrimSpace(traceID),
+		"label":      strings.TrimSpace(label),
+		"comment":    comment,
 	}
 	if score != nil {
 		params["score"] = *score
@@ -156,9 +161,9 @@ func (b *Bridge) EvalCaseFromTrace(dataset, traceID, caseName string) (string, e
 		} `json:"case"`
 	}
 	params := map[string]any{
-		"dataset":  strings.TrimSpace(dataset),
-		"trace_id": strings.TrimSpace(traceID),
-		"name":     strings.TrimSpace(caseName),
+		"dataset":    strings.TrimSpace(dataset),
+		paramTraceID: strings.TrimSpace(traceID),
+		paramName:    strings.TrimSpace(caseName),
 	}
 	if err := b.current().Call(ctx, "eval.dataset.from_trace", params, &resp); err != nil {
 		return "", err

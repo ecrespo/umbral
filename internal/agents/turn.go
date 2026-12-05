@@ -27,7 +27,10 @@ func storageErr(err error) error { return fmt.Errorf("%w: %w", errStorage, err) 
 
 // unknown is the value a label or a state takes when the runtime does not know it: a turn's
 // end that was not written, a model the router did not name, a tool the registry lacks.
-const unknown = "unknown"
+const (
+	unknown         = "unknown"
+	spanStatusError = "error"
+)
 
 // turnRun is one turn's state.
 type turnRun struct {
@@ -137,11 +140,11 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
 		calls, err := t.step(stepCtx)
 		if err != nil && t.unreadableCall(stepCtx, err) {
-			endStep("error", map[string]any{"repair": true})
+			endStep(spanStatusError, map[string]any{"repair": true})
 			continue
 		}
 		if err != nil {
-			endStep("error", map[string]any{"error": err.Error()})
+			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
 		}
 		if len(calls) == 0 {
@@ -151,7 +154,7 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		t.invalid = false
 		for _, c := range calls {
 			if err := t.runTool(stepCtx, c); err != nil {
-				endStep("error", map[string]any{"error": err.Error()})
+				endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 				return t.stopFor(ctx, err)
 			}
 		}
@@ -434,7 +437,7 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact", t.stepIdx, nil)
 	out, compacted, err := ctxdomain.Compact(compactCtx, req, t.summary, budget, t.summarize)
 	if err != nil {
-		endCompact("error", map[string]any{"error": err.Error()})
+		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
 		return out, err
 	}
 	if compacted == nil {
@@ -586,7 +589,7 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 		apprCtx, endAppr := t.startSpan(ctx, "approval", "approval.wait", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
 		approved, accepted, err := t.awaitApproval(apprCtx, c, action, decision, preview)
 		if err != nil {
-			endAppr("cancelled", map[string]any{"error": err.Error()})
+			endAppr("cancelled", map[string]any{spanStatusError: err.Error()})
 			return err
 		}
 		endAppr("ok", map[string]any{"approved": approved})

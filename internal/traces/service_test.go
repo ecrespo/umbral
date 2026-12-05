@@ -21,9 +21,11 @@ func (f *fakeStore) RecordSpan(context.Context, domain.Span) error { return nil 
 func (f *fakeStore) ListTraces(context.Context, domain.ListFilter) ([]domain.Turn, error) {
 	return []domain.Turn{f.detail.Turn}, nil
 }
+
 func (f *fakeStore) GetTrace(context.Context, string) (domain.TraceDetail, error) {
 	return f.detail, nil
 }
+
 func (f *fakeStore) AddAnnotation(_ context.Context, ann domain.Annotation) (domain.Annotation, error) {
 	ann.ID = "ann_01TEST"
 	f.anns = append(f.anns, ann)

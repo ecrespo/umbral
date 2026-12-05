@@ -206,7 +206,7 @@ func handleEvalRuns(ctx context.Context, c *conn, raw json.RawMessage) (any, err
 		return nil, fmt.Errorf("%w: eval.runs", ErrNotImplemented)
 	}
 	var p evalRunsListParams
-	if len(raw) > 0 && string(raw) != "null" {
+	if len(raw) > 0 && string(raw) != jsonNull {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, ValidationError("eval.runs parameters are not an object")
 		}

@@ -11,12 +11,12 @@ import (
 
 type traceFakeBridge struct {
 	fakeBridge
-	traces      []desktop.TraceTurnView
-	detail      desktop.TraceDetailView
-	runs        []desktop.EvalRunView
-	cmp         desktop.EvalComparisonView
-	annotated   []desktop.TraceAnnotationView
-	savedCases  []string
+	traces     []desktop.TraceTurnView
+	detail     desktop.TraceDetailView
+	runs       []desktop.EvalRunView
+	cmp        desktop.EvalComparisonView
+	annotated  []desktop.TraceAnnotationView
+	savedCases []string
 }
 
 func (f *traceFakeBridge) TraceList(int) ([]desktop.TraceTurnView, error) { return f.traces, nil }
@@ -25,17 +25,23 @@ func (f *traceFakeBridge) TraceGet(string) (desktop.TraceDetailView, error) {
 	d.Annotations = append([]desktop.TraceAnnotationView(nil), f.annotated...)
 	return d, nil
 }
+
 func (f *traceFakeBridge) TraceAnnotate(traceID, label string, score *float64, comment string) (desktop.TraceAnnotationView, error) {
 	ann := desktop.TraceAnnotationView{ID: "ann_1", TraceID: traceID, Label: label, Score: score, Comment: comment}
 	f.annotated = append(f.annotated, ann)
 	return ann, nil
 }
+
 func (f *traceFakeBridge) EvalCaseFromTrace(dataset, traceID, _ string) (string, error) {
 	id := "ecs_from_" + dataset + "_" + traceID
 	f.savedCases = append(f.savedCases, id)
 	return id, nil
 }
-func (f *traceFakeBridge) EvalListRuns(string, int) ([]desktop.EvalRunView, error) { return f.runs, nil }
+
+func (f *traceFakeBridge) EvalListRuns(string, int) ([]desktop.EvalRunView, error) {
+	return f.runs, nil
+}
+
 func (f *traceFakeBridge) EvalCompare(base, cand string) (desktop.EvalComparisonView, error) {
 	c := f.cmp
 	c.BaselineID, c.CandidateID = base, cand

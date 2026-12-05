@@ -16,11 +16,11 @@ const (
 // too, with its status and error (REQ-LLM-003).
 type UsageRecord struct {
 	// ThreadID and TurnID are empty for a call made for no thread.
-	ThreadID  string
-	TurnID    string
-	ModelID   string
-	Provider  string
-	Status    string
+	ThreadID        string
+	TurnID          string
+	ModelID         string
+	Provider        string
+	Status          string
 	InTokens        int64
 	OutTokens       int64
 	CacheReadTokens int64

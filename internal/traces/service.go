@@ -69,7 +69,7 @@ func (s *Service) Get(ctx context.Context, traceOrTurnID string) (domain.TraceDe
 }
 
 // Annotate attaches a human or automated label/score/comment to an existing trace.
-func (s *Service) Annotate(ctx context.Context, traceOrTurnID string, label string, score *float64, comment string, author string) (domain.Annotation, error) {
+func (s *Service) Annotate(ctx context.Context, traceOrTurnID, label string, score *float64, comment, author string) (domain.Annotation, error) {
 	raw, err := s.store.GetTrace(ctx, traceOrTurnID)
 	if err != nil {
 		return domain.Annotation{}, err

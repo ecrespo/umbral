@@ -169,32 +169,18 @@ func (s *Store) ListTraces(ctx context.Context, filter domain.ListFilter) ([]dom
 	}
 	offset := max(filter.Offset, 0)
 
-	var where []string
-	var args []any
-	if filter.ThreadID != "" {
-		where = append(where, "thread_id = ?")
-		args = append(args, filter.ThreadID)
-	}
-	if filter.Status != "" {
-		where = append(where, "status = ?")
-		args = append(args, filter.Status)
-	}
-	if filter.StopReason != "" {
-		where = append(where, "stop_reason = ?")
-		args = append(args, filter.StopReason)
-	}
-
-	query := `SELECT id, thread_id, trace_id, status, stop_reason, steps,
+	rows, err := s.db.QueryContext(ctx, `SELECT id, thread_id, trace_id, status, stop_reason, steps,
 		in_tokens, out_tokens, cache_read_tokens, reasoning_tokens, cost_micro_usd,
 		harness_profile, started_at, ended_at
-		FROM turns`
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
-	query += " ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?"
-	args = append(args, limit, offset)
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
+		FROM turns
+		WHERE (? = '' OR thread_id = ?)
+		  AND (? = '' OR status = ?)
+		  AND (? = '' OR stop_reason = ?)
+		ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`,
+		filter.ThreadID, filter.ThreadID,
+		filter.Status, filter.Status,
+		filter.StopReason, filter.StopReason,
+		limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("tracestore: list traces: %w", err)
 	}

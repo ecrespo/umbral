@@ -64,13 +64,19 @@ detailed status.
   Windows Inno Setup `.exe`, macOS `.dmg`, and `tar.gz` archives, all built and verified in CI.
   The release workflow (`T-REL-03`) has been verified end-to-end on draft release `v0.1.0-rc.2`
   (checksums, SLSA and CycloneDX attestations, and stray-commit tag refusal).
-- **Next architecture milestone — Loop Engineering, Agent Harness & Agent Evals (specified 2026-12-04).**
-  The SDD package for phases **H1–H4** ([`specs/prd/umbral-harness-evals.md`](specs/prd/umbral-harness-evals.md),
-  [`specs/tasks/umbral-harness-evals-tasks.md`](specs/tasks/umbral-harness-evals-tasks.md),
-  [`changes/2026-12-loop-harness-evals/`](changes/2026-12-loop-harness-evals/)) defines a local-first
-  SQLite trace store + Go `agentevals` trajectory/judge engine (H3), composable Loop 1/2 harness
-  middleware with doom-loop breaking, cache-safe compaction, offloading, and pre-stop verification
-  gates (H1), structured planning and scoped subagents (H2), and opt-in Loop 3 event triggers (H4).
+- **Phase H3 — Local Trace Store & Native `agentevals` Engine (implemented 2026-12-04).**
+  SQLite migrations `0013`–`0014` (`turns`, `trace_spans`, `trace_annotations`, `eval_datasets`,
+  `eval_cases`, `eval_runs`, `eval_results`), `internal/traces` and `internal/evals` (pure-Go
+  `strict`/`unordered`/`subset`/`superset` trajectory matchers, deterministic state & zero-egress
+  graders, `pass@k`/`pass^k`, opt-in LLM-as-a-Judge via `llmgw.Router`), `userOnly` `trace.*` and
+  `eval.*` RPCs, `umb trace` / `umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002`
+  datasets, Fyne Desktop's **Traces & Evals** tab, and TUI `alt+t` Trace Inspector.
+- **Next architecture milestones — Harness Core, Planning/Subagents & Event Triggers (H1, H2, H4).**
+  Specified in [`specs/prd/umbral-harness-evals.md`](specs/prd/umbral-harness-evals.md) and
+  [`specs/tasks/umbral-harness-evals-tasks.md`](specs/tasks/umbral-harness-evals-tasks.md):
+  composable Loop 1/2 harness middleware with doom-loop breaking, cache-safe compaction,
+  offloading, and pre-stop verification gates (H1); structured planning and scoped subagents (H2);
+  and opt-in Loop 3 event triggers (H4).
 - **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
   shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
   and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
@@ -195,7 +201,8 @@ flowchart LR
 | F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
 | F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |
 | Hardening → release 0.1 | signed releases, OS sandbox + Model Relay, multi-provider & OAuth 2.0, multi-platform packages (done); manual release gates (open) | ⏳ in progress |
-| H1–H4 Loops, Harness & Evals | local SQLite trace store & Go `agentevals` engine (H3), Loop 1/2 composable harness middleware & verify gates (H1), planning & scoped subagents (H2), opt-in Loop 3 event triggers (H4) | 📋 specified (SDD approved 2026-12-04) |
+| H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ built (2026-12-04) |
+| H1–H2, H4 Harness, Subagents & Triggers | Loop 1/2 composable harness middleware & verify gates (H1), planning & scoped subagents (H2), opt-in Loop 3 event triggers (H4) | 📋 specified (next up) |
 | F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon, not specified yet |
 
 ## Documentation

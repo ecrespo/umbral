@@ -17,6 +17,7 @@ var (
 // TurnStatus is the durable lifecycle state of a turn row.
 type TurnStatus string
 
+// Permitted SQLite turn lifecycle statuses.
 const (
 	TurnRunning   TurnStatus = "running"
 	TurnCompleted TurnStatus = "completed"
@@ -37,6 +38,7 @@ func (s TurnStatus) Valid() bool {
 // SpanKind classifies an execution span inside a turn trajectory (Data Model §2.16).
 type SpanKind string
 
+// Permitted SQLite execution span kinds.
 const (
 	SpanTurn     SpanKind = "turn"
 	SpanStep     SpanKind = "step"
@@ -62,6 +64,7 @@ func (k SpanKind) Valid() bool {
 // SpanStatus is the outcome of a single trace span.
 type SpanStatus string
 
+// Permitted SQLite execution span statuses.
 const (
 	SpanOK        SpanStatus = "ok"
 	SpanError     SpanStatus = "error"
@@ -81,6 +84,7 @@ func (s SpanStatus) Valid() bool {
 // ExportFormat selects the wire format of trace.export (REQ-TRC-002).
 type ExportFormat string
 
+// Supported trace.export formats.
 const (
 	ExportAgentevalsJSON ExportFormat = "agentevals_json"
 	ExportJSONL          ExportFormat = "jsonl"

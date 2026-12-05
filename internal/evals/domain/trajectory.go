@@ -14,6 +14,7 @@ import (
 // TrajectoryMatchMode matches langchain-ai/agentevals trajectory_match_mode semantics.
 type TrajectoryMatchMode string
 
+// Supported trajectory match modes.
 const (
 	MatchStrict    TrajectoryMatchMode = "strict"
 	MatchUnordered TrajectoryMatchMode = "unordered"
@@ -24,6 +25,7 @@ const (
 // ToolArgsMatchMode matches langchain-ai/agentevals tool_args_match_mode semantics.
 type ToolArgsMatchMode string
 
+// Supported tool argument match modes.
 const (
 	ArgsExact    ToolArgsMatchMode = "exact"
 	ArgsIgnore   ToolArgsMatchMode = "ignore"

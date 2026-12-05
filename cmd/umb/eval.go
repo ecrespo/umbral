@@ -86,7 +86,7 @@ func cmdEvalDataset(ctx context.Context, args []string, stdout, stderr *printer)
 	switch args[0] {
 	case "create":
 		return cmdEvalDatasetCreate(ctx, args[1:], stdout, stderr)
-	case "list":
+	case pluginList:
 		return cmdEvalDatasetList(ctx, args[1:], stdout, stderr)
 	case "from-trace":
 		return cmdEvalDatasetFromTrace(ctx, args[1:], stdout, stderr)

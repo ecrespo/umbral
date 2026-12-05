@@ -58,7 +58,7 @@ func cmdTrace(ctx context.Context, args []string, stdout, stderr *printer) int {
 		return exitFailure
 	}
 	switch args[0] {
-	case "list":
+	case pluginList:
 		return cmdTraceList(ctx, args[1:], stdout, stderr)
 	case "show":
 		return cmdTraceShow(ctx, args[1:], stdout, stderr)

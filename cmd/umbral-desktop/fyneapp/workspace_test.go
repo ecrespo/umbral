@@ -208,8 +208,11 @@ func (f *fakeBridge) ConfigReload() error {
 	return fn()
 }
 
-func (f *fakeBridge) TraceList(int) ([]desktop.TraceTurnView, error)        { return nil, nil }
-func (f *fakeBridge) TraceGet(string) (desktop.TraceDetailView, error)      { return desktop.TraceDetailView{}, nil }
+func (f *fakeBridge) TraceList(int) ([]desktop.TraceTurnView, error) { return nil, nil }
+func (f *fakeBridge) TraceGet(string) (desktop.TraceDetailView, error) {
+	return desktop.TraceDetailView{}, nil
+}
+
 func (f *fakeBridge) TraceAnnotate(string, string, *float64, string) (desktop.TraceAnnotationView, error) {
 	return desktop.TraceAnnotationView{}, nil
 }

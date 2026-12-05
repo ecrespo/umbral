@@ -74,6 +74,8 @@ func RedactDetail(detail TraceDetail, redact func(string) string) TraceDetail {
 	return out
 }
 
+const roleAssistant = "assistant"
+
 // BuildTrajectory reconstructs an agentevals-compatible sequence of messages from an
 // already-redacted TraceDetail.
 func BuildTrajectory(detail TraceDetail) []TrajectoryMessage {
@@ -94,7 +96,7 @@ func BuildTrajectory(detail TraceDetail) []TrajectoryMessage {
 			Role:    role,
 			Content: m.Content,
 		}
-		if calls := byMsg[m.ID]; len(calls) > 0 && role == "assistant" {
+		if calls := byMsg[m.ID]; len(calls) > 0 && role == roleAssistant {
 			tm.ToolCalls = make([]TrajectoryToolCall, 0, len(calls))
 			for _, tc := range calls {
 				args := tc.ArgsJSON
@@ -116,7 +118,7 @@ func BuildTrajectory(detail TraceDetail) []TrajectoryMessage {
 
 		// Emit corresponding tool-result messages directly after the assistant step that
 		// requested them, matching OpenAI / agentevals conversation ordering.
-		if calls := byMsg[m.ID]; len(calls) > 0 && role == "assistant" {
+		if calls := byMsg[m.ID]; len(calls) > 0 && role == roleAssistant {
 			for _, tc := range calls {
 				traj = append(traj, TrajectoryMessage{
 					Role:       "tool",
@@ -138,7 +140,7 @@ func BuildTrajectory(detail TraceDetail) []TrajectoryMessage {
 			args = "{}"
 		}
 		traj = append(traj, TrajectoryMessage{
-			Role: "assistant",
+			Role: roleAssistant,
 			ToolCalls: []TrajectoryToolCall{{
 				ID:   tc.ID,
 				Type: "function",

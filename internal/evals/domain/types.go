@@ -50,6 +50,7 @@ type CaseInput struct {
 // GraderKind enumerates all supported deterministic and opt-in judge graders.
 type GraderKind string
 
+// Supported deterministic and opt-in LLM grader kinds.
 const (
 	GraderTrajectory     GraderKind = "trajectory"
 	GraderExitCode       GraderKind = "exit_code"
@@ -153,15 +154,15 @@ type CaseDiff struct {
 
 // Comparison compares a candidate Run against a baseline Run (REQ-EVL-004).
 type Comparison struct {
-	BaselineID       string     `json:"baseline_id"`
-	CandidateID      string     `json:"candidate_id"`
-	PassRateDelta    float64    `json:"pass_rate_delta"`
-	PassAtKDelta     float64    `json:"pass_at_k_delta"`
-	PassPowKDelta    float64    `json:"pass_pow_k_delta"`
-	CostDeltaMicro   int64      `json:"cost_delta_micro_usd"`
-	Improved         int        `json:"improved"`
-	Regressed        int        `json:"regressed"`
-	Unchanged        int        `json:"unchanged"`
-	HasRegression    bool       `json:"has_regression"`
-	CaseDiffs        []CaseDiff `json:"case_diffs"`
+	BaselineID     string     `json:"baseline_id"`
+	CandidateID    string     `json:"candidate_id"`
+	PassRateDelta  float64    `json:"pass_rate_delta"`
+	PassAtKDelta   float64    `json:"pass_at_k_delta"`
+	PassPowKDelta  float64    `json:"pass_pow_k_delta"`
+	CostDeltaMicro int64      `json:"cost_delta_micro_usd"`
+	Improved       int        `json:"improved"`
+	Regressed      int        `json:"regressed"`
+	Unchanged      int        `json:"unchanged"`
+	HasRegression  bool       `json:"has_regression"`
+	CaseDiffs      []CaseDiff `json:"case_diffs"`
 }

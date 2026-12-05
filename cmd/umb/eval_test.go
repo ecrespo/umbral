@@ -24,7 +24,7 @@ type stubRunner struct {
 	dropTool bool
 }
 
-func (s *stubRunner) RunCase(_ context.Context, c evaldomain.Case, _ string, _ string, _ int) (evalports.AttemptObservation, error) {
+func (s *stubRunner) RunCase(_ context.Context, c evaldomain.Case, _, _ string, _ int) (evalports.AttemptObservation, error) {
 	if s.dropTool {
 		return evalports.AttemptObservation{
 			Trajectory: []trcdomain.TrajectoryMessage{{Role: "assistant", Content: "gave up"}},

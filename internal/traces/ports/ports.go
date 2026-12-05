@@ -29,6 +29,6 @@ type Recorder interface {
 type Service interface {
 	List(ctx context.Context, filter domain.ListFilter) ([]domain.Turn, error)
 	Get(ctx context.Context, traceOrTurnID string) (domain.TraceDetail, error)
-	Annotate(ctx context.Context, traceOrTurnID string, label string, score *float64, comment string, author string) (domain.Annotation, error)
+	Annotate(ctx context.Context, traceOrTurnID, label string, score *float64, comment, author string) (domain.Annotation, error)
 	Export(ctx context.Context, traceOrTurnID string, format domain.ExportFormat) ([]byte, error)
 }

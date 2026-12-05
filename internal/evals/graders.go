@@ -2,6 +2,7 @@ package evals
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -105,7 +106,8 @@ func gradeExitCode(ctx context.Context, spec domain.GraderSpec, obs ports.Attemp
 	out, err := cmd.CombinedOutput()
 	got := 0
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
 			got = ee.ExitCode()
 		} else {
 			return domain.GraderResult{Kind: string(domain.GraderExitCode), Passed: false, Score: 0, Comment: fmt.Sprintf("command failed to start: %v", err)}

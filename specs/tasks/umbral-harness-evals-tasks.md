@@ -58,7 +58,7 @@
 - **Depends on:** T-EVL-05
 - **Done:** `TestFyneTracesAndEvalComparisonView_REQ_EVL_004` and `TestTUITraceInspectorAndAnnotate_REQ_TRC_002` pass under `-race`.
 
-### [ ] T-EVL-08 · Phase H3 E2E flywheel verification & spec closure
+### [x] 2026-12-04 T-EVL-08 · Phase H3 E2E flywheel verification & spec closure
 - **What:** Add full-daemon E2E test exercising turn execution → local SQLite trace capture → annotation → `dataset from-trace` → deterministic + mock LLM-judge eval run → baseline diff & regression gate; verify `task ci` and `lat check`.
 - **REQ:** REQ-TRC-001, REQ-TRC-002, REQ-EVL-001, REQ-EVL-002, REQ-EVL-003, REQ-EVL-004
 - **Files:** `cmd/umbrald/traces_evals_e2e_test.go`, `docs/user/evals.md`, `docs/reference/cli.md`
@@ -219,3 +219,4 @@
 | Date | Tasks | Status | Summary |
 |---|---|---|---|
 | 2026-12-04 | T-EVL-01…08, T-HRN-01…07, T-SUB-01…05, T-TRG-01…04 | specified | Approved SDD package `2026-12-loop-harness-evals` created with PRD (`specs/prd/umbral-harness-evals.md`), DD-018/DD-019 in `specs/technical/umbral-architecture.md`, migrations `0013`–`0015` in `specs/data-model/umbral-schema.md`, updated Excalidraw v2.0 + Loops diagrams, and `README.md`. Ready to begin Phase H3 (`T-EVL-01`). |
+| 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |

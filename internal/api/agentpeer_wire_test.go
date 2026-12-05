@@ -14,12 +14,13 @@ var agentRefused = []string{
 	"approval.respond",
 	"auth.delete_key", "auth.logout", "auth.oauth.cancel", "auth.oauth.start", "auth.oauth.status", "auth.set_key", "auth.status",
 	"config.reload",
+	"eval.compare", "eval.dataset.add_case", "eval.dataset.create", "eval.dataset.from_trace", "eval.dataset.list", "eval.results", "eval.run", "eval.runs",
 	"layout.apply", "mcp.server.add", "mcp.server.remove", "mcp.server.trust", "pane.split", "plugin.install", "plugin.remove", "plugin.run",
 	"provider.test",
 	"remote.add", "remote.remove", "rules.key.add",
 	"rules.key.remove", "rules.key.rotate", "rules.reset", "rules.rollback", "session.create", "session.input",
 	"skill.install", "skill.remove", "skill.set_enabled", "tab.create", "thread.hand_back", "thread.take_over",
-	"thread.update", "workspace.create",
+	"thread.update", "trace.annotate", "trace.export", "trace.get", "trace.list", "workspace.create",
 	"worktree.close_group", "worktree.discard", "worktree.merge", "worktree.reject_hunks", "worktree.write_file",
 }
 
