@@ -231,6 +231,7 @@ components:
   # Phase F3a Background Agents (T-F3-01..03, DD-020).
   background-domain:     { in: internal/background/domain }
   background-ports:      { in: internal/background/ports }
+  background-adapters:   { in: internal/background/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -829,6 +830,7 @@ deps:
       # Phase F3a Background Agents (T-F3-01..03).
       - background-service
       - background-ports
+      - background-adapters
       - background-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
@@ -1235,6 +1237,15 @@ deps:
     mayDependOn:
       - background-domain
       - security-domain
+  background-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - background-adapters
+      - background-ports
+      - background-domain
+      - background-service
+      - security-domain
+      - store
   background-service:
     anyVendorDeps: false
     mayDependOn:

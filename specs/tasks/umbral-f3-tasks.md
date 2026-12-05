@@ -17,7 +17,7 @@
 - **Depends on:** T-TRG-04
 - **Done:** `TestBackgroundJobsEnforceWorktreeBudgetAndSandboxPolicyCeiling_REQ_BKG_003` and `task arch` pass under `-race`.
 
-### [ ] T-F3-02 · SQLite `bgstore` adapter and worktree-isolated background worker runner
+### [x] 2026-12-05 T-F3-02 · SQLite `bgstore` adapter and worktree-isolated background worker runner
 - **What:** Implement `internal/background/adapters/bgstore` (SQLite persistence & restart recovery) and the bounded worker loop launching worktree-isolated threads, enforcing timeouts/pause/cancel, and tracking cost/step completion.
 - **REQ:** REQ-BKG-001, REQ-BKG-002
 - **Files:** `internal/background/adapters/bgstore/**`, `internal/background/worker.go`, `internal/background/worker_test.go`
