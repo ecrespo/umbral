@@ -93,10 +93,13 @@ func (e envRefs) set(v string) error {
 // mcp.server.* method. A server added here is always untrusted; trusting one is a policy
 // decision, not a flag in a copied script (delta `2026-09-cli-mcp`).
 func cmdMcp(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *printer) int {
-	const usageText = "umb mcp: add NAME (--stdio [--env NAME=REF]… -- COMMAND [ARGS…] | --http URL) | list | remove NAME | trust NAME [--yes]"
+	const usageText = "umb mcp: add NAME (--stdio [--env NAME=REF]… -- COMMAND [ARGS…] | --http URL) | list | remove NAME | trust NAME [--yes] | serve [--http 127.0.0.1:PORT]"
 	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
+	}
+	if args[0] == "serve" {
+		return cmdMcpServe(ctx, args[1:], stdin, stdout, stderr)
 	}
 	name := args[0]
 	fs := flag.NewFlagSet("umb mcp "+name, flag.ContinueOnError)

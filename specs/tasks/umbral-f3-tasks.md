@@ -42,7 +42,7 @@
 - **Depends on:** T-F3-03
 - **Done:** `TestMCPServerStdioLoopbackAuthRedactionAndPolicyMediation_REQ_MCPS_001` passes under `-race`.
 
-### [ ] T-F3-05 · `umb mcp serve` CLI bridge to `umbrald`
+### [x] 2026-12-05 T-F3-05 · `umb mcp serve` CLI bridge to `umbrald`
 - **What:** Add `umb mcp serve [--http 127.0.0.1:PORT]` connecting to `umbrald` over its authenticated local socket, forwarding read and policy-mediated mutating MCP tool calls with redaction, refusing non-loopback `--http` addresses, and printing the generated bearer token only to stderr/ephemeral output.
 - **REQ:** REQ-MCPS-001, REQ-MCPS-002, REQ-MCPS-003
 - **Files:** `cmd/umb/mcp_serve.go`, `cmd/umb/mcp.go`, `cmd/umb/mcp_serve_test.go`
