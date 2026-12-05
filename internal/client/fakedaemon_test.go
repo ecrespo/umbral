@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +23,8 @@ import (
 // daemon, and t.Setenv cannot be used from a parallel test anyway.
 const (
 	fakeDaemonEnv     = "UMBRAL_CLIENT_TEST_FAKE_DAEMON"
+	fakeDaemonStopEnv = "UMBRAL_CLIENT_TEST_FAKE_STOP"
+	fakeDaemonPIDEnv  = "UMBRAL_CLIENT_TEST_FAKE_PID"
 	fakeDaemonVersion = "0.0.0-fake"
 )
 
@@ -43,7 +48,8 @@ func buildFakeDaemon(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatalf("locate the test binary: %v", err)
 	}
-	return writeLauncher(t, dir, "fake-umbrald", "1", self)
+	stopFile, pidFile := registerFakeDaemonCleanup(t, dir, "fake-umbrald")
+	return writeLauncher(t, dir, "fake-umbrald", "1", self, stopFile, pidFile)
 }
 
 // buildSilentDaemon is buildFakeDaemon's counterpart: it binds the socket and then never
@@ -55,16 +61,47 @@ func buildSilentDaemon(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatalf("locate the test binary: %v", err)
 	}
-	return writeLauncher(t, dir, "silent-umbrald", "silent", self)
+	stopFile, pidFile := registerFakeDaemonCleanup(t, dir, "silent-umbrald")
+	return writeLauncher(t, dir, "silent-umbrald", "silent", self, stopFile, pidFile)
+}
+
+// registerFakeDaemonCleanup signals any detached fake daemon to exit when the test ends and
+// waits briefly for it to go away so Windows can unlink client.test.exe when go test exits.
+func registerFakeDaemonCleanup(t *testing.T, dir, name string) (stopFile, pidFile string) {
+	t.Helper()
+	stopFile = filepath.Join(dir, name+".stop")
+	pidFile = filepath.Join(dir, name+".pid")
+	t.Cleanup(func() {
+		_ = os.WriteFile(stopFile, []byte("stop"), 0o600)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(pidFile); os.IsNotExist(err) {
+				// Give the exiting child a brief beat to finish os.Exit so Windows releases
+				// the image lock on client.test.exe before go test removes its build dir.
+				time.Sleep(100 * time.Millisecond)
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 {
+				if proc, findErr := os.FindProcess(pid); findErr == nil {
+					_ = proc.Kill()
+				}
+			}
+		}
+	})
+	return stopFile, pidFile
 }
 
 // runSilentDaemon accepts connections and reads nothing, so the client's handshake blocks
 // until its deadline.
 func runSilentDaemon(socket string) int {
-	ln, ok := listenAndExpire(socket)
+	ln, cleanup, ok := listenAndExpire(socket)
 	if !ok {
 		return 1
 	}
+	defer cleanup()
 	defer func() { _ = ln.Close() }()
 
 	// Accepted connections are kept referenced and never answered. Dropping the
@@ -106,10 +143,11 @@ const fakeDaemonLifetime = 30 * time.Second
 // runFakeDaemon answers system.hello and nothing else, which is all the autostart path
 // needs to call the connection established.
 func runFakeDaemon(socket string) int {
-	ln, ok := listenAndExpire(socket)
+	ln, cleanup, ok := listenAndExpire(socket)
 	if !ok {
 		return 1
 	}
+	defer cleanup()
 	defer func() { _ = ln.Close() }()
 
 	for {
@@ -121,17 +159,50 @@ func runFakeDaemon(socket string) int {
 	}
 }
 
-// listenAndExpire binds the socket and arms the self-destruct.
-func listenAndExpire(socket string) (net.Listener, bool) {
+// listenAndExpire binds the socket, writes its PID file if configured, and arms both the
+// hard lifetime self-destruct and the test-cleanup stop-file watcher.
+func listenAndExpire(socket string) (net.Listener, func(), bool) {
 	if socket == "" {
-		return nil, false
+		return nil, func() {}, false
+	}
+	pidFile := os.Getenv(fakeDaemonPIDEnv)
+	if pidFile != "" {
+		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
+	cleanup := func() {
+		if pidFile != "" {
+			_ = os.Remove(pidFile)
+		}
 	}
 	ln, err := listenFake(socket)
 	if err != nil {
-		return nil, false
+		cleanup()
+		return nil, func() {}, false
 	}
-	time.AfterFunc(fakeDaemonLifetime, func() { _ = ln.Close() })
-	return ln, true
+	timer := time.AfterFunc(fakeDaemonLifetime, func() { _ = ln.Close() })
+	stopWatch := make(chan struct{})
+	if stopFile := os.Getenv(fakeDaemonStopEnv); stopFile != "" {
+		go func() {
+			ticker := time.NewTicker(25 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopWatch:
+					return
+				case <-ticker.C:
+					if _, statErr := os.Stat(stopFile); statErr == nil {
+						_ = ln.Close()
+						return
+					}
+				}
+			}
+		}()
+	}
+	return ln, func() {
+		timer.Stop()
+		close(stopWatch)
+		cleanup()
+	}, true
 }
 
 func serveFake(conn net.Conn) {
