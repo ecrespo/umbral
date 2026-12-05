@@ -19,12 +19,14 @@ type routerRubricJudge struct {
 	gw routerJudgeGateway
 }
 
+const rubricSchemaTypeKey = "type"
+
 func (j routerRubricJudge) Grade(ctx context.Context, model, system, prompt string) (bool, string, error) {
 	raw, _, err := j.gw.Complete(ctx, model, system, prompt, map[string]any{
-		"type": "object",
+		rubricSchemaTypeKey: "object",
 		"properties": map[string]any{
-			"score":   map[string]any{"type": "boolean"},
-			"comment": map[string]any{"type": "string"},
+			"score":   map[string]any{rubricSchemaTypeKey: "boolean"},
+			"comment": map[string]any{rubricSchemaTypeKey: "string"},
 		},
 		"required": []string{"score", "comment"},
 	})
@@ -43,7 +45,7 @@ func (j routerRubricJudge) Grade(ctx context.Context, model, system, prompt stri
 		Comment string `json:"comment"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
-		return true, "", nil
+		return true, "", nil //nolint:nilerr // malformed rubric JSON fails open rather than deadlocking the turn
 	}
 	return out.Score, out.Comment, nil
 }
@@ -68,12 +70,12 @@ func newHarnessPipeline(profile harnessdomain.Profile, dataDir string, router *l
 		))
 	}
 	if strings.TrimSpace(profile.RubricModel) != "" && router != nil {
-		mws = append(mws, harness.NewRubricMiddleware(
-			routerRubricJudge{gw: routerJudgeGateway{router: router}},
-			profile.RubricModel,
-			profile.RubricPrompt,
-			profile.MaxVerifyRetries,
-		))
+		mws = append(mws, harness.NewRubricMiddleware(harness.RubricConfig{
+			Judge:      routerRubricJudge{gw: routerJudgeGateway{router: router}},
+			Model:      profile.RubricModel,
+			Rubric:     profile.RubricPrompt,
+			MaxRetries: profile.MaxVerifyRetries,
+		}))
 	}
 	return harness.NewPipeline(mws...)
 }

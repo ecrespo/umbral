@@ -111,7 +111,7 @@
 - **Depends on:** T-HRN-02, T-HRN-03, T-HRN-04, T-HRN-05
 - **Done:** `TestDaemonHarnessProfileConfiguresAllMiddlewares_REQ_HRN_001` passes under `-race`.
 
-### [ ] T-HRN-07 · Phase H1 E2E verification, baseline comparison against H3, and docs
+### [x] 2026-12-04 T-HRN-07 · Phase H1 E2E verification, baseline comparison against H3, and docs
 - **What:** Add real-daemon E2E test verifying doom-loop recovery, tool-repair recovery, offloading, cache-stable compaction, and Loop 2 pre-stop verification catching a broken build and self-correcting; document `[harness]` profiles in `docs/reference/configuration.md`.
 - **REQ:** REQ-HRN-001, REQ-HRN-002, REQ-HRN-003, REQ-HRN-004, REQ-HRN-005
 - **Files:** `cmd/umbrald/harness_e2e_test.go`, `docs/reference/configuration.md`
@@ -220,3 +220,4 @@
 |---|---|---|---|
 | 2026-12-04 | T-EVL-01…08, T-HRN-01…07, T-SUB-01…05, T-TRG-01…04 | specified | Approved SDD package `2026-12-loop-harness-evals` created with PRD (`specs/prd/umbral-harness-evals.md`), DD-018/DD-019 in `specs/technical/umbral-architecture.md`, migrations `0013`–`0015` in `specs/data-model/umbral-schema.md`, updated Excalidraw v2.0 + Loops diagrams, and `README.md`. Ready to begin Phase H3 (`T-EVL-01`). |
 | 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |
+| 2026-12-04 | T-HRN-01…07 | done | Phase H1 closed: `internal/harness` pipeline + `[harness]` config, `DoomLoopMiddleware`, sliding-window `ToolRepairMiddleware`, parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-safe compaction + checkpoint reuse, Loop 2 `BeforeStop` `VerificationMiddleware` & `RubricMiddleware`, E2E test (`TestEndToEndHarnessSelfCorrectsBrokenBuildAndBreaksDoomLoop_REQ_HRN_005`), `docs/reference/configuration.md`, and `README.md` updated. |

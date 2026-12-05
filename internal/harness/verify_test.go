@@ -100,7 +100,12 @@ func TestBeforeStopVerificationFeedsFailuresBackAndCapsRetries_REQ_HRN_005(t *te
 
 	// 4. Opt-in RubricMiddleware rejects then allows when judge passes.
 	judge := &stubRubricJudge{passed: false, feedback: "missing edge-case explanation"}
-	rmw := harness.NewRubricMiddleware(judge, "ollama/local-judge", "must explain edge cases", 1)
+	rmw := harness.NewRubricMiddleware(harness.RubricConfig{
+		Judge:      judge,
+		Model:      "ollama/local-judge",
+		Rubric:     "must explain edge cases",
+		MaxRetries: 1,
+	})
 	tcRub := &domain.TurnContext{ThreadID: "thr_3", TurnID: "trn_3"}
 	vr1, err := rmw.BeforeStop(ctx, tcRub, "done")
 	if err != nil || vr1.Allow || !strings.Contains(vr1.Feedback, "edge-case") {

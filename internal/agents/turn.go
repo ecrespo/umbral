@@ -30,8 +30,9 @@ func storageErr(err error) error { return fmt.Errorf("%w: %w", errStorage, err) 
 // unknown is the value a label or a state takes when the runtime does not know it: a turn's
 // end that was not written, a model the router did not name, a tool the registry lacks.
 const (
-	unknown         = "unknown"
-	spanStatusError = "error"
+	unknown           = "unknown"
+	spanStatusError   = "error"
+	spanAttrToolCalls = "tool_calls"
 )
 
 // turnRun is one turn's state.
@@ -182,7 +183,7 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 				}
 				if !verdict.Allow {
 					endVerify(spanStatusError, verdict.SpanAttrs)
-					endStep("ok", map[string]any{"tool_calls": 0, "verify_retry": true})
+					endStep("ok", map[string]any{spanAttrToolCalls: 0, "verify_retry": true})
 					if verdict.Feedback != "" {
 						t.history = append(t.history, llm.Message{Role: llm.RoleUser, Text: verdict.Feedback})
 					}
@@ -190,7 +191,7 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 				}
 				endVerify("ok", verdict.SpanAttrs)
 			}
-			endStep("ok", map[string]any{"tool_calls": 0})
+			endStep("ok", map[string]any{spanAttrToolCalls: 0})
 			return domain.StopEndTurn
 		}
 		t.invalid = false
@@ -203,7 +204,7 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			endStep(spanStatusError, map[string]any{"stop_reason": string(t.abortReason)})
 			return t.abortReason
 		}
-		endStep("ok", map[string]any{"tool_calls": len(calls)})
+		endStep("ok", map[string]any{spanAttrToolCalls: len(calls)})
 		t.repairing = t.invalid
 	}
 }
@@ -693,7 +694,6 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 		sem := make(chan struct{}, limit)
 		var wg sync.WaitGroup
 		for k := range batch {
-			k := k
 			b := batch[k]
 			name := b.call.Tool
 			if !t.known[name] {

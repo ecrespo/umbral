@@ -83,7 +83,7 @@ func (m *VerificationMiddleware) BeforeStop(ctx context.Context, tc *domain.Turn
 	for _, cmd := range m.commands {
 		exitCode, out, err := m.runner.Run(ctx, tc.CWD, cmd)
 		if err != nil {
-			return domain.StopVerdict{Allow: true, SpanAttrs: map[string]any{"command": cmd, "error": err.Error()}}, nil
+			return domain.StopVerdict{Allow: true, SpanAttrs: map[string]any{"command": cmd, "error": err.Error()}}, nil //nolint:nilerr // verifier launch failure is recorded in span attrs without deadlocking the turn
 		}
 		if exitCode == 0 {
 			continue

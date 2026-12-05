@@ -24,15 +24,21 @@ type RubricMiddleware struct {
 	maxRetries int
 }
 
+// RubricConfig configures an opt-in RubricMiddleware.
+type RubricConfig struct {
+	Judge      ports.RubricJudge
+	Model      string
+	Rubric     string
+	MaxRetries int
+}
+
 // NewRubricMiddleware builds an opt-in RubricMiddleware.
-func NewRubricMiddleware(judge ports.RubricJudge, model, rubric string, maxRetries int) *RubricMiddleware {
-	if maxRetries < 0 {
-		maxRetries = 0
-	}
+func NewRubricMiddleware(cfg RubricConfig) *RubricMiddleware {
+	maxRetries := max(cfg.MaxRetries, 0)
 	return &RubricMiddleware{
-		judge:      judge,
-		model:      strings.TrimSpace(model),
-		rubric:     strings.TrimSpace(rubric),
+		judge:      cfg.Judge,
+		model:      strings.TrimSpace(cfg.Model),
+		rubric:     strings.TrimSpace(cfg.Rubric),
 		maxRetries: maxRetries,
 	}
 }
@@ -48,8 +54,7 @@ func (m *RubricMiddleware) BeforeStop(ctx context.Context, tc *domain.TurnContex
 	prompt := fmt.Sprintf("## Rubric\n%s\n\n## Final Response\n%s", m.rubric, finalText)
 	passed, feedback, err := m.judge.Grade(ctx, m.model, DefaultRubricSystemPrompt, prompt)
 	if err != nil {
-		// Judge transport/offline error must not deadlock a turn; log in span attrs and allow stop.
-		return domain.StopVerdict{Allow: true, SpanAttrs: map[string]any{"rubric_error": err.Error()}}, nil
+		return domain.StopVerdict{Allow: true, SpanAttrs: map[string]any{"rubric_error": err.Error()}}, nil //nolint:nilerr // judge transport/offline failure fails open to avoid deadlocking the turn
 	}
 	if passed {
 		return domain.StopVerdict{Allow: true, SpanAttrs: map[string]any{"rubric_passed": true}}, nil

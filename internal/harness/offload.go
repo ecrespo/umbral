@@ -85,8 +85,7 @@ func (m *OffloadMiddleware) AfterTool(ctx context.Context, ev *domain.ToolEvent)
 	}
 	ref, err := m.store.Save(ctx, ev.Turn.ThreadID, ev.CallID, ev.ResultText)
 	if err != nil {
-		// Offload failure must never lose the tool output or fail the turn.
-		return nil
+		return nil //nolint:nilerr // offload failure must never lose tool output or abort the turn
 	}
 	total := len(ev.ResultText)
 	head := ev.ResultText
