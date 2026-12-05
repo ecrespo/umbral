@@ -252,11 +252,23 @@ type Thread struct {
 // when there is none.
 type McpServer struct {
 	Name      string
+	Transport string
+	Trust     string
 	State     string
 	LastError string
+	Tools     []string
 	// Held are the tools listed and not offered until the user trusts the server
 	// (`held`, REQ-SEC-006).
 	Held []string
+}
+
+// McpAddParams configures a new MCP server registered via `mcp.server.add` (API §5.27).
+type McpAddParams struct {
+	Name      string
+	Transport string // "stdio" or "streamable-http"
+	Command   string
+	Args      []string
+	URL       string
 }
 
 // McpListing is what `mcp.server.tools` answers: the digest a trust is pinned to and every
@@ -276,8 +288,32 @@ type McpTool struct {
 
 // Skill is an installed skill as the panel shows it (API §4's Skill).
 type Skill struct {
-	Name    string
-	Enabled bool
+	Name        string
+	Description string
+	Version     string
+	SHA256      string
+	Enabled     bool
+}
+
+// SkillManifest is what `skill.inspect` returns before `skill.install` (API §5.42).
+type SkillManifest struct {
+	Name        string
+	Description string
+	Version     string
+	Files       []string
+	SizeBytes   int64
+	SHA256      string
+}
+
+// ExtensionsManager is an optional Daemon capability for managing MCP servers and skills
+// directly from the TUI (`alt+e`, REQ-MCP-001, REQ-SKL-001, REQ-TUI-004).
+type ExtensionsManager interface {
+	AddMcpServer(ctx context.Context, p McpAddParams) error
+	RemoveMcpServer(ctx context.Context, name string) error
+	InspectSkill(ctx context.Context, path string) (SkillManifest, error)
+	InstallSkill(ctx context.Context, path, expectedSHA256 string, replace bool) error
+	SetSkillEnabled(ctx context.Context, name string, enabled bool) error
+	RemoveSkill(ctx context.Context, name string) error
 }
 
 // PluginKey is a plugin's key binding: Key, as Bubble Tea names it, types Argv at the focused

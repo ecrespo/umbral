@@ -681,8 +681,11 @@ func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	var out struct {
 		Items []struct {
 			Name      string   `json:"name"`
+			Transport string   `json:"transport"`
+			Trust     string   `json:"trust"`
 			State     string   `json:"state"`
 			LastError *string  `json:"last_error"`
+			Tools     []string `json:"tools"`
 			Held      []string `json:"held"`
 		} `json:"items"`
 	}
@@ -691,7 +694,10 @@ func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	}
 	list := make([]ports.McpServer, 0, len(out.Items))
 	for _, s := range out.Items {
-		srv := ports.McpServer{Name: s.Name, State: s.State, Held: s.Held}
+		srv := ports.McpServer{
+			Name: s.Name, Transport: s.Transport, Trust: s.Trust,
+			State: s.State, Tools: s.Tools, Held: s.Held,
+		}
 		if s.LastError != nil {
 			srv.LastError = *s.LastError
 		}
@@ -700,10 +706,36 @@ func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	return list, nil
 }
 
+const fieldName = "name"
+
+// AddMcpServer registers a new untrusted MCP server via `mcp.server.add` (API Spec §5.27).
+func (d *Daemon) AddMcpServer(ctx context.Context, p ports.McpAddParams) error {
+	params := map[string]any{
+		fieldName:   p.Name,
+		"transport": p.Transport,
+		"trust":     "untrusted",
+	}
+	if p.Command != "" {
+		params["command"] = p.Command
+	}
+	if len(p.Args) > 0 {
+		params["args"] = p.Args
+	}
+	if p.URL != "" {
+		params["url"] = p.URL
+	}
+	return d.current().Call(ctx, "mcp.server.add", params, nil)
+}
+
+// RemoveMcpServer removes an MCP server via `mcp.server.remove` (API Spec §5.27).
+func (d *Daemon) RemoveMcpServer(ctx context.Context, name string) error {
+	return d.current().Call(ctx, "mcp.server.remove", map[string]any{fieldName: name}, nil)
+}
+
 // McpTools reads a server's live tool listing and its digest (API Spec §5.27).
 func (d *Daemon) McpTools(ctx context.Context, name string) (ports.McpListing, error) {
 	var out wireMcpListing
-	if err := d.current().Call(ctx, "mcp.server.tools", map[string]any{"name": name}, &out); err != nil {
+	if err := d.current().Call(ctx, "mcp.server.tools", map[string]any{fieldName: name}, &out); err != nil {
 		return ports.McpListing{}, err
 	}
 	return out.listing(), nil
@@ -713,7 +745,7 @@ func (d *Daemon) McpTools(ctx context.Context, name string) (ports.McpListing, e
 // CONFLICT is a digest that is no longer the server's or a server no longer connected:
 // ports.ErrMcpToolsChanged, so the panel shows the listing again.
 func (d *Daemon) TrustMcp(ctx context.Context, name, digest string) error {
-	err := d.current().Call(ctx, "mcp.server.trust", map[string]any{"name": name, "digest": digest}, nil)
+	err := d.current().Call(ctx, "mcp.server.trust", map[string]any{fieldName: name, "digest": digest}, nil)
 	if client.DomainCode(err) == "CONFLICT" {
 		return fmt.Errorf("%w: %w", ports.ErrMcpToolsChanged, err)
 	}
@@ -776,8 +808,11 @@ func (d *Daemon) PluginKeys(ctx context.Context) ([]ports.PluginKey, error) {
 func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 	var out struct {
 		Items []struct {
-			Name    string `json:"name"`
-			Enabled bool   `json:"enabled"`
+			Name        string  `json:"name"`
+			Description string  `json:"description"`
+			Version     *string `json:"version"`
+			SHA256      string  `json:"sha256"`
+			Enabled     bool    `json:"enabled"`
 		} `json:"items"`
 	}
 	if err := d.current().Call(ctx, "skill.list", map[string]any{}, &out); err != nil {
@@ -785,9 +820,64 @@ func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 	}
 	list := make([]ports.Skill, 0, len(out.Items))
 	for _, s := range out.Items {
-		list = append(list, ports.Skill{Name: s.Name, Enabled: s.Enabled})
+		sk := ports.Skill{Name: s.Name, Description: s.Description, SHA256: s.SHA256, Enabled: s.Enabled}
+		if s.Version != nil {
+			sk.Version = *s.Version
+		}
+		list = append(list, sk)
 	}
 	return list, nil
+}
+
+// InspectSkill inspects a local skill package before installation (`skill.inspect`, API Spec §5.42).
+func (d *Daemon) InspectSkill(ctx context.Context, path string) (ports.SkillManifest, error) {
+	var out struct {
+		Name        string  `json:"name"`
+		Description string  `json:"description"`
+		Version     *string `json:"version"`
+		SizeBytes   int64   `json:"size_bytes"`
+		SHA256      string  `json:"sha256"`
+		Files       []struct {
+			Path string `json:"path"`
+		} `json:"files"`
+	}
+	if err := d.current().Call(ctx, "skill.inspect", map[string]any{"path": path}, &out); err != nil {
+		return ports.SkillManifest{}, err
+	}
+	files := make([]string, 0, len(out.Files))
+	for _, f := range out.Files {
+		files = append(files, f.Path)
+	}
+	m := ports.SkillManifest{
+		Name: out.Name, Description: out.Description,
+		SizeBytes: out.SizeBytes, SHA256: out.SHA256, Files: files,
+	}
+	if out.Version != nil {
+		m.Version = *out.Version
+	}
+	return m, nil
+}
+
+// InstallSkill installs an inspected skill pinned to expectedSHA256 (`skill.install`, API Spec §5.42).
+func (d *Daemon) InstallSkill(ctx context.Context, path, expectedSHA256 string, replace bool) error {
+	params := map[string]any{
+		"path":            path,
+		"expected_sha256": expectedSHA256,
+	}
+	if replace {
+		params["replace"] = true
+	}
+	return d.current().Call(ctx, "skill.install", params, nil)
+}
+
+// SetSkillEnabled enables or disables an installed skill (`skill.set_enabled`, API Spec §5.42).
+func (d *Daemon) SetSkillEnabled(ctx context.Context, name string, enabled bool) error {
+	return d.current().Call(ctx, "skill.set_enabled", map[string]any{fieldName: name, "enabled": enabled}, nil)
+}
+
+// RemoveSkill removes an installed skill (`skill.remove`, API Spec §5.42).
+func (d *Daemon) RemoveSkill(ctx context.Context, name string) error {
+	return d.current().Call(ctx, "skill.remove", map[string]any{fieldName: name}, nil)
 }
 
 // notImplementedIsEmpty turns NOT_IMPLEMENTED, a daemon run without that module, into an

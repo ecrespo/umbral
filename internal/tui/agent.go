@@ -22,11 +22,16 @@ import (
 // Key names routed across the panel, shell, and providers view.
 const (
 	keyEsc       = "esc"
+	keyAltE      = "alt+e"
 	keyAltM      = "alt+m"
 	keyAltP      = "alt+p"
 	keyAltT      = "alt+t"
 	keyUp        = "up"
 	keyDown      = "down"
+	keyLeft      = "left"
+	keyRight     = "right"
+	keyTab       = "tab"
+	keySpace     = "space"
 	keyEnter     = "enter"
 	keyBackspace = "backspace"
 )
@@ -123,6 +128,8 @@ type agentPanel struct {
 	traces *tracesView
 	// models is the open Provider & Model picker overlay (alt+m), nil when closed (models.go).
 	models *modelsView
+	// extensions is the open MCPs & Skills manager overlay (alt+e), nil when closed (extensions.go).
+	extensions *extensionsView
 }
 
 type outgoing struct {
@@ -317,8 +324,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.models != nil {
 		return m.handleModelsKey(msg)
 	}
+	if a.extensions != nil {
+		return m.handleExtensionsKey(msg)
+	}
 
 	switch key {
+	case keyAltE:
+		return m.openExtensionsView()
 	case keyAltM:
 		return m.openModelsView("")
 	case keyAltP:
@@ -375,7 +387,7 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return m.closePanel()
-	case "space":
+	case keySpace:
 		a.histActive, a.histDraft = false, nil
 		a.input = append(a.input, ' ')
 		return nil
@@ -1196,6 +1208,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderTracesLines(width, room)
 	case a.models != nil:
 		body = m.renderModelsLines(width, room)
+	case a.extensions != nil:
+		body = m.renderExtensionsLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

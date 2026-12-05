@@ -72,6 +72,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.showWelcome = false
 		return m, m.toggleMode()
 
+	case keyAltE:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openExtensionsView)
+		}
+
 	case keyAltM:
 		if !m.agent.mode {
 			return m, m.openAgentOverlay(func() tea.Cmd { return m.openModelsView("") })
@@ -132,7 +137,7 @@ func keyBytes(msg tea.KeyPressMsg) []byte {
 	switch msg.String() {
 	case keyEnter:
 		return []byte("\r")
-	case "tab":
+	case keyTab:
 		return []byte("\t")
 	case keyBackspace:
 		return []byte{0x7f}
@@ -144,15 +149,15 @@ func keyBytes(msg tea.KeyPressMsg) []byte {
 		return []byte("\x1b[A")
 	case keyDown:
 		return []byte("\x1b[B")
-	case "right":
+	case keyRight:
 		return []byte("\x1b[C")
-	case "left":
+	case keyLeft:
 		return []byte("\x1b[D")
 	case "home":
 		return []byte("\x1b[H")
 	case "end":
 		return []byte("\x1b[F")
-	case "space":
+	case keySpace:
 		return []byte(" ")
 	}
 

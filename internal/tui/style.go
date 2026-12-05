@@ -215,10 +215,10 @@ func (m *Model) renderWelcomeBanner() []string {
 		"       ",
 		fgGold+"f2/ctrl+space"+sgrReset+fgMuted+" agent · "+
 			fgGold+"alt+m"+sgrReset+fgMuted+" models · "+
+			fgGold+"alt+e"+sgrReset+fgMuted+" mcp/skills · "+
 			fgGold+"alt+p"+sgrReset+fgMuted+" providers · "+
 			fgGold+"alt+t"+sgrReset+fgMuted+" traces · "+
-			fgGold+"ctrl+b"+sgrReset+fgMuted+" blocks · "+
-			fgGold+"ctrl+s"+sgrReset+fgMuted+" split"+sgrReset,
+			fgGold+"ctrl+b"+sgrReset+fgMuted+" blocks"+sgrReset,
 	)
 	return []string{top, r1, r2, r3, r4, bot}
 }

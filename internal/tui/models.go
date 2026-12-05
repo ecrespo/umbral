@@ -49,6 +49,7 @@ func (m *Model) openModelsView(filterProvider string) tea.Cmd {
 	m.agent.trust = nil
 	m.agent.providers = nil
 	m.agent.traces = nil
+	m.agent.extensions = nil
 	m.agent.models = &modelsView{
 		loading:       true,
 		initialFilter: filterProvider,
@@ -224,14 +225,14 @@ func (m *Model) handleModelsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case keyEsc, keyAltM:
 		m.closeModelsView()
 		return nil
-	case "left", "h", "shift+tab":
+	case keyLeft, "h", "shift+tab":
 		if len(mv.providers) > 1 {
 			mv.providerIdx = (mv.providerIdx - 1 + len(mv.providers)) % len(mv.providers)
 			mv.selected = 0
 			mv.selectActiveOrFirst(m.selectedModel)
 		}
 		return nil
-	case "right", "l", "tab":
+	case keyRight, "l", keyTab:
 		if len(mv.providers) > 1 {
 			mv.providerIdx = (mv.providerIdx + 1) % len(mv.providers)
 			mv.selected = 0

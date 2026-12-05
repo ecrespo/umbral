@@ -81,6 +81,12 @@ type fakeDaemon struct {
 	defaultModel  string
 	createdModels []string
 	updatedModels []string
+
+	addedMcps       []ports.McpAddParams
+	removedMcps     []string
+	inspectedSkills []string
+	installedSkills []string
+	removedSkills   []string
 }
 
 func newFakeDaemon() *fakeDaemon {

@@ -275,6 +275,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.modelSelected(msg)
 		return m, nil
 
+	case skillInspectedMsg:
+		m.skillInspected(msg)
+		return m, nil
+
+	case extOpDoneMsg:
+		return m, m.extOpDone(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil
@@ -294,6 +301,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		if m.agent.mode {
+			if m.agent.extensions != nil {
+				m.pasteExtensions(msg.Content)
+				return m, nil
+			}
 			m.paste(msg.Content)
 			return m, nil
 		}
@@ -390,7 +401,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil {
 			return nil
 		}
 		agentX := rightX + 1
@@ -672,8 +683,8 @@ func (m *Model) renderStatus() string {
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "f2/ctrl+space agent · alt+m models · alt+p providers · alt+t traces · " +
-		"ctrl+b blocks · ctrl+s split · ctrl+t tab · ctrl+o pane · ctrl+q quit"
+	return "f2/ctrl+space agent · alt+m models · alt+e mcp/skills · alt+p auth · " +
+		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
 }
 
 // joinColumns places rendered columns side by side, separated by a single space, and pads
