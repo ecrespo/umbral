@@ -56,7 +56,7 @@
 - **Depends on:** T-F3-04
 - **Done:** `TestACPServerStreamsSessionsAndEnforcesPolicyAndTraceMediation_REQ_ACPS_001` passes under `-race`.
 
-### [ ] T-F3-07 · `umb acp serve` CLI bridge to `umbrald`
+### [x] 2026-12-05 T-F3-07 · `umb acp serve` CLI bridge to `umbrald`
 - **What:** Add `umb acp serve [--http 127.0.0.1:PORT]` bridging external ACP editors/clients to `umbrald`'s thread runtime, enforcing loopback-only HTTP binding, bearer auth, and policy mediation.
 - **REQ:** REQ-ACPS-001, REQ-ACPS-002
 - **Files:** `cmd/umb/acp_serve.go`, `cmd/umb/main.go`, `cmd/umb/acp_serve_test.go`

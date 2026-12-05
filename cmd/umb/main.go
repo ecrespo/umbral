@@ -125,6 +125,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdTrigger(ctx, args[1:], out, errOut), out, stderr)
 	case "bg":
 		return finish(cmdBackground(ctx, args[1:], out, errOut), out, stderr)
+	case "acp":
+		return finish(cmdACP(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -170,6 +172,10 @@ Usage:
                                  the installed skills for Umbral's agent (REQ-SKL-003)
   umb mcp add NAME (--stdio [--env NAME=keyring:PATH|env:VAR]… -- COMMAND [ARGS…] | --http URL)
   umb mcp list|remove NAME       MCP servers for the agent, always untrusted (REQ-CLI-008)
+  umb mcp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an MCP server (stdio or loopback HTTP, REQ-MCPS-001)
+  umb acp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an ACP server for external editors (REQ-ACPS-001)
   umb plugin install PATH [--yes] | inspect PATH
                                  show a plugin's manifest and digest, confirm, install that
                                  digest; its MCP servers are untrusted (REQ-PLG-001)
