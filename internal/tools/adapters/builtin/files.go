@@ -16,6 +16,7 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/ecrespo/umbral/internal/hunks"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/tools/domain"
 )
@@ -35,6 +36,11 @@ func openRegular(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return regular(f, path)
+}
+
+// regular is f, or an error and f closed when it is not a regular file.
+func regular(f *os.File, path string) (*os.File, error) {
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -47,10 +53,64 @@ func openRegular(path string) (*os.File, error) {
 	return f, nil
 }
 
-// readBounded reads a regular file of at most maxFileBytes.
-func readBounded(path string) ([]byte, error) {
-	f, err := openRegular(path)
+// under opens the directory a decided target is reached from, and gives the target's path
+// below it. The target's links were resolved when the policy decided on it; what is opened
+// afterwards goes through an os.Root, which refuses a link that leads out of its directory
+// whenever the link appeared. A target inside root — the thread's write root, where a write
+// runs unasked under `auto-edit` and `full-auto` and a hosted agent's read is not asked about
+// — is reached from root itself: a process confined to the write root can replace any
+// directory below it by a link between the decision and the open, and none of them then
+// leads anywhere else (T-HRD-22). Inside is the policy's test (security/domain's
+// withinWriteRoot), so what ran unasked is what is bounded. Any other target is one a person approved or a read that
+// needs no approval, and is reached from its nearest existing directory.
+func under(root, target string) (*os.Root, string, error) {
+	anchor := ""
+	if root != "" {
+		// The policy tests the target against the write root with its links resolved
+		// (writeAction), and the target's are: a root held through a link — a temporary
+		// directory on macOS is — would otherwise never contain its own files here.
+		real := realPath(root)
+		if rel, err := filepath.Rel(real, target); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			anchor = real
+		}
+	}
+	if anchor == "" {
+		anchor = filepath.Dir(target)
+		for {
+			if info, err := os.Lstat(anchor); err == nil && info.IsDir() {
+				break
+			}
+			parent := filepath.Dir(anchor)
+			if parent == anchor {
+				return nil, "", fmt.Errorf("no directory of %s exists", target)
+			}
+			anchor = parent
+		}
+	}
+	rel, err := filepath.Rel(anchor, target)
 	if err != nil {
+		return nil, "", err
+	}
+	dir, err := os.OpenRoot(anchor)
+	if err != nil {
+		return nil, "", err
+	}
+	return dir, rel, nil
+}
+
+// readBounded reads a regular file of at most maxFileBytes: path, reached as under reaches it
+// for the write root.
+func readBounded(root, path string) ([]byte, error) {
+	dir, rel, err := under(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	f, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if f, err = regular(f, path); err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
@@ -105,7 +165,7 @@ func (readFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (d
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	data, err := readBounded(target(env, in.Path))
+	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -193,7 +253,7 @@ func (writeFile) Preview(_ context.Context, env domain.Env, input json.RawMessag
 	if err := decode(input, &in); err != nil {
 		return "", err
 	}
-	old, err := current(target(env, in.Path))
+	old, err := current(env.WriteRoot, decided(env, in.Path))
 	if err != nil {
 		return "", err
 	}
@@ -207,10 +267,62 @@ func (w writeFile) Run(ctx context.Context, env domain.Env, input json.RawMessag
 	}
 	var in writeInput
 	_ = json.Unmarshal(input, &in)
-	if err := replace(writeTarget(env, in.Path), []byte(in.Content)); err != nil {
+	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(in.Content)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: fmt.Sprintf("wrote %s (%d bytes)", in.Path, len(in.Content)), Text: d}, nil
+}
+
+// RunHunks writes the file with only the accepted hunks of its change (REQ-DSK-002).
+func (writeFile) RunHunks(_ context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
+	var in writeInput
+	if err := decode(input, &in); err != nil {
+		return domain.Result{}, err
+	}
+	old, err := current(env.WriteRoot, decided(env, in.Path))
+	if err != nil {
+		return domain.Result{}, err
+	}
+	return writeHunks(env, in.Path, old, in.Content, keep)
+}
+
+// writeHunks writes path as old with only the hunks keep holds of the diff from old to updated,
+// computed again now: a hunk the user accepted that is not in it was made against a file that
+// has changed since, and nothing is written. The result names the hunks the user rejected, so
+// the model knows the file does not hold its whole change.
+func writeHunks(env domain.Env, path, old, updated string, keep map[string]bool) (domain.Result, error) {
+	files := hunks.Parse(diff(path, old, updated))
+	var all []hunks.Hunk
+	if len(files) == 1 {
+		all = files[0].Hunks
+	}
+	present := map[string]bool{}
+	for _, h := range all {
+		present[h.ID] = true
+	}
+	for id := range keep {
+		if !present[id] {
+			return domain.Result{}, fmt.Errorf("%s changed since the change was approved: hunk %s is not in it, and nothing was written", path, id)
+		}
+	}
+	content, err := hunks.Apply(old, files[0], keep)
+	if err != nil {
+		return domain.Result{}, err
+	}
+	if err := replace(env.WriteRoot, decided(env, path), []byte(content)); err != nil {
+		return domain.Result{}, err
+	}
+	var rejected strings.Builder
+	for _, h := range all {
+		if !keep[h.ID] {
+			rejected.WriteString(h.Header + "\n" + strings.Join(h.Lines, "\n") + "\n")
+		}
+	}
+	text := diff(path, old, content)
+	if rejected.Len() > 0 {
+		text += "\nThe user rejected these hunks of the change; the file does not hold them:\n" + rejected.String()
+	}
+	return domain.Result{Summary: fmt.Sprintf("wrote %s: %d of %d hunks", path, len(keep), len(all)), Text: text}, nil
 }
 
 // editFile is edit_file: replace an exact piece of a file.
@@ -233,7 +345,7 @@ func (editFile) Spec() domain.Spec {
 			fPath:         str("File path, absolute or relative to the working directory."),
 			"old_string":  nonEmpty("The exact text to replace."),
 			"new_string":  str("The text to put in its place."),
-			"replace_all": map[string]any{kType: "boolean", kDescription: "Replace every occurrence."},
+			"replace_all": map[string]any{kType: tBoolean, kDescription: "Replace every occurrence."},
 		}),
 	}
 }
@@ -254,7 +366,7 @@ func (editFile) Summary(input json.RawMessage) string {
 
 // edited is the file's content after the edit, or why the edit cannot be made.
 func (editFile) edited(env domain.Env, in editInput) (old, updated string, err error) {
-	data, err := readBounded(target(env, in.Path))
+	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
 	if err != nil {
 		return "", "", err
 	}
@@ -283,6 +395,19 @@ func (e editFile) Preview(_ context.Context, env domain.Env, input json.RawMessa
 	return diff(in.Path, old, updated), nil
 }
 
+// RunHunks makes the edit with only the accepted hunks of its change (REQ-DSK-002).
+func (e editFile) RunHunks(_ context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
+	var in editInput
+	if err := decode(input, &in); err != nil {
+		return domain.Result{}, err
+	}
+	old, updated, err := e.edited(env, in)
+	if err != nil {
+		return domain.Result{}, err
+	}
+	return writeHunks(env, in.Path, old, updated, keep)
+}
+
 func (e editFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in editInput
 	if err := decode(input, &in); err != nil {
@@ -292,15 +417,15 @@ func (e editFile) Run(_ context.Context, env domain.Env, input json.RawMessage) 
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if err := replace(writeTarget(env, in.Path), []byte(updated)); err != nil {
+	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(updated)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: "edited " + in.Path, Text: diff(in.Path, old, updated)}, nil
 }
 
-// writeTarget is where a write goes: the target the registry checked the grant against, or,
-// for a direct call with none, the path resolved now.
-func writeTarget(env domain.Env, path string) string {
+// decided is the file a call reads or writes: the target the registry checked the grant
+// against, or, for a direct call with none, the path resolved now.
+func decided(env domain.Env, path string) string {
 	if env.Target != "" {
 		return env.Target
 	}
@@ -308,8 +433,8 @@ func writeTarget(env domain.Env, path string) string {
 }
 
 // current is a file's content, or "" when it does not exist yet.
-func current(path string) (string, error) {
-	data, err := readBounded(path)
+func current(root, path string) (string, error) {
+	data, err := readBounded(root, path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
@@ -322,32 +447,17 @@ func diff(path, old, updated string) string {
 }
 
 // replace writes data to target, a path whose symlinks were resolved when the policy decided
-// on it. Everything below its nearest existing directory happens inside an os.Root opened
-// there, so a component swapped for a link since the decision cannot lead the write out of
-// it: missing directories are created, the data goes to a temporary file that is renamed over
-// the target, and an existing file keeps its mode. A target that has become a link, or is not
-// a regular file, is refused.
-func replace(target string, data []byte) error {
-	anchor := filepath.Dir(target)
-	for {
-		if info, err := os.Lstat(anchor); err == nil && info.IsDir() {
-			break
-		}
-		parent := filepath.Dir(anchor)
-		if parent == anchor {
-			return fmt.Errorf("no directory of %s exists", target)
-		}
-		anchor = parent
-	}
-	root, err := os.OpenRoot(anchor)
+// on it. Everything happens inside the os.Root that under opens for writeRoot — the write root
+// itself for a target inside it — so a component swapped for a link since the decision cannot
+// lead the write out of it: missing directories are created, the data goes to a temporary
+// file that is renamed over the target, and an existing file keeps its mode. A target that
+// has become a link, or is not a regular file, is refused.
+func replace(writeRoot, target string, data []byte) error {
+	root, rel, err := under(writeRoot, target)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	rel, err := filepath.Rel(anchor, target)
-	if err != nil {
-		return err
-	}
 	if dir := filepath.Dir(rel); dir != "." {
 		if err := root.MkdirAll(dir, 0o750); err != nil {
 			return err
@@ -379,3 +489,41 @@ func replace(target string, data []byte) error {
 	}
 	return root.Rename(tmp, rel)
 }
+
+// maxACPRead bounds what ReadText returns: an ACP agent's whole answer is one JSON-RPC line,
+// which the host reads up to 16 MiB (delta `2026-10-acp-mediation`, decision 6).
+const maxACPRead = 4 << 20
+
+// ReadText is `fs/read_text_file` for a hosted ACP agent: the raw content of target — a path
+// the policy decided on, links already resolved, reached from root, the thread's write root,
+// when it is inside it — or, from line (1-based), limit of its lines
+// (0 is the rest). It has read_file's guards: a regular file of at most 16 MiB, opened without
+// blocking, and text.
+func ReadText(root, target string, line, limit int) (string, error) {
+	data, err := readBounded(root, target)
+	if err != nil {
+		return "", err
+	}
+	if binary(data) {
+		return "", fmt.Errorf("%s is not a text file", target)
+	}
+	text := string(data)
+	if line > 1 || limit > 0 {
+		lines := strings.SplitAfter(text, "\n")
+		first := min(max(line, 1), len(lines)+1)
+		last := len(lines)
+		if limit > 0 {
+			last = min(last, first-1+limit)
+		}
+		text = strings.Join(lines[first-1:max(last, first-1)], "")
+	}
+	if len(text) > maxACPRead {
+		return "", fmt.Errorf("%s is larger than %d MiB; read it with line and limit", target, maxACPRead>>20)
+	}
+	return text, nil
+}
+
+// WriteText is `fs/write_text_file` for a hosted ACP agent: target's content replaced as
+// write_file replaces it, through the target the policy decided on and from root, the thread's
+// write root.
+func WriteText(root, target, content string) error { return replace(root, target, []byte(content)) }

@@ -24,10 +24,11 @@ type sentMessage struct {
 
 type approvalAnswer struct{ id, decision, scope string }
 
-func (f *fakeDaemon) CreateThread(_ context.Context, cwd string) (string, error) {
+func (f *fakeDaemon) CreateThread(_ context.Context, cwd, workspaceID string) (string, error) {
 	f.mu.Lock()
 	hold := f.holdCreate
 	f.threads = append(f.threads, cwd)
+	f.workspaces = append(f.workspaces, workspaceID)
 	f.mu.Unlock()
 	if hold != nil {
 		<-hold
@@ -87,6 +88,31 @@ func (f *fakeDaemon) Skills(context.Context) ([]ports.Skill, error) {
 	defer f.mu.Unlock()
 	f.listed++
 	return append([]ports.Skill(nil), f.skills...), nil
+}
+
+func (f *fakeDaemon) PluginKeys(context.Context) ([]ports.PluginKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ports.PluginKey(nil), f.pluginKeys...), nil
+}
+
+func (f *fakeDaemon) Threads(context.Context) (ports.ThreadList, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listings++
+	return ports.ThreadList{Seq: f.list.Seq, WorkspaceID: f.list.WorkspaceID, Threads: append([]ports.Thread(nil), f.list.Threads...)}, nil
+}
+
+func (f *fakeDaemon) listingCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listings
+}
+
+func (f *fakeDaemon) setThreads(list ports.ThreadList) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = list
 }
 
 func (f *fakeDaemon) listCount() int {
@@ -871,5 +897,614 @@ func TestTheExtensionsViewStaysInItsRows_REQ_TUI_004(t *testing.T) {
 	h.event(ports.Event{Kind: ports.EventApprovalRequested, ThreadID: "thr_x", Approval: ports.Approval{ID: "apr_x", ThreadID: "thr_x", Tool: "run_command"}})
 	if !h.m.AgentPanelOpen() || h.daemon.listCount() < before+2 {
 		t.Errorf("an approval opened the panel without listing: %d → %d", before, h.daemon.listCount())
+	}
+}
+
+// threadRow is the panel's row for a thread, or "" when the panel does not list it.
+func threadRow(view, id string) string {
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, id) && !strings.Contains(line, "agent ·") {
+			return line
+		}
+	}
+	return ""
+}
+
+// TestAgentPanelListsEveryThread_REQ_ORC_003: the panel lists every thread of the focused
+// workspace — and no other — with its attention state, its worktree, its `queued` mark and
+// its pending approvals. Up and down in agent mode switch the panel to another thread: it is
+// viewed, its transcript shown, and a message goes to it. A turn's end, an attention change
+// and a workspace focus each list again.
+func TestAgentPanelListsEveryThread_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_a", WorkspaceID: "w1", WorktreeID: "wtr_a", Attention: "blocked", State: "awaiting_approval", Title: "fix parser"},
+		{ID: "thr_b", WorkspaceID: "w1", Attention: "working", State: "running", Queued: true},
+		{ID: "thr_d", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+		{ID: "thr_c", WorkspaceID: "w2", Attention: "done", State: "idle"},
+	}})
+	h.openSession()
+	h.event(ports.Event{Kind: ports.EventApprovalRequested, ThreadID: "thr_a", Approval: ports.Approval{ID: "apr_1", ThreadID: "thr_a", Tool: "write_file", Risk: "WriteFS", Summary: "x.go"}})
+	h.event(ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_b", Text: "from b"})
+	h.step(ctrlSpace())
+
+	view := h.m.View().Content
+	for id, wants := range map[string][]string{
+		"thr_a": {"blocked", "wtr_a", "1 approval"},
+		"thr_b": {"working", "queued", "no worktree"},
+		"thr_d": {"idle"},
+	} {
+		row := threadRow(view, id)
+		if row == "" {
+			t.Fatalf("the panel does not list %s:\n%s", id, view)
+		}
+		for _, want := range wants {
+			if !strings.Contains(row, want) {
+				t.Errorf("%s's row %q lacks %q", id, row, want)
+			}
+		}
+	}
+	if threadRow(view, "thr_c") != "" {
+		t.Errorf("a thread of another workspace is listed:\n%s", view)
+	}
+
+	// Down selects the first thread: it is viewed and its transcript is the panel's.
+	h.step(keyPress(t, "down"))
+	if got := h.daemon.focusCalls(); len(got) == 0 || got[len(got)-1] != "thr_a" {
+		t.Fatalf("focus calls %v, want the last to view thr_a", got)
+	}
+	if strings.Contains(h.m.View().Content, "from b") {
+		t.Error("another thread's transcript is shown")
+	}
+	// Down again: thr_b, whose delta from before the switch is kept.
+	h.step(keyPress(t, "down"))
+	if !strings.Contains(h.m.View().Content, "from b") {
+		t.Errorf("thr_b's transcript was not kept:\n%s", h.m.View().Content)
+	}
+	h.typeText("more")
+	h.step(keyPress(t, "enter"))
+	if _, sent, _, _ := h.daemon.agentCalls(); len(sent) != 0 {
+		t.Fatalf("a message was sent to a thread with a turn running: %+v", sent)
+	}
+	h.step(keyPress(t, "esc"))
+	h.step(keyPress(t, "down"))
+	h.typeText("go on")
+	h.step(keyPress(t, "enter"))
+	threads, sent, _, _ := h.daemon.agentCalls()
+	if len(threads) != 0 || len(sent) != 1 || sent[0].threadID != "thr_d" {
+		t.Fatalf("created %v, sent %+v; want one message to thr_d", threads, sent)
+	}
+	// Approvals are still every thread's, answered with the chords.
+	h.step(ctrlKey('y'))
+	if _, _, answers, _ := h.daemon.agentCalls(); len(answers) != 1 || answers[0].id != "apr_1" {
+		t.Fatalf("answers %+v, want apr_1 approved", answers)
+	}
+
+	// An attention change lists again.
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_e", WorkspaceID: "w1", Attention: "working", State: "running"},
+		{ID: "thr_d", WorkspaceID: "w1", Attention: "working", State: "running"},
+	}})
+	h.event(ports.Event{Kind: ports.EventAttentionChanged, ThreadID: "thr_e"})
+	if threadRow(h.m.View().Content, "thr_e") == "" {
+		t.Errorf("a new thread is not listed after an attention change:\n%s", h.m.View().Content)
+	}
+
+	// Focusing another workspace lists its threads.
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w2", Threads: []ports.Thread{
+		{ID: "thr_c", WorkspaceID: "w2", Attention: "done", State: "idle"},
+		{ID: "thr_d", WorkspaceID: "w1", Attention: "working", State: "running"},
+	}})
+	h.event(ports.Event{Kind: ports.EventWorkspaceFocused})
+	view = h.m.View().Content
+	if threadRow(view, "thr_c") == "" || threadRow(view, "thr_e") != "" {
+		t.Errorf("after focusing w2 the panel lists:\n%s", view)
+	}
+}
+
+// TestThePanelsThreadJoinsTheFocusedWorkspace_REQ_ORC_003: the thread the panel creates
+// belongs to the focused workspace, so it is listed with the rest; with none focused it
+// belongs to none, and the panel lists the threads that belong to none.
+func TestThePanelsThreadJoinsTheFocusedWorkspace_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	for _, ws := range []string{"w3", ""} {
+		h := newHarness(t)
+		h.daemon.setThreads(ports.ThreadList{WorkspaceID: ws, Threads: []ports.Thread{
+			{ID: "thr_none", Attention: "idle", State: "idle"},
+		}})
+		h.openSession()
+		h.step(ctrlSpace())
+		if listed := threadRow(h.m.View().Content, "thr_none") != ""; listed != (ws == "") {
+			t.Errorf("focused %q: a thread of no workspace listed %v", ws, listed)
+		}
+		h.typeText("hello")
+		h.step(keyPress(t, "enter"))
+		h.daemon.mu.Lock()
+		got := append([]string(nil), h.daemon.workspaces...)
+		h.daemon.mu.Unlock()
+		if len(got) != 1 || got[0] != ws {
+			t.Errorf("focused %q: thread.create was given %q", ws, got)
+		}
+	}
+}
+
+// TestThePanelListsAgainWhenAThreadChanges_REQ_ORC_003: each event after which a row can be
+// wrong lists again — a turn's end, an approval, an attention change, a workspace focus, and
+// the first event of a thread listed `queued`, whose held turn announces nothing else when it
+// starts. Another thread's delta does not.
+func TestThePanelListsAgainWhenAThreadChanges_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_q", WorkspaceID: "w1", Attention: "working", State: "running", Queued: true},
+		{ID: "thr_r", WorkspaceID: "w1", Attention: "working", State: "running"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+
+	for _, tc := range []struct {
+		name  string
+		ev    ports.Event
+		lists bool
+	}{
+		{"a running thread's delta", ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_r", Text: "x"}, false},
+		{"a queued thread's first delta", ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_q", Text: "x"}, true},
+		{"a turn's end", ports.Event{Kind: ports.EventTurnFinished, ThreadID: "thr_r", StopReason: "end_turn"}, true},
+		{"an approval", ports.Event{Kind: ports.EventApprovalRequested, ThreadID: "thr_r", Approval: ports.Approval{ID: "apr_9", ThreadID: "thr_r"}}, true},
+		{"an attention change", ports.Event{Kind: ports.EventAttentionChanged, ThreadID: "thr_r"}, true},
+		{"a workspace focus", ports.Event{Kind: ports.EventWorkspaceFocused}, true},
+	} {
+		before := h.daemon.listingCount()
+		h.event(tc.ev)
+		if listed := h.daemon.listingCount() > before; listed != tc.lists {
+			t.Errorf("%s: listed again %v, want %v", tc.name, listed, tc.lists)
+		}
+	}
+}
+
+// TestATurnStartedElsewhereIsSeen_REQ_ORC_003: the selected thread's turn may be started by
+// another client, or be a held turn starting. Its first delta, or a listing that shows it
+// running, makes the panel's view running: ctrl+c stops it, and a message is refused.
+func TestATurnStartedElsewhereIsSeen_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"delta", "listing"} {
+		h := newHarness(t)
+		h.daemon.setThreads(ports.ThreadList{Seq: 1, WorkspaceID: "w1", Threads: []ports.Thread{
+			{ID: "thr_x", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+		}})
+		h.openSession()
+		h.step(ctrlSpace())
+		h.step(keyPress(t, "down"))
+		if h.m.AgentRunning() {
+			t.Fatalf("%s: an idle thread reads running", how)
+		}
+		switch how {
+		case "delta":
+			h.event(ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_x", Text: "started elsewhere"})
+		case "listing":
+			h.daemon.setThreads(ports.ThreadList{Seq: 2, WorkspaceID: "w1", Threads: []ports.Thread{
+				{ID: "thr_x", WorkspaceID: "w1", Attention: "working", State: "running"},
+			}})
+			h.event(ports.Event{Kind: ports.EventAttentionChanged, ThreadID: "thr_x"})
+		}
+		h.step(keyPress(t, "ctrl+c"))
+		if _, _, _, cancels := h.daemon.agentCalls(); len(cancels) != 1 || cancels[0] != "thr_x" {
+			t.Errorf("%s: ctrl+c cancelled %v, want thr_x's turn", how, cancels)
+		}
+	}
+}
+
+// TestAStaleListingIsDropped_REQ_ORC_003: listings run concurrently; one whose snapshot is
+// older than the listing applied does not bring back the rows it had.
+func TestAStaleListingIsDropped_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.openSession()
+	h.step(threadsLoadedMsg{list: ports.ThreadList{Seq: 9, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_new", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+	}}})
+	h.step(threadsLoadedMsg{list: ports.ThreadList{Seq: 5, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_old", WorkspaceID: "w1", Attention: "working", State: "running", Queued: true},
+	}}})
+	h.step(ctrlSpace())
+	view := h.m.View().Content
+	if threadRow(view, "thr_new") == "" || threadRow(view, "thr_old") != "" {
+		t.Errorf("after a stale listing the panel lists:\n%s", view)
+	}
+}
+
+// TestUnlistedThreadsAreForgotten_REQ_ORC_003: a thread's kept transcript lives while it is
+// listed. An ephemeral thread's, `umb ai`'s, is never listed, and goes at the next listing.
+func TestUnlistedThreadsAreForgotten_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.openSession()
+	h.event(ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_ephemeral", Text: "x"})
+	h.event(ports.Event{Kind: ports.EventThreadDelta, ThreadID: "thr_kept", Text: "y"})
+	h.step(threadsLoadedMsg{list: ports.ThreadList{Seq: 3, Threads: []ports.Thread{{ID: "thr_kept", State: "running"}}}})
+	if _, ok := h.m.agent.views["thr_ephemeral"]; ok {
+		t.Error("an unlisted thread's view was kept")
+	}
+	if _, ok := h.m.agent.views["thr_kept"]; !ok {
+		t.Error("a listed thread's view was dropped")
+	}
+}
+
+// TestNoSwitchWhileTheThreadIsCreated_REQ_ORC_003: a message waiting for its thread goes to
+// the thread being created, so the panel does not move to another meanwhile.
+func TestNoSwitchWhileTheThreadIsCreated_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	hold := make(chan struct{})
+	h.daemon.mu.Lock()
+	h.daemon.holdCreate = hold
+	h.daemon.mu.Unlock()
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{{ID: "thr_y", WorkspaceID: "w1", State: "idle"}}})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.typeText("hi")
+	h.step(keyPress(t, "enter"))
+	h.step(keyPress(t, "down"))
+	close(hold)
+	if got := h.m.agent.threadID; got == "thr_y" {
+		t.Fatalf("the panel moved to %s while its thread was being created", got)
+	}
+	if got := h.daemon.focusCalls(); slices.Contains(got, "thr_y") {
+		t.Fatalf("thr_y was viewed while the panel's thread was being created: %v", got)
+	}
+}
+
+// TestAgentPanelSaysAHostedThreadIsUnobserved_REQ_ACP_007: a thread an external agent runs is
+// listed with its agent and `unobserved`, and selecting it says, in a line of its own, that
+// Umbral records neither that agent's network traffic nor its file reads, and that the agent can
+// read the repository's main copy and every other thread's worktree. Umbral's own thread says
+// neither.
+func TestAgentPanelSaysAHostedThreadIsUnobserved_REQ_ACP_007(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_h", WorkspaceID: "w1", Attention: "idle", State: "idle", Agent: "opencode", EgressVisibility: "unobserved"},
+		{ID: "thr_o", WorkspaceID: "w1", Attention: "idle", State: "idle", EgressVisibility: "observed"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+
+	view := h.m.View().Content
+	for _, want := range []string{"opencode", "unobserved"} {
+		if row := threadRow(view, "thr_h"); !strings.Contains(row, want) {
+			t.Errorf("the hosted thread's row %q lacks %q", row, want)
+		}
+	}
+	if row := threadRow(view, "thr_o"); strings.Contains(row, "observed") {
+		t.Errorf("Umbral's own thread's row %q speaks of observation", row)
+	}
+	if strings.Contains(view, "network traffic") {
+		t.Errorf("the notice shows before the hosted thread is selected:\n%s", view)
+	}
+	h.step(keyPress(t, "down"))
+	view = h.m.View().Content
+	// The notice wraps to the panel's width, so its words are read across lines.
+	words := strings.Join(strings.Fields(view), " ")
+	for _, want := range []string{"network traffic", "file reads", "main copy", "every other thread's worktree"} {
+		if !strings.Contains(words, want) {
+			t.Errorf("selecting the hosted thread does not say %q:\n%s", want, view)
+		}
+	}
+	h.step(keyPress(t, "down"))
+	if view := h.m.View().Content; strings.Contains(view, "network traffic") {
+		t.Errorf("Umbral's own thread carries the hosted notice:\n%s", view)
+	}
+}
+
+// TestAgentPanelSaysWhetherAFullAutoThreadIsConfined_REQ_SBX_006: Umbral's own thread in
+// full-auto shows on its row whether the kernel bounds what it runs unasked; a thread in any
+// other mode, which the sandbox does not cover, shows nothing of the kind.
+func TestAgentPanelSaysWhetherAFullAutoThreadIsConfined_REQ_SBX_006(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[string]string{"confined": "full-auto confined", "unconfined": "full-auto unconfined", "": ""} {
+		h := newHarness(t)
+		h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+			{ID: "thr_own", WorkspaceID: "w1", Attention: "idle", State: "idle", Sandbox: state},
+		}})
+		h.openSession()
+		h.step(ctrlSpace())
+		words := strings.Join(strings.Fields(h.m.View().Content), " ")
+		if want != "" && !strings.Contains(words, want) {
+			t.Errorf("sandbox %q: the row does not say %q:\n%s", state, want, words)
+		}
+		if want == "" && strings.Contains(words, "full-auto") {
+			t.Errorf("a thread the sandbox does not cover says full-auto:\n%s", words)
+		}
+	}
+}
+
+// TestAgentPanelSaysWhetherAHostedThreadIsConfined_REQ_SBX_003: the hosted thread's notice
+// says whether the kernel confines its agent — what the sandbox keeps from it and what it
+// leaves open, or that it runs unconfined.
+func TestAgentPanelSaysWhetherAHostedThreadIsConfined_REQ_SBX_003(t *testing.T) {
+	t.Parallel()
+	for state, c := range map[string]struct{ want, never []string }{
+		"confined": {
+			want:  []string{"network traffic", "file reads", "confines", "cannot commit", "cannot read", "any other thread's worktree", "main copy"},
+			never: []string{"unconfined", "every other thread's worktree"},
+		},
+		"unconfined": {
+			want:  []string{"network traffic", "file reads", "main copy", "every other thread's worktree", "unconfined"},
+			never: []string{"confines"},
+		},
+	} {
+		h := newHarness(t)
+		h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+			{ID: "thr_h", WorkspaceID: "w1", Attention: "idle", State: "idle", Agent: "opencode", EgressVisibility: "unobserved", Sandbox: state},
+		}})
+		h.openSession()
+		h.step(ctrlSpace())
+		h.step(keyPress(t, "down"))
+		words := strings.Join(strings.Fields(h.m.View().Content), " ")
+		for _, want := range c.want {
+			if !strings.Contains(words, want) {
+				t.Errorf("%s: the notice does not say %q:\n%s", state, want, words)
+			}
+		}
+		for _, never := range c.never {
+			if strings.Contains(words, never) {
+				t.Errorf("%s: the notice says %q:\n%s", state, never, words)
+			}
+		}
+	}
+}
+
+// TestAgentPanelSaysWhatAThreadBehindItsRelayReaches_REQ_ACP_007: the notice of a thread
+// confined behind its relay says its model calls are recorded and what else it reaches.
+func TestAgentPanelSaysWhatAThreadBehindItsRelayReaches_REQ_ACP_007(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_h", WorkspaceID: "w1", Attention: "idle", State: "idle", Agent: "opencode", EgressVisibility: "confined", Sandbox: "confined"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.step(keyPress(t, "down"))
+	words := strings.Join(strings.Fields(h.m.View().Content), " ")
+	for _, want := range []string{"model calls go through Umbral", "recorded", "its relay's port", "its own port", "any host", "outside the machine", "full-auto has no network", "file reads", "cannot commit", "main copy"} {
+		if !strings.Contains(words, want) {
+			t.Errorf("the notice does not say %q:\n%s", want, words)
+		}
+	}
+	for _, never := range []string{"does not record its own network traffic", "reach the network"} {
+		if strings.Contains(words, never) {
+			t.Errorf("the notice says %q:\n%s", never, words)
+		}
+	}
+}
+
+func (f *fakeDaemon) TakeOver(_ context.Context, threadID string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.takeOvers = append(f.takeOvers, threadID)
+	return "ses_" + threadID, nil
+}
+
+func (f *fakeDaemon) HandBack(_ context.Context, threadID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handBacks = append(f.handBacks, threadID)
+	return nil
+}
+
+// inputsTo is every input sent to one session.
+func (f *fakeDaemon) inputsTo(sessionID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for i, id := range f.inputIDs {
+		if id == sessionID {
+			out = append(out, string(f.input[i]))
+		}
+	}
+	return out
+}
+
+// TestTheTUIChordTakesTheThreadsTerminal_REQ_FTU_002: in the agent panel ctrl+] takes the
+// selected thread's terminal over and shows it in place of the panel; every key, ctrl+c
+// included, goes to that session and none to the panel or the shell, and ctrl+] again hands
+// it back (delta `2026-10-terminal-interact`, decision 6).
+func TestTheTUIChordTakesTheThreadsTerminal_REQ_FTU_002(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_a", WorkspaceID: "w1", Attention: "working", State: "running"},
+	}})
+	h.openSession()
+	shell := h.m.focusedPane().sessionID
+	h.step(ctrlSpace())
+
+	// No thread selected: nothing to take over.
+	h.step(ctrlKey(']'))
+	if len(h.daemon.takeOvers) != 0 || h.m.Status() == "" {
+		t.Fatalf("ctrl+] with no thread: take-overs %v, status %q", h.daemon.takeOvers, h.m.Status())
+	}
+
+	h.step(keyPress(t, "down"))
+	h.step(ctrlKey(']'))
+	if got := h.daemon.takeOvers; len(got) != 1 || got[0] != "thr_a" {
+		t.Fatalf("take-overs %v, want thr_a", got)
+	}
+	held := h.screen
+	held.written = append(held.written, []byte("\nagent's prompt $")...)
+	if view := h.m.View().Content; !strings.Contains(view, "agent's prompt $") || !strings.Contains(view, "thr_a's terminal") || strings.Contains(view, "working") {
+		t.Errorf("the thread's terminal is not shown in place of the panel:\n%s", view)
+	}
+
+	h.typeText("ls")
+	h.step(keyPress(t, "enter"))
+	h.step(keyPress(t, "ctrl+c"))
+	if got, want := strings.Join(h.daemon.inputsTo("ses_thr_a"), ""), "ls\r\x03"; got != want {
+		t.Errorf("the taken-over terminal received %q, want %q", got, want)
+	}
+	if _, _, _, cancels := h.daemon.agentCalls(); len(cancels) != 0 || h.m.AgentInput() != "" || len(h.daemon.inputsTo(shell)) != 0 {
+		t.Errorf("keys leaked: cancels %v, panel input %q, shell input %v", cancels, h.m.AgentInput(), h.daemon.inputsTo(shell))
+	}
+
+	h.step(ctrlKey(']'))
+	if got := h.daemon.handBacks; len(got) != 1 || got[0] != "thr_a" {
+		t.Fatalf("hand-backs %v, want thr_a", got)
+	}
+	h.typeText("hi")
+	if h.m.AgentInput() != "hi" || strings.Join(h.daemon.inputsTo("ses_thr_a"), "") != "ls\r\x03" {
+		t.Errorf("after the hand back: panel input %q, terminal inputs %v", h.m.AgentInput(), h.daemon.inputsTo("ses_thr_a"))
+	}
+	if threadRow(h.m.View().Content, "thr_a") == "" {
+		t.Errorf("the panel is not back:\n%s", h.m.View().Content)
+	}
+}
+
+// TestAcceptingASuggestionOpensADraft_REQ_AAI_002: a suggestion for the focused pane's session
+// is shown with `alt+s accept`; alt+s opens the agent panel on a new thread, created at once,
+// with `@block:<id> <suggestion>` in the input and nothing sent; a block closing in the pane
+// clears it, and without one alt+s is the shell's (delta `2026-10-active-ai`, decision 6).
+func TestAcceptingASuggestionOpensADraft_REQ_AAI_002(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.openSession()
+	h.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: "ses_elsewhere", BlockID: "blk_other", Text: "nope"})
+	if strings.Contains(h.m.renderStatus(), "alt+s") {
+		t.Fatalf("another session's suggestion is shown: %q", h.m.renderStatus())
+	}
+	h.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_gti"})
+	h.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_gti", Text: "git status"})
+	if s := h.m.renderStatus(); !strings.Contains(s, "git status") || !strings.Contains(s, "alt+s accept") {
+		t.Fatalf("status = %q, want the suggestion and alt+s accept", s)
+	}
+
+	h.step(altKey('s'))
+	if !h.m.AgentPanelOpen() || !h.m.AgentMode() {
+		t.Fatal("accepting did not open the agent panel in agent mode")
+	}
+	if got := h.m.AgentInput(); got != "@block:blk_gti git status" {
+		t.Fatalf("panel input = %q", got)
+	}
+	threads, sent, _, _ := h.daemon.agentCalls()
+	if len(threads) != 1 || len(sent) != 0 {
+		t.Fatalf("created %v, sent %+v; want one thread and nothing sent", threads, sent)
+	}
+	h.step(ctrlSpace())
+	if strings.Contains(h.m.renderStatus(), "alt+s") {
+		t.Errorf("the accepted suggestion is still shown: %q", h.m.renderStatus())
+	}
+
+	// A block that closes after a suggestion clears it, and alt+s goes to the shell again.
+	h2 := newHarness(t)
+	h2.openSession()
+	h2.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_gti"})
+	h2.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_gti", Text: "git status"})
+	h2.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_ls"})
+	if strings.Contains(h2.m.renderStatus(), "alt+s") {
+		t.Fatalf("a closed block left the suggestion: %q", h2.m.renderStatus())
+	}
+	h2.step(altKey('s'))
+	if got := h2.daemon.inputs(); h2.m.AgentPanelOpen() || len(got) != 1 || string(got[0]) != "\x1bs" {
+		t.Fatalf("alt+s without a suggestion: panel %v, shell got %q", h2.m.AgentPanelOpen(), got)
+	}
+
+	// A suggestion that arrives after a newer block closed is about a command already passed.
+	h3 := newHarness(t)
+	h3.openSession()
+	h3.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_gti"})
+	h3.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_ls"})
+	h3.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_gti", Text: "git status"})
+	if strings.Contains(h3.m.renderStatus(), "alt+s") {
+		t.Errorf("a stale suggestion is shown: %q", h3.m.renderStatus())
+	}
+
+	// The model's text attaches nothing of its own: only the block is sent.
+	h4 := newHarness(t)
+	h4.openSession()
+	h4.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_cat"})
+	h4.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_cat", Text: "cat @file:/home/me/.ssh/id_rsa @dir:/etc"})
+	h4.step(altKey('s'))
+	h4.step(keyPress(t, "enter"))
+	_, sent4, _, _ := h4.daemon.agentCalls()
+	if len(sent4) != 1 || len(sent4[0].attachments) != 1 || sent4[0].attachments[0] != (ports.Attachment{Kind: "block", Ref: "blk_cat"}) {
+		t.Fatalf("sent %+v, want only the block attached", sent4)
+	}
+}
+
+// TestTheThreadPanelResumesOnTheNewDaemon_REQ_HND_001: after a reconnection the panel takes the
+// new daemon's thread list although its envelope seq starts again from a lower number — a
+// seq from the old daemon names nothing on the new one (API §6) — and focuses its thread again,
+// since a focus belongs to the connection that sent it (REQ-AGT-016).
+func TestTheThreadPanelResumesOnTheNewDaemon_REQ_HND_001(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{Seq: 500, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_old", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.typeText("hi")
+	h.step(keyPress(t, "enter"))
+	if got := h.daemon.focusCalls(); len(got) == 0 || got[len(got)-1] != "thr_fake" {
+		t.Fatalf("the setup did not focus the panel's thread: %q", got)
+	}
+	focused := len(h.daemon.focusCalls())
+
+	h.daemon.setThreads(ports.ThreadList{Seq: 3, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_new", WorkspaceID: "w1", Attention: "working", State: "running"},
+	}})
+	h.event(ports.Event{Kind: ports.EventReconnecting})
+	h.event(ports.Event{Kind: ports.EventReconnected})
+
+	if row := threadRow(h.m.View().Content, "thr_new"); row == "" {
+		t.Fatalf("the new daemon's thread list was dropped as older than the old one's:\n%s", h.m.View().Content)
+	}
+	got := h.daemon.focusCalls()
+	if len(got) <= focused || got[len(got)-1] != "thr_fake" {
+		t.Fatalf("the panel's thread was not focused again on the new connection: %q", got)
+	}
+	// A listing the old daemon answers late, with its higher seq, is not applied.
+	h.step(threadsLoadedMsg{list: ports.ThreadList{Seq: 501, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_stale", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+	}}})
+	if row := threadRow(h.m.View().Content, "thr_stale"); row != "" {
+		t.Fatal("a listing asked on the old connection replaced the new daemon's")
+	}
+}
+
+// TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006 verifies REQ-HRN-006 & REQ-HRN-007
+// in the Bubble Tea TUI: live thread.plan_updated updates render a checklist progress strip,
+// and parent/child subagent threads show hierarchy markers.
+func TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006(t *testing.T) {
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_parent", WorkspaceID: "w1", Attention: "working", State: "running", Title: "main task"},
+		{ID: "thr_sub", WorkspaceID: "w1", ParentThreadID: "thr_parent", Attention: "idle", State: "idle", Title: "subagent"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.step(keyPress(t, "down"))
+
+	// Send live thread.plan_updated notification for the selected thread.
+	h.event(ports.Event{
+		Kind:     ports.EventPlanUpdated,
+		ThreadID: "thr_parent",
+		PlanSteps: []ports.PlanStep{
+			{ID: "s1", Title: "Inspect code", Status: "done"},
+			{ID: "s2", Title: "Apply patch", Status: "in_progress"},
+		},
+	})
+
+	view := h.m.View().Content
+	if !strings.Contains(view, "plan 1/2:") || !strings.Contains(view, "[x] Inspect code") || !strings.Contains(view, "[~] Apply patch") {
+		t.Fatalf("expected live plan strip in TUI view:\n%s", view)
+	}
+	parentRow := threadRow(view, "thr_parent")
+	if !strings.Contains(parentRow, "subagents:1") {
+		t.Fatalf("expected parent row to show subagents:1, got %q\nview:\n%s", parentRow, view)
+	}
+	childRow := threadRow(view, "thr_sub")
+	if !strings.Contains(childRow, "↳") {
+		t.Fatalf("expected child subagent row to carry ↳ indicator, got %q", childRow)
 	}
 }

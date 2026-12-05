@@ -48,6 +48,7 @@ walked through.
 | 11 | Resize the window with the panel open | Panes and panel follow; the shell's `tput cols` agrees, and no row of the panel wraps or loses its last character. | |
 | 12 | Ask for a write, and with the approval pending quit the TUI (ctrl+q); start it again | The approval is still listed and the panel opens on it; ctrl+x answers it. | |
 | 13 | From another terminal run `umb notify "build done" --source qa --body "all green"`, then press a key in the TUI and run `umb pane report_state blocked --source qa-hook --agent claude --message "approve?"` against one of its panes | `umb` prints `shown` both times, and the status line shows `build done — all green`, then `claude needs you — approve?`. Run the first command six times within a minute: the sixth prints `not shown: rate_limited`. (delta `2026-10-notifications`) | |
+| 14 | From another terminal run `umb mcp add files -- npx -y @modelcontextprotocol/server-filesystem /tmp`, then press ctrl+space | The panel's `mcp:` row shows `files connected, N tools held (ctrl+w)`. ctrl+w shows every tool's name, description and schema and a `sha256:` digest. Typing `y` and Enter trusts nothing. ctrl+v closes the view with `trusted files`, and the row no longer says held. A listing too big for the panel says to use `umb mcp trust files` and ctrl+v trusts nothing. (T-HRD-39) | |
 
 ## Known limits of this panel
 

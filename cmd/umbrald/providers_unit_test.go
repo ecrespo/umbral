@@ -32,6 +32,20 @@ func (k *fakeKeyring) Get(context.Context, string) (string, error) {
 	return "", secdomain.ErrSecretNotFound
 }
 
+func (k *fakeKeyring) Set(context.Context, string, string) error {
+	if !k.up {
+		return secdomain.ErrKeyringUnavailable
+	}
+	return nil
+}
+
+func (k *fakeKeyring) Delete(context.Context, string) error {
+	if !k.up {
+		return secdomain.ErrKeyringUnavailable
+	}
+	return secdomain.ErrSecretNotFound
+}
+
 func writeConfigFile(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)

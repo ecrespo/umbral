@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"iter"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/agents"
@@ -14,6 +17,8 @@ import (
 	"github.com/ecrespo/umbral/internal/context/adapters/skills"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
+	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
 	"github.com/ecrespo/umbral/internal/llmgw"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
@@ -25,6 +30,7 @@ import (
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/tools/adapters/builtin"
 	"github.com/ecrespo/umbral/internal/tools/adapters/registry"
+	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
 
 // agentDeps is what the agent runtime is built from.
@@ -35,9 +41,11 @@ type agentDeps struct {
 	gateway  *gateway
 	egress   llmports.EgressLog
 	terminal sessports.AgentTerminal
-	blocks   *sessions.Reader
-	metrics  *obs.Metrics
-	tracer   agentsports.Tracer
+	// keys drives the same PTY for terminal_interact (T-F2-20).
+	keys    sessports.AgentKeys
+	blocks  *sessions.Reader
+	metrics *obs.Metrics
+	tracer  agentsports.Tracer
 	// maxCost is the thread cost cap now in force, in micro-USD (REQ-AGT-008).
 	maxCost func() int64
 	// redact and policy are the rules in force (REQ-SEC-010).
@@ -46,8 +54,17 @@ type agentDeps struct {
 	// stallLocal and stallRemote are `[waits]`'s stall windows (REQ-AUT-008); zero takes
 	// the runtime's defaults.
 	stallLocal, stallRemote time.Duration
+	// maxTurns is `[agents] max_concurrent_turns` (REQ-ORC-002).
+	maxTurns int
 	// skills is the skill store: each turn's catalog and skill_load's reader (T-F1-36).
 	skills *skills.Service
+	// worktrees is the worktree engine a thread's turns run in (T-F2-03).
+	worktrees agentsports.Worktrees
+	// agents hosts the threads created with an `agent` (T-F2-07).
+	agents agentsports.ExternalAgents
+	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
+	harness        harnessports.Runner
+	harnessProfile harnessdomain.Profile
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -58,9 +75,13 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	if err != nil {
 		return nil, nil, err
 	}
+	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
-		Fetch:    builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
-		Terminal: d.terminal,
+		Fetch:     builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
+		Terminal:  d.terminal,
+		Keys:      d.keys,
+		Plans:     runtimePlanUpdater{rt: &rtRef},
+		Subagents: runtimeSubagentRunner{rt: &rtRef},
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog
@@ -85,11 +106,45 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Policy:  d.policy,
 		Skills:  catalog,
 
+		Worktrees: d.worktrees,
+		Agents:    d.agents,
+
 		MaxCostMicroUSD: d.maxCost,
 		StallLocal:      d.stallLocal,
 		StallRemote:     d.stallRemote,
+
+		MaxConcurrentTurns: d.maxTurns,
+		Harness:            d.harness,
+		HarnessProfile:     d.harnessProfile,
 	})
+	if err == nil {
+		rtRef.Store(rt)
+	}
 	return rt, tools, err
+}
+
+type runtimePlanUpdater struct {
+	rt *atomic.Pointer[agents.Runtime]
+}
+
+func (u runtimePlanUpdater) UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error {
+	rt := u.rt.Load()
+	if rt == nil {
+		return errors.New("agents runtime not initialized")
+	}
+	return rt.UpdatePlanJSON(ctx, threadID, stepsJSON)
+}
+
+type runtimeSubagentRunner struct {
+	rt *atomic.Pointer[agents.Runtime]
+}
+
+func (s runtimeSubagentRunner) DelegateSubagent(ctx context.Context, req toolsports.SubagentRequest) (toolsports.SubagentResult, error) {
+	rt := s.rt.Load()
+	if rt == nil {
+		return toolsports.SubagentResult{}, errors.New("agents runtime not initialized")
+	}
+	return rt.DelegateSubagent(ctx, req)
 }
 
 // routerModels is the runtime's model gateway: the router, a thread's model or class.
@@ -99,7 +154,7 @@ type routerModels struct {
 
 func (m routerModels) Stream(ctx context.Context, call agentsports.ModelCall) (iter.Seq2[llmdomain.Event, error], error) {
 	return m.router.Stream(ctx, llmgw.Call{
-		ThreadID: call.ThreadID, TurnID: call.TurnID, Class: call.Class, Model: call.Model, Request: call.Request,
+		ThreadID: call.ThreadID, TurnID: call.TurnID, StepIndex: call.StepIndex, Class: call.Class, Model: call.Model, Request: call.Request,
 	})
 }
 

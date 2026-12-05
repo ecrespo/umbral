@@ -29,6 +29,8 @@ func TestAddConnectsAndSyncsTools_REQ_MCP_002(t *testing.T) {
 		t.Fatalf("add answered %+v", got)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	// Added untrusted, its tools are held until the user trusts it (T-HRD-31).
+	r.trust(t, "gitlab")
 	if !r.sink.has("gitlab") {
 		t.Fatal("the registry never got the server's tools")
 	}
@@ -74,6 +76,7 @@ func TestMcpReconnectBackoff_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 
 	// A call in flight when the process dies gets an error.
 	first := conn.last()
@@ -138,6 +141,7 @@ func TestAReconnectedServerServesAgain_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	conn.last().crash()
 	r.await(t, "gitlab", domain.StateUnavailable)
 	r.await(t, "gitlab", domain.StateConnected)
@@ -155,6 +159,7 @@ func TestASilentServerIsUnavailable_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	silent := conn.last()
 	silent.call = func(ctx context.Context, _ string, _ json.RawMessage) (domain.CallResult, error) {
 		<-ctx.Done()
@@ -186,6 +191,7 @@ func TestACancelledCallLeavesTheServerAlone_REQ_MCP_003(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.await(t, "gitlab", domain.StateConnected)
+	r.trust(t, "gitlab")
 	conn.last().call = func(ctx context.Context, _ string, _ json.RawMessage) (domain.CallResult, error) {
 		<-ctx.Done()
 		return domain.CallResult{}, ctx.Err()
@@ -251,6 +257,7 @@ func TestARemoteCallCarryingASecretIsRefused_REQ_MCP_001(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.await(t, p.Name, domain.StateConnected)
+		r.trust(t, p.Name)
 	}
 	secret := json.RawMessage(`{"token":"ghp_secret"}`)
 	if _, err := r.m.Call(t.Context(), "remote", "get_issue", secret); err == nil {
@@ -324,6 +331,29 @@ func TestAURLCarryingASecretIsRefused_REQ_MCP_001(t *testing.T) {
 	}
 	if list, _ := r.store.List(t.Context()); len(list) != 0 {
 		t.Fatal("the URL was stored")
+	}
+}
+
+// TestCheckRefusesWhatAddWouldAndWritesNothing_REQ_PLG_001: Check answers what Add would for the
+// request alone — a url the redactor changes, a reference the backend refuses — and stores and
+// starts nothing, so a plugin is refused at inspect (delta `2026-10-plugins`, decision 2).
+func TestCheckRefusesWhatAddWouldAndWritesNothing_REQ_PLG_001(t *testing.T) {
+	conn := &fakeConnector{tools: gitTools}
+	r := newRig(t, conn, fakeSecrets{})
+	if err := r.m.Check(t.Context(), domain.AddParams{Name: "web", Transport: domain.TransportHTTP, URL: "https://h/mcp?token=ghp_secret"}); !errors.Is(err, domain.ErrConfigInvalid) {
+		t.Errorf("check of a url carrying a secret = %v, want CONFIG_INVALID", err)
+	}
+	p := stdio("jira")
+	p.EnvRefs = map[string]string{"T": "env:JIRA_TOKEN"}
+	if err := r.m.Check(t.Context(), p); err == nil {
+		t.Error("check accepted an env: reference the backend refuses")
+	}
+	if err := r.m.Check(t.Context(), stdio("gitlab")); err != nil {
+		t.Errorf("check of a valid server = %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if list, _ := r.store.List(t.Context()); len(list) != 0 || conn.count() != 0 {
+		t.Fatalf("check stored %d servers and connected %d", len(list), conn.count())
 	}
 }
 

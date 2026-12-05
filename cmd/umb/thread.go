@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,11 +20,12 @@ const (
 	threadWait   = "wait"
 	threadGet    = "get"
 	threadCancel = "cancel"
+	threadFork   = "fork"
 )
 
-const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] | " +
+const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] | " +
 	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
-	"get THREAD | cancel THREAD"
+	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T]"
 
 // defaultThreadWait is how long `send --wait` and `wait` wait when --timeout is not given. API
 // §8 allows 1 s to 1 h; a turn of a local model on a real task takes minutes.
@@ -45,9 +48,13 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 	mode := fs.String("mode", "", "create: the thread's mode, as the daemon names it (API §4)")
 	title := fs.String("title", "", "create: the thread's title")
 	model := fs.String("model", "", "create: the model, provider/name")
+	agent := fs.String("agent", "", "create: host this configured ACP agent instead of Umbral's own (REQ-ACP-001)")
+	worktree := fs.Bool("worktree", false, "create: give the thread its own git worktree (REQ-WT-001)")
+	workspace := fs.String("workspace", os.Getenv("UMBRAL_WORKSPACE_ID"), "create: the workspace the thread belongs to; the pane's own by default")
 	wait := fs.String("wait", "", "send: wait for one of these states, comma-separated: idle,done,blocked,stopped")
 	until := fs.String("until", "", "wait: the states that end it, comma-separated: idle,done,blocked,stopped")
 	timeout := fs.Duration("timeout", defaultThreadWait, "send --wait and wait: how long to wait, 1s to 1h")
+	step := fs.Int("step", 0, "fork: 1-based assistant step cutoff (0 copies full history)")
 	pos, rest, err := parseInterleaved(fs, args[1:])
 	if err != nil {
 		return exitFailure
@@ -74,10 +81,13 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 			return exitFailure
 		}
 		method, params["cwd"] = "thread.create", abs
-		for key, v := range map[string]string{"mode": *mode, keyTitle: *title, "model": *model} {
+		for key, v := range map[string]string{"mode": *mode, keyTitle: *title, "model": *model, "workspace": *workspace, "agent": *agent} {
 			if v != "" {
 				params[key] = v
 			}
+		}
+		if *worktree {
+			params["worktree"] = true
 		}
 	case threadSend:
 		if len(pos) < 2 {
@@ -106,6 +116,18 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		if sub == threadGet {
 			params["include_messages"], params["limit"] = true, threadGetPage
 		}
+	case threadFork:
+		if len(pos) != 1 {
+			stderr.println("umb thread fork: expected one THREAD, e.g. umb thread fork thr_01K5… --step 2")
+			return exitFailure
+		}
+		method, params["thread_id"] = "thread.fork", pos[0]
+		if *step > 0 {
+			params["step"] = *step
+		}
+		if *title != "" {
+			params[keyTitle] = *title
+		}
 	default:
 		stderr.println(threadUsage)
 		return exitFailure
@@ -128,11 +150,42 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		}
 		return callFailed(stderr, "umb thread "+sub+": ", err)
 	}
+	if refused, ok := result["worktree_refused"].(map[string]any); ok {
+		// The thread exists and works in its own directory (REQ-WT-008); say so where a script's
+		// stdout is not read.
+		stderr.printf("umb thread create: the thread works without a worktree: %s (%v)\n",
+			printable(fmt.Sprint(refused["message"])), printable(fmt.Sprint(refused["reason"])))
+	}
+	if hosted, ok := result["agent"].(string); ok && hosted != "" {
+		// REQ-ACP-007: what Umbral cannot see is said where the user reads, not where a script
+		// takes the id.
+		// REQ-SBX-003: and whether the kernel confines the agent. A daemon that does not say is
+		// read as before the sandbox existed.
+		reach := "%[1]s can read the repository's main copy and every other thread's worktree"
+		switch result["sandbox"] {
+		case "confined":
+			reach = "the kernel confines %[1]s: it can write this thread's directory only, so it cannot commit, and cannot read Umbral's data or any other thread's worktree; it can still read the repository's main copy and reach the network"
+		case "unconfined":
+			reach += ", and runs unconfined: nothing but its own asking keeps it from other files"
+		}
+		if result["egress_visibility"] == "confined" {
+			// Behind its relay, in a network the kernel enforces (REQ-ACP-007, REQ-SBX-008).
+			stderr.printf("umb thread create: %[1]s is an external agent behind Umbral's relay: its model calls go through Umbral and are recorded when they leave the machine, and it reaches nothing else over the network but its relay's port and its own port — on Linux both on any host, and on macOS its own port can be reached from outside the machine — and a terminal it opens unasked in full-auto has no network; Umbral does not record its file reads (egress_visibility confined); the kernel confines %[1]s: it can write this thread's directory only, so it cannot commit, and cannot read Umbral's data or any other thread's worktree; it can still read the repository's main copy\n",
+				printable(hosted))
+		} else {
+			stderr.printf("umb thread create: %[1]s is an external agent; Umbral does not record its own network traffic or file reads (egress_visibility %[2]s); "+reach+"\n",
+				printable(hosted), printable(fmt.Sprint(result["egress_visibility"])))
+		}
+		if gone, ok := result["agent_unavailable"].(map[string]any); ok {
+			stderr.printf("umb thread create: %s did not start: %s (%v)\n", printable(hosted),
+				printable(fmt.Sprint(gone["message"])), printable(fmt.Sprint(gone["reason"])))
+		}
+	}
 	if f.asJSON {
 		return printJSON(stdout, stderr, result)
 	}
 	switch sub {
-	case threadCreate:
+	case threadCreate, threadFork:
 		stdout.printf("%v\n", result["id"])
 	case threadSend:
 		if state, ok := result["final_state"]; ok {

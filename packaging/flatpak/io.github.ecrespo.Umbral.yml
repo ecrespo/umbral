@@ -1,0 +1,47 @@
+app-id: io.github.ecrespo.Umbral
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: umbral-launch
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: umbral
+    buildsystem: simple
+    build-commands:
+      - install -D -m 0755 umbrald /app/bin/umbrald
+      - install -D -m 0755 umb /app/bin/umb
+      - install -D -m 0755 umbral-tui /app/bin/umbral-tui
+      - install -D -m 0755 umbral-desktop /app/bin/umbral-desktop
+      - install -D -m 0755 umbral-launch /app/bin/umbral-launch
+      - install -D -m 0644 io.github.ecrespo.Umbral.desktop /app/share/applications/io.github.ecrespo.Umbral.desktop
+      - install -D -m 0644 io.github.ecrespo.Umbral.metainfo.xml /app/share/metainfo/io.github.ecrespo.Umbral.metainfo.xml
+      - cp -a icons/hicolor /app/share/icons/
+      - install -D -m 0644 LICENSE /app/share/licenses/io.github.ecrespo.Umbral/LICENSE
+    sources:
+      - type: file
+        path: ../../bin/umbrald
+      - type: file
+        path: ../../bin/umb
+      - type: file
+        path: ../../bin/umbral-tui
+      - type: file
+        path: ../../bin/umbral-desktop
+      - type: file
+        path: umbral-launch
+      - type: file
+        path: io.github.ecrespo.Umbral.desktop
+      - type: file
+        path: io.github.ecrespo.Umbral.metainfo.xml
+      - type: dir
+        path: ../../assets/branding/umbral-icons/linux/share/icons
+        dest: icons
+      - type: file
+        path: ../../LICENSE

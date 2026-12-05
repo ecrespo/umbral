@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -17,15 +16,22 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 	ntfports "github.com/ecrespo/umbral/internal/notify/ports"
+	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
+	bgports "github.com/ecrespo/umbral/internal/background/ports"
 	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	waitsports "github.com/ecrespo/umbral/internal/waits/ports"
+	wtports "github.com/ecrespo/umbral/internal/worktrees/ports"
 
 	"github.com/ecrespo/umbral/internal/bus"
 	"github.com/ecrespo/umbral/internal/config"
+	evalports "github.com/ecrespo/umbral/internal/evals/ports"
+	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
+	trcports "github.com/ecrespo/umbral/internal/traces/ports"
+	trgports "github.com/ecrespo/umbral/internal/triggers/ports"
 	wsports "github.com/ecrespo/umbral/internal/workspaces/ports"
 )
 
@@ -67,6 +73,11 @@ func (k ClientKind) valid() bool {
 // namespace §2 names the same way its methods are named.
 const capabilityWorkspaces = "workspaces"
 
+// capabilityGraphics is §9's `graphics`: a client lists it in its hello to receive a pane's
+// Kitty graphics escapes, and a daemon that streams panes advertises it (delta
+// `2026-10-pane-graphics`).
+const capabilityGraphics = "graphics"
+
 var capabilityOf = map[string]string{
 	"session": "sessions",
 	"block":   "blocks",
@@ -81,6 +92,7 @@ var capabilityOf = map[string]string{
 	"wait":      "waits",
 	"rule":      "rules",
 	"skill":     "skills",
+	"worktree":  capabilityWorktrees,
 }
 
 // capabilities reports the namespaces this daemon actually serves, which is what the
@@ -102,7 +114,7 @@ func (s *Server) capabilities() []string {
 	seen := make(map[string]struct{}, len(s.methods))
 	for name, m := range s.methods {
 		prefix, _, found := strings.Cut(name, ".")
-		if !found || prefix == "system" || prefix == "api" {
+		if !found || prefix == namespaceSystem || prefix == "api" {
 			continue
 		}
 		if !m.served(s.cfg) {
@@ -118,6 +130,11 @@ func (s *Server) capabilities() []string {
 		seen[namespace] = struct{}{}
 	}
 
+	// A daemon that streams panes serves `graphics`: a client that asks gets their Kitty
+	// graphics escapes, any other a placeholder (REQ-PLG-003).
+	if _, ok := seen["sessions"]; ok {
+		seen[capabilityGraphics] = struct{}{}
+	}
 	out := make([]string, 0, len(seen))
 	for namespace := range seen {
 		out = append(out, namespace)
@@ -138,10 +155,16 @@ type Config struct {
 	// Status is called by system.status. A nil Status reports an empty daemon, which
 	// is what F0 has before sessions exist.
 	Status StatusFunc
+	// Sandbox is the sandbox's state, fixed at start, which system.status reports and a
+	// hosted thread's `sandbox` follows (REQ-SBX-003). The zero value reads `unavailable`.
+	Sandbox SandboxStatus
 	// Sessions is the terminal module's inbound port. A nil value leaves the session.*
 	// methods answering METHOD_NOT_FOUND, which is what the daemon does before T-F0-05
 	// is wired in.
 	Sessions sessports.Sessions
+	// Terminals moves a thread's PTY between the agent and the user, served as
+	// thread.take_over and thread.hand_back (REQ-FTU-002). Nil leaves them NOT_IMPLEMENTED.
+	Terminals sessports.TerminalOwner
 	// Blocks is the history port. A nil value leaves the block.* methods answering
 	// METHOD_NOT_FOUND, which is what the daemon does before T-F0-10 is wired in.
 	Blocks sessports.Blocks
@@ -152,8 +175,22 @@ type Config struct {
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService
+	// Auth serves auth.* and provider.test (REQ-SEC-019, REQ-SEC-020, REQ-CLI-010). A nil
+	// value leaves them answering NOT_IMPLEMENTED.
+	Auth AuthManager
+	// Traces serves trace.* (REQ-TRC-001, REQ-TRC-002). A nil value leaves them answering
+	// NOT_IMPLEMENTED.
+	Traces trcports.Service
+	// Evals serves eval.* (REQ-EVL-001…004). A nil value leaves them answering NOT_IMPLEMENTED.
+	Evals evalports.Service
+	// Triggers serves trigger.* (REQ-TRG-001, REQ-TRG-002). A nil value leaves them answering NOT_IMPLEMENTED.
+	Triggers trgports.Service
+	// Background serves background.* (REQ-BKG-001..003). A nil value leaves them answering NOT_IMPLEMENTED.
+	Background bgports.Service
 	// Models serves model.list. A nil value leaves it answering NOT_IMPLEMENTED.
 	Models ModelService
+	// ModelRoutes is model.route (REQ-RTR-003). A nil value leaves it answering NOT_IMPLEMENTED.
+	ModelRoutes ModelRouter
 	// Threads is the agent runtime's inbound port, served as thread.*. A nil value leaves
 	// those methods answering NOT_IMPLEMENTED.
 	Threads agentsports.Threads
@@ -169,6 +206,9 @@ type Config struct {
 	// Notifications is the notification sink, served as notification.show. A nil value
 	// leaves it answering NOT_IMPLEMENTED.
 	Notifications ntfports.Notifier
+	// Agents is third-party agent detection, served as agent.explain (REQ-XAG-003). A nil value
+	// leaves it answering NOT_IMPLEMENTED.
+	Agents intports.Detector
 	// PolicyExplain is policy.explain (REQ-SEC-009). A nil value leaves it answering
 	// NOT_IMPLEMENTED.
 	PolicyExplain secports.Explainer
@@ -178,8 +218,23 @@ type Config struct {
 	// Skills is skill.* (REQ-SKL-001, REQ-SKL-002, REQ-SKL-006). A nil value leaves them
 	// answering NOT_IMPLEMENTED.
 	Skills ctxports.Skills
-	Bus    *bus.Bus
-	Logger *slog.Logger
+	// Plugins is plugin.* (REQ-PLG-001, REQ-PLG-002). A nil value leaves them answering
+	// NOT_IMPLEMENTED.
+	Plugins plgports.Plugins
+	// Worktrees and WorktreeThreads are worktree.* (REQ-WT-001…007): the engine, and the agent
+	// runtime that says when a thread's worktree may change. Either nil leaves them answering
+	// NOT_IMPLEMENTED, and thread.create's `worktree` with them.
+	Worktrees       wtports.Worktrees
+	WorktreeThreads agentsports.WorktreeThreads
+	// Remotes is remote.* and the relay to remote hosts' daemons (REQ-RMT-001…003). A nil
+	// value leaves remote.* answering NOT_IMPLEMENTED and relays nothing.
+	Remotes remoteports.Hosts
+	// AgentPeer reports whether a process runs inside one of the agent runtime's terminals.
+	// A connection it names is refused every userOnly method (REQ-ORC-004). Nil checks
+	// nothing.
+	AgentPeer func(pid int) bool
+	Bus       *bus.Bus
+	Logger    *slog.Logger
 
 	// MaxMessageBytes is the frame limit a connection gets once it completes the handshake
 	// (`[api] max_message_bytes`, API Spec §1). Zero means config.DefaultMaxMessageBytes.
@@ -189,6 +244,11 @@ type Config struct {
 	// `limits.set` answering NOT_IMPLEMENTED: a daemon that cannot persist the limit must
 	// not pretend to have raised it.
 	SettingsPath string
+
+	// Listener is a socket already bound and listening, inherited from the daemon this one
+	// took over (REQ-HND-001): Listen serves it instead of binding SocketPath. Clients that
+	// connected during the handoff are waiting in its backlog.
+	Listener *net.UnixListener
 
 	// handshakeTimeout replaces HandshakeTimeout. It is unexported because nothing
 	// legitimate needs another value (REQ-SEC-017): it exists so a test can measure the
@@ -244,6 +304,11 @@ type Server struct {
 	// settingsMu serialises `limits.set`, so two clients raising the limit at once write
 	// the file one after the other and the daemon keeps the value the file ends with.
 	settingsMu sync.Mutex
+
+	// suspended is a handoff's hold on the accept loop, nil when there is none, and
+	// abandoned a server whose socket went to the next daemon (handoff.go). Guarded by mu.
+	suspended *suspension
+	abandoned bool
 }
 
 // nextSeq hands out the next notification number. Every notification the daemon emits goes
@@ -282,29 +347,9 @@ func Listen(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), config.RuntimeDirMode); err != nil {
-		return nil, fmt.Errorf("api: create the runtime directory: %w", err)
-	}
-	// A socket left behind by a crashed daemon would make Listen fail with EADDRINUSE,
-	// so it is removed. What makes that safe is the instance lock `cmd/umbrald` takes on
-	// the runtime directory before it gets here: a live daemon holds it, so anything
-	// still on disk belongs to a daemon that is gone. Nothing else may call New without
-	// holding that lock — an earlier comment here claimed a database lock did the job,
-	// and there is no such lock.
-	if err := removeStaleSocket(cfg.SocketPath); err != nil {
-		return nil, err
-	}
-
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "unix", cfg.SocketPath)
+	ln, err := bind(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("api: listen on %s: %w", cfg.SocketPath, err)
-	}
-	// net.Listen applies the umask, so the mode is set explicitly rather than assumed.
-	// This is REQ-SEC-007 and it is checked by a test, not by inspection.
-	if err := os.Chmod(cfg.SocketPath, socketMode); err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("api: set socket permissions: %w", err)
+		return nil, err
 	}
 
 	s := &Server{
@@ -341,6 +386,14 @@ func (s *Server) Serve(ctx context.Context) error {
 
 	for {
 		netConn, acceptErr := s.listener.Accept()
+		if acceptErr != nil && ctx.Err() == nil {
+			if resumed, abandoned := s.parkIfSuspended(); resumed {
+				continue
+			} else if abandoned {
+				s.wg.Wait()
+				return nil
+			}
+		}
 		if acceptErr != nil {
 			// A closed listener is how Close and context cancellation stop this loop;
 			// that is a clean stop, not a failure to report.
@@ -371,6 +424,13 @@ func (s *Server) Close() error {
 
 	s.closeConns()
 	s.wg.Wait()
+	s.mu.Lock()
+	abandoned := s.abandoned
+	s.mu.Unlock()
+	if abandoned {
+		// The next daemon serves this path now.
+		return nil
+	}
 	if rmErr := os.Remove(s.cfg.SocketPath); rmErr != nil && !os.IsNotExist(rmErr) {
 		return errors.Join(err, fmt.Errorf("api: remove socket: %w", rmErr))
 	}

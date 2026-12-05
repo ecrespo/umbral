@@ -171,6 +171,11 @@ func TestMalformedModelsFileIsInvalid(t *testing.T) {
 		"a misspelt key":        "[[providers]]\nid = \"x\"\ntype = \"ollama\"\nbase_url = \"http://x\"\napi_kee = \"keyring:a/b\"\n",
 		"an unknown policy":     "[router]\npolicy = \"cheapest\"\n",
 		"a cost cap past 1e6":   "[router]\nmax_cost_usd_per_thread = 2e6\n",
+		"no breaker failures":   "[router]\nbreaker_failures = 0\n",
+		"a breaker of 101":      "[router]\nbreaker_failures = 101\n",
+		"a fractional failure":  "[router]\nbreaker_failures = 2.5\n",
+		"no cooldown":           "[router]\nbreaker_cooldown = 0\n",
+		"an hour and a second":  "[router]\nbreaker_cooldown = 3601\n",
 		// Rounded to micro-USD it would be 0, which means no cap: the opposite of what was asked.
 		"a cost cap under a micro-USD": "[router]\nmax_cost_usd_per_thread = 0.0000004\n",
 		"an unknown class":             "[classes]\nturbo = [\"ollama/x\"]\n",
@@ -217,5 +222,214 @@ func TestAllowEnvIsReadFromTheSettingsFile(t *testing.T) {
 	settings, err = LoadSettings(nil, write(t, "[secrets]\nallow_env = true\n"))
 	if err != nil || !settings.AllowEnvSecrets {
 		t.Fatalf("allow_env = true read as %v, %v", settings.AllowEnvSecrets, err)
+	}
+}
+
+// TestRouterBreakerKeys_REQ_RTR_002: `[router] breaker_failures` and `breaker_cooldown` (seconds)
+// are read from models.toml, and absent they are 3 and 60 s.
+func TestRouterBreakerKeys_REQ_RTR_002(t *testing.T) {
+	t.Parallel()
+	models, err := LoadModels(writeModels(t, "[router]\npolicy = \"cost\"\nbreaker_failures = 5\nbreaker_cooldown = 120\n"))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if r := models.Router; r.Policy != "cost" || r.BreakerFailures != 5 || r.BreakerCooldownS != 120 {
+		t.Errorf("router = %+v", r)
+	}
+	defaults, err := LoadModels(writeModels(t, "[router]\noffline = true\n"))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if r := defaults.Router; r.BreakerFailures != 3 || r.BreakerCooldownS != 60 {
+		t.Errorf("defaults = %+v, want 3 failures and 60 s", r)
+	}
+	absent, err := LoadModels(filepath.Join(t.TempDir(), ModelsFileName))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if r := absent.Router; r.BreakerFailures != 3 || r.BreakerCooldownS != 60 {
+		t.Errorf("no file: router = %+v, want the defaults", r)
+	}
+}
+
+// TestMaxParallelIsReadPerProvider_REQ_ORC_005: a `[[providers]]` entry's `max_parallel` is a
+// whole number from 1 to 64; absent it is 0, which leaves the router's default.
+func TestMaxParallelIsReadPerProvider_REQ_ORC_005(t *testing.T) {
+	t.Parallel()
+	body := "[[providers]]\nid = \"ollama\"\ntype = \"ollama\"\nbase_url = \"http://127.0.0.1:11434\"\nmax_parallel = 2\n" +
+		"[[providers]]\nid = \"lms\"\ntype = \"lmstudio\"\nbase_url = \"http://127.0.0.1:1234/v1\"\n"
+	models, err := LoadModels(writeModels(t, body))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	got := map[string]int{}
+	for _, p := range models.Providers {
+		got[p.ID] = p.MaxParallel
+	}
+	if got["ollama"] != 2 || got["lms"] != 0 {
+		t.Errorf("max_parallel = %v, want ollama 2 and lms unset", got)
+	}
+	for _, bad := range []string{"0", "65", "1.5"} {
+		body := "[[providers]]\nid = \"ollama\"\ntype = \"ollama\"\nbase_url = \"http://127.0.0.1:11434\"\nmax_parallel = " + bad + "\n"
+		if _, err := LoadModels(writeModels(t, body)); !errors.Is(err, ErrSettingsInvalid) {
+			t.Errorf("max_parallel = %s: %v, want ErrSettingsInvalid", bad, err)
+		}
+	}
+}
+
+func TestModelsConfigAcceptsNativeProvidersAndOAuth_REQ_LLM_010(t *testing.T) {
+	t.Parallel()
+
+	body := `
+[[providers]]
+id = "anthropic"
+type = "anthropic"
+api_key = "keyring:umbral/anthropic"
+
+[[providers]]
+id = "openai"
+type = "openai"
+api_key = "keyring:umbral/openai"
+[providers.options]
+use_responses_api = true
+organization = "org_123"
+
+[[providers]]
+id = "gemini"
+type = "google"
+[providers.oauth]
+preset = "google"
+client_id = "12345.apps.googleusercontent.com"
+
+[[providers]]
+id = "grok"
+type = "xai"
+api_key = "keyring:umbral/xai"
+
+[[providers]]
+id = "openrouter_oauth"
+type = "openrouter"
+base_url = "https://openrouter.ai/api/v1"
+[providers.oauth]
+preset = "openrouter"
+
+[[providers]]
+id = "corp"
+type = "openai"
+base_url = "https://llm.corp.example/v1"
+[providers.oauth]
+preset = "custom"
+flow = "device"
+client_id = "umbral-cli"
+device_url = "https://idp.corp.example/device"
+token_url = "https://idp.corp.example/token"
+client_secret = "keyring:umbral/corp-oauth-secret"
+scopes = ["openid", "llm.read"]
+`
+	m, err := LoadModels(writeModels(t, body))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if len(m.Rejected) != 0 {
+		t.Fatalf("unexpected rejections: %+v", m.Rejected)
+	}
+	byID := map[string]Provider{}
+	for _, p := range m.Providers {
+		byID[p.ID] = p
+	}
+	if byID["anthropic"].BaseURL != "https://api.anthropic.com" {
+		t.Errorf("anthropic default base_url = %q", byID["anthropic"].BaseURL)
+	}
+	if byID["openai"].BaseURL != "https://api.openai.com/v1" {
+		t.Errorf("openai default base_url = %q", byID["openai"].BaseURL)
+	}
+	if byID["gemini"].BaseURL != "https://generativelanguage.googleapis.com" {
+		t.Errorf("google default base_url = %q", byID["gemini"].BaseURL)
+	}
+	if byID["grok"].BaseURL != "https://api.x.ai/v1" {
+		t.Errorf("xai default base_url = %q", byID["grok"].BaseURL)
+	}
+
+	gem := byID["gemini"]
+	if gem.Credential.Kind != CredentialOAuth || gem.Credential.Ref != "umbral/oauth/gemini" {
+		t.Errorf("gemini cred = %+v, want oauth umbral/oauth/gemini", gem.Credential)
+	}
+	if gem.OAuth == nil || gem.OAuth.Preset != "google" || gem.OAuth.Flow != "pkce" || gem.OAuth.TokenURL == "" || gem.OAuth.AuthURL == "" || len(gem.OAuth.Scopes) == 0 {
+		t.Errorf("gemini oauth defaults not populated: %+v", gem.OAuth)
+	}
+
+	or := byID["openrouter_oauth"]
+	if or.Credential.Kind != CredentialOAuth || or.OAuth == nil || or.OAuth.Preset != "openrouter" || or.OAuth.Flow != "pkce" {
+		t.Errorf("openrouter oauth = %+v, cred=%+v", or.OAuth, or.Credential)
+	}
+
+	corp := byID["corp"]
+	if corp.OAuth == nil || corp.OAuth.Flow != "device" || corp.OAuth.ClientSecret.Kind != CredentialKeyring || corp.OAuth.ClientSecret.Ref != "umbral/corp-oauth-secret" {
+		t.Errorf("corp oauth = %+v", corp.OAuth)
+	}
+}
+
+func TestModelsConfigRefusesPlaintextOAuthSecret_REQ_SEC_020(t *testing.T) {
+	t.Parallel()
+
+	// Plaintext oauth.client_secret rejects only that provider without repeating the secret.
+	body := `
+[[providers]]
+id = "ollama"
+type = "ollama"
+base_url = "http://127.0.0.1:11434"
+
+[[providers]]
+id = "bad_oauth"
+type = "openai"
+[providers.oauth]
+preset = "custom"
+flow = "pkce"
+client_id = "cid"
+client_secret = "super-secret-in-clear"
+auth_url = "https://idp.example/auth"
+token_url = "https://idp.example/token"
+`
+	m, err := LoadModels(writeModels(t, body))
+	if err != nil {
+		t.Fatalf("LoadModels: %v", err)
+	}
+	if len(m.Providers) != 1 || m.Providers[0].ID != "ollama" {
+		t.Fatalf("providers = %+v, want ollama alone", m.Providers)
+	}
+	if len(m.Rejected) != 1 || m.Rejected[0].ProviderID != "bad_oauth" || m.Rejected[0].Field != "oauth.client_secret" {
+		t.Fatalf("rejected = %+v, want bad_oauth oauth.client_secret", m.Rejected)
+	}
+	if strings.Contains(m.Rejected[0].Issue, "super-secret-in-clear") {
+		t.Fatalf("rejection repeated plaintext secret: %s", m.Rejected[0].Issue)
+	}
+
+	// Both api_key and [providers.oauth] together is invalid.
+	both := `
+[[providers]]
+id = "both"
+type = "google"
+api_key = "keyring:umbral/google"
+[providers.oauth]
+preset = "google"
+client_id = "cid"
+`
+	if _, err := LoadModels(writeModels(t, both)); !errors.Is(err, ErrSettingsInvalid) {
+		t.Errorf("api_key + oauth = %v, want ErrSettingsInvalid", err)
+	}
+
+	// Custom device flow without device_url is invalid.
+	missingDevice := `
+[[providers]]
+id = "nodev"
+type = "openai"
+[providers.oauth]
+preset = "custom"
+flow = "device"
+client_id = "cid"
+token_url = "https://idp.example/token"
+`
+	if _, err := LoadModels(writeModels(t, missingDevice)); !errors.Is(err, ErrSettingsInvalid) {
+		t.Errorf("device flow without device_url = %v, want ErrSettingsInvalid", err)
 	}
 }

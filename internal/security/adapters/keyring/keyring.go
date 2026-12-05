@@ -1,5 +1,5 @@
 // Package keyring implements ports.Keyring over the operating system's keyring with
-// zalando/go-keyring: Secret Service on Linux, Keychain on macOS.
+// zalando/go-keyring: Secret Service on Linux, Keychain on macOS, Credential Manager on Windows.
 package keyring
 
 import (
@@ -47,6 +47,63 @@ func (k Keyring) Probe(ctx context.Context) error {
 func (k Keyring) Get(ctx context.Context, path string) (string, error) {
 	service, account := split(path)
 	return k.get(ctx, service, account)
+}
+
+// Set implements ports.Keyring (REQ-SEC-019).
+func (k Keyring) Set(ctx context.Context, path, value string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("keyring: empty path")
+	}
+	if value == "" {
+		return errors.New("keyring: empty secret value")
+	}
+	service, account := split(path)
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- gokeyring.Set(service, account, value)
+	}()
+
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w: no answer within %v", domain.ErrKeyringUnavailable, lookupTimeout)
+	case err := <-done:
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("%w: %w", domain.ErrKeyringUnavailable, err)
+	}
+}
+
+// Delete implements ports.Keyring (REQ-SEC-019).
+func (k Keyring) Delete(ctx context.Context, path string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("keyring: empty path")
+	}
+	service, account := split(path)
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- gokeyring.Delete(service, account)
+	}()
+
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w: no answer within %v", domain.ErrKeyringUnavailable, lookupTimeout)
+	case err := <-done:
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, gokeyring.ErrNotFound):
+			return domain.ErrSecretNotFound
+		default:
+			return fmt.Errorf("%w: %w", domain.ErrKeyringUnavailable, err)
+		}
+	}
 }
 
 // split reads `service/account`; a path with no slash is an account of the umbral service.

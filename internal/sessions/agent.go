@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/sessions/domain"
@@ -32,6 +33,12 @@ const (
 var (
 	// ErrAgentBusy is a second command for a thread whose PTY is still running one.
 	ErrAgentBusy = errors.New("sessions: the thread's PTY is running another command")
+	// ErrProgramRunning is a command for a thread's PTY whose foreground holds a program that
+	// terminal_interact started, or the user did: it would be typed into that program.
+	ErrProgramRunning = errors.New("sessions: a program is running in the thread's terminal; use terminal_interact to drive or end it")
+	// ErrPromptHasText is a command for a thread's PTY whose prompt holds text terminal_interact
+	// typed and did not enter: the two would run as one line.
+	ErrPromptHasText = errors.New("sessions: the thread's terminal has text typed at its prompt; enter it or send ctrl+c with terminal_interact first")
 	// ErrNoIntegration is a thread shell that did not speak OSC 133 within agentReadyTimeout,
 	// so no block could record the command.
 	ErrNoIntegration = errors.New("sessions: the thread's shell has no shell integration")
@@ -39,8 +46,9 @@ var (
 
 // RunForThread runs one command line in the thread's PTY and waits for it (REQ-AGT-003). The
 // PTY is the live session the thread owns, created on first use in cwd with shell
-// integration and the agent holding its input; later commands reuse it and run wherever its
-// shell now is. The command is typed as the agent and recorded as a block with origin agent
+// integration and the agent holding its input; later commands with the same cwd reuse it and
+// run wherever its shell now is. A different cwd — the thread moved into its worktree, or back
+// out (REQ-WT-002) — closes that shell and starts a new one in the new cwd. The command is typed as the agent and recorded as a block with origin agent
 // and the thread's id, which comes back closed, with its output.
 //
 // Cancelling ctx kills the command's process group, not the shell, and returns within
@@ -56,9 +64,19 @@ func (s *Service) RunForThread(ctx context.Context, threadID, cwd, command strin
 	if err := s.awaitIntegration(ctx, live); err != nil {
 		return domain.AgentRun{}, err
 	}
+	return s.runAgent(ctx, live, &agentRun{threadID: threadID, via: domain.ViaShell, done: make(chan domain.AgentRun, 1)}, command)
+}
 
-	run := &agentRun{threadID: threadID, done: make(chan domain.AgentRun, 1)}
+// runAgent types command into live as the agent and waits for its block, as RunForThread
+// describes; run says whose command it is and what it comes through.
+func (s *Service) runAgent(ctx context.Context, live *liveSession, run *agentRun, command string) (domain.AgentRun, error) {
+	typed := func(err error) {
+		if run.typed != nil {
+			run.typed <- err
+		}
+	}
 	if err := s.claimPTY(ctx, live, run); err != nil {
+		typed(err)
 		return domain.AgentRun{}, err
 	}
 	sessionID := live.snapshotState().ID
@@ -78,13 +96,33 @@ func (s *Service) RunForThread(ctx context.Context, threadID, cwd, command strin
 	if live.interrupted.Swap(false) {
 		line = append([]byte{'\n'}, line...)
 	}
+	// What the user left on the line before handing the terminal back is dropped first
+	// (REQ-FTU-002).
+	if takeDiscard(live) {
+		line = append(append([]byte(nil), discardKeys...), line...)
+	}
+	live.mu.RLock()
+	prompts := live.prompts
+	live.mu.RUnlock()
 	if err := s.Input(ctx, sessionID, line, domain.InputOwnerAgent); err != nil {
 		release()
+		typed(err)
 		return domain.AgentRun{}, err
 	}
+	typed(nil)
 
 	select {
 	case result := <-run.done:
+		// The block closed at OSC 133;D and the shell's prompt is ready at 133;B, after its
+		// prompt hooks and PS1. A terminal_interact call decided in between reads "not at the
+		// prompt" and is refused once SendKeys has waited for it (REQ-FTU-003), so the run
+		// returns when the prompt is drawn, or settleWait later for a shell slower than that.
+		// The command has ended either way: a cancel, the command's deadline or the shell's
+		// exit ends the wait and changes nothing it returns. An ACP terminal runs one command
+		// and is never typed into again, so its exit is not held for a prompt.
+		if run.via == domain.ViaShell {
+			_, _ = s.awaitPrompt(ctx, live, prompts)
+		}
 		return result, nil
 	case <-live.done:
 		release()
@@ -135,6 +173,15 @@ func (s *Service) claimPTY(ctx context.Context, live *liveSession, run *agentRun
 	for {
 		live.mu.Lock()
 		switch {
+		case live.takenOver:
+			live.mu.Unlock()
+			return domain.ErrTakenOver
+		case live.interactLine != "":
+			live.mu.Unlock()
+			return ErrPromptHasText
+		case live.agent == nil && live.blockOpen, live.agent != nil && live.agent.interactive:
+			live.mu.Unlock()
+			return ErrProgramRunning
 		case live.agent == nil:
 			live.agent = run
 			live.mu.Unlock()
@@ -223,23 +270,49 @@ func (s *Service) threadSession(ctx context.Context, threadID, cwd string) (*liv
 	if !validThread(threadID) {
 		return nil, fmt.Errorf("%w: %q is not a thread id", domain.ErrValidation, threadID)
 	}
+	// Asked before any lock is taken: the answer comes from the thread's own record.
+	confined := s.confined(ctx, threadID)
+	key := shellKey(cwd, confined)
 	// One thread's first two commands must not each create a PTY.
 	s.threadMu.Lock()
 	defer s.threadMu.Unlock()
 	s.mu.Lock()
+	var stale *liveSession
 	for _, live := range s.live {
 		live.mu.RLock()
-		mine := live.session.OwnerThreadID == threadID && live.session.State == domain.StateAlive
+		mine := live.session.OwnerThreadID == threadID && live.session.State == domain.StateAlive && !live.terminal
+		same := live.threadCwd == key
 		live.mu.RUnlock()
-		if mine {
+		if mine && same {
 			s.mu.Unlock()
 			return live, nil
 		}
+		if mine {
+			stale = live
+		}
 	}
 	s.mu.Unlock()
+	if stale != nil {
+		stale.mu.RLock()
+		held := stale.takenOver
+		stale.mu.RUnlock()
+		if held {
+			// The user's terminal is never closed under them (REQ-FTU-002).
+			return nil, domain.ErrTakenOver
+		}
+		if err := s.Close(ctx, stale.snapshotState().ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, err
+		}
+		select {
+		case <-stale.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 
 	session, err := s.Create(ctx, domain.CreateParams{
 		CWD: cwd, Size: domain.Size{Cols: 120, Rows: 40}, ShellIntegration: true, OwnerThreadID: threadID,
+		Confined: confined,
 	})
 	if err != nil {
 		return nil, err
@@ -248,7 +321,39 @@ func (s *Service) threadSession(ctx context.Context, threadID, cwd string) (*liv
 	if live == nil {
 		return nil, fmt.Errorf("%w: %s", domain.ErrNotFound, session.ID)
 	}
+	live.mu.Lock()
+	live.threadCwd = key
+	live.mu.Unlock()
 	return live, nil
+}
+
+// confined reports whether the thread's shell in cwd is to run inside the sandbox now
+// (REQ-SBX-006): while the thread is in `full-auto`, where a sandbox enforces.
+//
+// Two readings can say so: the turn's own, taken once at its start and carried by ctx, and the
+// thread's record now. Either is enough. The turn's is the one its command was let run
+// unasked on, so a record that changed since — a worktree gone missing clears the flag — does
+// not release the shell; and where the shell starts is never asked, since a command can make
+// the thread's directory resolve somewhere else.
+func (s *Service) confined(ctx context.Context, threadID string) bool {
+	c := s.cfg.Confiner
+	return c != nil && c.Enforces() && (domain.FullAuto(ctx) || c.FullAuto(ctx, threadID))
+}
+
+// shellCwd is the cwd in a shellKey.
+func shellCwd(key string) string {
+	cwd, _, _ := strings.Cut(key, "\x00")
+	return cwd
+}
+
+// shellKey is what a thread's PTY was started for: its cwd, and whether it is confined. A
+// process takes a sandbox for good, so a shell of the other kind is as stale as one started
+// in another directory, and is replaced the same way. NUL cannot occur in a path.
+func shellKey(cwd string, confined bool) string {
+	if confined {
+		return cwd + "\x00confined"
+	}
+	return cwd
 }
 
 func validThread(id string) bool { return len(id) > 4 && id[:4] == "thr_" }
@@ -293,4 +398,11 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
+}
+
+func nullableInt(n *int) any {
+	if n == nil {
+		return nil
+	}
+	return *n
 }

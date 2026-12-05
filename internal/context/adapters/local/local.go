@@ -19,6 +19,7 @@ import (
 
 	"github.com/ecrespo/umbral/internal/context/domain"
 	"github.com/ecrespo/umbral/internal/context/ports"
+	"github.com/ecrespo/umbral/internal/gitenv"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
 
@@ -205,7 +206,10 @@ func blockText(b domain.BlockText) string {
 // `auto-edit` the agent may write `.git/config` itself, and reading context is no tool call
 // the policy decides on. A git that fails for another reason than "not a repository" — a
 // timeout, an ownership refusal — leaves the context saying so rather than silently dropping
-// the section (Tech §5.3c).
+// the section (Tech §5.3c). Nor may it reach a remote: a promisor remote's lazy fetch would run
+// the `uploadpack` command the configuration names, so lazy fetching and every transport are
+// off, and the daemon's own GIT_* variables are dropped so the cwd's repository is the one read
+// (T-HRD-28).
 func (l *Local) Git(ctx context.Context, cwd string) (*domain.GitContext, error) {
 	top, err := l.run(ctx, cwd, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -311,15 +315,18 @@ func (l *Local) run(ctx context.Context, dir string, overrides []string, args ..
 	full := append([]string{
 		"-C", dir,
 		"--no-optional-locks",
+	}, gitenv.NoRemoteArgs...)
+	full = append(full,
 		"-c", "core.fsmonitor=false",
 		"-c", "core.untrackedCache=false",
 		"-c", "diff.external=",
 		"-c", "color.ui=false",
 		"-c", "core.quotePath=false",
-	}, overrides...)
+	)
+	full = append(full, overrides...)
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, l.git, full...) //nolint:gosec // fixed git subcommands; dir is the thread's cwd
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "LC_ALL=C")
+	cmd.Env = gitenv.Environ(gitenv.NoRemoteEnv...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {

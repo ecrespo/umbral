@@ -22,6 +22,9 @@ type script struct {
 	// holdOpen blocks Stream itself until the call is cancelled, as a server that never sends
 	// its response headers does: the real adapters send the request inside Stream.
 	holdOpen bool
+	// lingerAfterCancel keeps a holdOpen Stream from returning for this long after its
+	// cancel, as a server slow to close the connection.
+	lingerAfterCancel time.Duration
 	// delay comes before the first event.
 	delay time.Duration
 	// events are yielded in order, then err ends the stream when set.
@@ -42,6 +45,27 @@ type streamProvider struct {
 	mu       sync.Mutex
 	requests []domain.Request
 	threads  []string
+	// active is how many of its streams are open now; peak the most ever open at once.
+	active, peak int
+}
+
+func (p *streamProvider) open() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.active++
+	p.peak = max(p.peak, p.active)
+}
+
+func (p *streamProvider) closed() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.active--
+}
+
+func (p *streamProvider) mostAtOnce() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.peak
 }
 
 func (p *streamProvider) ID() string  { return p.id }
@@ -54,15 +78,20 @@ func (p *streamProvider) Stream(ctx context.Context, req domain.Request) (iter.S
 	p.requests = append(p.requests, req)
 	p.threads = append(p.threads, domain.ThreadOf(ctx))
 	p.mu.Unlock()
+	p.open()
 	s := p.scripts[req.Model]
 	if s.holdOpen {
+		defer p.closed()
 		<-ctx.Done()
+		time.Sleep(s.lingerAfterCancel)
 		return nil, &domain.ProviderError{Provider: p.id, Err: ctx.Err()}
 	}
 	if s.startErr != nil {
+		p.closed()
 		return nil, s.startErr
 	}
 	return func(yield func(domain.Event, error) bool) {
+		defer p.closed()
 		if s.hang {
 			<-ctx.Done()
 			yield(domain.Event{}, ctx.Err())
@@ -252,6 +281,9 @@ func TestFallbackOn429_REQ_LLM_003(t *testing.T) {
 		map[string][]string{"code": {"or/limited", "or/broken", "or/slow", "or/mute", "ollama/good"}},
 		[]*streamProvider{remote, local},
 		[]domain.Model{model("or", "limited"), model("or", "broken"), model("or", "slow"), model("or", "mute"), model("ollama", "good")})
+	// Four failures of one provider in a row would open its breaker at the third
+	// (REQ-RTR-002); this test is about the fallback walking every candidate.
+	r.router.SetPolicy(Policy{BreakerFailures: 10})
 
 	start := time.Now()
 	text, err := collect(t, r.router, hello("code"))
@@ -788,5 +820,37 @@ func TestEveryModelCallIsTraced_REQ_OBS_001(t *testing.T) {
 	}
 	if ok := calls[1]; ok.rec.InTokens != 1500 || ok.rec.OutTokens != 500 || ok.rec.Provider != "ollama" {
 		t.Errorf("the answered call was traced as %+v", ok.rec)
+	}
+}
+
+// TestALocalOnlyCallNeverReachesARemoteProvider_REQ_AAI_003: a call marked local only drops
+// every remote candidate before anything is sent, even one the class names first; with no
+// local candidate left it is refused and no provider is asked.
+func TestALocalOnlyCallNeverReachesARemoteProvider_REQ_AAI_003(t *testing.T) {
+	t.Parallel()
+
+	remote := &streamProvider{id: "or", scripts: map[string]script{"fast": {events: answer}}}
+	local := &streamProvider{id: "ollama", local: true, scripts: map[string]script{"small": {events: answer}}}
+	r := newRig(t, false,
+		map[string][]string{"fast": {"or/fast", "ollama/small"}, "remote": {"or/fast"}},
+		[]*streamProvider{remote, local},
+		[]domain.Model{model("or", "fast"), model("ollama", "small")})
+
+	call := hello("fast")
+	call.LocalOnly = true
+	if text, err := collect(t, r.router, call); err != nil || text != "hello" {
+		t.Fatalf("a local-only call: %q, %v", text, err)
+	}
+	if remote.called() != 0 || local.called() != 1 {
+		t.Errorf("remote asked %d times, local %d; want 0 and 1", remote.called(), local.called())
+	}
+
+	only := hello("remote")
+	only.LocalOnly = true
+	if _, err := r.router.Stream(context.Background(), only); !errors.Is(err, domain.ErrNoCandidate) {
+		t.Errorf("a local-only call with no local candidate: %v, want ErrNoCandidate", err)
+	}
+	if remote.called() != 0 {
+		t.Errorf("the remote provider was asked %d times", remote.called())
 	}
 }

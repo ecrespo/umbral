@@ -9,7 +9,9 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"io"
+	"os"
 
 	"github.com/ecrespo/umbral/internal/sessions/domain"
 )
@@ -61,8 +63,32 @@ type Snapshot struct {
 // A shell it does not support is not an error the caller should propagate: the session
 // starts without integration and REQ-BLK-003 marks it `integration: none`, which is the
 // degraded mode DD-002 describes.
+//
+// dir is the directory holding the files the shell reads at start, "" when there is none: a
+// confined shell must be allowed to read it.
 type Bootstrapper interface {
-	Prepare(shellPath string) (args, env []string, cleanup func() error, err error)
+	Prepare(shellPath string) (args, env []string, dir string, cleanup func() error, err error)
+}
+
+// ShellConfiner says whether a shell of a thread's runs inside the sandbox, and launches it
+// there: the thread's own shell (REQ-SBX-006) and a hosted agent's terminals (REQ-SBX-007).
+// The sandbox is `cmd/umbrald`'s to wire: this module knows only that a shell's command line
+// may be replaced by one that confines it.
+type ShellConfiner interface {
+	// Enforces reports whether a sandbox confines on this system now. Where it does not,
+	// no shell is confined and `full-auto` runs as it did, disclosed.
+	Enforces() bool
+	// FullAuto reports whether the thread's record says its next turn decides under
+	// `full-auto`. The service confines a shell when this or the calling turn's own mark
+	// (domain.WithFullAuto) says so — never by where the shell starts, which a command can
+	// change. Where the record cannot be read the answer is yes, and Confine then refuses.
+	FullAuto(ctx context.Context, threadID string) bool
+	// Confine returns argv as the command line that runs it confined to the thread's
+	// worktree, and the variables the confined shell needs. read are the directories of
+	// the daemon's the shell must still read. cleanup, when not nil, removes what was made
+	// for this shell alone and is called once the shell has ended, or was never started.
+	// An error means the shell cannot be confined, and it is not started.
+	Confine(ctx context.Context, threadID string, read, argv []string) (confined, env []string, cleanup func() error, err error)
 }
 
 // PTY is a pseudo-terminal the daemon owns.
@@ -75,7 +101,24 @@ type PTY interface {
 	Wait() (exitCode int, err error)
 	// Signal sends a signal to the child's process group.
 	Signal(sig SignalKind) error
+	// Pid is the child's process id, 0 before it started.
+	Pid() int
+	// Pause wakes a Read in progress, which returns ErrPaused, and makes every Read return it
+	// until Resume. Nothing is read meanwhile, so the child's output waits in the kernel: this
+	// is how a handoff stops the old daemon reading before the new one starts (REQ-HND-001).
+	Pause() error
+	// Resume undoes Pause.
+	Resume() error
+	// File is the PTY's master, which a handoff passes to the next daemon.
+	File() *os.File
 }
+
+// ErrPaused is a Read stopped by Pause.
+var ErrPaused = errors.New("sessions: the PTY is paused")
+
+// ErrExitUnknown is a Wait on an adopted PTY: the child ended, and its exit code went to the
+// daemon that started it (delta `2026-10-pty-handoff`, decision 6).
+var ErrExitUnknown = errors.New("sessions: the exit code went to the previous daemon")
 
 // SignalKind is the small set of signals the sessions module sends, named here so the
 // domain and the service never import syscall.
@@ -98,6 +141,14 @@ const (
 // PTYFactory opens a PTY running the given command. It is a function rather than an
 // interface because there is exactly one thing to do with it.
 type PTYFactory func(spec PTYSpec) (PTY, error)
+
+// PTYAdopter takes over a PTY another daemon started, from its master and its child's pid
+// (REQ-HND-001).
+type PTYAdopter func(master *os.File, pid int) (PTY, error)
+
+// ScannerResumer builds a scanner in the state another daemon's was in, from what its State
+// method returned (REQ-HND-001).
+type ScannerResumer func(state []byte) (Scanner, error)
 
 // PTYSpec is everything needed to launch a shell under a PTY.
 type PTYSpec struct {
@@ -131,6 +182,9 @@ type Emulator interface {
 	// that row is the last one written and the cursor is past its first column: a line still
 	// being written, such as a prompt. It is "" otherwise (block.wait_output, REQ-AUT-003).
 	OpenLine() (string, error)
+	// EncodeKey is the bytes a named key sends in the terminal's current modes — application
+	// cursor keys, the keypad mode, the Kitty keyboard flags (REQ-FTU-001).
+	EncodeKey(key domain.Key) ([]byte, error)
 	// Close releases the emulator.
 	Close() error
 }
@@ -228,4 +282,26 @@ type BlockReader interface {
 // module's run_command reaches the sessions module through it and nothing else.
 type AgentTerminal interface {
 	RunForThread(ctx context.Context, threadID, cwd, command string) (domain.AgentRun, error)
+}
+
+// AgentKeys drives the thread's PTY key by key (REQ-FTU-001): the tools module's
+// terminal_interact reaches the sessions module through it. It is the PTY run_command uses.
+type AgentKeys interface {
+	// InteractState is how keys would be read now, without starting a PTY; a call is decided
+	// on it, and SendKeys refuses one decided on a state that no longer holds.
+	InteractState(threadID, cwd string) domain.InteractState
+	SendKeys(ctx context.Context, threadID, cwd string, keys []domain.Key, expect domain.InteractState) (domain.Plan, error)
+	ReadScreen(ctx context.Context, threadID, cwd string) (domain.Screen, error)
+	WaitFor(ctx context.Context, threadID, cwd string, cond domain.WaitCondition) (domain.WaitOutcome, error)
+}
+
+// TerminalOwner moves a thread's PTY between the agent and the user (REQ-FTU-002).
+type TerminalOwner interface {
+	// TakeOver gives the user the thread's PTY's input and returns its session; holder is
+	// the connection taking it.
+	TakeOver(ctx context.Context, threadID, holder string) (string, error)
+	// HandBack gives it back to the agent; a terminal not taken over is left as it is.
+	HandBack(ctx context.Context, threadID string) error
+	// Release hands back every terminal holder took over, when it goes away.
+	Release(ctx context.Context, holder string)
 }

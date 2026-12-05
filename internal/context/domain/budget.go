@@ -207,6 +207,89 @@ func withSummary(req llm.Request, summary string) llm.Request {
 	return req
 }
 
+// withSummaryCheckpoint places summary in a leading user checkpoint message rather than
+// mutating req.System so KV prompt caches stay hot across steps (REQ-HRN-004).
+func withSummaryCheckpoint(req llm.Request, summary string) llm.Request {
+	if summary == "" {
+		return req
+	}
+	checkpoint := llm.Message{
+		Role: llm.RoleUser,
+		Text: summaryHeader + summary,
+	}
+	msgs := make([]llm.Message, 0, len(req.Messages)+1)
+	msgs = append(msgs, checkpoint)
+	msgs = append(msgs, req.Messages...)
+	req.Messages = msgs
+	return req
+}
+
+// MicroPruneToolOutputs shrinks stale large tool results (all except the most recent
+// keepRecent messages) to compact markers before invoking LLM summarization (REQ-HRN-004).
+func MicroPruneToolOutputs(msgs []llm.Message, maxBytes, keepRecent int) ([]llm.Message, int) {
+	if maxBytes <= 0 || len(msgs) <= keepRecent {
+		return msgs, 0
+	}
+	cutoff := len(msgs) - keepRecent
+	out := append([]llm.Message(nil), msgs...)
+	pruned := 0
+	for i := range cutoff {
+		if out[i].Role == llm.RoleTool && len(out[i].Text) > maxBytes {
+			origLen := len(out[i].Text)
+			preview := string(cut3(out[i].Text, int64(min(maxBytes/2, 200))))
+			out[i].Text = fmt.Sprintf("[pruned %d-byte stale tool output (%s): %s...]", origLen, out[i].ToolName, strings.TrimSpace(preview))
+			pruned++
+		}
+	}
+	return out, pruned
+}
+
+// CompactCacheSafe performs REQ-HRN-004 cache-safe context management:
+//  1. Micro-prunes stale large tool outputs before spending tokens on LLM summarization.
+//  2. Keeps req.System completely immutable (injecting any checkpoint summary as a leading
+//     user checkpoint message instead of mutating the system prompt).
+func CompactCacheSafe(ctx context.Context, req llm.Request, summary string, b Budget, summarize Summarize) (llm.Request, *Compacted, error) {
+	if b.Window <= 0 {
+		return withSummaryCheckpoint(req, summary), nil, nil
+	}
+	baseReq := withSummaryCheckpoint(req, summary)
+	before := EstimateRequest(baseReq)
+	if before <= b.Available() {
+		return baseReq, nil, nil
+	}
+
+	// Step 1: Micro-prune stale large tool outputs (>2 KiB outside the last 6 messages).
+	prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 2048, 6)
+	if prunedCount > 0 {
+		candidate := req
+		candidate.Messages = prunedMsgs
+		candidateWithSummary := withSummaryCheckpoint(candidate, summary)
+		if after := EstimateRequest(candidateWithSummary); after <= b.Available() {
+			return candidateWithSummary, &Compacted{
+				BeforeTokens: before,
+				AfterTokens:  after,
+				Summarized:   0,
+				Summary:      summary,
+			}, nil
+		}
+		req.Messages = prunedMsgs
+	}
+
+	// Step 2: Summarize oldest messages while keeping req.System byte-for-byte identical.
+	origSystem := req.System
+	out, compacted, err := Compact(ctx, req, summary, b, summarize)
+	if err != nil || compacted == nil {
+		if err != nil {
+			return out, nil, err
+		}
+		return withSummaryCheckpoint(req, summary), nil, nil
+	}
+	out.System = origSystem
+	out = withSummaryCheckpoint(out, compacted.Summary)
+	compacted.AfterTokens = EstimateRequest(out)
+	return out, compacted, nil
+}
+
 const (
 	summarySeparator = "\n\n"
 	summaryHeader    = "# Earlier conversation\nThe oldest part of this conversation was compacted to fit the model's window. Its summary:\n"

@@ -55,4 +55,54 @@ func TestAnUnreachableKeyringIsUnavailable_REQ_SEC_008(t *testing.T) {
 	if _, err := k.Get(t.Context(), "umbral/openrouter"); !errors.Is(err, domain.ErrKeyringUnavailable) {
 		t.Errorf("Get = %v, want ErrKeyringUnavailable", err)
 	}
+	if err := k.Set(t.Context(), "umbral/openrouter", "sk-1"); !errors.Is(err, domain.ErrKeyringUnavailable) {
+		t.Errorf("Set = %v, want ErrKeyringUnavailable", err)
+	}
+	if err := k.Delete(t.Context(), "umbral/openrouter"); !errors.Is(err, domain.ErrKeyringUnavailable) {
+		t.Errorf("Delete = %v, want ErrKeyringUnavailable", err)
+	}
+}
+
+func TestKeyringSetAndDelete_REQ_SEC_019(t *testing.T) {
+	gokeyring.MockInit()
+	k := New()
+
+	if err := k.Set(t.Context(), "umbral/anthropic", "sk-ant-test-1"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	got, err := k.Get(t.Context(), "anthropic")
+	if err != nil || got != "sk-ant-test-1" {
+		t.Fatalf("Get after Set = %q, %v; want sk-ant-test-1", got, err)
+	}
+
+	// Overwrite existing entry.
+	if err := k.Set(t.Context(), "anthropic", "sk-ant-test-2"); err != nil {
+		t.Fatalf("Set overwrite: %v", err)
+	}
+	got, err = k.Get(t.Context(), "umbral/anthropic")
+	if err != nil || got != "sk-ant-test-2" {
+		t.Fatalf("Get after overwrite = %q, %v; want sk-ant-test-2", got, err)
+	}
+
+	// Delete removes the entry; second delete returns ErrSecretNotFound.
+	if err := k.Delete(t.Context(), "umbral/anthropic"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := k.Get(t.Context(), "umbral/anthropic"); !errors.Is(err, domain.ErrSecretNotFound) {
+		t.Fatalf("Get after Delete = %v, want ErrSecretNotFound", err)
+	}
+	if err := k.Delete(t.Context(), "umbral/anthropic"); !errors.Is(err, domain.ErrSecretNotFound) {
+		t.Fatalf("second Delete = %v, want ErrSecretNotFound", err)
+	}
+
+	// Empty path or empty secret value is refused.
+	if err := k.Set(t.Context(), "", "val"); err == nil {
+		t.Fatal("expected error for empty path")
+	}
+	if err := k.Set(t.Context(), "umbral/x", ""); err == nil {
+		t.Fatal("expected error for empty secret value")
+	}
+	if err := k.Delete(t.Context(), ""); err == nil {
+		t.Fatal("expected error for empty delete path")
+	}
 }

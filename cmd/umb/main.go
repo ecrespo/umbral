@@ -57,8 +57,9 @@ func main() {
 	os.Exit(runIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// run is runIO with nothing on stdin. Only `umb ai` and `umb skill install`'s confirmation
-// read the stdin they are given; `umb layout apply --from -` reads the process's own.
+// run is runIO with nothing on stdin. Only `umb ai` and the install confirmations of `umb skill`
+// and `umb plugin` read the stdin they are given; `umb layout apply --from -` reads the
+// process's own.
 func run(args []string, stdout, stderr io.Writer) int {
 	return runIO(args, strings.NewReader(""), stdout, stderr)
 }
@@ -95,11 +96,37 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "skill":
 		return finish(cmdSkill(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "mcp":
-		return finish(cmdMcp(ctx, args[1:], out, errOut), out, stderr)
+		return finish(cmdMcp(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "plugin":
+		return finish(cmdPlugin(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "remote":
+		return finish(cmdRemote(ctx, args[1:], out, errOut), out, stderr)
 	case "wait":
 		return finish(cmdWait(ctx, args[1:], out, errOut), out, stderr)
 	case "thread":
 		return finish(cmdThread(ctx, args[1:], out, errOut), out, stderr)
+	case "agent":
+		return finish(cmdAgent(ctx, args[1:], out, errOut), out, stderr)
+	case "worktree":
+		return finish(cmdWorktree(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "auth":
+		return finish(cmdAuth(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "provider":
+		return finish(cmdProvider(ctx, args[1:], out, errOut), out, stderr)
+	case "model":
+		return finish(cmdModel(ctx, args[1:], out, errOut), out, stderr)
+	case "config":
+		return finish(cmdConfig(ctx, args[1:], out, errOut), out, stderr)
+	case "trace":
+		return finish(cmdTrace(ctx, args[1:], out, errOut), out, stderr)
+	case "eval":
+		return finish(cmdEval(ctx, args[1:], out, errOut), out, stderr)
+	case "trigger":
+		return finish(cmdTrigger(ctx, args[1:], out, errOut), out, stderr)
+	case "bg":
+		return finish(cmdBackground(ctx, args[1:], out, errOut), out, stderr)
+	case "acp":
+		return finish(cmdACP(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -145,19 +172,52 @@ Usage:
                                  the installed skills for Umbral's agent (REQ-SKL-003)
   umb mcp add NAME (--stdio [--env NAME=keyring:PATH|env:VAR]… -- COMMAND [ARGS…] | --http URL)
   umb mcp list|remove NAME       MCP servers for the agent, always untrusted (REQ-CLI-008)
+  umb mcp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an MCP server (stdio or loopback HTTP, REQ-MCPS-001)
+  umb acp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an ACP server for external editors (REQ-ACPS-001)
+  umb plugin install PATH [--yes] | inspect PATH
+                                 show a plugin's manifest and digest, confirm, install that
+                                 digest; its MCP servers are untrusted (REQ-PLG-001)
+  umb plugin list|show NAME|remove NAME|run PLUGIN COMMAND [--pane ID]
+                                 installed plugins; run splits the pane with a command
+  umb remote add NAME ssh://[user@]host[:port] | list | remove NAME
+                                 remote daemons reached over ssh, their workspaces
+                                 shown as NAME: … (REQ-RMT-001)
   umb wait ls [--json]           every open wait: target, age, whether its thread stalled
   umb wait cancel WAIT_ID        end one wait; the turn or command it watched goes on
                                  (REQ-AUT-006, REQ-AUT-007)
-  umb thread create [CWD] [--mode M] [--title T] [--model M]
+  umb thread create [CWD] [--mode M] [--title T] [--model M] [--worktree] [--workspace W]
   umb thread send THREAD TEXT [--wait STATES] [--timeout D]
   umb thread wait THREAD --until STATES [--timeout D]
   umb thread get|cancel THREAD   drive a thread from a script, waiting without polling
                                  (REQ-CLI-009); STATES is idle,done,blocked,stopped
+  umb agent explain PANE [--json]
+                                 the third-party agent detected in a pane, the rule that
+                                 matched and who decides its state (REQ-XAG-003)
+  umb worktree list [--thread THREAD | --workspace W]
+  umb worktree diff WORKTREE     a thread's worktree, file by file and hunk by hunk
+  umb worktree merge WORKTREE [--message M] [--yes]
+                                 land exactly the diff shown, as one commit (REQ-WT-004)
+  umb worktree discard WORKTREE [--yes]
+                                 drop the worktree and its branch (REQ-WT-005)
+  umb trace list|show|annotate|export
+                                 inspect, label and export redacted traces (REQ-TRC-002)
+  umb trigger add|list|enable|disable|remove|runs
+                                 manage opt-in Loop 3 local event triggers (REQ-TRG-001, REQ-TRG-002)
+  umb bg submit|list|get|pause|resume|cancel
+                                 manage worktree-isolated background agent jobs (REQ-BKG-001..003)
+  umb eval dataset|run|results|compare
+                                 curate datasets from traces and run offline evals (REQ-EVL-004)
   umb workspace create|list|focus|rename|close
   umb tab create|list|focus|rename|close
   umb pane split|list|get|focus|rename|close
   umb layout export|apply        the workspace tree, addressed as w1, w1:t2, w1:p3
                                  (REQ-CLI-005, REQ-CLI-006); "umb <family>" lists each
+  umb auth set-key|delete-key|login|status|logout
+  umb provider list|test         manage provider API keys and OAuth 2.0 sessions (REQ-CLI-010)
+  umb model list|route           inspect discovered models and routing order
+  umb config reload              validate and reload config.toml and models.toml live
   umb version
 
 Flags common to every command:
@@ -225,6 +285,12 @@ type statusResult struct {
 		State string `json:"state"`
 	} `json:"mcp"`
 	Frames *framesResult `json:"frames,omitempty"`
+	// Sandbox is absent from a daemon older than the sandbox (REQ-SBX-003).
+	Sandbox *struct {
+		State     string `json:"state"`
+		Mechanism string `json:"mechanism,omitempty"`
+		Reason    string `json:"reason,omitempty"`
+	} `json:"sandbox,omitempty"`
 }
 
 func cmdStatus(ctx context.Context, args []string, stdout, stderr *printer) int {
@@ -258,6 +324,14 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr *printer) int 
 		(time.Duration(result.UptimeMS) * time.Millisecond).Round(time.Second))
 	stdout.printf("sessions alive: %d\nthreads running: %d\n",
 		result.SessionsAlive, result.ThreadsRunning)
+	if sb := result.Sandbox; sb != nil {
+		// Degraded is said where the user looks (Art. 5): unconfined is never silent.
+		if sb.State == "enforcing" {
+			stdout.printf("sandbox: enforcing (%s)\n", printable(sb.Mechanism))
+		} else {
+			stdout.printf("sandbox: %s (%s); hosted agents run unconfined\n", printable(sb.State), printable(sb.Reason))
+		}
+	}
 	if len(result.Providers) > 0 {
 		names := make([]string, 0, len(result.Providers))
 		for _, p := range result.Providers {
@@ -373,8 +447,10 @@ func cmdBlockLast(ctx context.Context, args []string, stdout, stderr *printer) i
 	if result.DurationMS != nil {
 		dur = (time.Duration(*result.DurationMS) * time.Millisecond).String()
 	}
+	// The command and cwd come from the PTY stream, which any program's output can forge, and
+	// go to the user's own terminal: escaped, so nothing in them acts there (T-HRD-38).
 	stdout.printf("%s\nexit %s in %s · %s · %s\n",
-		result.Command, exit, dur, result.State, result.CWD)
+		printable(result.Command), exit, dur, printable(result.State), printable(result.CWD))
 	return exitOK
 }
 
@@ -433,7 +509,7 @@ func (p *printer) print(s string) {
 // err reports the first failed write, unless it was a closed pipe. `umb status | head -1`
 // closes the pipe on purpose and is not a failure the user wants an exit code for.
 func (p *printer) err() error {
-	if p.writeErr == nil || errors.Is(p.writeErr, syscall.EPIPE) {
+	if p.writeErr == nil || isClosedPipe(p.writeErr) {
 		return nil
 	}
 	return p.writeErr

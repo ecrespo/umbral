@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -19,6 +20,16 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+q":
 		m.quitting = true
 		return m, tea.Quit
+
+	case keyTakeOver:
+		return m, m.takeOverKey()
+	}
+	// A held terminal takes every other key (takeover.go).
+	if m.held != nil {
+		return m, m.heldKey(msg)
+	}
+
+	switch msg.String() {
 
 	case "ctrl+t":
 		return m, m.openTabCmd()
@@ -63,10 +74,20 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.showBlocks {
 			return m, m.attachBlock()
 		}
+
+	case "alt+s":
+		// Only while the focused pane has a suggestion: elsewhere it is the shell's ESC s.
+		if p := m.focusedPane(); p != nil && p.suggestion != nil && !m.agent.mode {
+			return m, m.acceptSuggestion(p)
+		}
 	}
 
 	if m.agent.mode {
 		return m, m.handleAgentKey(msg)
+	}
+	// A plugin's binding is ctrl+alt+ and a letter or digit, which no shortcut above takes.
+	if cmd, ok := m.pluginKey(msg); ok {
+		return m, cmd
 	}
 
 	p := m.focusedPane()
@@ -88,19 +109,19 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // T-F1-20, where there is something to test them against.
 func keyBytes(msg tea.KeyPressMsg) []byte {
 	switch msg.String() {
-	case "enter":
+	case keyEnter:
 		return []byte("\r")
 	case "tab":
 		return []byte("\t")
-	case "backspace":
+	case keyBackspace:
 		return []byte{0x7f}
 	case "delete":
 		return []byte("\x1b[3~")
 	case keyEsc:
 		return []byte{0x1b}
-	case "up":
+	case keyUp:
 		return []byte("\x1b[A")
-	case "down":
+	case keyDown:
 		return []byte("\x1b[B")
 	case "right":
 		return []byte("\x1b[C")
@@ -255,13 +276,24 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 	case ports.EventBlockClosed:
 		// The pane's agent thread starts where its last command ran, which a `cd` moved
 		// from where the session started.
-		if p := m.paneByID(ev.SessionID); p != nil && ev.CWD != "" {
-			p.cwd = ev.CWD
+		if p := m.paneByID(ev.SessionID); p != nil {
+			if ev.CWD != "" {
+				p.cwd = ev.CWD
+			}
+			// The suggestion was for the block before this one.
+			p.suggestion, p.lastClosed = nil, ev.BlockID
 		}
 		// A command finished, so the list changed. Refetching is cheaper to get right
 		// than merging: the daemon's ordering is the one the list is defined by.
 		if m.showBlocks {
 			return tea.Batch(m.loadBlocksCmd(ev.SessionID), m.waitForEvent())
+		}
+
+	case ports.EventBlockSuggestion:
+		// A suggestion takes seconds: one for a block that is no longer the pane's last is about
+		// a command already scrolled past, and is dropped.
+		if p := m.paneByID(ev.SessionID); p != nil && ev.BlockID == p.lastClosed {
+			p.suggestion = &suggestion{blockID: ev.BlockID, text: ev.Text}
 		}
 
 	case ports.EventSessionExited:
@@ -272,41 +304,88 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 	case ports.EventUnsubscribed:
 		// The subscription was dropped, not the connection. API Spec §6: subscribe
 		// again, and the fresh snapshot carries everything the dropped subscription had
-		// not delivered. The seq is reset first, or the new snapshot's own sequence
-		// number would be judged against the old stream's.
+		// not delivered.
 		if p := m.paneByID(ev.SessionID); p != nil {
-			// The screen is emptied before the fresh snapshot arrives, because a
-			// snapshot only reproduces the daemon's screen when it is replayed into an
-			// empty emulator. Writing it over the pre-drop screen would leave stale rows
-			// underneath. `subscribed` also goes back to false, so any chunk that
-			// arrives before the new snapshot waits for it instead of being drawn on a
-			// blank screen.
-			if p.screen != nil {
-				if err := p.screen.Reset(); err != nil {
-					m.status = err.Error()
-				}
-			}
-			p.lastSeq = 0
-			p.subscribed = false
-			p.pending = nil
+			m.detach(p)
+		}
+		// A remote host's link dropped (REQ-RMT-002): its session lives on there, and is
+		// attached again when `remote.state_changed` says the host is back.
+		if ev.Reason == remoteDisconnected {
+			host, _, _ := strings.Cut(ev.SessionID, "/")
+			m.status = "remote host " + host + " disconnected; waiting for it"
+			return m.waitForEvent()
 		}
 		m.status = "the daemon dropped a subscription; re-attaching"
 		return tea.Batch(m.subscribeCmd(ev.SessionID), m.waitForEvent())
 
-	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished:
+	case ports.EventReconnecting:
+		// The daemon closed the stream, as it does when a newer one takes its sessions over
+		// (REQ-HND-001). The adapter is dialling; the panes stay as they are until it has.
+		m.status = "the daemon went away; reconnecting"
+
+	case ports.EventReconnected:
+		// Everything this connection held went with it. Each pane attaches again from a fresh
+		// snapshot. The thread list is read again, and its envelope seq restarts: the new
+		// daemon's counter names nothing of the old one's (API §6). The panel's thread is
+		// focused again, since a focus belongs to the connection that sent it (REQ-AGT-016).
+		// The block list and the panel's extensions are read again too, for what changed in
+		// between.
+		m.agent.listedSeq = 0
+		m.agent.conn++
+		m.agent.viewing = ""
+		cmds := []tea.Cmd{m.loadThreadsCmd(), m.syncView(), m.waitForEvent()}
+		if m.showBlocks {
+			cmds = append(cmds, m.loadBlocksForFocus())
+		}
+		if m.agent.open {
+			cmds = append(cmds, m.loadExtensionsCmd())
+		}
+		for _, p := range m.allPanes() {
+			m.detach(p)
+			cmds = append(cmds, m.subscribeCmd(p.sessionID))
+		}
+		m.status = "reconnected to the daemon"
+		return tea.Batch(cmds...)
+
+	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished,
+		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventPlanUpdated:
 		wasOpen := m.agent.open
-		m.applyAgentEvent(ev)
+		relist := m.applyAgentEvent(ev)
 		if m.agent.open && !wasOpen {
 			// An approval opened the panel: the panes just got narrower, and the extensions
 			// view is listed as at every opening.
-			return tea.Batch(m.resize(m.width, m.height), m.loadExtensionsCmd(), m.waitForEvent())
+			return tea.Batch(m.resize(m.width, m.height), m.loadExtensionsCmd(), relist, m.waitForEvent())
 		}
+		return tea.Batch(relist, m.waitForEvent())
 
 	case ports.EventMcpServerState:
 		return tea.Batch(m.loadServersCmd(), m.waitForEvent())
 
+	case ports.EventRemoteState:
+		if ev.Status != remoteConnected {
+			if ev.Status == "disconnected" {
+				m.status = "remote host " + ev.Host + " disconnected; waiting for it"
+			}
+			return m.waitForEvent()
+		}
+		// The host is back: every pane of its sessions attaches from a fresh snapshot.
+		cmds := []tea.Cmd{m.waitForEvent()}
+		for _, p := range m.allPanes() {
+			if strings.HasPrefix(p.sessionID, ev.Host+"/") {
+				m.detach(p)
+				cmds = append(cmds, m.subscribeCmd(p.sessionID))
+			}
+		}
+		if len(cmds) > 1 {
+			m.status = "remote host " + ev.Host + " reconnected"
+		}
+		return tea.Batch(cmds...)
+
 	case ports.EventSkillChanged:
 		return tea.Batch(m.loadSkillsCmd(), m.waitForEvent())
+
+	case ports.EventPluginChanged:
+		return tea.Batch(m.loadPluginKeysCmd(), m.waitForEvent())
 
 	case ports.EventNotification:
 		m.status = ev.Title
@@ -392,4 +471,28 @@ func (m *Model) sessionIDs() []string {
 		}
 	}
 	return out
+}
+
+// The `session.unsubscribed` reason and the `remote.state_changed` state of a remote host's
+// link (API §5.44, §6).
+const (
+	remoteDisconnected = "remote_disconnected"
+	remoteConnected    = "connected"
+)
+
+// detach readies a pane for a fresh snapshot. The screen is emptied, because a snapshot only
+// reproduces the daemon's screen when it is replayed into an empty emulator: writing it over
+// the old screen would leave stale rows underneath. The seq is reset, or the new snapshot's
+// own sequence number would be judged against the old stream's, and `subscribed` goes back to
+// false so a chunk that arrives before the snapshot waits for it instead of being drawn on a
+// blank screen.
+func (m *Model) detach(p *pane) {
+	if p.screen != nil {
+		if err := p.screen.Reset(); err != nil {
+			m.status = err.Error()
+		}
+	}
+	p.lastSeq = 0
+	p.subscribed = false
+	p.pending = nil
 }

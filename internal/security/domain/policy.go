@@ -2,6 +2,7 @@ package domain
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -24,6 +25,10 @@ const (
 	ModeAsk      Mode = "ask"
 	ModeNormal   Mode = "normal"
 	ModeAutoEdit Mode = "auto-edit"
+	// ModeFullAuto is a thread's effective mode while its `full_auto` flag is set and its
+	// worktree is active (REQ-ORC-004). It is never stored in `threads.mode`: the flag sits
+	// beside the mode the thread returns to (Data Model §2.5).
+	ModeFullAuto Mode = "full-auto"
 )
 
 // Verdict is what the policy engine decides.
@@ -81,6 +86,11 @@ type Action struct {
 	Cwd string
 	// WriteRoot is the thread's write boundary (see WriteRoot); empty means none.
 	WriteRoot string
+	// ProgramInput marks an Exec target that is keys typed to a program other than the
+	// shell, written as ProgramText and ProgramKey build it: it is matched line by line, as
+	// text and through the shell parser, since the shell reads what the program leaves unread
+	// (delta `2026-10-terminal-interact`).
+	ProgramInput bool
 }
 
 // Rule is a persisted decision or a configured one (`policy_rules`, Data Model §2.9).
@@ -129,7 +139,7 @@ func Exposed(mode Mode, risk Risk) bool {
 	switch mode {
 	case ModeAsk:
 		return risk == RiskReadOnly
-	case ModeNormal, ModeAutoEdit:
+	case ModeNormal, ModeAutoEdit, ModeFullAuto:
 		return true
 	default:
 		return false
@@ -146,7 +156,15 @@ func Decide(action Action, mode Mode, rules []Rule, tainted bool) Decision {
 // (REQ-SEC-010).
 type Policy struct {
 	Destructive []DestructivePattern
+	// ProtectedWrites are directories a WriteFS action into asks in every mode, as a
+	// destructive one does: Umbral's configuration directory, which holds the rule overrides
+	// (T-HRD-27). Each is resolved, as every target a turn decides is.
+	ProtectedWrites []string
 }
+
+// UmbralConfig is the destructive step's detail for a write into a protected directory: a
+// floor, not a pattern, so no rule document may use the name and none can remove it.
+const UmbralConfig = "umbral_config"
 
 // Decide applies delta `2026-09-policy-precedence` over DD-006, highest first:
 //
@@ -158,6 +176,7 @@ type Policy struct {
 //  3. taint asks for Exec and Network (REQ-SEC-006);
 //  4. the mode: `auto-edit` allows WriteFS inside the write root and asks with
 //     `outside_write_root` outside it, whatever the `allow` rules say (REQ-AGT-013);
+//     `full-auto` does the same for WriteFS and for Exec by the command's cwd (REQ-ORC-004);
 //  5. a matching `allow` rule allows (REQ-AGT-014);
 //  6. the mode default: ReadOnly is allowed, anything else asks.
 //
@@ -178,8 +197,18 @@ func (p Policy) Decide(action Action, mode Mode, rules []Rule, tainted bool) Dec
 	}
 
 	destructive, isDestructive := "", false
-	if action.Risk == RiskExec {
+	switch {
+	case action.Risk == RiskExec && action.ProgramInput:
+		destructive, isDestructive = matchProgramInput(p.Destructive, action.Target)
+	case action.Risk == RiskExec:
 		destructive, isDestructive = MatchDestructive(p.Destructive, action.Target)
+	case action.Risk == RiskWriteFS:
+		for _, dir := range p.ProtectedWrites {
+			if protectedWrite(action.Target, action.Cwd, dir, foldCase) {
+				destructive, isDestructive = UmbralConfig, true
+				break
+			}
+		}
 	}
 	add(StepDestructive, isDestructive, destructive)
 
@@ -189,8 +218,18 @@ func (p Policy) Decide(action Action, mode Mode, rules []Rule, tainted bool) Dec
 	isTainted := tainted && (action.Risk == RiskExec || action.Risk == RiskNetwork)
 	add(StepTaint, isTainted, taintDetail(isTainted))
 
-	modeDecides := mode == ModeAutoEdit && action.Risk == RiskWriteFS
-	inside := modeDecides && withinWriteRoot(action)
+	// Keys typed to a program have no cwd that bounds what they do: full-auto never runs them
+	// unasked (delta `2026-10-terminal-interact`, decision 4).
+	modeDecides := (mode == ModeAutoEdit && action.Risk == RiskWriteFS) ||
+		(mode == ModeFullAuto && (action.Risk == RiskWriteFS || (action.Risk == RiskExec && !action.ProgramInput)))
+	inside := false
+	switch {
+	case !modeDecides:
+	case action.Risk == RiskExec:
+		inside = cwdWithinWriteRoot(action)
+	default:
+		inside = withinWriteRoot(action)
+	}
 	add(StepMode, modeDecides, string(mode))
 
 	allow, isAllowed := matchAllow(rules, action)
@@ -262,11 +301,11 @@ func matchDeny(rules []Rule, action Action) (*Rule, bool) {
 		if r.Decision != VerdictDeny || !ruleApplies(r, action) {
 			continue
 		}
-		if glob(pattern(r), action.Target) {
+		if matchTarget(pattern(r), action.Target, action.Risk) {
 			return &rules[i], true
 		}
 		if action.Risk == RiskExec {
-			for _, part := range commandParts(action.Target) {
+			for _, part := range targetParts(action) {
 				if glob(pattern(r), part) {
 					return &rules[i], true
 				}
@@ -282,7 +321,7 @@ func matchDeny(rules []Rule, action Action) (*Rule, bool) {
 func matchAllow(rules []Rule, action Action) (*Rule, bool) {
 	parts := []string{action.Target}
 	if action.Risk == RiskExec {
-		parts = commandParts(action.Target)
+		parts = targetParts(action)
 	}
 	if len(parts) == 0 {
 		// A line with no command is not something a rule can have allowed; it asks.
@@ -292,7 +331,7 @@ func matchAllow(rules []Rule, action Action) (*Rule, bool) {
 	for _, part := range parts {
 		found := false
 		for i, r := range rules {
-			if r.Decision == VerdictAllow && ruleApplies(r, action) && glob(pattern(r), part) {
+			if r.Decision == VerdictAllow && ruleApplies(r, action) && matchTarget(pattern(r), part, action.Risk) {
 				if first == nil {
 					first = &rules[i]
 				}
@@ -305,6 +344,23 @@ func matchAllow(rules []Rule, action Action) (*Rule, bool) {
 		}
 	}
 	return first, true
+}
+
+// targetParts is what each rule of an Exec action is matched against: the commands of a
+// shell line, or the lines of a program's input and the commands each would be to a shell that
+// read it, so an allow covers a line only when it covers every command in it.
+func targetParts(action Action) []string {
+	if !action.ProgramInput {
+		return commandParts(action.Target)
+	}
+	var parts []string
+	for _, line := range ProgramLines(action.Target) {
+		parts = append(parts, line)
+		if cmds := commandParts(line); len(cmds) > 1 {
+			parts = append(parts, cmds...)
+		}
+	}
+	return parts
 }
 
 // ruleApplies checks the rule's scope and tool: global or the action's thread, and its tool
@@ -331,9 +387,38 @@ func WriteRoot(cwd string, isRepo func(dir string) bool) string {
 	}
 }
 
+// WithinWriteRoot reports whether the action's target is inside its write root, as the mode
+// step decides it: a hosted agent's file read asks outside it (REQ-ACP-004).
+func WithinWriteRoot(a Action) bool { return withinWriteRoot(a) }
+
 // withinWriteRoot resolves the target against the cwd (or the root) lexically and reports
 // whether it stays inside the root. Symlinks are the caller's to resolve before asking: this
 // sees paths only.
+// foldCase is whether this system's default filesystem ignores case, as macOS's and Windows'
+// do: there a target spelt in another case is the same file.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// protectedWrite says target, placed against cwd when relative, lies in dir. A relative target
+// with no cwd to place it — policy.explain without a thread — is in no directory: it is never
+// joined onto dir, which is no write root. With fold, case is ignored.
+func protectedWrite(target, cwd, dir string, fold bool) bool {
+	if dir == "" || target == "" {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		if cwd == "" {
+			return false
+		}
+		target = filepath.Join(cwd, target)
+	}
+	target, dir = filepath.Clean(target), filepath.Clean(dir)
+	if fold {
+		target, dir = strings.ToLower(target), strings.ToLower(dir)
+	}
+	rel, err := filepath.Rel(dir, target)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+}
+
 func withinWriteRoot(a Action) bool {
 	if a.WriteRoot == "" {
 		return false
@@ -352,6 +437,31 @@ func withinWriteRoot(a Action) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// cwdWithinWriteRoot reports whether a command starts inside the write root: its cwd, resolved
+// as withinWriteRoot resolves a path. A command with no cwd is not known to start inside, so it
+// asks. Where the command goes from there — a `cd` in its own line — is the line's, not the
+// policy's (delta `2026-10-full-auto`).
+func cwdWithinWriteRoot(a Action) bool {
+	if a.Cwd == "" || !filepath.IsAbs(a.Cwd) {
+		return false
+	}
+	at := a
+	at.Target, at.Cwd = a.Cwd, ""
+	return withinWriteRoot(at)
+}
+
+// matchTarget is a rule's pattern against one target. A path — the target of a write or a read
+// — is compared as the file system compares it, which on Windows ignores case and reads `/` as
+// `\`, so a deny rule cannot be stepped around by spelling its path another way. A command line,
+// a URL or any other target is compared as written, so folding never widens an allow rule past
+// a path (delta `2026-10-windows-port`, decision 15).
+func matchTarget(pattern, target string, risk Risk) bool {
+	if risk != RiskWriteFS && risk != RiskReadOnly {
+		return glob(pattern, target)
+	}
+	return glob(foldPath(pattern), foldPath(target))
 }
 
 // glob matches s against a pattern where `*` is any run of characters (slashes included) and

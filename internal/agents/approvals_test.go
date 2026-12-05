@@ -1,13 +1,16 @@
 package agents
 
 import (
+	"encoding/json"
 	"errors"
 	"regexp"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
+	"github.com/ecrespo/umbral/internal/hunks"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
 
@@ -43,7 +46,12 @@ func TestAskPausesTurn_REQ_AGT_004(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := r.requested(t)
-	if a.Tool != "run" || a.Risk != "Exec" || a.Reason != secdomain.ReasonPolicy || a.Summary != "make test" || a.State != domain.ApprovalPending {
+	// On Windows every line asks at the destructive step (delta `2026-10-windows-port`).
+	wantReason := secdomain.ReasonPolicy
+	if runtime.GOOS == "windows" {
+		wantReason = secdomain.ReasonDestructive
+	}
+	if a.Tool != "run" || a.Risk != "Exec" || a.Reason != wantReason || a.Summary != "make test" || a.State != domain.ApprovalPending {
 		t.Fatalf("approval %+v", a)
 	}
 	if got, _ := r.rt.Get(t.Context(), th.ID); got.State != domain.StateAwaitingApproval {
@@ -113,6 +121,7 @@ func TestDenyReturnsDeniedByUser_REQ_AGT_005(t *testing.T) {
 // TestAThreadScopeRemembersTheDecision_REQ_AGT_004: `thread` persists a rule for this thread,
 // so the same call is not asked again — in this turn or the next.
 func TestAThreadScopeRemembersTheDecision_REQ_AGT_004(t *testing.T) {
+	posixLines(t)
 	r := newRig(t, callTool("run", `{"path":"make test"}`), callTool("run", `{"path":"make test"}`), answer("done"))
 	th := r.thread(t, domain.CreateParams{})
 	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "test twice"}); err != nil {
@@ -159,6 +168,41 @@ func TestDestructiveIgnoresAlways_REQ_SEC_005(t *testing.T) {
 	}
 }
 
+// shellEvasions are command lines the separator-splitting normaliser read as harmless (Q1 and
+// Q8 of delta `2026-10-hrd02-open-questions`); each must reach the destructive floor.
+var shellEvasions = []string{
+	`env -S 'umb skill install x'`,
+	`env 'A=x y' rm -rf /`,
+	`umb skill $(echo install) x`,
+	`setsid -f umb skill install x`,
+	`echo 'umb skill install x' | sh`,
+	`ssh localhost rm -rf /`,
+}
+
+// TestARunCommandEvasionAsks_REQ_SEC_005: each evasion, as a command the model asks to run,
+// asks as destructive (delta `2026-10-shell-parser`).
+func TestARunCommandEvasionAsks_REQ_SEC_005(t *testing.T) {
+	for _, line := range shellEvasions {
+		input, err := json.Marshal(map[string]string{"path": line})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := newRig(t, callTool("run", string(input)), answer("done"))
+		th := r.thread(t, domain.CreateParams{Mode: secdomain.ModeAutoEdit})
+		if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		a := r.requested(t)
+		if a.Summary != line || a.Reason != secdomain.ReasonDestructive {
+			t.Errorf("approval on %q (%s), want %q as destructive", a.Summary, a.Reason, line)
+		}
+		if _, err := r.rt.Respond(t.Context(), domain.Response{ApprovalID: a.ID, Approve: false, Scope: domain.ScopeOnce}); err != nil {
+			t.Fatal(err)
+		}
+		r.finished(t)
+	}
+}
+
 // TestAGlobInTheTargetIsNotRemembered_REQ_AGT_004: a target holding `*` would, as a rule,
 // allow more than the call the user saw; the decision applies once.
 func TestAGlobInTheTargetIsNotRemembered_REQ_AGT_004(t *testing.T) {
@@ -200,6 +244,7 @@ func TestACancelledTurnExpiresItsApproval_REQ_AGT_004(t *testing.T) {
 // TestARememberedDenyAppliesToTheRestOfTheTurn_REQ_AGT_005: a `thread` deny is a rule at once:
 // the same call later in the turn is refused by it, without asking again.
 func TestARememberedDenyAppliesToTheRestOfTheTurn_REQ_AGT_005(t *testing.T) {
+	posixLines(t)
 	r := newRig(t, callTool("run", `{"path":"make deploy"}`), callTool("run", `{"path":"make deploy"}`), answer("ok"))
 	th := r.thread(t, domain.CreateParams{})
 	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "deploy"}); err != nil {
@@ -276,5 +321,64 @@ func TestTheTurnDecidesWithTheActiveRules_REQ_SEC_010(t *testing.T) {
 	}
 	if a := r.requested(t); a.Reason != secdomain.ReasonDestructive {
 		t.Fatalf("reason %s, want destructive from the local rule", a.Reason)
+	}
+}
+
+// twoHunks is a write_file preview of two hunks, as go-udiff writes it.
+const twoHunks = "--- a/a.txt\n+++ b/a.txt\n@@ -1,4 +1,4 @@\n-one\n+uno\n two\n three\n four\n" +
+	"@@ -9,4 +9,4 @@\n nine\n ten\n eleven\n-twelve\n+doce\n"
+
+// TestAnApprovalAcceptsSomeHunks_REQ_DSK_002: an approval of Umbral's own write carries its
+// diff's hunks, selectable; approving some of them runs the call with exactly those ids. The ids
+// must be the diff's, the decision an approval, the scope `once` and the list not empty; a
+// hosted agent's write is approved whole.
+func TestAnApprovalAcceptsSomeHunks_REQ_DSK_002(t *testing.T) {
+	r := newRig(t, callTool("write_file", `{"path":"a.txt","content":"x"}`), answer("written"))
+	r.tools.tools["write_file"].diff = twoHunks
+	th := r.thread(t, domain.CreateParams{})
+	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "edit a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	a := r.requested(t)
+	if !a.HunksSelectable() || a.Diff != twoHunks {
+		t.Fatalf("approval %+v: want its diff, selectable", a)
+	}
+	files := hunks.Parse(a.Diff)
+	first := files[0].Hunks[0].ID
+	for name, resp := range map[string]domain.Response{
+		"an unknown id": {ApprovalID: a.ID, Approve: true, Scope: domain.ScopeOnce, Hunks: []string{"0000000000000000"}},
+		"a denial":      {ApprovalID: a.ID, Approve: false, Scope: domain.ScopeOnce, Hunks: []string{first}},
+		"a rule":        {ApprovalID: a.ID, Approve: true, Scope: domain.ScopeThread, Hunks: []string{first}},
+		"an empty list": {ApprovalID: a.ID, Approve: true, Scope: domain.ScopeOnce, Hunks: []string{}},
+	} {
+		if _, err := r.rt.Respond(t.Context(), resp); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("%s: %v, want a validation error", name, err)
+		}
+	}
+	if pending, _ := r.rt.Approvals(t.Context(), "", false); len(pending) != 1 {
+		t.Fatalf("a refused answer decided the approval: %+v", pending)
+	}
+	if _, err := r.rt.Respond(t.Context(), domain.Response{ApprovalID: a.ID, Approve: true, Scope: domain.ScopeOnce, Hunks: []string{first}}); err != nil {
+		t.Fatal(err)
+	}
+	if end := r.finished(t); end.StopReason != domain.StopEndTurn {
+		t.Fatalf("stop %s", end.StopReason)
+	}
+	w := r.tools.tools["write_file"]
+	if len(w.hunks) != 1 || len(w.hunks[0]) != 1 || w.hunks[0][0] != first {
+		t.Errorf("the write ran with hunks %v, want [%s]", w.hunks, first)
+	}
+
+	hosted := domain.Approval{Tool: "acp:fs/write_text_file", Diff: twoHunks}
+	if hosted.HunksSelectable() || (domain.Approval{Tool: "write_file"}).HunksSelectable() {
+		t.Error("a hosted agent's write, or an approval without a diff, is selectable")
+	}
+	// Decision 5: a hosted agent's write is answered with no content, so it is decided whole;
+	// naming hunks of it is refused rather than approving the whole write behind a partial look.
+	if err := acceptable(hosted, []string{first}); !errors.Is(err, domain.ErrValidation) {
+		t.Errorf("hunks of a hosted agent's write: %v, want a validation error", err)
+	}
+	if err := acceptable(hosted, nil); err != nil {
+		t.Errorf("a hosted agent's write approved whole: %v", err)
 	}
 }

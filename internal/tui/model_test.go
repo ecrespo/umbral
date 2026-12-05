@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,8 +19,11 @@ import (
 type fakeDaemon struct {
 	mu       sync.Mutex
 	sessions int
+	// idPrefix makes the sessions it creates a remote host's, as the relay names them.
+	idPrefix string
 	blocks   map[string][]sessdomain.Block
 	input    [][]byte
+	inputIDs []string
 	resizes  []sessdomain.Size
 	events   chan ports.Event
 
@@ -41,6 +45,37 @@ type fakeDaemon struct {
 	servers []ports.McpServer
 	skills  []ports.Skill
 	listed  int
+	// listing is what mcp.server.tools answers for any server; trusts are mcp.server.trust's
+	// calls as name=digest, and a trust of any digest but trustable is ErrMcpToolsChanged.
+	listing   ports.McpListing
+	trusts    []string
+	trustable string
+	// pluginKeys are what plugin.list's bindings answer.
+	pluginKeys []ports.PluginKey
+	// list is what the thread listing answers; workspaces are the workspace each
+	// thread.create was given, "" for none.
+	list       ports.ThreadList
+	workspaces []string
+	listings   int
+	// takeOvers and handBacks are thread.take_over's and thread.hand_back's threads.
+	takeOvers []string
+	handBacks []string
+	// subscribed are the sessions session.subscribe was called for, in order.
+	subscribed []string
+
+	authStatusFn   func() ([]ports.ProviderAuth, error)
+	setKeyFn       func(string, string) error
+	delKeyFn       func(string) error
+	startOAuthFn   func(string) (ports.OAuthFlow, error)
+	pollOAuthFn    func(string) (ports.OAuthFlow, error)
+	cancelOAuthFn  func(string) error
+	logoutFn       func(string) error
+	testProviderFn func(string) (ports.ProviderTestResult, error)
+	reloadCfgFn    func() error
+
+	traceListFn     func() ([]ports.TraceTurn, error)
+	traceGetFn      func(string) (ports.TraceDetail, error)
+	traceAnnotateFn func(string, string, *float64, string) (ports.TraceAnnotation, error)
 }
 
 func newFakeDaemon() *fakeDaemon {
@@ -55,21 +90,25 @@ func (f *fakeDaemon) CreateSession(_ context.Context, size sessdomain.Size) (ses
 	defer f.mu.Unlock()
 	f.sessions++
 	return sessdomain.Session{
-		ID:    sessionID(f.sessions),
+		ID:    f.idPrefix + sessionID(f.sessions),
 		CWD:   "/work",
 		Size:  size,
 		State: sessdomain.StateAlive,
 	}, nil
 }
 
-func (f *fakeDaemon) Subscribe(_ context.Context, _ string) ([]byte, uint64, error) {
+func (f *fakeDaemon) Subscribe(_ context.Context, id string) ([]byte, uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subscribed = append(f.subscribed, id)
 	return []byte("\x1b[H\x1b[2J"), 7, nil
 }
 
-func (f *fakeDaemon) Input(_ context.Context, _ string, data []byte) error {
+func (f *fakeDaemon) Input(_ context.Context, id string, data []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.input = append(f.input, append([]byte(nil), data...))
+	f.inputIDs = append(f.inputIDs, id)
 	return nil
 }
 
@@ -122,6 +161,8 @@ type fakeScreen struct {
 	written []byte
 	closed  bool
 	resets  int
+	// busy says a program, not a shell prompt, holds the cursor (Screen.AtPrompt).
+	busy bool
 }
 
 func (s *fakeScreen) Write(p []byte) (int, error) {
@@ -133,6 +174,7 @@ func (s *fakeScreen) Lines() ([]string, error) {
 	return strings.Split(strings.TrimSuffix(string(s.written), "\n"), "\n"), nil
 }
 func (s *fakeScreen) Cursor() (uint16, uint16, error) { return 0, 0, nil }
+func (s *fakeScreen) AtPrompt() (bool, error)         { return !s.busy, nil }
 
 // Reset empties it, as the real one does by building a fresh terminal. Recording the count
 // is what lets a test tell "the snapshot was replayed into an empty screen" from "it was
@@ -411,7 +453,13 @@ func keyPress(t *testing.T, s string) tea.KeyPressMsg {
 	switch s {
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "ctrl+b", "ctrl+p", "ctrl+g", "ctrl+t", "ctrl+n", "ctrl+s", "ctrl+o", "ctrl+c", "ctrl+q":
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case keyEsc:
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "ctrl+b", "ctrl+p", "ctrl+g", "ctrl+t", "ctrl+n", "ctrl+s", "ctrl+o", "ctrl+c", "ctrl+q", "ctrl+w", "ctrl+v":
 		return tea.KeyPressMsg{Code: rune(s[len(s)-1]), Mod: tea.ModCtrl}
 	default:
 		return tea.KeyPressMsg{Code: rune(s[0]), Text: s}
@@ -456,6 +504,57 @@ func TestDroppedSubscriptionReattaches(t *testing.T) {
 	}
 	if !strings.Contains(h.m.Status(), "re-attaching") {
 		t.Errorf("status = %q, want it to say the client is re-attaching", h.m.Status())
+	}
+}
+
+// TestAReconnectionReattachesEveryPane_REQ_HND_001: when the daemon closes the stream for a
+// handoff, the model says so and keeps the panes; once the adapter has a new connection, every
+// pane is emptied and attached again from a fresh snapshot, and the thread list is read again.
+// The old subscriptions went with the old connection.
+func TestAReconnectionReattachesEveryPane_REQ_HND_001(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.openSession()
+	first := h.screen
+	h.step(keyPress(t, "ctrl+s")) // a second pane, so "every" means more than one
+	h.step(daemonEventMsg{event: ports.Event{
+		Kind: ports.EventOutput, SessionID: sessionID(1), Seq: 9, Data: []byte("before"),
+	}})
+	h.daemon.mu.Lock()
+	h.daemon.subscribed = nil
+	listings := h.daemon.listings
+	h.daemon.mu.Unlock()
+
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventReconnecting}})
+	if h.m.Disconnected() {
+		t.Fatal("a daemon going away for a handoff was taken as the end")
+	}
+	if !strings.Contains(h.m.Status(), "reconnecting") {
+		t.Errorf("status = %q, want it to say the client is reconnecting", h.m.Status())
+	}
+
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventReconnected}})
+	h.daemon.mu.Lock()
+	got := append([]string(nil), h.daemon.subscribed...)
+	relisted := h.daemon.listings > listings
+	h.daemon.mu.Unlock()
+	slices.Sort(got)
+	if want := []string{sessionID(1), sessionID(2)}; !slices.Equal(got, want) {
+		t.Fatalf("after the reconnection the panes attached were %v, want %v", got, want)
+	}
+	if first.resets == 0 || strings.Contains(string(first.written), "before") {
+		t.Error("a pane was not emptied before its fresh snapshot")
+	}
+	if !relisted {
+		t.Error("the thread list was not read again on the new connection")
+	}
+	// The new snapshot is current as of seq 7: a chunk after it is drawn.
+	h.step(daemonEventMsg{event: ports.Event{
+		Kind: ports.EventOutput, SessionID: sessionID(1), Seq: 8, Data: []byte("after"),
+	}})
+	if !strings.Contains(string(first.written), "after") {
+		t.Error("output after the fresh snapshot was not drawn")
 	}
 }
 
@@ -532,5 +631,41 @@ func TestAPostedNotificationIsShown_REQ_NTF_001(t *testing.T) {
 	}})
 	if got := h.m.Status(); !strings.Contains(got, "claude needs you") || !strings.Contains(got, "approve the edit?") {
 		t.Errorf("status = %q, want the notification's title and body", got)
+	}
+}
+
+// TestARemoteHostsPanesWaitForItAndResume_REQ_RMT_002: a pane of a remote host whose link
+// dropped is not subscribed again at once, which would only fail, and is attached from a fresh
+// snapshot when the host is back; another host coming back leaves it alone.
+func TestARemoteHostsPanesWaitForItAndResume_REQ_RMT_002(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.daemon.idPrefix = "nas/"
+	h.openSession()
+	remote := "nas/" + sessionID(1)
+	h.daemon.mu.Lock()
+	h.daemon.subscribed = nil
+	h.daemon.mu.Unlock()
+
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventUnsubscribed, SessionID: remote, Reason: "remote_disconnected"}})
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventRemoteState, Host: "nas", Status: "disconnected"}})
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventRemoteState, Host: "box", Status: "connected"}})
+	h.daemon.mu.Lock()
+	early := append([]string(nil), h.daemon.subscribed...)
+	h.daemon.mu.Unlock()
+	if len(early) != 0 {
+		t.Fatalf("subscribed %v before nas was back", early)
+	}
+	if !strings.Contains(h.m.Status(), "nas disconnected") {
+		t.Errorf("status = %q, want it to say nas is disconnected", h.m.Status())
+	}
+
+	h.step(daemonEventMsg{event: ports.Event{Kind: ports.EventRemoteState, Host: "nas", Status: "connected"}})
+	h.daemon.mu.Lock()
+	got := append([]string(nil), h.daemon.subscribed...)
+	h.daemon.mu.Unlock()
+	if !slices.Equal(got, []string{remote}) {
+		t.Fatalf("after nas came back the panes attached were %v, want [%s]", got, remote)
 	}
 }

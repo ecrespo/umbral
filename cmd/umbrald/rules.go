@@ -26,8 +26,31 @@ func rulesDir(settingsPath string) string {
 // loadRules builds the rule set in force at start: the built-in rules, with the override
 // directory's valid files on top (T-F1-29). The agent runtime, policy.explain and every
 // redaction read the one value returned, so they cannot disagree.
+//
+// The directory holding config.toml — its models.toml and the overrides beside it — is
+// protected: a write into it asks in every mode (T-HRD-27), matched on the resolved path every
+// turn decides on, so it is resolved here too, through its nearest existing ancestor.
 func loadRules(logger *slog.Logger, settingsPath string) *rules.Active {
-	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)))
+	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)),
+		resolvedAbove(filepath.Dir(settingsPath)))
+}
+
+// resolvedAbove is path with its nearest existing ancestor's links resolved, the rest joined
+// as written.
+func resolvedAbove(path string) string {
+	path = filepath.Clean(path)
+	var rest []string
+	for d := path; ; {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(append([]string{real}, rest...)...)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return path
+		}
+		rest = append([]string{filepath.Base(d)}, rest...)
+		d = parent
+	}
 }
 
 // startRules builds the rule manager over the database, applies the trust seed and the active
@@ -38,11 +61,20 @@ func loadRules(logger *slog.Logger, settingsPath string) *rules.Active {
 func startRules(ctx context.Context, logger *slog.Logger, db *store.Store, settings config.Settings, egress llmports.EgressLog,
 	redact func(string) string, active *rules.Active, events *bus.Bus, metrics security.RuleMetrics,
 ) (*security.Rules, error) {
-	logger = logger.With(slog.String("module", "rules"))
 	seed, err := trustseed.Load()
 	if err != nil {
 		return nil, err
 	}
+	return startRulesWithSeed(ctx, logger, db, settings, egress, redact, active, events, metrics, seed)
+}
+
+// startRulesWithSeed is startRules over a given trust seed. The daemon always passes the one
+// built into the binary; a test of a trust store that starts with no key passes an empty one,
+// since the embedded seed carries the project's key (T-HRD-01).
+func startRulesWithSeed(ctx context.Context, logger *slog.Logger, db *store.Store, settings config.Settings, egress llmports.EgressLog,
+	redact func(string) string, active *rules.Active, events *bus.Bus, metrics security.RuleMetrics, seed secdomain.Seed,
+) (*security.Rules, error) {
+	logger = logger.With(slog.String("module", "rules"))
 	var host string
 	if u, err := url.Parse(settings.RulesURL); err == nil {
 		host = u.Host

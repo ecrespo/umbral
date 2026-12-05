@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 )
 
-// The mcp.server.* methods, and the name parameter they and skill.* share.
+// The mcp.server.* methods, and the name and path parameters they, skill.* and plugin.* share.
 const (
 	methodMcpList   = "mcp.server.list"
 	methodMcpAdd    = "mcp.server.add"
 	methodMcpRemove = "mcp.server.remove"
+	methodMcpTools  = "mcp.server.tools"
+	methodMcpTrust  = "mcp.server.trust"
+	subMcpTrust     = "trust"
 	paramName       = "name"
+	paramPath       = "path"
 )
 
 type mcpServer struct {
@@ -22,6 +28,7 @@ type mcpServer struct {
 	Trust     string   `json:"trust"`
 	State     string   `json:"state"`
 	Tools     []string `json:"tools"`
+	Held      []string `json:"held"`
 	LastError *string  `json:"last_error"`
 }
 
@@ -85,11 +92,14 @@ func (e envRefs) set(v string) error {
 // cmdMcp is `umb mcp` (REQ-CLI-008, API Spec §5.27): add, list and remove, each one
 // mcp.server.* method. A server added here is always untrusted; trusting one is a policy
 // decision, not a flag in a copied script (delta `2026-09-cli-mcp`).
-func cmdMcp(ctx context.Context, args []string, stdout, stderr *printer) int {
-	const usageText = "umb mcp: add NAME (--stdio [--env NAME=REF]… -- COMMAND [ARGS…] | --http URL) | list | remove NAME"
+func cmdMcp(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *printer) int {
+	const usageText = "umb mcp: add NAME (--stdio [--env NAME=REF]… -- COMMAND [ARGS…] | --http URL) | list | remove NAME | trust NAME [--yes] | serve [--http 127.0.0.1:PORT]"
 	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
+	}
+	if args[0] == "serve" {
+		return cmdMcpServe(ctx, args[1:], stdin, stdout, stderr)
 	}
 	name := args[0]
 	fs := flag.NewFlagSet("umb mcp "+name, flag.ContinueOnError)
@@ -98,6 +108,7 @@ func cmdMcp(ctx context.Context, args []string, stdout, stderr *printer) int {
 	f.register(fs)
 	stdio := fs.Bool("stdio", false, "a local server started with the command after --")
 	url := fs.String("http", "", "a remote server's URL")
+	yes := fs.Bool("yes", false, "trust the tools shown without asking")
 	rest, env, err := takeEnv(args[1:])
 	if err != nil {
 		stderr.printf("umb mcp %s: %v\n", name, err)
@@ -108,11 +119,17 @@ func cmdMcp(ctx context.Context, args []string, stdout, stderr *printer) int {
 		return exitFailure
 	}
 
+	if *yes && name != subMcpTrust {
+		stderr.println(usageText)
+		return exitFailure
+	}
 	var method string
 	var params map[string]any
 	switch {
 	case name == "list" && len(pos) == 0 && command == nil && len(env) == 0:
 		method, params = methodMcpList, map[string]any{}
+	case name == subMcpTrust && len(pos) == 1 && command == nil && len(env) == 0 && !*stdio && *url == "":
+		return mcpTrust(ctx, f, pos[0], *yes, stdin, stdout, stderr)
 	case name == "remove" && len(pos) == 1 && command == nil && len(env) == 0:
 		method, params = methodMcpRemove, map[string]any{paramName: pos[0]}
 	case name == "add" && len(pos) == 1 && *stdio && *url == "" && len(command) > 0:
@@ -178,5 +195,69 @@ func cmdMcp(ctx context.Context, args []string, stdout, stderr *printer) int {
 		}
 		stdout.printf("removed %s\n", printable(pos[0]))
 	}
+	return exitOK
+}
+
+// mcpTrust is `umb mcp trust NAME` (T-HRD-31, REQ-SEC-006): it shows every tool the server
+// offers, as the model would read it, escaped, since it is the server's own text, and trusts the
+// server pinned to the digest it showed once the user typed y on a terminal or passed --yes.
+func mcpTrust(ctx context.Context, f commonFlags, name string, yes bool, stdin io.Reader, stdout, stderr *printer) int {
+	c, code := connect(ctx, f.options(), stderr)
+	if code != exitOK {
+		return code
+	}
+	defer func() { _ = c.Close() }()
+	const prefix = "umb mcp trust: "
+	// Each call has its own deadline, so the time spent reading the tools never counts.
+	call := func(method string, params, out any) error {
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		return c.Call(callCtx, method, params, out)
+	}
+	var listing struct {
+		Name   string `json:"name"`
+		Digest string `json:"digest"`
+		Tools  []struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			InputSchema json.RawMessage `json:"input_schema"`
+		} `json:"tools"`
+	}
+	if err := call(methodMcpTools, map[string]any{paramName: name}, &listing); err != nil {
+		return callFailed(stderr, prefix, err)
+	}
+	// With --json, stdout carries the trusted McpServer alone, so the tools go to stderr.
+	shown := stdout
+	if f.asJSON {
+		shown = stderr
+	}
+	shown.printf("%s offers %d tools:\n", printable(name), len(listing.Tools))
+	for _, t := range listing.Tools {
+		shown.printf("\n%s\n", printable(t.Name))
+		for _, line := range strings.Split(printableText(t.Description), "\n") {
+			shown.printf("  %s\n", line)
+		}
+		shown.printf("  input_schema: %s\n", printable(string(t.InputSchema)))
+	}
+	shown.printf("\nsha256: %s\n", printable(listing.Digest))
+	if !yes {
+		if !stdinIsTerminal(stdin) {
+			stderr.println("umb mcp trust: no terminal to confirm on; read the tools above, then run again with --yes")
+			return exitFailure
+		}
+		stderr.printf("Trust %s with these tools (%s)? [y/N] ", printable(name), printable(listing.Digest))
+		if !answeredYes(stdin, stderr) {
+			stderr.println("umb mcp trust: not trusted")
+			return exitFailure
+		}
+	}
+	var s mcpServer
+	if err := call(methodMcpTrust, map[string]any{paramName: name, "digest": listing.Digest}, &s); err != nil {
+		return callFailed(stderr, prefix, err)
+	}
+	if f.asJSON {
+		return printJSON(stdout, stderr, s)
+	}
+	stdout.printf("trusted %s: its %d tools are offered from each thread's next turn\n", printable(s.Name), len(s.Tools))
 	return exitOK
 }

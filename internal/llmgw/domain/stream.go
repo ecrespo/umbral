@@ -56,6 +56,9 @@ type Request struct {
 	Reasoning string
 	// ResponseSchema, when set, is a JSON Schema the answer must follow (structured output).
 	ResponseSchema map[string]any
+	// Vision says the request carries an image, so only a model with vision may take it
+	// (REQ-RTR-001). The router reads it; no adapter sends images yet.
+	Vision bool
 }
 
 // EventKind is the type of a normalized stream event.
@@ -68,6 +71,13 @@ const (
 	EventToolCall       EventKind = "tool_call"
 	EventUsage          EventKind = "usage"
 	EventDone           EventKind = "done"
+	// EventQueued is the router's own, never an adapter's: the call waits behind other calls
+	// for its provider (REQ-ORC-005). It carries nothing, comes before the call's first event,
+	// and is followed by EventSent, or by the error that ended the wait.
+	EventQueued EventKind = "queued"
+	// EventSent is the router's own too: a call that said EventQueued holds its place and is
+	// sent now. Its first-token wait starts here.
+	EventSent EventKind = "sent"
 )
 
 // Usage is what a call consumed, in tokens (REQ-LLM-005).
@@ -121,6 +131,12 @@ func (e *ProviderError) Retryable() bool {
 	}
 	return e.Status == 0 || e.Status == 429 || e.Status >= 500
 }
+
+// ErrMalformedToolCall is a model's output its provider could not read as a tool call — Ollama
+// answers it with an HTTP 500 "error parsing tool call" before any event. It is the model's
+// invalid call, which the agent runtime retries once (REQ-AGT-006, delta
+// `2026-10-usf2-002-live`); another candidate may still be tried first.
+var ErrMalformedToolCall = errors.New("the provider could not read the model's tool call")
 
 // ErrNoSuchProvider is a model whose provider is not configured.
 var ErrNoSuchProvider = errors.New("no such provider")

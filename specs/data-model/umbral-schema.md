@@ -6,8 +6,8 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.23 |
-| **Date** | 2026-10-18 |
+| **Version** | 1.31 |
+| **Date** | 2026-11-21 |
 | **Database** | SQLite 3 (`modernc.org/sqlite`), WAL, FTS5 |
 | **Location** | `$XDG_DATA_HOME/umbral/umbral.db` (native disk; never on FUSE/network mounts) |
 | **Related Tech Design** | `specs/technical/umbral-architecture.md` |
@@ -116,6 +116,16 @@ name. Without it every page is a full scan and a sort of the table: 141 ms at 10
 against 0.18 ms with it. `id` is in the index because it is the tie-breaker the cursor pages
 on, and an index covering only the first column of the ordering still sorts. It is created by
 migration **0002**, not 0001; §5 says why.
+
+Migration **0007** (F2) records how an agent block was run. A command a hosted ACP agent runs
+through `terminal/create` is a block like any other agent block, with `via = 'acp'`; `origin`
+keeps its `CHECK` (REQ-ACP-005). Its session is one of its own, `owner_thread_id` set, never the
+thread's PTY; a user block, and every block written before 0007, is `via = 'shell'`.
+
+```sql
+-- migration 0007 (T-F2-01)
+ALTER TABLE blocks ADD COLUMN via TEXT NOT NULL DEFAULT 'shell' CHECK (via IN ('shell','acp'));
+```
 
 `output_truncated` covers **both** caps: the 16 MiB raw chunk history of §2.3 and the 1 MiB
 `output_plain` transcript. A client that sees it `0` is promised the whole of what the
@@ -452,6 +462,36 @@ At most 64 rows have `enabled = 1`; the `context` layer enforces it, since a cou
 `CHECK`. A row and its directory are written through a staging directory and a rename, and §6
 step 9 removes whatever a crash leaves between them.
 
+### 2.4g `worktrees` (migration 0007)
+
+**Purpose:** a thread's isolated copy of a repository (PRD F2 REQ-WT-001…008). **Volume:** a
+few per thread, one active at a time.
+
+```sql
+CREATE TABLE worktrees (
+  id            TEXT PRIMARY KEY CHECK (id LIKE 'wtr\_%' ESCAPE '\'),
+  thread_id     TEXT NOT NULL REFERENCES threads(id),
+  repo_root     TEXT NOT NULL,              -- the main working copy's top level
+  repo_id       TEXT NOT NULL,              -- 16 hex of SHA-256 of the realpath of the common git dir
+  base_commit   TEXT NOT NULL,              -- the commit the worktree was created from
+  origin_branch TEXT NOT NULL,              -- the branch a merge squashes into (REQ-WT-004)
+  branch        TEXT NOT NULL,              -- umbral/<thread_id>
+  path          TEXT NOT NULL,              -- $XDG_DATA_HOME/umbral/worktrees/<repo_id>/<thread_id>
+  state         TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','merged','discarded','missing')),
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+CREATE INDEX idx_worktrees_thread ON worktrees(thread_id);
+CREATE UNIQUE INDEX idx_worktrees_active_thread ON worktrees(thread_id) WHERE state = 'active';
+CREATE UNIQUE INDEX idx_worktrees_active_path ON worktrees(path) WHERE state = 'active';
+```
+
+The prefix is `wtr_`, because `wt_` is already a wait's. `thread_id` has no cascade, on
+purpose: a worktree's branch and files are the user's unmerged work. A thread that has any
+worktree row, whatever its state, cannot be deleted. A row is kept as history after a merge or
+discard, so this holds even then. The retention job's purge of ephemeral threads skips such a
+thread (§4). An ephemeral `ask` thread never has a worktree.
+
 ### 2.5 `threads`
 
 ```sql
@@ -478,8 +518,9 @@ The attention columns of REQ-AGT-016 and REQ-NTF-002 arrive in migration **0005*
 block above. Migration 0001 created `threads` and is applied, and Art. 6 makes migrations
 forward-only: a column added to an applied file exists on no database that already ran it.
 `attention_state` takes a default rather than being `NOT NULL` without one, because
-`ALTER TABLE … ADD COLUMN` has to be able to fill the rows already there. SQLite cannot add a
-`CHECK` in an `ALTER`, so the constraint is enforced by the writer and stated here.
+`ALTER TABLE … ADD COLUMN` has to be able to fill the rows already there. Its values are enforced
+by the writer and stated here. SQLite does accept a `CHECK` in `ADD COLUMN`, and since 3.37 it
+tests the `CHECK` against the existing rows; migration 0007's columns carry theirs.
 
 ```sql
 -- migration 0005, alongside the agent tables (T-F1-01)
@@ -487,6 +528,57 @@ ALTER TABLE threads ADD COLUMN attention_state TEXT NOT NULL DEFAULT 'idle';  --
                              -- one of 'idle','working','blocked','done','unknown'
 ALTER TABLE threads ADD COLUMN seen_at INTEGER;  -- when a client last focused it, or a turn
                              -- ended while one viewed it; NULL = never
+```
+
+Migration **0007** (F2, T-F2-01) adds the orchestration columns. A thread's mode is `full-auto`
+while `full_auto = 1` and its worktree is `active`. Clearing the flag leaves `mode` as it was
+(REQ-ORC-004). `full-auto` is a separate flag because `mode`'s `CHECK` cannot be widened without
+rebuilding a table eleven others point at. A thread with `queued = 1` has a turn accepted over
+`[agents] max_concurrent_turns` and waiting for a slot (REQ-ORC-002).
+
+```sql
+-- migration 0007 (T-F2-01)
+ALTER TABLE threads ADD COLUMN full_auto INTEGER NOT NULL DEFAULT 0 CHECK (full_auto IN (0,1));
+ALTER TABLE threads ADD COLUMN queued INTEGER NOT NULL DEFAULT 0 CHECK (queued IN (0,1));
+ALTER TABLE threads ADD COLUMN worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL;
+ALTER TABLE threads ADD COLUMN workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL;  -- REQ-ORC-003
+ALTER TABLE threads ADD COLUMN agent TEXT;  -- an [[acp.agents]] name; NULL = Umbral's own agent
+ALTER TABLE threads ADD COLUMN egress_visibility TEXT NOT NULL DEFAULT 'observed'
+  CHECK (egress_visibility IN ('observed','unobserved'));  -- REQ-ACP-007
+```
+
+Migration **0011** (Hardening, T-HRD-20c, delta `2026-11-model-relay` Q3) records whether a
+hosted thread's agent was launched last with a network the kernel enforces: behind its relay, the
+relay's port and its own, nothing else. It is written at each launch. `egress_visibility` keeps
+its two stored values; the wire reads `confined` for a hosted thread whose `network_profile` is
+`confined`, so no table is rebuilt.
+
+```sql
+-- migration 0011 (T-HRD-20c)
+ALTER TABLE threads ADD COLUMN network_profile TEXT NOT NULL DEFAULT 'open'
+  CHECK (network_profile IN ('open','confined'));
+```
+
+Migration **0008** (F2, T-F2-05, delta `2026-10-full-auto`) makes `full_auto` follow the
+worktree. Whatever moves a worktree out of `active` — a merge, a discard, a `close_group`, the
+missing check at start or at a turn — clears the flag of its threads in the same write, and so
+does a thread losing its worktree; `mode` is left as it was. Setting the flag is the thread
+store's guarded `UPDATE`, which requires the thread's worktree row to be `active` in that write.
+
+```sql
+-- migration 0008 (T-F2-05)
+CREATE TRIGGER worktrees_leave_full_auto AFTER UPDATE OF state ON worktrees
+  WHEN OLD.state = 'active' AND NEW.state <> 'active'
+BEGIN
+  UPDATE threads SET full_auto = 0 WHERE worktree_id = NEW.id AND full_auto = 1;
+END;
+
+CREATE TRIGGER threads_full_auto_needs_worktree AFTER UPDATE OF worktree_id ON threads
+  WHEN NEW.full_auto = 1 AND NOT EXISTS (
+    SELECT 1 FROM worktrees WHERE id = NEW.worktree_id AND state = 'active')
+BEGIN
+  UPDATE threads SET full_auto = 0 WHERE id = NEW.id;
+END;
 ```
 
 ### 2.6 `messages`
@@ -527,6 +619,20 @@ CREATE TABLE tool_calls (
   ended_at       INTEGER
 );
 CREATE INDEX idx_tool_calls_thread ON tool_calls(thread_id, started_at);
+```
+
+Migration **0007** records who ran a call and how it was decided (REQ-ACP-007).
+- An ACP row has `via = 'acp'`. Its `message_id` is the turn's assistant message, the one being
+  streamed when the agent's report or request arrives, so the column stays `NOT NULL`.
+- `decision` is `unmediated` for a call the agent ran without asking. It is NULL only on rows
+  written before 0007.
+- Umbral writes a row of its own for each `fs/*` and `terminal/create` request it decides, so
+  that request's approval has a tool call to point at (REQ-ACP-004).
+
+```sql
+-- migration 0007 (T-F2-01)
+ALTER TABLE tool_calls ADD COLUMN via TEXT NOT NULL DEFAULT 'umbral' CHECK (via IN ('umbral','acp'));
+ALTER TABLE tool_calls ADD COLUMN decision TEXT CHECK (decision IN ('allow','deny','ask','unmediated'));
 ```
 
 ### 2.8 `approvals`
@@ -642,12 +748,260 @@ CREATE TABLE mcp_servers (
   url           TEXT,
   env_refs_json TEXT NOT NULL DEFAULT '{}',   -- {"TOKEN":"keyring:umbral/gitlab"}
   trust         TEXT NOT NULL DEFAULT 'untrusted' CHECK (trust IN ('trusted','untrusted')),
+  -- trusted_digest TEXT, added by migration 0012 below
   state         TEXT NOT NULL DEFAULT 'connecting' CHECK (state IN ('connecting','connected','unavailable','disabled')),
   last_error    TEXT,
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   CHECK ((transport = 'stdio' AND command IS NOT NULL) OR (transport = 'http' AND url IS NOT NULL))
 );
+```
+
+Migration **0012** (Hardening, T-HRD-31, delta `2026-12-mcp-trust-pin`) pins a server's trust to
+the digest of the tools the user saw when trusting it: names, descriptions and input schemas. A
+trusted server whose tools no longer match is set back to untrusted, its digest cleared. A server
+trusted before the migration was trusted without seeing its tools, so the migration makes it
+untrusted.
+
+```sql
+-- migration 0012 (T-HRD-31)
+ALTER TABLE mcp_servers ADD COLUMN trusted_digest TEXT;
+UPDATE mcp_servers SET trust = 'untrusted' WHERE trust = 'trusted';
+```
+
+### 2.14 `remotes` (migration 0009)
+
+The remote hosts the user added (REQ-RMT-001, delta `2026-10-remote-hosts`). A host is its name
+and URL only: its link state lives in the daemon's memory, and the remote daemon's token is asked
+for over ssh at each connection and never stored. The name prefixes every id the host's daemon
+hands out through this one (`nas/w1:p2`, API §5.44), so it holds no `/`.
+
+```sql
+CREATE TABLE remotes (
+  name       TEXT PRIMARY KEY CHECK (
+               length(name) BETWEEN 1 AND 32
+               AND substr(name, 1, 1) BETWEEN 'a' AND 'z'
+               AND name NOT GLOB '*[^a-z0-9-]*'),
+  url        TEXT NOT NULL CHECK (url LIKE 'ssh://_%'),
+  created_at INTEGER NOT NULL
+);
+```
+
+### 2.15 `plugins` (migration 0010)
+
+The plugins the user installed by digest (REQ-PLG-001, delta `2026-10-plugins`). The bundle is
+copied to `plugins/<name>/` beside the database; this row is its record, and `manifest_json` the
+parsed manifest, so a list reads no file. The MCP servers and skills a plugin adds are ordinary
+`mcp_servers` and `skills` rows, named by its manifest and removed with it while they are still
+its own. `state` is `installing` from the insert until the last of them is in; only `installed`
+rows are listed.
+
+```sql
+CREATE TABLE plugins (
+  id            TEXT PRIMARY KEY CHECK (id LIKE 'plg\_%' ESCAPE '\'),
+  name          TEXT NOT NULL UNIQUE CHECK (
+                  length(name) BETWEEN 1 AND 32 AND name NOT GLOB '*[^a-z0-9]*'),
+  version       TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 64),
+  description   TEXT NOT NULL CHECK (length(description) BETWEEN 1 AND 1024),
+  source        TEXT NOT NULL,              -- the path it was installed from, display only
+  sha256        TEXT NOT NULL CHECK (length(sha256) = 64),
+  size_bytes    INTEGER NOT NULL CHECK (size_bytes BETWEEN 1 AND 8388608),
+  manifest_json TEXT NOT NULL CHECK (json_valid(manifest_json)),
+  installed_at  INTEGER NOT NULL,
+  -- 'installing' from the row until its last server and skill are in; a row still so at start
+  -- is an install a crash stopped, which recovery undoes (Data Model §6 step 10).
+  state         TEXT NOT NULL DEFAULT 'installing' CHECK (state IN ('installing', 'installed'))
+);
+```
+
+### 2.16 `turns`, `trace_spans`, and `trace_annotations` (Migration `0013_turns_traces.sql`, Phase H3 & H2)
+
+Durable local trajectory storage (`REQ-TRC-001`, `REQ-TRC-002`, `REQ-HRN-006`, `REQ-HRN-007`) plus
+forward-only column extensions on `threads`, `messages`, and `usage`.
+
+```sql
+-- migration 0013 (T-EVL-01 / T-SUB-01)
+ALTER TABLE threads ADD COLUMN parent_thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL;
+ALTER TABLE threads ADD COLUMN plan_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(plan_json));
+ALTER TABLE threads ADD COLUMN harness_profile TEXT NOT NULL DEFAULT 'default';
+
+ALTER TABLE messages ADD COLUMN step_index INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN offload_ref TEXT;
+
+ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN step_index INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage ADD COLUMN trace_id TEXT;
+
+CREATE TABLE turns (
+  id                TEXT PRIMARY KEY CHECK (id LIKE 'trn\_%' ESCAPE '\'),
+  thread_id         TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  trace_id          TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('running','completed','failed','cancelled')),
+  stop_reason       TEXT,
+  steps             INTEGER NOT NULL DEFAULT 0,
+  in_tokens         INTEGER NOT NULL DEFAULT 0,
+  out_tokens        INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens  INTEGER NOT NULL DEFAULT 0,
+  cost_micro_usd    INTEGER NOT NULL DEFAULT 0,
+  harness_profile   TEXT NOT NULL DEFAULT 'default',
+  started_at        INTEGER NOT NULL,
+  ended_at          INTEGER
+);
+CREATE INDEX idx_turns_thread_started ON turns(thread_id, started_at DESC);
+CREATE INDEX idx_turns_trace          ON turns(trace_id);
+
+CREATE TABLE trace_spans (
+  span_id        TEXT PRIMARY KEY,
+  trace_id       TEXT NOT NULL,
+  parent_span_id TEXT,
+  thread_id      TEXT REFERENCES threads(id) ON DELETE CASCADE,
+  turn_id        TEXT REFERENCES turns(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind IN ('turn','step','llm','tool','compact','approval','policy','verify','subagent')),
+  name           TEXT NOT NULL,
+  step_index     INTEGER NOT NULL DEFAULT 0,
+  status         TEXT NOT NULL CHECK (status IN ('ok','error','cancelled')),
+  attrs_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attrs_json)),
+  started_at     INTEGER NOT NULL,
+  ended_at       INTEGER
+);
+CREATE INDEX idx_trace_spans_trace ON trace_spans(trace_id, started_at);
+CREATE INDEX idx_trace_spans_turn  ON trace_spans(turn_id, started_at);
+
+CREATE TABLE trace_annotations (
+  id         TEXT PRIMARY KEY CHECK (id LIKE 'ann\_%' ESCAPE '\'),
+  trace_id   TEXT NOT NULL,
+  turn_id    TEXT REFERENCES turns(id) ON DELETE CASCADE,
+  label      TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
+  score      REAL,
+  comment    TEXT NOT NULL DEFAULT '',
+  author     TEXT NOT NULL DEFAULT 'user',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_trace_annotations_trace ON trace_annotations(trace_id, created_at DESC);
+```
+
+### 2.17 `eval_datasets`, `eval_cases`, `eval_runs`, and `eval_results` (Migration `0014_evals.sql`, Phase H3)
+
+Local-first offline evaluation datasets, reference trajectories, and regression run history
+(`REQ-EVL-001` … `REQ-EVL-004`).
+
+```sql
+-- migration 0014 (T-EVL-03)
+CREATE TABLE eval_datasets (
+  id          TEXT PRIMARY KEY CHECK (id LIKE 'eds\_%' ESCAPE '\'),
+  name        TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64),
+  description TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE eval_cases (
+  id                        TEXT PRIMARY KEY CHECK (id LIKE 'ecs\_%' ESCAPE '\'),
+  dataset_id                TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
+  name                      TEXT NOT NULL,
+  source_trace_id           TEXT,
+  input_json                TEXT NOT NULL CHECK (json_valid(input_json)),
+  reference_trajectory_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(reference_trajectory_json)),
+  graders_json              TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(graders_json)),
+  tags_json                 TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags_json)),
+  created_at                INTEGER NOT NULL,
+  UNIQUE(dataset_id, name)
+);
+CREATE INDEX idx_eval_cases_dataset ON eval_cases(dataset_id);
+
+CREATE TABLE eval_runs (
+  id                   TEXT PRIMARY KEY CHECK (id LIKE 'ern\_%' ESCAPE '\'),
+  dataset_id           TEXT NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
+  harness_profile      TEXT NOT NULL DEFAULT 'default',
+  model                TEXT NOT NULL,
+  judge_model          TEXT,
+  git_sha              TEXT NOT NULL DEFAULT '',
+  k                    INTEGER NOT NULL DEFAULT 1 CHECK (k >= 1),
+  pass_rate            REAL NOT NULL DEFAULT 0,
+  pass_at_k            REAL NOT NULL DEFAULT 0,
+  pass_pow_k           REAL NOT NULL DEFAULT 0,
+  total_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+  started_at           INTEGER NOT NULL,
+  ended_at             INTEGER
+);
+CREATE INDEX idx_eval_runs_dataset_started ON eval_runs(dataset_id, started_at DESC);
+
+CREATE TABLE eval_results (
+  id                  TEXT PRIMARY KEY CHECK (id LIKE 'ers\_%' ESCAPE '\'),
+  run_id              TEXT NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
+  case_id             TEXT NOT NULL REFERENCES eval_cases(id) ON DELETE CASCADE,
+  attempt             INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+  trace_id            TEXT,
+  passed              INTEGER NOT NULL CHECK (passed IN (0,1)),
+  score               REAL NOT NULL DEFAULT 0,
+  grader_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(grader_results_json)),
+  duration_ms         INTEGER NOT NULL DEFAULT 0,
+  cost_micro_usd      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_eval_results_run ON eval_results(run_id, case_id, attempt);
+```
+
+### 2.18 `triggers` and `trigger_runs` (Migration `0015_triggers.sql`, Phase H4)
+
+Opt-in local event-driven triggers for Loop 3 (`REQ-TRG-001`, `REQ-TRG-002`).
+
+```sql
+-- migration 0015 (T-TRG-01)
+CREATE TABLE triggers (
+  id                 TEXT PRIMARY KEY CHECK (id LIKE 'trg\_%' ESCAPE '\'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 64),
+  kind               TEXT NOT NULL CHECK (kind IN ('block_failed','git_hook','fs_watch','cron')),
+  filter_json        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(filter_json)),
+  prompt_template    TEXT NOT NULL,
+  workspace_id       TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  mode               TEXT NOT NULL DEFAULT 'ask' CHECK (mode IN ('ask','normal','auto-edit')),
+  max_cost_micro_usd INTEGER NOT NULL DEFAULT 100000 CHECK (max_cost_micro_usd >= 0),
+  rate_limit_per_hr  INTEGER NOT NULL DEFAULT 10 CHECK (rate_limit_per_hr BETWEEN 1 AND 120),
+  enabled            INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+  created_at         INTEGER NOT NULL
+);
+
+CREATE TABLE trigger_runs (
+  id          TEXT PRIMARY KEY CHECK (id LIKE 'trr\_%' ESCAPE '\'),
+  trigger_id  TEXT NOT NULL REFERENCES triggers(id) ON DELETE CASCADE,
+  thread_id   TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL CHECK (status IN ('launched','rate_limited','skipped_offline','budget_exceeded','error')),
+  reason      TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_trigger_runs_trigger ON trigger_runs(trigger_id, created_at DESC);
+```
+
+### 2.19 `background_jobs` (Migration `0016_background_jobs.sql`, Phase F3a)
+
+Persistent queue of worktree-isolated background agent jobs (`REQ-BKG-001`, `REQ-BKG-002`, `REQ-BKG-003`).
+
+```sql
+-- migration 0016 (T-F3-01)
+CREATE TABLE background_jobs (
+  id                 TEXT PRIMARY KEY CHECK (id LIKE 'bgj\_%' ESCAPE '\'),
+  title              TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  prompt             TEXT NOT NULL,
+  cwd                TEXT NOT NULL,
+  workspace_id       TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  thread_id          TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  worktree_id        TEXT REFERENCES worktrees(id) ON DELETE SET NULL,
+  mode               TEXT NOT NULL DEFAULT 'auto-edit' CHECK (mode IN ('ask','normal','auto-edit','full-auto')),
+  status             TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','paused','completed','failed','cancelled')),
+  max_steps          INTEGER NOT NULL DEFAULT 30 CHECK (max_steps BETWEEN 1 AND 200),
+  budget_tokens      INTEGER NOT NULL DEFAULT 200000 CHECK (budget_tokens > 0),
+  max_cost_micro_usd INTEGER NOT NULL DEFAULT 500000 CHECK (max_cost_micro_usd >= 0),
+  timeout_s          INTEGER NOT NULL DEFAULT 600 CHECK (timeout_s BETWEEN 10 AND 86400),
+  error              TEXT NOT NULL DEFAULT '',
+  created_at         INTEGER NOT NULL,
+  started_at         INTEGER,
+  ended_at           INTEGER,
+  updated_at         INTEGER NOT NULL
+);
+CREATE INDEX idx_background_jobs_status ON background_jobs(status, created_at ASC);
 ```
 
 ## 3. Indexes ↔ queries
@@ -731,6 +1085,16 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0004_restore.sql` | F0 | `pane_history` (§2.4d), `panes.command_pending` and `workspaces.focused_tab_id`/`focused_at` (§2.4b) — everything a restart needs and nothing else (T-F0-18) |
 | `0005_agent.sql` | F1 | `messages`, `tool_calls`, `approvals`, `policy_rules`, `models`, `usage`, `egress_log`, `mcp_servers`, `pane_state_reports`, `pane_metadata`, `trust_keys`, `rule_bundles`, `skills` and their indexes (§2.4c-2.4f, §2.6-2.13), plus the two `ALTER TABLE threads` statements of §2.5 |
 | `0006_rule_state.sql` | F1 | `rule_bundles.content`, `rule_rejections`, `rule_update_state` and its one row, `trust_key_events` and `idx_trust_key_events_at` (§2.4e) — the state signed rule bundles need (T-F1-30) |
+| `0007_orchestration.sql` | F2 | `worktrees` and its three indexes (§2.4g); `threads.full_auto`, `queued`, `worktree_id`, `workspace_id`, `agent`, `egress_visibility` (§2.5); `tool_calls.via`, `decision` (§2.7); `blocks.via` (§2.2). No table rebuilt (T-F2-01) |
+| `0008_full_auto.sql` | F2 | The triggers `worktrees_leave_full_auto` and `threads_full_auto_needs_worktree` (§2.5): `full_auto` never outlives an active worktree (T-F2-05) |
+| `0009_remotes.sql` | F2 | `remotes` (§2.14): the remote hosts reached over ssh (T-F2-41) |
+| `0010_plugins.sql` | F2 | `plugins` (§2.15): the plugins installed by digest (T-F2-60) |
+| `0011_network_profile.sql` | Hardening | `threads.network_profile` (§2.5): whether a hosted agent's network was confined at its last launch (T-HRD-20c) |
+| `0012_mcp_trust_digest.sql` | Hardening | `mcp_servers.trusted_digest` (§2.13): the digest of the tools a server's trust is pinned to; every server trusted before it starts untrusted (T-HRD-31) |
+| `0013_turns_traces.sql` | H3 / H2 | `turns`, `trace_spans`, `trace_annotations` (§2.16) + `threads` (`parent_thread_id`, `plan_json`, `harness_profile`), `messages` (`step_index`, `offload_ref`), and `usage` (`cache_read_tokens`, `reasoning_tokens`, `duration_ms`, `step_index`, `trace_id`) |
+| `0014_evals.sql` | H3 | `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results` (§2.17): offline datasets, reference trajectories, and regression runs |
+| `0015_triggers.sql` | H4 | `triggers` and `trigger_runs` (§2.18): opt-in local Loop 3 event triggers and audit trail |
+| `0016_background_jobs.sql` | F3a | `background_jobs` (§2.19): persistent queue of worktree-isolated background agent jobs |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -756,15 +1120,20 @@ earlier drafts named.
    left `pending` by a daemon older than T-F0-21 are repaired too. Steps 1 and 2 share one
    transaction (delta `2026-09-recovery-integration`).
 2. `blocks.state IN ('running','interactive')` → `abandoned`.
-3. `threads.state IN ('running','awaiting_approval')` → `stopped`, with `attention_state = 'idle'`, as a
-   cancelled turn leaves it (delta `2026-10-thread-cancel`).
+3. `threads.state IN ('running','awaiting_approval')`, or `queued = 1`, → `stopped`, with
+   `attention_state = 'idle'` and `queued = 0`, as a cancelled turn leaves it (delta
+   `2026-10-thread-cancel`). A held turn dies with the process like a running one (REQ-ORC-002).
+   Every `network_profile = 'confined'` → `open`: no hosted agent runs after a restart, and the
+   next launch records the profile it gets (delta `2026-11-model-relay` decision 12).
 4. `approvals.state = 'pending'` → `expired`.
 5. Structure: `workspaces`, `tabs` and `panes` that were not closed are reopened with their labels,
    cwd and `layout_json`; **every pane launches a fresh shell**, whatever it was running before
    (REQ-TERM-009). `panes.session_id` is cleared before relaunching. A pane with a `command_json`
    keeps it, `command_pending` is set, and the command is typed at the new shell's prompt without a
    newline — visible, waiting for the user to press Enter, never executed by the restart
-   (REQ-TERM-011). `workspaces.focused_tab_id` and `focused_at` restore which tab and which
+   (REQ-TERM-011). An argument holding a control, format or line-separator character is typed
+   as `$'…'` with that character's bytes escaped, so the line editor receives printable text only
+   (T-HRD-33). `workspaces.focused_tab_id` and `focused_at` restore which tab and which
    workspace were focused.
 6. Screen: if `[experimental] pane_history = true`, the stored screen of each pane is replayed
    before the new shell's output (REQ-TERM-010).
@@ -780,6 +1149,12 @@ earlier drafts named.
    copy renamed back. Every other `.old-*` is removed. The directory is `skills/` beside the
    database and carries a `.umbral-skills` marker: a non-empty directory without it is refused at
    start rather than swept (delta `2026-10-skill-store`).
+10. Plugins: a `plugins` row still `installing` is an install a crash stopped before its last
+    server or skill was in; its servers still `untrusted` and its skills still holding its digest
+    are removed, then the row, as `plugin.remove` would. Then every `plugins/.staging-*`
+    directory is removed, and every `plugins/<name>/` directory with no `plugins` row. The directory is `plugins/` beside the database and carries
+    a `.umbral-plugins` marker: a non-empty directory without it is refused at start rather than
+    swept (delta `2026-10-plugins`).
 
 ## Change History
 
@@ -809,3 +1184,13 @@ earlier drafts named.
 | 1.21 | 2026-10-18 | §2.12: `umbral-rules` rows, one per rule-update request and redirect hop, whose payload is the request URL (delta `2026-10-rule-overrides`, T-F1-29). No DDL change |
 | 1.22 | 2026-10-18 | §2.4e: migration `0006_rule_state` — `rule_bundles.content`, `rule_rejections`, `rule_update_state` (with `highest_version`, the floor a reset keeps), `trust_key_events`; §2.12: the `umbral-rules:rejected:<reason>` row; §5: the 0006 row (delta `2026-10-signed-rule-bundles`, T-F1-30) |
 | 1.23 | 2026-10-18 | delta `2026-10-skill-store` (T-F1-34): §6 step 9 settles a replace interrupted between its renames, and the skills directory sits beside the database |
+| 1.24 | 2026-10-22 | delta `2026-10-orchestration-schema` (T-F2-01): migration `0007_orchestration` — §2.4g `worktrees`, the F2 columns of §2.5, §2.7 and §2.2 with their `CHECK`s in the `ALTER` (§2.5 corrects the claim that SQLite cannot add one), §5's 0007 row, §6 step 3 recovers a queued turn |
+| 1.25 | 2026-10-23 | delta `2026-10-full-auto` (T-F2-05): migration `0008_full_auto` — §2.5's two triggers that clear `full_auto` when its worktree leaves `active`, and §5's 0008 row |
+| 1.26 | 2026-10-24 | delta `2026-10-acp-mediation` (T-F2-08): §2.2 — an ACP terminal's block lives in a session of its own, owned by the thread; no schema change |
+| 1.27 | 2026-10-31 | delta `2026-10-remote-hosts` (T-F2-41): migration `0009_remotes` — §2.14 `remotes`, §5's 0009 row |
+| 1.28 | 2026-10-31 | delta `2026-10-plugins` (T-F2-60): migration `0010_plugins` — §2.15 `plugins`, §5's 0010 row, §6 step 10 |
+| 1.29 | 2026-11-21 | delta `2026-11-model-relay` (T-HRD-20c): migration `0011_network_profile` — §2.5 `threads.network_profile`, §5's 0011 row, §6 step 3 opens every profile |
+| 1.30 | 2026-12-01 | T-HRD-33 (delta `2026-11-security-audit` addendum E): §6 step 5 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted |
+| 1.31 | 2026-12-01 | delta `2026-12-mcp-trust-pin` (T-HRD-31): migration `0012_mcp_trust_digest` — §2.13 `mcp_servers.trusted_digest`, §5's 0012 row |
+| 1.32 | 2026-12-04 | SDD package `2026-12-loop-harness-evals` (H1–H4): migrations `0013_turns_traces`, `0014_evals`, and `0015_triggers` (§2.16–§2.18, §5) for durable local traces, planning/subagents, `agentevals` datasets/runs, and opt-in Loop 3 event triggers |
+| 1.33 | 2026-12-05 | SDD package `2026-12-f3-platform` (Phase F3a): migration `0016_background_jobs.sql` (§2.19, §5) for persistent worktree-isolated background agent jobs |

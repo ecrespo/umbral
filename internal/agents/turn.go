@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
+	"github.com/ecrespo/umbral/internal/slots"
 	toolsdomain "github.com/ecrespo/umbral/internal/tools/domain"
 )
 
@@ -25,18 +29,33 @@ func storageErr(err error) error { return fmt.Errorf("%w: %w", errStorage, err) 
 
 // unknown is the value a label or a state takes when the runtime does not know it: a turn's
 // end that was not written, a model the router did not name, a tool the registry lacks.
-const unknown = "unknown"
+const (
+	unknown           = "unknown"
+	spanStatusError   = "error"
+	spanAttrToolCalls = "tool_calls"
+)
 
 // turnRun is one turn's state.
 type turnRun struct {
-	r         *Runtime
-	thread    domain.Thread
-	turnID    string
+	r      *Runtime
+	thread domain.Thread
+	turnID string
+	// slot is the turn's place under max_concurrent_turns; run waits for it first.
+	slot *slots.Ticket
+	// prompt is the user's message as persisted: what a hosted agent is sent.
+	prompt string
+	// cwd and writeRoot are where the turn runs, read once as it starts: the thread's own, or
+	// its active worktree's (REQ-WT-002).
+	cwd       string
 	writeRoot string
-	rules     []secdomain.Rule
-	tools     []llm.ToolSpec
-	tainted   bool
-	usage     domain.Usage
+	// mode is the mode the turn decides under, read with them (REQ-ORC-004).
+	mode    secdomain.Mode
+	rules   []secdomain.Rule
+	tools   []llm.ToolSpec
+	tainted bool
+	usage   domain.Usage
+	steps   int
+	stepIdx int
 
 	// model is the catalog id that served the last model call, as the router reports it.
 	model string
@@ -44,8 +63,10 @@ type turnRun struct {
 	notJSON map[string]bool
 	// invalid is set when this step made an invalid call; repairing, when the step before
 	// did, so this step is its one retry (REQ-AGT-006).
-	invalid   bool
-	repairing bool
+	invalid      bool
+	repairing    bool
+	repairConsec int
+	repairTotal  int
 	// ended is how the tool call running now ended, for its span.
 	ended ports.ToolTrace
 	// known are the registry's tools, the names a span may carry.
@@ -53,20 +74,37 @@ type turnRun struct {
 
 	// system is the base prompt; summary is the one compaction left (delta
 	// `2026-09-context-budget`, decision 5); history is what the model reads after them.
-	system  string
-	summary string
-	history []llm.Message
+	system      string
+	summary     string
+	history     []llm.Message
+	lastAnswer  string
+	htc         *harnessdomain.TurnContext
+	abortReason domain.StopReason
 }
 
 // runTurn is the turn's loop: a model call, then the tools it asked for, until the model
 // answers without asking for one or a limit stops it (REQ-AGT-008).
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
-func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, turnID string) (domain.StopReason, int64) {
+func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, slot)
+	return stop, ended
+}
+
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
+	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
-	t := &turnRun{r: r, thread: thread, turnID: turnID}
+	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content}
 	stop := t.run(ctx)
+
+	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
+	sub := r.subagentUsage(thread.ID)
+	totalUsage := domain.Usage{
+		InTokens:     t.usage.InTokens + sub.InTokens,
+		OutTokens:    t.usage.OutTokens + sub.OutTokens,
+		CostMicroUSD: t.usage.CostMicroUSD + sub.CostMicroUSD,
+	}
 
 	// A cancelled turn — thread.cancel, or the daemon closing — leaves the thread stopped
 	// (API §7); every other end leaves it idle.
@@ -76,7 +114,7 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, turnID stri
 	}
 	// The end is written even when the turn was cancelled: that is what lets the thread take
 	// the next message.
-	ended, viewed, err := r.finishTurn(context.WithoutCancel(ctx), thread.ID, state, t.usage)
+	ended, viewed, err := r.finishTurn(context.WithoutCancel(ctx), thread.ID, state, totalUsage)
 	if err != nil {
 		r.cfg.Logger.ErrorContext(ctx, "a turn's end could not be written", slog.String("thread", thread.ID),
 			slog.String("turn", turnID), slog.Any("error", err))
@@ -90,43 +128,127 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, turnID stri
 	case state == domain.StateStopped:
 		endState = string(domain.StateStopped)
 	}
-	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Usage: t.usage})
+	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Steps: t.steps, Usage: totalUsage})
 	r.mu.Lock()
 	r.ends.add(thread.ID, turnID, endState)
 	r.mu.Unlock()
-	r.publish(ports.TurnFinished{ThreadID: thread.ID, TurnID: turnID, StopReason: stop, Usage: t.usage, EndState: endState})
-	return stop, ended
+	r.publish(ports.TurnFinished{ThreadID: thread.ID, TurnID: turnID, StopReason: stop, Usage: totalUsage, EndState: endState})
+	return stop, ended, totalUsage, t.tainted
 }
 
 func (t *turnRun) run(ctx context.Context) domain.StopReason {
+	if err := t.takeSlot(ctx); err != nil {
+		return t.stopFor(ctx, err)
+	}
+	if t.thread.Agent != "" {
+		return t.runExternal(ctx)
+	}
 	if err := t.prepare(ctx); err != nil {
 		return t.stopFor(ctx, err)
+	}
+	if t.r.cfg.Harness != nil {
+		t.htc = &harnessdomain.TurnContext{
+			ThreadID:     t.thread.ID,
+			TurnID:       t.turnID,
+			CWD:          t.cwd,
+			WriteRoot:    t.writeRoot,
+			Mode:         string(t.mode),
+			Profile:      t.r.cfg.HarnessProfile,
+			SystemPrompt: t.system,
+		}
+		if err := t.r.cfg.Harness.BeforeTurn(ctx, t.htc); err != nil {
+			return t.stopFor(ctx, err)
+		}
 	}
 	for step := 0; ; step++ {
 		if step >= t.thread.MaxSteps {
 			return domain.StopMaxSteps
 		}
-		if t.thread.TokensUsed+t.usage.InTokens+t.usage.OutTokens >= t.thread.BudgetTokens {
+		sub := t.r.subagentUsage(t.thread.ID)
+		if t.thread.TokensUsed+t.usage.InTokens+t.usage.OutTokens+sub.InTokens+sub.OutTokens >= t.thread.BudgetTokens {
 			return domain.StopBudget
 		}
 		if t.overCostCap() {
 			return domain.StopBudget
 		}
-		calls, err := t.step(ctx)
+		t.stepIdx = step + 1
+		t.steps = t.stepIdx
+		if t.htc != nil {
+			t.htc.StepIndex = t.stepIdx
+		}
+		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
+		calls, err := t.step(stepCtx)
+		if err != nil && t.unreadableCall(stepCtx, err) {
+			endStep(spanStatusError, map[string]any{"repair": true})
+			continue
+		}
 		if err != nil {
+			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
 		}
 		if len(calls) == 0 {
+			if t.r.cfg.Harness != nil && t.htc != nil {
+				vCtx, endVerify := t.startSpan(stepCtx, "verify", "harness.before_stop", t.stepIdx, nil)
+				verdict, vErr := t.r.cfg.Harness.BeforeStop(vCtx, t.htc, t.lastAnswer)
+				if vErr != nil {
+					endVerify(spanStatusError, map[string]any{spanStatusError: vErr.Error()})
+					endStep(spanStatusError, map[string]any{spanStatusError: vErr.Error()})
+					return t.stopFor(ctx, vErr)
+				}
+				if !verdict.Allow {
+					endVerify(spanStatusError, verdict.SpanAttrs)
+					endStep("ok", map[string]any{spanAttrToolCalls: 0, "verify_retry": true})
+					if verdict.Feedback != "" {
+						t.history = append(t.history, llm.Message{Role: llm.RoleUser, Text: verdict.Feedback})
+					}
+					continue
+				}
+				endVerify("ok", verdict.SpanAttrs)
+			}
+			endStep("ok", map[string]any{spanAttrToolCalls: 0})
 			return domain.StopEndTurn
 		}
 		t.invalid = false
-		for _, c := range calls {
-			if err := t.runTool(ctx, c); err != nil {
-				return t.stopFor(ctx, err)
-			}
+		t.abortReason = ""
+		if err := t.runToolBatch(stepCtx, calls); err != nil {
+			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
+			return t.stopFor(ctx, err)
 		}
+		if t.abortReason != "" {
+			endStep(spanStatusError, map[string]any{"stop_reason": string(t.abortReason)})
+			return t.abortReason
+		}
+		endStep("ok", map[string]any{spanAttrToolCalls: len(calls)})
 		t.repairing = t.invalid
 	}
+}
+
+// takeSlot waits, when the turn was held, for its place under max_concurrent_turns
+// (REQ-ORC-002). A cancel meanwhile ends the turn cancelled before anything is read or sent.
+// Once granted, the thread is written as no longer queued, and the turn's stall clock starts
+// then: waiting for a slot is not inactivity.
+func (t *turnRun) takeSlot(ctx context.Context) error {
+	if !t.thread.Queued {
+		return nil
+	}
+	if err := t.slot.Wait(ctx); err != nil {
+		return err
+	}
+	// A slot freed by a turn the same stop cancelled can be granted as this turn's context
+	// ends; the stop wins, so a held turn never starts during Close.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := t.r.cfg.Store.Dequeue(ctx, t.thread.ID, t.r.now()); err != nil {
+		return storageErr(err)
+	}
+	t.thread.Queued = false
+	t.r.mu.Lock()
+	if tr := t.r.turns[t.thread.ID]; tr != nil && tr.id == t.turnID {
+		tr.live.queued, tr.live.lastAt, tr.live.lastEvent = false, t.r.cfg.Now(), activityTurnStarted
+	}
+	t.r.mu.Unlock()
+	return nil
 }
 
 // errBudget is a step that found the cost cap reached between its compaction and its call.
@@ -138,7 +260,8 @@ var errBudget = errors.New("agents: the thread's cost cap is reached")
 // by one call at most: a stream cannot be priced until it ends.
 func (t *turnRun) overCostCap() bool {
 	limit := t.r.maxCost()
-	return limit > 0 && t.thread.CostMicroUSD+t.usage.CostMicroUSD >= limit
+	sub := t.r.subagentUsage(t.thread.ID)
+	return limit > 0 && t.thread.CostMicroUSD+t.usage.CostMicroUSD+sub.CostMicroUSD >= limit
 }
 
 // stopFor maps what ended a turn early to its stop reason.
@@ -154,7 +277,11 @@ func (t *turnRun) stopFor(ctx context.Context, err error) domain.StopReason {
 		return domain.StopContextOverflow
 	case errors.Is(err, errBudget):
 		return domain.StopBudget
-	case errors.Is(err, errRepairFailed):
+	case errors.Is(err, ports.ErrAgentFailed), errors.Is(err, ports.ErrAgentRefused):
+		t.r.cfg.Logger.WarnContext(ctx, "a turn stopped: the hosted agent failed", slog.String("thread", t.thread.ID),
+			slog.String("turn", t.turnID), slog.String("agent", t.thread.Agent), slog.Any("error", err))
+		return domain.StopAgentError
+	case errors.Is(err, errRepairFailed), errors.Is(err, llm.ErrMalformedToolCall):
 		t.r.cfg.Logger.WarnContext(ctx, "a turn stopped: a tool call was invalid after its repair", slog.String("thread", t.thread.ID),
 			slog.String("turn", t.turnID), slog.String("model", t.servedModel()))
 		return domain.StopToolError
@@ -169,7 +296,12 @@ func (t *turnRun) stopFor(ctx context.Context, err error) domain.StopReason {
 // exposes, and the system prompt with the rules files, the skill catalog and git state.
 func (t *turnRun) prepare(ctx context.Context) error {
 	cfg := t.r.cfg
-	t.writeRoot = secdomain.WriteRoot(t.thread.Cwd, cfg.IsRepo)
+	place, err := t.r.place(ctx, t.thread)
+	if err != nil {
+		// The worktree's row, or the check that it is still on disk, could not be read.
+		return storageErr(err)
+	}
+	t.cwd, t.writeRoot, t.mode = place.Cwd, place.WriteRoot, place.Mode
 	rules, err := cfg.Store.Rules(ctx, t.thread.ID)
 	if err != nil {
 		return storageErr(err)
@@ -179,19 +311,19 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	for _, spec := range cfg.Tools.Specs() {
 		t.known[spec.Name] = true
 		// REQ-AGT-009: `ask` offers only ReadOnly tools; the policy refuses the rest anyway.
-		if secdomain.Exposed(t.thread.Mode, spec.Risk) {
+		if secdomain.Exposed(t.mode, spec.Risk) {
 			t.tools = append(t.tools, llm.ToolSpec{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema})
 		}
 	}
 	if err := t.loadHistory(ctx); err != nil {
 		return storageErr(err)
 	}
-	in := ctxdomain.SystemInput{Cwd: t.thread.Cwd, Mode: string(t.thread.Mode)}
+	in := ctxdomain.SystemInput{Cwd: t.cwd, Mode: string(t.mode)}
 	if cfg.Context != nil {
-		if in.Rules, err = cfg.Context.Rules(ctx, t.thread.Cwd); err != nil {
+		if in.Rules, err = cfg.Context.Rules(ctx, t.cwd); err != nil {
 			return err
 		}
-		if in.Git, err = cfg.Context.Git(ctx, t.thread.Cwd); err != nil {
+		if in.Git, err = cfg.Context.Git(ctx, t.cwd); err != nil {
 			return err
 		}
 	}
@@ -237,8 +369,13 @@ func (t *turnRun) loadHistory(ctx context.Context) error {
 				t.history = append(t.history, toolMessage(c))
 			}
 		case domain.RoleSystemNote:
-			// A compaction's record; each turn starts from the whole history and compacts
-			// again if it must (delta `2026-09-agent-runtime`).
+			// Multi-turn checkpoint reuse (REQ-HRN-004): when a prior turn persisted a
+			// compaction checkpoint, adopt its summary and drop pre-checkpoint history so
+			// subsequent turns do not re-summarize already-compacted context.
+			if strings.TrimSpace(m.Content) != "" {
+				t.summary = m.Content
+				t.history = nil
+			}
 		}
 	}
 	return nil
@@ -267,8 +404,8 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 	if t.overCostCap() {
 		return nil, errBudget
 	}
-	stream, err := cfg.Models.Stream(ctx, ports.ModelCall{
-		ThreadID: t.thread.ID, TurnID: t.turnID, Class: t.thread.ModelClass, Model: t.thread.Model, Request: req,
+	stream, err := t.stream(ctx, ports.ModelCall{
+		ThreadID: t.thread.ID, TurnID: t.turnID, StepIndex: t.stepIdx, Class: t.thread.ModelClass, Model: t.thread.Model, Request: req,
 	})
 	if err != nil {
 		return nil, err
@@ -314,6 +451,8 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		case llm.EventUsage:
 			t.usage.InTokens += ev.Usage.InputTokens
 			t.usage.OutTokens += ev.Usage.OutputTokens
+			t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
+			t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
 			t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
 			if ev.Usage.Model != "" {
 				t.model = ev.Usage.Model
@@ -327,7 +466,8 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		}
 	}
 
-	am := llm.Message{Role: llm.RoleAssistant, Text: answer.String()}
+	t.lastAnswer = answer.String()
+	am := llm.Message{Role: llm.RoleAssistant, Text: t.lastAnswer}
 	calls := make([]domain.ToolCall, 0, len(asked))
 	t.notJSON = map[string]bool{}
 	for _, a := range asked {
@@ -361,19 +501,35 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	if fast := cfg.Models.Window(ctx, summaryClass, ""); fast > 0 {
 		budget.SummaryInputTokens = ctxdomain.NewBudget(fast, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
 	}
-	out, compacted, err := ctxdomain.Compact(ctx, req, t.summary, budget, t.summarize)
-	if err != nil || compacted == nil {
+	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact", t.stepIdx, nil)
+	var out llm.Request
+	var compacted *ctxdomain.Compacted
+	var err error
+	if t.r.cfg.Harness != nil || t.r.cfg.HarnessProfile.Name != "" {
+		out, compacted, err = ctxdomain.CompactCacheSafe(compactCtx, req, t.summary, budget, t.summarize)
+	} else {
+		out, compacted, err = ctxdomain.Compact(compactCtx, req, t.summary, budget, t.summarize)
+	}
+	if err != nil {
+		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
 		return out, err
 	}
-	note := domain.Message{
-		ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
-		Content: compacted.Summary, CreatedAt: t.r.now(),
+	if compacted == nil {
+		return out, nil
 	}
-	if err := cfg.Store.AppendMessage(ctx, note); err != nil {
-		return llm.Request{}, storageErr(err)
+	endCompact("ok", map[string]any{"before_tokens": compacted.BeforeTokens, "after_tokens": compacted.AfterTokens})
+	if compacted.Summary != "" && compacted.Summary != t.summary {
+		note := domain.Message{
+			ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
+			Content: compacted.Summary, CreatedAt: t.r.now(),
+		}
+		if err := cfg.Store.AppendMessage(ctx, note); err != nil {
+			return llm.Request{}, storageErr(err)
+		}
+		t.summary = compacted.Summary
+		t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
 	}
-	t.summary, t.history = compacted.Summary, out.Messages
-	t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
+	t.history = out.Messages
 	return out, nil
 }
 
@@ -388,7 +544,7 @@ const (
 
 // summarize is ctxdomain.Summarize over the `fast` class; what it consumes counts to the turn.
 func (t *turnRun) summarize(ctx context.Context, transcript string) (string, error) {
-	stream, err := t.r.cfg.Models.Stream(ctx, ports.ModelCall{
+	stream, err := t.stream(ctx, ports.ModelCall{
 		ThreadID: t.thread.ID, TurnID: t.turnID, Class: summaryClass,
 		Request: llm.Request{
 			System: summaryPrompt, MaxOutputTokens: summaryMaxTokens,
@@ -409,11 +565,194 @@ func (t *turnRun) summarize(ctx context.Context, transcript string) (string, err
 		case llm.EventUsage:
 			t.usage.InTokens += ev.Usage.InputTokens
 			t.usage.OutTokens += ev.Usage.OutputTokens
+			t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
+			t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
 			t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
 		case llm.EventReasoningDelta, llm.EventToolCall, llm.EventDone:
 		}
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// stream makes a model call of the turn, the main one or a compaction's, and keeps the
+// router's queue events from its reader. While the call waits behind others for its provider
+// the turn's stall clock is held, and it starts again when the call is sent (REQ-ORC-005,
+// REQ-AUT-008): a wait the user configured is not a silent model, but a provider slow to
+// answer once sent is.
+func (t *turnRun) stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[llm.Event, error], error) {
+	inner, err := t.r.cfg.Models.Stream(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return func(yield func(llm.Event, error) bool) {
+		waiting := false
+		setWaiting := func(w bool) {
+			if w != waiting {
+				waiting = w
+				t.r.waitForProvider(t.thread.ID, t.turnID, w)
+			}
+		}
+		defer setWaiting(false)
+		for ev, err := range inner {
+			if err == nil && (ev.Kind == llm.EventQueued || ev.Kind == llm.EventSent) {
+				setWaiting(ev.Kind == llm.EventQueued)
+				continue
+			}
+			setWaiting(false)
+			if !yield(ev, err) {
+				return
+			}
+		}
+	}, nil
+}
+
+// runToolBatch executes calls preserving deterministic message/result order while fanning
+// out contiguous ReadOnly + VerdictAllow calls concurrently up to ReadOnlyParallelLimit
+// (REQ-HRN-003). WriteFS, Exec, Network, Ask, Deny, and invalid calls remain strictly sequential.
+func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) error {
+	if len(calls) <= 1 {
+		for _, c := range calls {
+			if err := t.runTool(ctx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	limit := t.r.cfg.HarnessProfile.ReadOnlyParallelLimit
+	if limit <= 0 {
+		limit = 4
+	}
+	if limit == 1 {
+		for _, c := range calls {
+			if err := t.runTool(ctx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	cfg := t.r.cfg
+	policy := cfg.Policy()
+
+	type readyReadOnly struct {
+		call   domain.ToolCall
+		input  toolsdomain.Call
+		action secdomain.Action
+		grant  toolsdomain.Grant
+	}
+	isParallelReadOnly := func(c domain.ToolCall) (readyReadOnly, bool) {
+		if t.notJSON[c.ID] {
+			return readyReadOnly{}, false
+		}
+		in := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
+		act, err := cfg.Tools.Action(env, in)
+		if err != nil || act.Risk != secdomain.RiskReadOnly {
+			return readyReadOnly{}, false
+		}
+		dec := policy.Decide(act, t.mode, t.rules, t.tainted)
+		if dec.Verdict != secdomain.VerdictAllow {
+			return readyReadOnly{}, false
+		}
+		return readyReadOnly{
+			call:   c,
+			input:  in,
+			action: act,
+			grant:  toolsdomain.Grant{Action: act, Decision: dec},
+		}, true
+	}
+
+	for i := 0; i < len(calls); {
+		first, ok := isParallelReadOnly(calls[i])
+		if !ok {
+			if err := t.runTool(ctx, calls[i]); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+		batch := []readyReadOnly{first}
+		j := i + 1
+		for j < len(calls) {
+			next, okNext := isParallelReadOnly(calls[j])
+			if !okNext {
+				break
+			}
+			batch = append(batch, next)
+			j++
+		}
+		if len(batch) == 1 {
+			if err := t.runTool(ctx, calls[i]); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+
+		// Persist pending rows and start spans in deterministic order before launching goroutines.
+		type outcome struct {
+			res     toolsdomain.Result
+			err     error
+			endSpan func(ports.ToolTrace)
+		}
+		outcomes := make([]outcome, len(batch))
+		for k := range batch {
+			b := &batch[k]
+			b.call.Risk = string(b.action.Risk)
+			b.call.Decision = domain.DecisionAllow
+			if err := cfg.Store.SaveToolCall(ctx, b.call); err != nil {
+				return storageErr(err)
+			}
+			t.r.publish(ports.ThreadToolCall{Call: b.call})
+		}
+
+		sem := make(chan struct{}, limit)
+		var wg sync.WaitGroup
+		for k := range batch {
+			b := batch[k]
+			name := b.call.Tool
+			if !t.known[name] {
+				name = unknown
+			}
+			callCtx, endSpan := cfg.Tracer.Tool(ctx, b.call.ID, name)
+			outcomes[k].endSpan = endSpan
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				res, err := cfg.Tools.Invoke(callCtx, env, b.input, b.grant)
+				outcomes[k].res = res
+				outcomes[k].err = err
+			}()
+		}
+		wg.Wait()
+
+		// Commit results, taint, spans, and history strictly in original call order.
+		for k, b := range batch {
+			out := outcomes[k]
+			if out.err != nil {
+				if ctx.Err() != nil {
+					_ = t.finishTool(context.WithoutCancel(ctx), b.call, domain.ToolError, "cancelled", "", false)
+					out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+					return ctx.Err()
+				}
+				if err := t.finishTool(ctx, b.call, domain.ToolError, "error: "+out.err.Error(), "", toolsdomain.IsTainted(out.err)); err != nil {
+					out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+					return err
+				}
+				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+				continue
+			}
+			if err := t.finishTool(ctx, b.call, domain.ToolOK, out.res.Text, out.res.Summary, out.res.Tainted); err != nil {
+				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+				return err
+			}
+			out.endSpan(ports.ToolTrace{Status: domain.ToolOK, Risk: b.call.Risk})
+		}
+		i = j
+	}
+	return nil
 }
 
 // runTool takes one tool call through the policy and, when a decision allows it, the tool.
@@ -439,7 +778,7 @@ func (t *turnRun) runTool(ctx context.Context, c domain.ToolCall) error {
 // callTool runs one tool call: classify, record, decide, ask if it must, invoke.
 func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	cfg := t.r.cfg
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.thread.Cwd, WriteRoot: t.writeRoot}
+	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
 	call := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
 
 	var action secdomain.Action
@@ -463,22 +802,28 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	}
 	t.r.publish(ports.ThreadToolCall{Call: c})
 
-	decision := cfg.Policy().Decide(action, t.thread.Mode, t.rules, t.tainted)
+	_, endPolicy := t.startSpan(ctx, "policy", "security.decide", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
+	decision := cfg.Policy().Decide(action, t.mode, t.rules, t.tainted)
+	endPolicy("ok", map[string]any{"verdict": string(decision.Verdict), "reason": decision.Reason})
 	grant := toolsdomain.Grant{Action: action, Decision: decision}
+	c.Decision = verdictDecision(decision.Verdict)
 	switch decision.Verdict {
 	case secdomain.VerdictDeny:
 		return t.finishTool(ctx, c, domain.ToolDeniedByPolicy, "denied by policy: "+decision.Reason, "", false)
 	case secdomain.VerdictAsk:
 		preview, _ := cfg.Tools.Preview(ctx, env, call)
-		approved, err := t.awaitApproval(ctx, c, action, decision, preview)
+		apprCtx, endAppr := t.startSpan(ctx, "approval", "approval.wait", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
+		approved, accepted, err := t.awaitApproval(apprCtx, c, action, decision, preview)
 		if err != nil {
+			endAppr("cancelled", map[string]any{spanStatusError: err.Error()})
 			return err
 		}
+		endAppr("ok", map[string]any{"approved": approved})
 		if !approved {
 			// REQ-AGT-005: the model reads the refusal and the turn goes on.
 			return t.finishTool(ctx, c, domain.ToolDeniedByUser, "denied_by_user: the user did not allow this call", "", false)
 		}
-		grant.Approved = true
+		grant.Approved, grant.Hunks = true, accepted
 	case secdomain.VerdictAllow:
 	}
 
@@ -488,13 +833,45 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 			_ = t.finishTool(context.WithoutCancel(ctx), c, domain.ToolError, "cancelled", "", false)
 			return ctx.Err()
 		}
-		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", false)
+		// A failure whose text came from outside taints the turn as its result would have
+		// (T-HRD-32): the model reads the error.
+		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", toolsdomain.IsTainted(err))
 	}
 	return t.finishTool(ctx, c, domain.ToolOK, res.Text, res.Summary, res.Tainted)
 }
 
 // finishTool records a call's outcome, publishes it, and adds its result to the history.
 func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status domain.ToolStatus, result, summary string, tainted bool) error {
+	if status == domain.ToolOK {
+		t.repairConsec = 0
+	}
+	var injectedDirective string
+	if t.r.cfg.Harness != nil && t.htc != nil {
+		ev := &harnessdomain.ToolEvent{
+			Turn:           t.htc,
+			StepIndex:      t.stepIdx,
+			CallID:         c.ID,
+			Tool:           c.Tool,
+			Risk:           c.Risk,
+			ArgsJSON:       string(c.Args),
+			PolicyDecision: c.Decision,
+			Status:         string(status),
+			ResultText:     result,
+			ResultSummary:  summary,
+			Tainted:        tainted,
+			InvalidArgs:    status == domain.ToolInvalidArgs,
+		}
+		if status != domain.ToolOK {
+			ev.Error = firstLine(result)
+		}
+		if err := t.r.cfg.Harness.AfterTool(ctx, ev); err == nil {
+			result = ev.ResultText
+			injectedDirective = ev.InjectedDirective
+			if ev.AbortStopReason != "" && t.abortReason == "" {
+				t.abortReason = domain.StopReason(ev.AbortStopReason)
+			}
+		}
+	}
 	t.ended = ports.ToolTrace{Status: status, Risk: c.Risk}
 	ended := t.r.now()
 	c.Status, c.Result, c.ResultSummary, c.Tainted, c.EndedAt = status, result, summary, tainted, &ended
@@ -507,6 +884,9 @@ func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status doma
 	t.r.publish(ports.ThreadToolCall{Call: c})
 	t.tainted = t.tainted || tainted
 	t.history = append(t.history, toolMessage(c))
+	if injectedDirective != "" {
+		t.history = append(t.history, llm.Message{Role: llm.RoleUser, Text: injectedDirective})
+	}
 	return nil
 }
 
@@ -516,4 +896,24 @@ func firstLine(s string) string {
 		line = string([]rune(line)[:min(len([]rune(line)), 200)])
 	}
 	return line
+}
+
+// verdictDecision is `tool_calls.decision` for the policy's verdict (REQ-ACP-007).
+func verdictDecision(v secdomain.Verdict) string {
+	switch v {
+	case secdomain.VerdictAllow:
+		return domain.DecisionAllow
+	case secdomain.VerdictDeny:
+		return domain.DecisionDeny
+	default:
+		return domain.DecisionAsk
+	}
+}
+
+func (t *turnRun) startSpan(ctx context.Context, kind, name string, stepIndex int, attrs map[string]any) (context.Context, func(status string, extra map[string]any)) {
+	st, ok := t.r.cfg.Tracer.(ports.SpanTracer)
+	if !ok {
+		return ctx, func(string, map[string]any) {}
+	}
+	return st.Span(ctx, kind, name, stepIndex, attrs)
 }

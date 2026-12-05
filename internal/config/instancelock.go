@@ -1,5 +1,3 @@
-//go:build unix
-
 package config
 
 import (
@@ -7,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // LockFileName is the file whose advisory lock marks "one daemon owns this installation".
@@ -67,30 +64,10 @@ type InstanceLock struct {
 // The lock is `flock`, not a pid file: the kernel drops it when the holder dies, however
 // it dies, so a killed daemon leaves nothing to clean up and no stale pid to misread.
 func AcquireInstanceLock(dir string) (*InstanceLock, error) {
-	//nolint:gosec // dir is the runtime directory: RuntimeDir() or the operator's -socket flag, never a peer's input
-	if err := os.MkdirAll(dir, RuntimeDirMode); err != nil {
-		return nil, fmt.Errorf("config: create the runtime directory: %w", err)
+	if err := MakePrivateDir(dir); err != nil {
+		return nil, err
 	}
 	return acquireLock(filepath.Join(dir, LockFileName), ErrAlreadyRunning)
-}
-
-// acquireLock takes an exclusive, non-blocking flock on path, answering busy when another
-// open file description holds it.
-func acquireLock(path string, busy error) (*InstanceLock, error) {
-	//nolint:gosec // path is derived from the operator's -socket or -db flag, or from the XDG directories, never from a peer
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("config: open the lock %s: %w", path, err)
-	}
-
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w: %s", busy, path)
-		}
-		return nil, fmt.Errorf("config: lock %s: %w", path, err)
-	}
-	return &InstanceLock{f: f}, nil
 }
 
 // Release drops the lock by closing its descriptor, and leaves the file where it is.
@@ -108,3 +85,11 @@ func (l *InstanceLock) Release() error {
 	l.f = nil
 	return err
 }
+
+// File is the lock's descriptor, which a handoff passes to the next daemon (REQ-HND-001): a
+// flock belongs to the open file description, so the next daemon holds the lock through its
+// own descriptor for it, and this one's closing does not release it.
+func (l *InstanceLock) File() *os.File { return l.f }
+
+// AdoptLock is a lock another daemon held, from the descriptor it passed.
+func AdoptLock(f *os.File) *InstanceLock { return &InstanceLock{f: f} }

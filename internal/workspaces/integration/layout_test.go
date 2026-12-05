@@ -84,10 +84,10 @@ func TestLayoutExportApplyRoundTrip_REQ_WS_004(t *testing.T) {
 		}
 	}
 
-	// Apply the exported tree into a second workspace.
+	// Apply the exported tree into a second workspace, with the user's consent to its env.
 	destination := h.newWorkspace(t, "destination")
 	applied, err := h.ApplyLayout(t.Context(), domain.ApplyLayoutParams{
-		WorkspaceID: destination.Workspace.ID, TabLabel: "restored", Root: exported.Root,
+		WorkspaceID: destination.Workspace.ID, TabLabel: "restored", Root: exported.Root, ApplyEnv: true,
 	})
 	if err != nil {
 		t.Fatalf("ApplyLayout: %v", err)
@@ -689,5 +689,55 @@ func TestApplyWarnsAboutPendingCommandsOnlyWhenThereAreAny_REQ_TERM_011(t *testi
 		if !strings.Contains(domain.PendingCommandWarning, word) {
 			t.Errorf("the warning %q does not mention %q", domain.PendingCommandWarning, word)
 		}
+	}
+}
+
+// TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005: REQ-WS-005 reproduces a pane's env only
+// when the client asks for it, and states in the response that the env was not applied when it
+// was dropped. Nothing of it reaches the pane's record or its terminal (T-HRD-34, delta
+// `2026-12-layout-env-consent`).
+func TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	source := h.newWorkspace(t, "source")
+	if _, _, err := h.SplitPane(t.Context(), domain.SplitParams{
+		PaneID: source.RootPane.ID, Direction: domain.SplitRight, Ratio: 0.5,
+		Env: map[string]string{"LAYOUT_CANARY": "set"},
+	}); err != nil {
+		t.Fatalf("SplitPane: %v", err)
+	}
+	exported, err := h.ExportLayout(t.Context(), source.Tab.ID)
+	if err != nil {
+		t.Fatalf("ExportLayout: %v", err)
+	}
+	carried := false
+	for _, leaf := range exported.Root.PaneLeaves() {
+		carried = carried || leaf.Env["LAYOUT_CANARY"] == "set"
+	}
+	if !carried {
+		t.Fatal("the exported tree carries no env: the test would prove nothing")
+	}
+
+	bare := h.newWorkspace(t, "without env")
+	applied, err := h.ApplyLayout(t.Context(), domain.ApplyLayoutParams{
+		WorkspaceID: bare.Workspace.ID, TabLabel: "no env", Root: exported.Root,
+	})
+	if err != nil {
+		t.Fatalf("ApplyLayout: %v", err)
+	}
+	if !slices.Contains(applied.Warnings, domain.EnvDroppedWarning) {
+		t.Errorf("a layout applied without apply_env did not say its env was dropped: %q", applied.Warnings)
+	}
+	for _, pane := range applied.Panes {
+		if len(pane.Env) != 0 {
+			t.Errorf("pane %q records env %v without apply_env", pane.Label, pane.Env)
+		}
+		if launched, ok := h.terminals.launchedWith(pane.SessionID); ok && launched.Env["LAYOUT_CANARY"] != "" {
+			t.Errorf("pane %q's terminal was started with the layout's env without apply_env", pane.Label)
+		}
+	}
+	// The caller's tree is not changed: the same tree applied with consent still has its env.
+	if leaves := exported.Root.PaneLeaves(); leaves[len(leaves)-1].Env["LAYOUT_CANARY"] != "set" {
+		t.Error("dropping the env changed the tree the caller sent")
 	}
 }

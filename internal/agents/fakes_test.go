@@ -62,6 +62,63 @@ func (s *memStore) CreateThread(_ context.Context, t domain.Thread) error {
 	return nil
 }
 
+func (s *memStore) DeleteThread(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.threads, id)
+	return nil
+}
+
+func (s *memStore) SetWorktree(_ context.Context, threadID, worktreeID string, now int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.threads[threadID]
+	if !ok {
+		return fmt.Errorf("%w: %s", domain.ErrNotFound, threadID)
+	}
+	t.WorktreeID, t.UpdatedAt = worktreeID, now
+	s.threads[threadID] = t
+	return nil
+}
+
+func (s *memStore) SetPlan(_ context.Context, threadID string, steps []domain.PlanStep, now int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.threads[threadID]
+	if !ok {
+		return fmt.Errorf("%w: %s", domain.ErrNotFound, threadID)
+	}
+	t.Plan = append([]domain.PlanStep(nil), steps...)
+	t.UpdatedAt = now
+	s.threads[threadID] = t
+	return nil
+}
+
+func (s *memStore) Plan(_ context.Context, threadID string) ([]domain.PlanStep, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.threads[threadID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", domain.ErrNotFound, threadID)
+	}
+	out := make([]domain.PlanStep, len(t.Plan))
+	copy(out, t.Plan)
+	return out, nil
+}
+
+func (s *memStore) ThreadsInWorkspace(_ context.Context, workspaceID string) ([]domain.Thread, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.Thread
+	for _, t := range s.threads {
+		if t.WorkspaceID == workspaceID {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 func (s *memStore) Thread(_ context.Context, id string) (domain.Thread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -96,7 +153,11 @@ func (s *memStore) UpdateThread(_ context.Context, id string, p domain.UpdatePar
 		if t.State == domain.StateRunning {
 			return domain.Thread{}, domain.ErrConflict
 		}
-		t.Mode = *p.Mode
+		if *p.Mode == secdomain.ModeFullAuto {
+			t.FullAuto = true
+		} else {
+			t.Mode, t.FullAuto = *p.Mode, false
+		}
 	}
 	if p.Model != nil {
 		t.Model = *p.Model
@@ -109,7 +170,7 @@ func (s *memStore) UpdateThread(_ context.Context, id string, p domain.UpdatePar
 	return t, nil
 }
 
-func (s *memStore) BeginTurn(_ context.Context, msg domain.Message, maxCost, now int64) (domain.Message, domain.Thread, error) {
+func (s *memStore) BeginTurn(_ context.Context, msg domain.Message, queued bool, maxCost, now int64) (domain.Message, domain.Thread, error) {
 	if s.beforeBegin != nil {
 		s.beforeBegin()
 	}
@@ -140,9 +201,21 @@ func (s *memStore) BeginTurn(_ context.Context, msg domain.Message, maxCost, now
 		return domain.Message{}, domain.Thread{}, err
 	}
 	s.messages = append(s.messages, msg)
-	t.State, t.AttentionState, t.UpdatedAt = domain.StateRunning, "working", now
+	t.State, t.AttentionState, t.Queued, t.UpdatedAt = domain.StateRunning, "working", queued, now
 	s.threads[t.ID] = t
 	return msg, t, nil
+}
+
+func (s *memStore) Dequeue(_ context.Context, id string, now int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.write(); err != nil {
+		return err
+	}
+	t := s.threads[id]
+	t.Queued, t.UpdatedAt = false, now
+	s.threads[id] = t
+	return nil
 }
 
 func (s *memStore) AppendMessage(_ context.Context, msg domain.Message) error {
@@ -193,7 +266,7 @@ func (s *memStore) FinishTurn(_ context.Context, id string, state domain.State, 
 		return errors.New("disk full")
 	}
 	t := s.threads[id]
-	t.State, t.UpdatedAt, t.AttentionState = state, now, domain.AttentionAfter(state, viewed)
+	t.State, t.UpdatedAt, t.AttentionState, t.Queued = state, now, domain.AttentionAfter(state, viewed), false
 	if viewed {
 		s.seen[id] = now
 	}
@@ -369,6 +442,9 @@ type scripted struct {
 	window  int64
 	// hold, when set, keeps every stream from starting until it is closed.
 	hold chan struct{}
+	// pause, when set, holds every stream after its event at pauseAfter until it is closed.
+	pause      chan struct{}
+	pauseAfter int
 	// local makes every candidate a local provider (the stall window's choice).
 	local bool
 	// unavailable makes Available report no candidate.
@@ -394,6 +470,22 @@ func costly(name, input string, cost int64) []llm.Event {
 	return events
 }
 
+// kindUnreadable marks a script whose call fails as unreadable(): it is never a real event.
+const kindUnreadable llm.EventKind = "test_unreadable"
+
+// unreadable is a script whose call fails before its first event: the provider could not read
+// the tool call the model wrote (Ollama's HTTP 500 "error parsing tool call").
+func unreadable() []llm.Event { return []llm.Event{{Kind: kindUnreadable}} }
+
+// kindUnreadableInStream marks where a stream fails as unreadableInStream's does.
+const kindUnreadableInStream llm.EventKind = "test_unreadable_in_stream"
+
+// unreadableInStream is a script whose call streams reasoning, then fails: Ollama writes the
+// "error parsing tool call" line in the stream, after the first event, so no fallback follows.
+func unreadableInStream() []llm.Event {
+	return []llm.Event{{Kind: llm.EventReasoningDelta, Text: "squash them"}, {Kind: kindUnreadableInStream}}
+}
+
 // callTool is a script that asks for one tool.
 func callTool(name, input string) []llm.Event {
 	return []llm.Event{
@@ -413,7 +505,7 @@ func (m *scripted) Stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[
 	}
 	events := m.scripts[0]
 	m.scripts = m.scripts[1:]
-	hold := m.hold
+	hold, pause, pauseAfter := m.hold, m.pause, m.pauseAfter
 	return func(yield func(llm.Event, error) bool) {
 		if hold != nil {
 			// A provider's stream ends when its call's context does.
@@ -424,9 +516,28 @@ func (m *scripted) Stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[
 				return
 			}
 		}
-		for _, ev := range events {
+		for i, ev := range events {
+			if ev.Kind == kindUnreadableInStream {
+				yield(llm.Event{}, &llm.ProviderError{Provider: "ol", Err: fmt.Errorf("%w: error parsing tool call", llm.ErrMalformedToolCall)})
+				return
+			}
+			if ev.Kind == kindUnreadable {
+				// The router's error for a call whose every candidate failed before its first
+				// event, here because the provider could not read the model's tool call.
+				yield(llm.Event{}, fmt.Errorf("%w: class %q: %w", llm.ErrNoCandidate, call.Class,
+					&llm.ProviderError{Provider: "ol", Status: 500, Err: fmt.Errorf("%w: error parsing tool call", llm.ErrMalformedToolCall)}))
+				return
+			}
 			if !yield(ev, nil) {
 				return
+			}
+			if i == pauseAfter && pause != nil {
+				select {
+				case <-pause:
+				case <-ctx.Done():
+					yield(llm.Event{}, ctx.Err())
+					return
+				}
 			}
 		}
 	}, nil
@@ -455,6 +566,24 @@ type fakeTool struct {
 	actionErr error
 	// tainted marks every result as untrusted content, as skill_load's are.
 	tainted bool
+	// runErr, when set, is what every run returns, as a tool that fails does.
+	runErr error
+	// runFn, when set, replaces the default Invoke reply.
+	runFn func(ctx context.Context, env toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error)
+	// diff is what Preview shows for the tool's calls.
+	diff string
+
+	hunksMu sync.Mutex
+	hunks   [][]string // each run's grant.Hunks
+
+	envMu sync.Mutex
+	env   toolsdomain.Env // the environment of the last call that ran
+}
+
+func (t *fakeTool) lastEnv() toolsdomain.Env {
+	t.envMu.Lock()
+	defer t.envMu.Unlock()
+	return t.env
 }
 
 // fakeTools is the tool registry: every tool takes {"path": …}.
@@ -482,23 +611,48 @@ func (f *fakeTools) Action(env toolsdomain.Env, call toolsdomain.Call) (secdomai
 	if t.actionErr != nil {
 		return secdomain.Action{}, t.actionErr
 	}
-	var in struct{ Path string }
-	if err := json.Unmarshal(call.Input, &in); err != nil || (in.Path == "" && !t.optional) {
+	var in struct {
+		Path, Command string
+		Content       *string
+	}
+	if err := json.Unmarshal(call.Input, &in); err != nil || (in.Path == "" && in.Command == "" && !t.optional) {
 		return secdomain.Action{}, toolsdomain.ErrInvalidInput
+	}
+	// write_file's schema requires its content, as the real registry checks before Action.
+	if call.Tool == "write_file" && in.Content == nil {
+		return secdomain.Action{}, toolsdomain.ErrInvalidInput
+	}
+	if in.Path == "" {
+		in.Path = in.Command
 	}
 	return secdomain.Action{ThreadID: env.ThreadID, Tool: call.Tool, Risk: t.risk, Target: in.Path, Cwd: env.Cwd, WriteRoot: env.WriteRoot}, nil
 }
 
-func (f *fakeTools) Preview(context.Context, toolsdomain.Env, toolsdomain.Call) (string, error) {
+func (f *fakeTools) Preview(_ context.Context, _ toolsdomain.Env, call toolsdomain.Call) (string, error) {
+	if t, ok := f.tools[call.Tool]; ok {
+		return t.diff, nil
+	}
 	return "", nil
 }
 
-func (f *fakeTools) Invoke(_ context.Context, _ toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error) {
+func (f *fakeTools) Invoke(ctx context.Context, env toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error) {
 	if !grant.Allows() {
 		return toolsdomain.Result{}, toolsdomain.ErrNotAuthorized
 	}
 	t := f.tools[call.Tool]
 	t.ran.Add(1)
+	t.hunksMu.Lock()
+	t.hunks = append(t.hunks, grant.Hunks)
+	t.hunksMu.Unlock()
+	t.envMu.Lock()
+	t.env = env
+	t.envMu.Unlock()
+	if t.runFn != nil {
+		return t.runFn(ctx, env, call, grant)
+	}
+	if t.runErr != nil {
+		return toolsdomain.Result{}, t.runErr
+	}
 	return toolsdomain.Result{Text: t.out, Summary: "done", Tainted: t.tainted}, nil
 }
 
@@ -514,6 +668,9 @@ type checkingBus struct {
 	approvals chan domain.Approval
 	// onApproval runs in the turn's goroutine as approval.requested is published.
 	onApproval func(domain.Approval)
+	// onFinished runs in the turn's goroutine as thread.turn_finished is published, while the
+	// runtime may still hold the turn in its map.
+	onFinished func(ports.TurnFinished)
 }
 
 func (b *checkingBus) Publish(ev bus.Event) {
@@ -575,7 +732,12 @@ func (b *checkingBus) Publish(ev bus.Event) {
 		if state == domain.StateRunning && e.StopReason != domain.StopStorageError {
 			b.fail = append(b.fail, "turn_finished published while the thread is still running")
 		}
-		defer func() { b.ended <- e }()
+		defer func() {
+			if b.onFinished != nil {
+				b.onFinished(e)
+			}
+			b.ended <- e
+		}()
 	}
 	b.evs = append(b.evs, ev)
 }
@@ -802,4 +964,15 @@ func (r *rig) send(t *testing.T, threadID, text, clientID string) (ports.SendRes
 		t.Fatal("the turn did not finish")
 	}
 	return res, ports.TurnFinished{}
+}
+
+// total is every invalid call counted, whatever its model.
+func (m *fakeMetrics) total() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.invalid {
+		n += c
+	}
+	return n
 }

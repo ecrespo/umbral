@@ -7,8 +7,11 @@ package daemon
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -44,8 +47,15 @@ func checkSnapshotFormat(format string) error {
 
 // Daemon wraps a streaming client.
 type Daemon struct {
+	mu     sync.Mutex
 	stream *client.Stream
+	// redial dials the daemon again when the stream ends because it went away, as on a live
+	// handoff (REQ-HND-001); nil leaves the end final.
+	redial func(context.Context) (*client.Stream, error)
 	events chan ports.Event
+	// ctx ends with Close, which stops a redial in progress.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New starts translating the stream's notifications into events. It takes ownership: Close
@@ -55,10 +65,19 @@ type Daemon struct {
 // Reporting "you fell behind" on a channel that is full because the reader fell behind
 // would park this goroutine forever, and the overflow the code detects would never reach
 // the user.
-func New(stream *client.Stream) *Daemon {
+func New(stream *client.Stream) *Daemon { return NewReconnecting(stream, nil) }
+
+// NewReconnecting is New for a client that follows its daemon across a handoff: when the
+// daemon closes the stream, redial is called within client.RedialWindow, the new stream
+// replaces the old and EventReconnected tells the model to attach its panes again from fresh
+// snapshots. Overflow is not followed: it is this client falling behind, not the daemon going.
+func NewReconnecting(stream *client.Stream, redial func(context.Context) (*client.Stream, error)) *Daemon {
+	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
 		stream: stream,
+		redial: redial,
 		events: make(chan ports.Event, client.NotificationBuffer+1),
+		ctx:    ctx, cancel: cancel,
 	}
 	go d.translate()
 	return d
@@ -67,8 +86,18 @@ func New(stream *client.Stream) *Daemon {
 // Events is the channel the model listens on.
 func (d *Daemon) Events() <-chan ports.Event { return d.events }
 
-// Close ends the connection.
-func (d *Daemon) Close() error { return d.stream.Close() }
+// Close ends the connection, and a redial in progress.
+func (d *Daemon) Close() error {
+	d.cancel()
+	return d.current().Close()
+}
+
+// current is the stream calls go to: the one the latest connection opened.
+func (d *Daemon) current() *client.Stream {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.stream
+}
 
 // CreateSession starts a shell (API Spec §5.9).
 func (d *Daemon) CreateSession(ctx context.Context, size sessdomain.Size) (sessdomain.Session, error) {
@@ -84,7 +113,7 @@ func (d *Daemon) CreateSession(ctx context.Context, size sessdomain.Size) (sessd
 		CreatedAt   int64  `json:"created_at"`
 	}
 	params := map[string]any{"cols": size.Cols, "rows": size.Rows}
-	if err := d.stream.Call(ctx, "session.create", params, &out); err != nil {
+	if err := d.current().Call(ctx, "session.create", params, &out); err != nil {
 		return sessdomain.Session{}, err
 	}
 	return sessdomain.Session{
@@ -110,7 +139,7 @@ func (d *Daemon) Subscribe(ctx context.Context, sessionID string) ([]byte, uint6
 		Seq uint64 `json:"seq"`
 	}
 	params := map[string]any{paramSessionID: sessionID}
-	if err := d.stream.Call(ctx, "session.subscribe", params, &out); err != nil {
+	if err := d.current().Call(ctx, "session.subscribe", params, &out); err != nil {
 		return nil, 0, err
 	}
 	if err := checkSnapshotFormat(out.Snapshot.Format); err != nil {
@@ -129,7 +158,7 @@ func (d *Daemon) Input(ctx context.Context, sessionID string, data []byte) error
 		paramSessionID: sessionID,
 		"data_b64":     base64.StdEncoding.EncodeToString(data),
 	}
-	return d.stream.Call(ctx, "session.input", params, nil)
+	return d.current().Call(ctx, "session.input", params, nil)
 }
 
 // Resize tells the daemon a pane changed size (API Spec §5.14, REQ-TERM-007).
@@ -139,7 +168,7 @@ func (d *Daemon) Resize(ctx context.Context, sessionID string, size sessdomain.S
 		"cols":         size.Cols,
 		"rows":         size.Rows,
 	}
-	return d.stream.Call(ctx, "session.resize", params, nil)
+	return d.current().Call(ctx, "session.resize", params, nil)
 }
 
 // Blocks lists a session's blocks, newest first (API Spec §5.16).
@@ -160,7 +189,7 @@ func (d *Daemon) Blocks(ctx context.Context, sessionID string, limit int) ([]ses
 		} `json:"items"`
 	}
 	params := map[string]any{paramSessionID: sessionID, "limit": limit}
-	if err := d.stream.Call(ctx, "block.list", params, &out); err != nil {
+	if err := d.current().Call(ctx, "block.list", params, &out); err != nil {
 		return nil, err
 	}
 
@@ -186,15 +215,84 @@ func (d *Daemon) Blocks(ctx context.Context, sessionID string, limit int) ([]ses
 	return blocks, nil
 }
 
-// CreateThread starts a thread in cwd (API Spec §5.19).
-func (d *Daemon) CreateThread(ctx context.Context, cwd string) (string, error) {
+// CreateThread starts a thread in cwd, in workspaceID unless it is "" (API Spec §5.19).
+func (d *Daemon) CreateThread(ctx context.Context, cwd, workspaceID string) (string, error) {
+	params := map[string]any{"cwd": cwd}
+	if workspaceID != "" {
+		params["workspace"] = workspaceID
+	}
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := d.stream.Call(ctx, "thread.create", map[string]any{"cwd": cwd}, &out); err != nil {
+	if err := d.current().Call(ctx, "thread.create", params, &out); err != nil {
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// Threads reads the focused workspace and every thread from one `session.snapshot` (API Spec
+// §5.3), so the two agree: a listing and a focus read apart could straddle a focus change.
+func (d *Daemon) Threads(ctx context.Context) (ports.ThreadList, error) {
+	var out wireSnapshot
+	if err := d.current().Call(ctx, "session.snapshot", map[string]any{}, &out); err != nil {
+		return ports.ThreadList{}, err
+	}
+	return out.list(), nil
+}
+
+// wireSnapshot is the part of `session.snapshot`'s result the thread list reads.
+type wireSnapshot struct {
+	Seq     uint64 `json:"seq"`
+	Focused struct {
+		WorkspaceID *string `json:"workspace_id"`
+	} `json:"focused"`
+	Threads []struct {
+		ID             string  `json:"id"`
+		Title          string  `json:"title"`
+		WorkspaceID    *string `json:"workspace_id"`
+		WorktreeID     *string `json:"worktree_id"`
+		ParentThreadID *string `json:"parent_thread_id"`
+		Plan           []struct {
+			ID     string `json:"id"`
+			Title  string `json:"title"`
+			Status string `json:"status"`
+			Notes  string `json:"notes"`
+		} `json:"plan"`
+		Attention string  `json:"attention_state"`
+		State     string  `json:"state"`
+		Queued    bool    `json:"queued"`
+		Agent     *string `json:"agent"`
+		Egress    string  `json:"egress_visibility"`
+		Sandbox   *string `json:"sandbox"`
+	} `json:"threads"`
+}
+
+func (w wireSnapshot) list() ports.ThreadList {
+	list := ports.ThreadList{Seq: w.Seq, WorkspaceID: deref(w.Focused.WorkspaceID)}
+	for _, t := range w.Threads {
+		var plan []ports.PlanStep
+		if len(t.Plan) > 0 {
+			plan = make([]ports.PlanStep, 0, len(t.Plan))
+			for _, s := range t.Plan {
+				plan = append(plan, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
+			}
+		}
+		list.Threads = append(list.Threads, ports.Thread{
+			ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
+			ParentThreadID: deref(t.ParentThreadID), Plan: plan,
+			Attention: t.Attention, State: t.State, Queued: t.Queued,
+			Agent: deref(t.Agent), EgressVisibility: t.Egress, Sandbox: deref(t.Sandbox),
+		})
+	}
+	return list
+}
+
+// deref reads a nullable string, "" for null.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // Send sends a message with a fresh client_msg_id (API Spec §5.20, REQ-AGT-015).
@@ -210,7 +308,7 @@ func (d *Daemon) Send(ctx context.Context, threadID, text string, attachments []
 	var out struct {
 		TurnID string `json:"turn_id"`
 	}
-	if err := d.stream.Call(ctx, "thread.send", params, &out); err != nil {
+	if err := d.current().Call(ctx, "thread.send", params, &out); err != nil {
 		return "", err
 	}
 	return out.TurnID, nil
@@ -220,7 +318,7 @@ func (d *Daemon) Send(ctx context.Context, threadID, text string, attachments []
 // ports.ErrApprovalGone, so the panel can tell it from an answer that never arrived.
 func (d *Daemon) Respond(ctx context.Context, approvalID, decision, scope string) error {
 	params := map[string]any{"approval_id": approvalID, "decision": decision, "scope": scope}
-	err := d.stream.Call(ctx, "approval.respond", params, nil)
+	err := d.current().Call(ctx, "approval.respond", params, nil)
 	if code := client.DomainCode(err); code == "CONFLICT" || code == "NOT_FOUND" {
 		return fmt.Errorf("%w: %w", ports.ErrApprovalGone, err)
 	}
@@ -233,10 +331,258 @@ func (d *Daemon) Cancel(ctx context.Context, threadID string) (bool, error) {
 	var out struct {
 		StoppedAt *int64 `json:"stopped_at"`
 	}
-	if err := d.stream.Call(ctx, "thread.cancel", map[string]any{paramThreadID: threadID}, &out); err != nil {
+	if err := d.current().Call(ctx, "thread.cancel", map[string]any{paramThreadID: threadID}, &out); err != nil {
 		return false, err
 	}
 	return out.StoppedAt != nil, nil
+}
+
+// TakeOver gives the user the thread's terminal (API Spec §5.43).
+func (d *Daemon) TakeOver(ctx context.Context, threadID string) (string, error) {
+	var out struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := d.current().Call(ctx, "thread.take_over", map[string]any{paramThreadID: threadID}, &out); err != nil {
+		return "", err
+	}
+	return out.SessionID, nil
+}
+
+// HandBack gives the thread's terminal back to its agent (API Spec §5.43).
+func (d *Daemon) HandBack(ctx context.Context, threadID string) error {
+	return d.current().Call(ctx, "thread.hand_back", map[string]any{paramThreadID: threadID}, nil)
+}
+
+const (
+	paramProviderID = "provider_id"
+	paramFlowID     = "flow_id"
+)
+
+// AuthStatus returns all configured providers and their live auth status (`auth.status`).
+func (d *Daemon) AuthStatus(ctx context.Context) ([]ports.ProviderAuth, error) {
+	var out struct {
+		Providers []struct {
+			ProviderID    string `json:"provider_id"`
+			Type          string `json:"type"`
+			Kind          string `json:"kind"`
+			KeyringPath   string `json:"keyring_path"`
+			Authenticated bool   `json:"authenticated"`
+			ExpiresAtMs   int64  `json:"expires_at_ms"`
+			HasRefresh    bool   `json:"has_refresh"`
+			Reason        string `json:"reason"`
+		} `json:"providers"`
+	}
+	if err := d.current().Call(ctx, "auth.status", nil, &out); err != nil {
+		return nil, err
+	}
+	res := make([]ports.ProviderAuth, 0, len(out.Providers))
+	for _, p := range out.Providers {
+		res = append(res, ports.ProviderAuth{
+			ProviderID:    p.ProviderID,
+			Type:          p.Type,
+			Kind:          p.Kind,
+			KeyringPath:   p.KeyringPath,
+			Authenticated: p.Authenticated,
+			ExpiresAtMs:   p.ExpiresAtMs,
+			HasRefresh:    p.HasRefresh,
+			Reason:        p.Reason,
+		})
+	}
+	return res, nil
+}
+
+// SetProviderKey stores an API key in the OS keyring (`auth.set_key`).
+func (d *Daemon) SetProviderKey(ctx context.Context, providerID, secret string) error {
+	return d.current().Call(ctx, "auth.set_key", map[string]any{
+		paramProviderID: providerID,
+		"secret":        secret,
+	}, nil)
+}
+
+// DeleteProviderKey removes an API key from the OS keyring (`auth.delete_key`).
+func (d *Daemon) DeleteProviderKey(ctx context.Context, providerID string) error {
+	return d.current().Call(ctx, "auth.delete_key", map[string]any{paramProviderID: providerID}, nil)
+}
+
+type wireOAuthFlow struct {
+	FlowID          string `json:"flow_id"`
+	ProviderID      string `json:"provider_id"`
+	Flow            string `json:"flow"`
+	State           string `json:"state"`
+	AuthURL         string `json:"auth_url"`
+	VerificationURI string `json:"verification_uri"`
+	UserCode        string `json:"user_code"`
+	ExpiresAtMs     int64  `json:"expires_at_ms"`
+	Error           string `json:"error"`
+}
+
+func (w wireOAuthFlow) toPort() ports.OAuthFlow {
+	return ports.OAuthFlow{
+		FlowID:          w.FlowID,
+		ProviderID:      w.ProviderID,
+		Flow:            w.Flow,
+		State:           w.State,
+		AuthURL:         w.AuthURL,
+		VerificationURI: w.VerificationURI,
+		UserCode:        w.UserCode,
+		ExpiresAtMs:     w.ExpiresAtMs,
+		Error:           w.Error,
+	}
+}
+
+// StartOAuth initiates a daemon-owned OAuth 2.0 login flow (`auth.oauth.start`).
+func (d *Daemon) StartOAuth(ctx context.Context, providerID string) (ports.OAuthFlow, error) {
+	var out wireOAuthFlow
+	if err := d.current().Call(ctx, "auth.oauth.start", map[string]any{paramProviderID: providerID}, &out); err != nil {
+		return ports.OAuthFlow{}, err
+	}
+	return out.toPort(), nil
+}
+
+// OAuthStatus polls an active OAuth 2.0 login flow (`auth.oauth.status`).
+func (d *Daemon) OAuthStatus(ctx context.Context, flowID string) (ports.OAuthFlow, error) {
+	var out wireOAuthFlow
+	if err := d.current().Call(ctx, "auth.oauth.status", map[string]any{paramFlowID: flowID}, &out); err != nil {
+		return ports.OAuthFlow{}, err
+	}
+	return out.toPort(), nil
+}
+
+// CancelOAuth cancels an in-flight OAuth 2.0 login flow (`auth.oauth.cancel`).
+func (d *Daemon) CancelOAuth(ctx context.Context, flowID string) error {
+	return d.current().Call(ctx, "auth.oauth.cancel", map[string]any{paramFlowID: flowID}, nil)
+}
+
+// LogoutProvider removes a provider's keyring or OAuth credential (`auth.logout`).
+func (d *Daemon) LogoutProvider(ctx context.Context, providerID string) error {
+	return d.current().Call(ctx, "auth.logout", map[string]any{paramProviderID: providerID}, nil)
+}
+
+// TestProvider probes connectivity and model discovery for one provider (`provider.test`).
+func (d *Daemon) TestProvider(ctx context.Context, providerID string) (ports.ProviderTestResult, error) {
+	var out struct {
+		ProviderID  string `json:"provider_id"`
+		OK          bool   `json:"ok"`
+		ModelsCount int    `json:"models_count"`
+		LatencyMs   int64  `json:"latency_ms"`
+		Error       string `json:"error"`
+	}
+	if err := d.current().Call(ctx, "provider.test", map[string]any{paramProviderID: providerID}, &out); err != nil {
+		return ports.ProviderTestResult{}, err
+	}
+	return ports.ProviderTestResult{
+		ProviderID:  out.ProviderID,
+		OK:          out.OK,
+		ModelsCount: out.ModelsCount,
+		LatencyMs:   out.LatencyMs,
+		Error:       out.Error,
+	}, nil
+}
+
+// ReloadConfig live-reloads `config.toml` and `models.toml` (`config.reload`).
+func (d *Daemon) ReloadConfig(ctx context.Context) error {
+	return d.current().Call(ctx, "config.reload", nil, nil)
+}
+
+// TraceList lists recent local traces (`trace.list`, REQ-TRC-002).
+func (d *Daemon) TraceList(ctx context.Context, limit int) ([]ports.TraceTurn, error) {
+	var out struct {
+		Traces []struct {
+			TurnID       string `json:"turn_id"`
+			ThreadID     string `json:"thread_id"`
+			TraceID      string `json:"trace_id"`
+			Status       string `json:"status"`
+			StopReason   string `json:"stop_reason"`
+			Steps        int    `json:"steps"`
+			InTokens     int    `json:"in_tokens"`
+			OutTokens    int    `json:"out_tokens"`
+			CostMicroUSD int64  `json:"cost_micro_usd"`
+		} `json:"traces"`
+	}
+	if err := d.current().Call(ctx, "trace.list", map[string]any{"limit": limit}, &out); err != nil {
+		return nil, err
+	}
+	res := make([]ports.TraceTurn, 0, len(out.Traces))
+	for _, t := range out.Traces {
+		res = append(res, ports.TraceTurn{
+			TurnID: t.TurnID, ThreadID: t.ThreadID, TraceID: t.TraceID,
+			Status: t.Status, StopReason: t.StopReason, Steps: t.Steps,
+			InTokens: t.InTokens, OutTokens: t.OutTokens, CostMicroUSD: t.CostMicroUSD,
+		})
+	}
+	return res, nil
+}
+
+// TraceGet loads one redacted trace (`trace.get`, REQ-TRC-002).
+func (d *Daemon) TraceGet(ctx context.Context, traceID string) (ports.TraceDetail, error) {
+	var out struct {
+		Turn struct {
+			TurnID       string `json:"turn_id"`
+			ThreadID     string `json:"thread_id"`
+			TraceID      string `json:"trace_id"`
+			Status       string `json:"status"`
+			StopReason   string `json:"stop_reason"`
+			Steps        int    `json:"steps"`
+			InTokens     int    `json:"in_tokens"`
+			OutTokens    int    `json:"out_tokens"`
+			CostMicroUSD int64  `json:"cost_micro_usd"`
+		} `json:"turn"`
+		Spans []struct {
+			Kind   string `json:"kind"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"spans"`
+		Annotations []struct {
+			ID      string   `json:"id"`
+			TraceID string   `json:"trace_id"`
+			Label   string   `json:"label"`
+			Score   *float64 `json:"score"`
+			Comment string   `json:"comment"`
+		} `json:"annotations"`
+	}
+	if err := d.current().Call(ctx, "trace.get", map[string]any{"trace_id": traceID}, &out); err != nil {
+		return ports.TraceDetail{}, err
+	}
+	det := ports.TraceDetail{
+		Turn: ports.TraceTurn{
+			TurnID: out.Turn.TurnID, ThreadID: out.Turn.ThreadID, TraceID: out.Turn.TraceID,
+			Status: out.Turn.Status, StopReason: out.Turn.StopReason, Steps: out.Turn.Steps,
+			InTokens: out.Turn.InTokens, OutTokens: out.Turn.OutTokens, CostMicroUSD: out.Turn.CostMicroUSD,
+		},
+		Spans:       make([]ports.TraceSpan, 0, len(out.Spans)),
+		Annotations: make([]ports.TraceAnnotation, 0, len(out.Annotations)),
+	}
+	for _, sp := range out.Spans {
+		det.Spans = append(det.Spans, ports.TraceSpan{Kind: sp.Kind, Name: sp.Name, Status: sp.Status})
+	}
+	for _, a := range out.Annotations {
+		det.Annotations = append(det.Annotations, ports.TraceAnnotation{ID: a.ID, TraceID: a.TraceID, Label: a.Label, Score: a.Score, Comment: a.Comment})
+	}
+	return det, nil
+}
+
+// TraceAnnotate labels a trace (`trace.annotate`, REQ-TRC-002).
+func (d *Daemon) TraceAnnotate(ctx context.Context, traceID, label string, score *float64, comment string) (ports.TraceAnnotation, error) {
+	params := map[string]any{"trace_id": traceID, "label": label, "comment": comment}
+	if score != nil {
+		params["score"] = *score
+	}
+	var out struct {
+		Annotation struct {
+			ID      string   `json:"id"`
+			TraceID string   `json:"trace_id"`
+			Label   string   `json:"label"`
+			Score   *float64 `json:"score"`
+			Comment string   `json:"comment"`
+		} `json:"annotation"`
+	}
+	if err := d.current().Call(ctx, "trace.annotate", params, &out); err != nil {
+		return ports.TraceAnnotation{}, err
+	}
+	return ports.TraceAnnotation{
+		ID: out.Annotation.ID, TraceID: out.Annotation.TraceID,
+		Label: out.Annotation.Label, Score: out.Annotation.Score, Comment: out.Annotation.Comment,
+	}, nil
 }
 
 // Focus tells the daemon which thread this client views, none for "" (API Spec §5.23).
@@ -245,7 +591,7 @@ func (d *Daemon) Focus(ctx context.Context, threadID string) error {
 	if threadID != "" {
 		id = threadID
 	}
-	return d.stream.Call(ctx, "thread.focus", map[string]any{paramThreadID: id}, nil)
+	return d.current().Call(ctx, "thread.focus", map[string]any{paramThreadID: id}, nil)
 }
 
 // Approvals lists the pending approvals of every thread (API Spec §5.24).
@@ -253,7 +599,7 @@ func (d *Daemon) Approvals(ctx context.Context) ([]ports.Approval, error) {
 	var out struct {
 		Items []wireApproval `json:"items"`
 	}
-	if err := d.stream.Call(ctx, "approval.list", map[string]any{}, &out); err != nil {
+	if err := d.current().Call(ctx, "approval.list", map[string]any{}, &out); err != nil {
 		return nil, err
 	}
 	list := make([]ports.Approval, 0, len(out.Items))
@@ -267,17 +613,18 @@ func (d *Daemon) Approvals(ctx context.Context) ([]ports.Approval, error) {
 func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	var out struct {
 		Items []struct {
-			Name      string  `json:"name"`
-			State     string  `json:"state"`
-			LastError *string `json:"last_error"`
+			Name      string   `json:"name"`
+			State     string   `json:"state"`
+			LastError *string  `json:"last_error"`
+			Held      []string `json:"held"`
 		} `json:"items"`
 	}
-	if err := d.stream.Call(ctx, "mcp.server.list", map[string]any{}, &out); err != nil {
+	if err := d.current().Call(ctx, "mcp.server.list", map[string]any{}, &out); err != nil {
 		return nil, notImplementedIsEmpty(err)
 	}
 	list := make([]ports.McpServer, 0, len(out.Items))
 	for _, s := range out.Items {
-		srv := ports.McpServer{Name: s.Name, State: s.State}
+		srv := ports.McpServer{Name: s.Name, State: s.State, Held: s.Held}
 		if s.LastError != nil {
 			srv.LastError = *s.LastError
 		}
@@ -286,7 +633,79 @@ func (d *Daemon) McpServers(ctx context.Context) ([]ports.McpServer, error) {
 	return list, nil
 }
 
-// Skills lists the installed skills (API Spec §5.37).
+// McpTools reads a server's live tool listing and its digest (API Spec §5.27).
+func (d *Daemon) McpTools(ctx context.Context, name string) (ports.McpListing, error) {
+	var out wireMcpListing
+	if err := d.current().Call(ctx, "mcp.server.tools", map[string]any{"name": name}, &out); err != nil {
+		return ports.McpListing{}, err
+	}
+	return out.listing(), nil
+}
+
+// TrustMcp trusts a server pinned to the digest the user was shown (API Spec §5.27). A
+// CONFLICT is a digest that is no longer the server's or a server no longer connected:
+// ports.ErrMcpToolsChanged, so the panel shows the listing again.
+func (d *Daemon) TrustMcp(ctx context.Context, name, digest string) error {
+	err := d.current().Call(ctx, "mcp.server.trust", map[string]any{"name": name, "digest": digest}, nil)
+	if client.DomainCode(err) == "CONFLICT" {
+		return fmt.Errorf("%w: %w", ports.ErrMcpToolsChanged, err)
+	}
+	return err
+}
+
+// wireMcpListing is `mcp.server.tools`'s result.
+type wireMcpListing struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Tools  []struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		InputSchema json.RawMessage `json:"input_schema"`
+	} `json:"tools"`
+}
+
+func (w wireMcpListing) listing() ports.McpListing {
+	l := ports.McpListing{Name: w.Name, Digest: w.Digest, Tools: make([]ports.McpTool, 0, len(w.Tools))}
+	for _, t := range w.Tools {
+		l.Tools = append(l.Tools, ports.McpTool{Name: t.Name, Description: t.Description, InputSchema: string(t.InputSchema)})
+	}
+	return l
+}
+
+// PluginKeys lists the installed plugins' key bindings with their commands (API Spec §5.45).
+func (d *Daemon) PluginKeys(ctx context.Context) ([]ports.PluginKey, error) {
+	var out struct {
+		Items []struct {
+			Name     string `json:"name"`
+			Manifest struct {
+				Commands []struct {
+					Name string   `json:"name"`
+					Argv []string `json:"argv"`
+				} `json:"commands"`
+				Keys []struct {
+					Key     string `json:"key"`
+					Command string `json:"command"`
+				} `json:"keys"`
+			} `json:"manifest"`
+		} `json:"items"`
+	}
+	if err := d.current().Call(ctx, "plugin.list", map[string]any{}, &out); err != nil {
+		return nil, notImplementedIsEmpty(err)
+	}
+	var list []ports.PluginKey
+	for _, p := range out.Items {
+		for _, k := range p.Manifest.Keys {
+			for _, c := range p.Manifest.Commands {
+				if c.Name == k.Command {
+					list = append(list, ports.PluginKey{Key: k.Key, Plugin: p.Name, Command: c.Name, Argv: c.Argv})
+				}
+			}
+		}
+	}
+	return list, nil
+}
+
+// Skills lists the installed skills (API Spec §5.42).
 func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 	var out struct {
 		Items []struct {
@@ -294,7 +713,7 @@ func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 			Enabled bool   `json:"enabled"`
 		} `json:"items"`
 	}
-	if err := d.stream.Call(ctx, "skill.list", map[string]any{}, &out); err != nil {
+	if err := d.current().Call(ctx, "skill.list", map[string]any{}, &out); err != nil {
 		return nil, notImplementedIsEmpty(err)
 	}
 	list := make([]ports.Skill, 0, len(out.Items))
@@ -343,22 +762,59 @@ func newClientMsgID() string { return ulid.Make().String() }
 func (d *Daemon) translate() {
 	defer close(d.events)
 
-	for n := range d.stream.Notifications() {
-		ev, ok := toEvent(n)
-		if !ok {
-			continue
+	for {
+		stream := d.current()
+		for n := range stream.Notifications() {
+			ev, ok := toEvent(n)
+			if !ok {
+				continue
+			}
+			select {
+			case d.events <- ev:
+			default:
+				// The model is not draining. Saying so is better than growing: the recovery
+				// is a fresh snapshot, and a silent drop would leave the screen missing bytes.
+				// The reserved slot is what makes this send safe on a full channel.
+				d.report(ports.Event{Kind: ports.EventDisconnected, Err: client.ErrStreamOverflow})
+				return
+			}
 		}
-		select {
-		case d.events <- ev:
-		default:
-			// The model is not draining. Saying so is better than growing: the recovery
-			// is a fresh snapshot, and a silent drop would leave the screen missing bytes.
-			// The reserved slot is what makes this send safe on a full channel.
-			d.report(ports.Event{Kind: ports.EventDisconnected, Err: client.ErrStreamOverflow})
+		err := stream.Err()
+		if d.redial == nil || d.ctx.Err() != nil || !errors.Is(err, io.EOF) {
+			d.report(ports.Event{Kind: ports.EventDisconnected, Err: err})
+			return
+		}
+		if !d.send(ports.Event{Kind: ports.EventReconnecting, Err: err}) {
+			return
+		}
+		next, err := client.Redial(d.ctx, client.RedialWindow, d.redial)
+		if err != nil {
+			d.report(ports.Event{Kind: ports.EventDisconnected, Err: err})
+			return
+		}
+		d.mu.Lock()
+		d.stream = next
+		d.mu.Unlock()
+		_ = stream.Close()
+		if d.ctx.Err() != nil {
+			// Closed while the dial succeeded: Close saw the old stream, so this one is ours.
+			_ = next.Close()
+			return
+		}
+		if !d.send(ports.Event{Kind: ports.EventReconnected}) {
 			return
 		}
 	}
-	d.report(ports.Event{Kind: ports.EventDisconnected, Err: d.stream.Err()})
+}
+
+// send delivers an event the model must see, waiting for room, until Close.
+func (d *Daemon) send(ev ports.Event) bool {
+	select {
+	case d.events <- ev:
+		return true
+	case <-d.ctx.Done():
+		return false
+	}
 }
 
 // report delivers a terminal event without ever blocking. The buffer reserves a slot for
@@ -393,13 +849,14 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 
 	case "block.closed":
 		var p struct {
+			ID        string `json:"id"`
 			SessionID string `json:"session_id"`
 			CWD       string `json:"cwd"`
 		}
 		if err := n.Decode(&p); err != nil {
 			return ports.Event{}, false
 		}
-		return ports.Event{Kind: ports.EventBlockClosed, SessionID: p.SessionID, CWD: p.CWD}, true
+		return ports.Event{Kind: ports.EventBlockClosed, SessionID: p.SessionID, CWD: p.CWD, BlockID: p.ID}, true
 
 	case "session.exited":
 		var p struct {
@@ -425,6 +882,7 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 		return ports.Event{
 			Kind:      ports.EventUnsubscribed,
 			SessionID: p.SessionID,
+			Reason:    p.Reason,
 			Err:       fmt.Errorf("the daemon dropped the subscription: %s", p.Reason),
 		}, true
 
@@ -475,11 +933,68 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 		}
 		return ports.Event{Kind: ports.EventTurnFinished, ThreadID: p.ThreadID, StopReason: p.StopReason}, true
 
+	case "thread.plan_updated":
+		var p struct {
+			ThreadID string `json:"thread_id"`
+			Steps    []struct {
+				ID     string `json:"id"`
+				Title  string `json:"title"`
+				Status string `json:"status"`
+				Notes  string `json:"notes"`
+			} `json:"steps"`
+		}
+		if err := n.Decode(&p); err != nil {
+			return ports.Event{}, false
+		}
+		steps := make([]ports.PlanStep, 0, len(p.Steps))
+		for _, s := range p.Steps {
+			steps = append(steps, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
+		}
+		return ports.Event{Kind: ports.EventPlanUpdated, ThreadID: p.ThreadID, PlanSteps: steps}, true
+
 	case "mcp.server_state":
 		return ports.Event{Kind: ports.EventMcpServerState}, true
 
+	case "remote.state_changed":
+		var p struct {
+			Name  string `json:"name"`
+			State string `json:"state"`
+		}
+		if err := n.Decode(&p); err != nil || p.Name == "" {
+			return ports.Event{}, false
+		}
+		return ports.Event{Kind: ports.EventRemoteState, Host: p.Name, Status: p.State}, true
+
+	case "thread.attention_changed":
+		var p struct {
+			ThreadID string `json:"thread_id"`
+		}
+		if err := n.Decode(&p); err != nil {
+			return ports.Event{}, false
+		}
+		return ports.Event{Kind: ports.EventAttentionChanged, ThreadID: p.ThreadID}, true
+
+	case "workspace.focused", "workspace.closed":
+		// Closing the focused workspace leaves another focused, or none: the panel lists
+		// again either way.
+		return ports.Event{Kind: ports.EventWorkspaceFocused}, true
+
 	case "skill.changed":
 		return ports.Event{Kind: ports.EventSkillChanged}, true
+
+	case "plugin.changed":
+		return ports.Event{Kind: ports.EventPluginChanged}, true
+
+	case "block.suggestion":
+		var p struct {
+			BlockID   string `json:"block_id"`
+			SessionID string `json:"session_id"`
+			Text      string `json:"text"`
+		}
+		if err := n.Decode(&p); err != nil || p.BlockID == "" || p.Text == "" {
+			return ports.Event{}, false
+		}
+		return ports.Event{Kind: ports.EventBlockSuggestion, SessionID: p.SessionID, BlockID: p.BlockID, Text: p.Text}, true
 
 	case "notification.posted":
 		// The daemon has already normalized the text (REQ-NTF-001): no control characters.

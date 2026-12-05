@@ -50,6 +50,13 @@ type Model struct {
 
 	// agent is the agent panel (agent.go).
 	agent agentPanel
+	// held is a thread's terminal the user took over, shown in place of the panel, and
+	// heldThread that thread (takeover.go).
+	held       *pane
+	heldThread string
+
+	// pluginKeys are the installed plugins' bindings by key (plugins.go).
+	pluginKeys map[string]ports.PluginKey
 
 	// status is the one-line message under the panes: what just happened, or what went
 	// wrong. Empty means the key hints are shown instead.
@@ -98,6 +105,17 @@ type pane struct {
 	pending    []ports.Event
 
 	exited bool
+
+	// suggestion is Active AI's newest one line for this session's last failed block, until
+	// it is accepted or another block closes (REQ-AAI-002).
+	suggestion *suggestion
+	// lastClosed is the pane's newest closed block, the only one a suggestion is kept for.
+	lastClosed string
+}
+
+// suggestion is a `block.suggestion` kept for its pane.
+type suggestion struct {
+	blockID, text string
 }
 
 // New builds the model. It does not talk to the daemon: Init does, so that a failure is a
@@ -116,7 +134,7 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 
 // Init opens the first session and starts listening for daemon events.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.openTabCmd(), m.waitForEvent(), m.loadApprovalsCmd(), m.loadExtensionsCmd())
+	return tea.Batch(m.openTabCmd(), m.waitForEvent(), m.loadApprovalsCmd(), m.loadExtensionsCmd(), m.loadThreadsCmd(), m.loadPluginKeysCmd())
 }
 
 // Update is the single place the model changes.
@@ -170,6 +188,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.respondFailed(msg)
 		return m, nil
 
+	case threadsLoadedMsg:
+		m.threadsLoaded(msg)
+		return m, nil
+
 	case approvalsLoadedMsg:
 		return m, m.approvalsLoaded(msg)
 
@@ -177,8 +199,59 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.serversLoaded(msg)
 		return m, nil
 
+	case mcpToolsLoadedMsg:
+		m.mcpToolsLoaded(msg)
+		return m, nil
+
+	case mcpTrustedMsg:
+		return m, m.mcpTrusted(msg)
+
+	case providersLoadedMsg:
+		m.providersLoaded(msg)
+		return m, nil
+
+	case providerOpDoneMsg:
+		return m, m.providerOpDone(msg)
+
+	case providerOAuthStartedMsg:
+		return m, m.providerOAuthStarted(msg)
+
+	case providerOAuthTickMsg:
+		return m, m.pollProviderOAuthCmd(msg.flowID)
+
+	case providerOAuthPolledMsg:
+		return m, m.providerOAuthPolled(msg)
+
+	case providerTestedMsg:
+		m.providerTested(msg)
+		return m, nil
+
+	case tracesLoadedMsg:
+		m.tracesLoaded(msg)
+		return m, nil
+
+	case traceDetailLoadedMsg:
+		m.traceDetailLoaded(msg)
+		return m, nil
+
+	case traceAnnotatedMsg:
+		return m, m.traceAnnotated(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
+		return m, nil
+
+	case pluginKeysLoadedMsg:
+		m.pluginKeysLoaded(msg)
+		return m, nil
+
+	case takenOverMsg:
+		return m, m.tookOver(msg)
+
+	case handedBackMsg:
+		if msg.err != nil {
+			m.status = msg.err.Error()
+		}
 		return m, nil
 
 	case tea.PasteMsg:
@@ -257,6 +330,9 @@ func (m *Model) focusedPane() *pane {
 // paneByID finds a pane across every tab, because a notification names a session and says
 // nothing about which tab is showing it.
 func (m *Model) paneByID(sessionID string) *pane {
+	if m.held != nil && m.held.sessionID == sessionID {
+		return m.held
+	}
 	for _, t := range m.tabs {
 		for _, p := range t.panes {
 			if p.sessionID == sessionID {
@@ -265,6 +341,18 @@ func (m *Model) paneByID(sessionID string) *pane {
 		}
 	}
 	return nil
+}
+
+// allPanes is every pane the model draws a session in: each tab's, and the held one.
+func (m *Model) allPanes() []*pane {
+	var out []*pane
+	if m.held != nil {
+		out = append(out, m.held)
+	}
+	for _, t := range m.tabs {
+		out = append(out, t.panes...)
+	}
+	return out
 }
 
 // paneSize is how big one pane is, given how many share the tab and whether the block list
@@ -370,7 +458,10 @@ func (m *Model) renderBody() string {
 	if m.showBlocks {
 		columns = append(columns, m.renderBlockList())
 	}
-	if m.agent.open {
+	switch {
+	case m.held != nil:
+		columns = append(columns, m.renderHeld())
+	case m.agent.open:
 		columns = append(columns, m.renderAgentPanel(m.height-2))
 	}
 	return joinColumns(columns, m.height-2)
@@ -406,10 +497,10 @@ func (m *Model) renderBlockList() []string {
 		if blk.ExitCode != nil {
 			exit = fmt.Sprintf("%3d", *blk.ExitCode)
 		}
-		cmd := blk.Command
-		if len(cmd) > blockListWidth-8 {
-			cmd = cmd[:blockListWidth-9] + "…"
-		}
+		// A block's command is the OSC 633;E text, which any program's output can forge: it is
+		// made one printable line, as every other untrusted string the TUI draws, and cut by
+		// runes (REQ-TUI-001, T-HRD-38).
+		cmd := truncate(oneLine(blk.Command), blockListWidth-8)
 		rows = append(rows, fmt.Sprintf("%s%s %s", marker, exit, cmd))
 	}
 	return rows
@@ -417,13 +508,20 @@ func (m *Model) renderBlockList() []string {
 
 func (m *Model) renderStatus() string {
 	if m.status != "" {
-		return m.status
+		// A status can carry a daemon's error text or a plugin's name and command.
+		return oneLine(m.status)
+	}
+	if m.held != nil {
+		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
 	}
 	if m.agent.mode {
 		return "agent mode · enter send · ctrl+c stop the turn · esc close · ctrl+space back to the shell"
 	}
 	if len(m.agent.approvals) > 0 {
 		return "the agent is waiting for an approval: ctrl+space, then ctrl+y or ctrl+x"
+	}
+	if p := m.focusedPane(); p != nil && p.suggestion != nil {
+		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
 	return "ctrl+t new tab · ctrl+n next tab · ctrl+s split · ctrl+o next pane · " +
 		"ctrl+b blocks · ctrl+p/ctrl+g prev/next block · alt+a attach the block · ctrl+space agent · ctrl+q quit"

@@ -2,7 +2,9 @@
 # CI runs `task arch`; a new layer violation or import cycle breaks the build.
 #
 # The rules, restated from Tech Design §5.2:
-#   */domain        -> the standard library and other */domain
+#   */domain        -> the standard library and other */domain (security's domain may also
+#                      use mvdan.cc/sh/v3/syntax, delta `2026-10-shell-parser`; a domain may
+#                      use the leaf internal/hunks, delta `2026-10-hunks-file-tree`)
 #   */ports         -> its own domain and other */domain
 #   */adapters      -> its own ports, its own domain and external libraries
 #   agents          -> ports of sessions, tools, context, llmgw, security, store
@@ -16,9 +18,16 @@ workdir: .
 
 # e2e/us003/fixture is a module of its own, not Umbral's code: the Go repository with a broken
 # test that the live US-003 run copies and asks the agent to fix (T-F1-21). It imports nothing
-# of Umbral's and nothing of Umbral's imports it, so no component applies to it.
+# of Umbral's and nothing of Umbral's imports it, so no component applies to it. docs/spikes/acp
+# is the same: the throwaway ACP client of spike T-F2-00, a module of its own. cmd/umbral-desktop
+# is the Wails window, a module of its own so its GTK and WebKit cgo never reach this one; its
+# imports of Umbral's packages are checked by scripts/desktop_imports.sh, which `task arch` runs.
 exclude:
   - e2e/us003/fixture
+  - docs/spikes/acp
+  - cmd/umbral-desktop
+  # A module of its own: a dependency's copy, used through a replace (T-HRD-18).
+  - third_party/ffi
 
 components:
   # --- composition root -------------------------------------------------------
@@ -28,6 +37,11 @@ components:
   # shell holds the integration bootstrap scripts and the embed directive that reaches
   # them. It is a leaf: no package dependencies, so no module can hide logic in it.
   shellscripts: { in: shell }
+
+  # --- packaging checks ---------------------------------------------------------
+  # packaging/desktop holds only the test of the Windows resource objects generated from the
+  # kit's icon (REQ-PKG-005). It is a leaf on the standard library: no module may depend on it.
+  packaging-checks: { in: packaging/desktop }
 
   # --- operator tools ------------------------------------------------------------
   # tools/rulesign signs rule bundles offline. It may reach the security domain only, so its
@@ -58,8 +72,12 @@ components:
   # The MCP client (T-F1-17), for the same reason: the manager orchestrates the module's own
   # ports — the store, the SDK connector, the secrets, and the sink its tools go to.
   mcp-service: { in: internal/mcp }
+  remote-service: { in: internal/remote }
 
   waits-service: { in: internal/waits }
+
+  # Active AI (T-F2-22): a one-line suggestion from a local model when a user's command fails.
+  activeai-service: { in: internal/activeai }
 
   # The integration surface (T-F1-25): external state reports and `pane.state_changed`.
   integrations-service: { in: internal/integrations }
@@ -67,9 +85,28 @@ components:
   # The notification sink (T-F1-27): normalization, rate limit, typed reasons.
   notify-service: { in: internal/notify }
 
+  # The worktree engine (T-F2-02): it orders the git operations and owns the rows' states over
+  # its own two ports, a store and a git.
+  worktrees-service: { in: internal/worktrees }
+
   # policy.explain (T-F1-28): it gathers a thread's mode, write root and rules through a
   # port of its own and asks the pure engine, so it belongs in neither domain nor adapters.
   security-service: { in: internal/security }
+
+  # Durable local trajectory store (T-EVL-01, DD-019).
+  traces-service: { in: internal/traces }
+  # Local-first agentevals engine (T-EVL-03, DD-019).
+  evals-service: { in: internal/evals }
+  # Composable Agent Harness pipeline & middlewares (T-HRN-01, DD-018).
+  harness-service: { in: internal/harness }
+  # Loop 3 opt-in local event triggers (T-TRG-01).
+  triggers-service: { in: internal/triggers }
+  # Phase F3a Background Agents queue & worker (T-F3-01, DD-020).
+  background-service: { in: internal/background }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-service: { in: internal/mcpserver }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-service: { in: internal/acpserver }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -83,8 +120,28 @@ components:
   # The same exception for the integration surface, whose tests run over the real tree.
   integrations-integration: { in: internal/integrations/integration }
 
+  # The worktree engine's tests drive a real git through the real adapter (T-F2-02).
+  worktrees-integration: { in: internal/worktrees/integration }
+
   # --- cross-cutting modules (no hexagonal split) -----------------------------
   bus:    { in: internal/bus }
+  # A counting semaphore that grants in arrival order (T-F2-04): the runtime's turn slots and
+  # the router's per-provider queues. A leaf, so neither module reaches the other through it:
+  # it has no `deps` entry, which go-arch-lint reads as no project import allowed at all.
+  slots:  { in: internal/slots }
+  # A unified diff as files and hunks with their review ids, and a chosen subset applied
+  # (T-F2-31). A leaf with the standard library only, for the same reason as slots: the
+  # worktree engine, the tools and the API read one diff the same way without reaching each
+  # other. A domain may use it, as it would the standard library.
+  hunks:  { in: internal/hunks }
+  # The environment and the no-remote guards every `git` the daemon runs starts with
+  # (T-HRD-28). A leaf with the standard library only, so the context adapter and the worktree
+  # engine build it the same way without reaching each other.
+  gitenv: { in: internal/gitenv }
+  # The channel a newer umbrald takes a running one's sessions over (T-F2-40): frames and
+  # descriptors on a Unix socket. A leaf on the standard library and x/sys; what the frames
+  # mean belongs to cmd/umbrald, the only place that reaches every module a handoff touches.
+  handoff: { in: internal/handoff }
   api:    { in: internal/api }
   store:  { in: internal/store }
   config: { in: internal/config }
@@ -95,6 +152,10 @@ components:
   tui:          { in: internal/tui }
   tui-ports:    { in: internal/tui/ports }
   tui-adapters: { in: internal/tui/adapters/** }
+  # The Wails client's core (T-F2-30): the bridge, its ports, and the frame renderer.
+  desktop:          { in: internal/desktop }
+  desktop-ports:    { in: internal/desktop/ports }
+  desktop-adapters: { in: internal/desktop/adapters/** }
 
   # --- hexagonal modules ------------------------------------------------------
   sessions-domain:   { in: internal/sessions/domain }
@@ -128,15 +189,68 @@ components:
   mcp-domain:   { in: internal/mcp/domain }
   mcp-ports:    { in: internal/mcp/ports }
   mcp-adapters: { in: internal/mcp/adapters/** }
+  remote-domain:   { in: internal/remote/domain }
+  remote-ports:    { in: internal/remote/ports }
+  remote-adapters: { in: internal/remote/adapters/** }
 
   waits-domain: { in: internal/waits/domain }
+  worktrees-domain:   { in: internal/worktrees/domain }
+  worktrees-ports:    { in: internal/worktrees/ports }
+  worktrees-adapters: { in: internal/worktrees/adapters/** }
+  # The sandbox around hosted agents (T-HRD-15, delta `2026-11-sandbox-linux`).
+  sandbox-domain:   { in: internal/sandbox/domain }
+  sandbox-ports:    { in: internal/sandbox/ports }
+  sandbox-adapters: { in: internal/sandbox/adapters/** }
+  acp-domain:   { in: internal/acp/domain }
+  acp-ports:    { in: internal/acp/ports }
+  acp-adapters: { in: internal/acp/adapters/** }
   waits-ports:  { in: internal/waits/ports }
+  activeai-domain: { in: internal/activeai/domain }
+  activeai-ports:  { in: internal/activeai/ports }
 
   integrations-domain:   { in: internal/integrations/domain }
   integrations-ports:    { in: internal/integrations/ports }
   integrations-adapters: { in: internal/integrations/adapters/** }
   notify-domain:         { in: internal/notify/domain }
+  # Declarative plugins installed by digest (T-F2-60).
+  plugins-domain:        { in: internal/plugins/domain }
+  plugins-ports:         { in: internal/plugins/ports }
+  plugins-adapters:      { in: internal/plugins/adapters/** }
   notify-ports:          { in: internal/notify/ports }
+  # Local trace store (T-EVL-01, DD-019).
+  traces-domain:         { in: internal/traces/domain }
+  traces-ports:          { in: internal/traces/ports }
+  traces-adapters:       { in: internal/traces/adapters/** }
+  # Local-first agentevals engine (T-EVL-03, DD-019).
+  evals-domain:          { in: internal/evals/domain }
+  evals-ports:           { in: internal/evals/ports }
+  evals-adapters:        { in: internal/evals/adapters/** }
+  # Composable Agent Harness (T-HRN-01, DD-018).
+  harness-domain:        { in: internal/harness/domain }
+  harness-ports:         { in: internal/harness/ports }
+  # Loop 3 opt-in local event triggers (T-TRG-01..03).
+  triggers-domain:       { in: internal/triggers/domain }
+  triggers-ports:        { in: internal/triggers/ports }
+  triggers-adapters:     { in: internal/triggers/adapters/** }
+  # Phase F3a Background Agents (T-F3-01..03, DD-020).
+  background-domain:     { in: internal/background/domain }
+  background-ports:      { in: internal/background/ports }
+  background-adapters:   { in: internal/background/adapters/** }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-domain:      { in: internal/mcpserver/domain }
+  mcpserver-ports:       { in: internal/mcpserver/ports }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-domain:      { in: internal/acpserver/domain }
+  acpserver-ports:       { in: internal/acpserver/ports }
+  # Phase F3c Pure-Go wazero WASM Plugin Sandbox (T-F3-08, DD-022).
+  wasm-domain:           { in: internal/wasm/domain }
+  wasm-ports:            { in: internal/wasm/ports }
+  wasm-adapters:         { in: internal/wasm/adapters/** }
+vendors:
+  shell-syntax: { in: mvdan.cc/sh/v3/syntax }
+  x-sys-unix:   { in: golang.org/x/sys/unix }
+  x-sys-windows: { in: golang.org/x/sys/windows }
+
 deps:
   # --- domain: the standard library and other domains, nothing else -----------
   sessions-domain:
@@ -179,8 +293,13 @@ deps:
       - tools-domain
       - context-domain
       - security-domain
+  # The one exception to "domain: the standard library only": the destructive-command floor
+  # reads a command line with a real shell parser, mvdan.cc/sh's syntax package, which does no
+  # I/O and imports nothing outside its module (delta `2026-10-shell-parser`).
   security-domain:
     anyVendorDeps: false
+    canUse:
+      - shell-syntax
     mayDependOn:
       - sessions-domain
       - agents-domain
@@ -194,6 +313,22 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - llmgw-domain
+
+  # The remote domain imports nothing but the standard library (T-F2-41); the allowance is
+  # unused, as mcp-domain's is.
+  # go-arch-lint refuses a component with no entry at all; remote's domain imports no other
+  # domain, and this one is the placeholder mcp-domain also carries.
+  remote-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - llmgw-domain
+
+  # The sandbox domain imports nothing but the standard library (T-HRD-15).
+  sandbox-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      # Its own external test package.
+      - sandbox-domain
 
   # --- ports: domain types only; no infrastructure, no external libraries -----
   sessions-ports:
@@ -264,6 +399,17 @@ deps:
       - mcp-domain
       - llmgw-domain
 
+  remote-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - remote-domain
+
+  sandbox-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - sandbox-domain
+
   # --- adapters: its own ports, infrastructure and external libraries ---------
   # sessions and llmgw never reach the agent runtime (Tech Design §5.2).
   shellscripts:
@@ -301,8 +447,13 @@ deps:
   tools-adapters:
     anyVendorDeps: true
     mayDependOn:
+      # write_file and edit_file apply the accepted hunks of their change (T-F2-31).
+      - hunks
       # mcptools offers an MCP server's tools in the mcp module's own types (T-F1-17).
       - mcp-domain
+      # wasmtools adapts pure-Go wazero WASM plugin tools (T-F3-09, DD-022).
+      - wasm-ports
+      - wasm-domain
       # the registry's tests assemble the built-ins (T-F1-09).
       - tools-adapters
       - tools-ports
@@ -327,6 +478,8 @@ deps:
       - context-domain
       - llmgw-domain
       - security-domain
+      # Git's environment and no-remote guards, shared with the worktree engine (T-HRD-28).
+      - gitenv
   security-adapters:
     anyVendorDeps: true
     mayDependOn:
@@ -370,6 +523,14 @@ deps:
       - security-domain
 
   # --- cross-cutting ----------------------------------------------------------
+  handoff:
+    anyVendorDeps: false
+    canUse:
+      - x-sys-unix
+    # Its own external test package; the leaf imports nothing of the project.
+    mayDependOn:
+      - handoff
+
   bus:
     anyVendorDeps: false
     mayDependOn:
@@ -384,10 +545,13 @@ deps:
     mayDependOn:
       - sessions-domain
       - agents-domain
+      # [[acp.agents]] entries are read into the acp domain's Entry (T-F2-07).
+      - acp-domain
       - tools-domain
       - context-domain
       - llmgw-domain
       - security-domain
+      - harness-domain
   store:
     anyVendorDeps: true
     mayDependOn:
@@ -406,6 +570,8 @@ deps:
   api:
     anyVendorDeps: true
     mayDependOn:
+      # An Approval's diff is read as hunks (T-F2-31).
+      - hunks
       - bus
       - store
       - config
@@ -417,9 +583,17 @@ deps:
       - workspaces-ports
       - workspaces-domain
       - mcp-ports
+      # plugin.* (T-F2-60).
+      - plugins-ports
+      - plugins-domain
       - mcp-domain
+      # remote.* and the relay (T-F2-41).
+      - remote-ports
+      - remote-domain
       - waits-ports
       - waits-domain
+      # block.suggestion (T-F2-22).
+      - activeai-ports
       - integrations-ports
       - integrations-domain
       # policy.explain (T-F1-28).
@@ -429,6 +603,21 @@ deps:
       # skill.* (T-F1-34).
       - context-ports
       - context-domain
+      # worktree.* (T-F2-03): the engine's inbound port, its rows, diffs and refusals.
+      - worktrees-ports
+      - worktrees-domain
+      # trace.* (T-EVL-02): local trajectory queries, annotations, and redacted exports.
+      - traces-ports
+      - traces-domain
+      # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
+      - evals-ports
+      - evals-domain
+      # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
+      - triggers-ports
+      - triggers-domain
+      # background.* (T-F3-03): persistent worktree-isolated background jobs.
+      - background-ports
+      - background-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -449,6 +638,21 @@ deps:
       - tui-ports
       - client
       - sessions-domain
+  desktop-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - sessions-domain
+  desktop-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - desktop-ports
+      - sessions-domain
+  desktop:
+    anyVendorDeps: false
+    mayDependOn:
+      - client
+      - desktop-ports
+      - sessions-domain
   tui:
     anyVendorDeps: true
     mayDependOn:
@@ -464,6 +668,8 @@ deps:
   agents-service:
     anyVendorDeps: true
     mayDependOn:
+      # An approval's hunks are checked against its diff (T-F2-31).
+      - hunks
       - agents-ports
       - agents-domain
       - tools-ports
@@ -472,7 +678,11 @@ deps:
       - context-domain
       - llmgw-domain
       - security-domain
+      - harness-ports
+      - harness-domain
       - bus
+      # max_concurrent_turns (T-F2-04).
+      - slots
 
   mcp-service:
     anyVendorDeps: false
@@ -480,6 +690,34 @@ deps:
       - mcp-ports
       - mcp-domain
       - bus
+
+  # The links to remote daemons (T-F2-41): one supervisor per host over its ports.
+  remote-service:
+    anyVendorDeps: false
+    # A forwarded socket's owner is checked by pid; on Windows through OpenProcess.
+    canUse:
+      - x-sys-windows
+    mayDependOn:
+      - remote-ports
+      - remote-domain
+      - bus
+
+  # The kernel mechanisms behind the sandbox port: Landlock through golang.org/x/sys/unix.
+  sandbox-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      # Its own external test package, which is also the helper its tests run.
+      - sandbox-adapters
+      - sandbox-ports
+      - sandbox-domain
+
+  # The store over `remotes`, and the ssh tunnels with the fake ssh their tests build.
+  remote-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - remote-ports
+      - remote-domain
+      - store
 
   sessions-service:
     anyVendorDeps: true
@@ -521,12 +759,18 @@ deps:
       - tui
       - tui-ports
       - tui-adapters
+      - desktop
+      - desktop-ports
+      - desktop-adapters
       - sessions-service
       - workspaces-service
       - llmgw-service
       - agents-service
       - mcp-service
       - waits-service
+      - activeai-service
+      - activeai-ports
+      - activeai-domain
       - integrations-service
       - notify-service
       - security-service
@@ -542,6 +786,10 @@ deps:
       - waits-ports
       - integrations-ports
       - integrations-adapters
+      # Declarative plugins (T-F2-60).
+      - plugins-adapters
+      - plugins-ports
+      - plugins-domain
       - notify-ports
       - notify-domain
       - tools-ports
@@ -560,6 +808,64 @@ deps:
       - llmgw-domain
       - security-domain
       - mcp-domain
+      # Agent detection: the built-in manifests overlaid with the local ones (T-F2-10).
+      - integrations-domain
+      # The worktree engine and its adapters, wired to the runtime and worktree.* (T-F2-03).
+      - worktrees-service
+      - worktrees-ports
+      - worktrees-adapters
+      - worktrees-domain
+      # The host of [[acp.agents]], wired to the runtime (T-F2-07).
+      - acp-adapters
+      - acp-ports
+      - acp-domain
+      # The sandbox, handed to the ACP host through acp's own port (T-HRD-15).
+      - sandbox-adapters
+      - sandbox-ports
+      - sandbox-domain
+      # The live handoff of a running daemon's sessions (T-F2-40).
+      - handoff
+      # Local trace store (T-EVL-01).
+      - traces-service
+      - traces-ports
+      - traces-adapters
+      - traces-domain
+      # Local-first agentevals engine (T-EVL-03..05).
+      - evals-service
+      - evals-ports
+      - evals-adapters
+      - evals-domain
+      # Composable Agent Harness (T-HRN-01..06).
+      - harness-service
+      - harness-ports
+      - harness-domain
+      # Loop 3 opt-in local event triggers (T-TRG-01..03).
+      - triggers-service
+      - triggers-ports
+      - triggers-adapters
+      - triggers-domain
+      # Phase F3a Background Agents (T-F3-01..03).
+      - background-service
+      - background-ports
+      - background-adapters
+      - background-domain
+      # Phase F3b MCP Server (T-F3-04..05).
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain
+      # Phase F3b ACP Server (T-F3-06..07).
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain
+      # Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10).
+      - wasm-ports
+      - wasm-adapters
+      - wasm-domain
+      # Remote daemons over ssh (T-F2-41).
+      - remote-service
+      - remote-ports
+      - remote-adapters
+      - remote-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -605,6 +911,8 @@ deps:
     mayDependOn:
       - llmgw-ports
       - llmgw-domain
+      # max_parallel per provider (T-F2-04).
+      - slots
 
   workspaces-integration:
     anyVendorDeps: true
@@ -614,6 +922,12 @@ deps:
       - workspaces-domain
       - workspaces-adapters
       - sessions-domain
+      # A test package that composes the real sessions module under the workspaces
+      # service, as cmd/umbrald does, to type a pending command into a real bash
+      # (T-HRD-33, REQ-TERM-011). It holds tests only, so nothing ships wired here.
+      - sessions-service
+      - sessions-ports
+      - sessions-adapters
       - store
       - bus
 
@@ -646,6 +960,91 @@ deps:
       - sessions-domain
       - bus
 
+  # --- Active AI (T-F2-22, delta `2026-10-active-ai`) ---------------------------
+  # `activeai` -> its own ports and domain, the sessions domain and ports for `block.closed`,
+  # and `bus`; never `llmgw` or `agents`. The model and the block reader are its own ports,
+  # which `cmd` implements over the router (local only) and the block store.
+  activeai-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - sessions-domain
+
+  activeai-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+
+  activeai-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - activeai-ports
+      - activeai-domain
+      - sessions-ports
+      - sessions-domain
+      - bus
+
+  # --- the worktree engine (Tech Design §5.2, T-F2-02) -------------------------
+  # `worktrees` -> its own ports and domain; its adapters reach the git binary and `store`.
+  # It imports no other module: a thread reaches its worktree through the agents runtime, which
+  # `cmd` wires (T-F2-03). The domain's allowance is unused, as workspaces-domain's is.
+  worktrees-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - sessions-domain
+      # A worktree's diff is read as hunks.File (T-F2-31).
+      - hunks
+
+  worktrees-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - worktrees-domain
+
+  worktrees-adapters:
+    anyVendorDeps: false
+    mayDependOn:
+      - worktrees-ports
+      - worktrees-domain
+      - store
+      # Git's environment and no-remote guards, shared with the context adapter (T-HRD-28).
+      - gitenv
+
+  worktrees-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - worktrees-ports
+      - worktrees-domain
+      # A review's rejected hunks are cut from its diff as a patch (T-F2-31).
+      - hunks
+
+  worktrees-integration:
+    anyVendorDeps: false
+    mayDependOn:
+      - worktrees-service
+      - worktrees-ports
+      - worktrees-domain
+      - worktrees-adapters
+
+  # --- hosted ACP agents (Tech Design §5.2, T-F2-07) ---------------------------
+  # `acp` -> its own ports and domain, and the security domain for a tool kind's risk; its
+  # adapters reach the ACP SDK. It imports no other module: the agents runtime reaches it
+  # through agents/ports.ExternalAgents, which `cmd` adapts.
+  acp-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - security-domain
+
+  acp-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - acp-domain
+
+  acp-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - acp-adapters
+      - acp-ports
+      - acp-domain
+
   # --- the integration surface (Tech Design §5.2, T-F1-25) --------------------
   # `integrations` -> ports of `workspaces` and `store`, plus `bus`; never `agents` or `api`.
   # It reads a pane's effective state through the tree, which resolves DD-012's precedence,
@@ -656,6 +1055,33 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - workspaces-domain
+
+  # A plugin's manifest is checked against the skill store's bundle rules and the MCP
+  # module's server rules, both pure (T-F2-60).
+  plugins-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - context-domain
+      - mcp-domain
+
+  plugins-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - plugins-domain
+      - context-domain
+      - mcp-domain
+      - bus
+
+  # The store over `plugins` and its directory; the servers and skills it adds go through the
+  # other modules' services, which cmd/umbrald hands it as plugins-ports.
+  plugins-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - plugins-ports
+      - plugins-domain
+      - context-domain
+      - mcp-domain
+      - store
 
   integrations-ports:
     anyVendorDeps: false
@@ -726,3 +1152,181 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - security-domain
+
+  # --- local trace store (DD-019, T-EVL-01) -----------------------------------
+  traces-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-domain
+  traces-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-domain
+  traces-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - traces-adapters
+      - traces-ports
+      - traces-domain
+      - store
+  traces-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-service
+      - traces-ports
+      - traces-domain
+
+  # --- local-first agentevals engine (DD-019, T-EVL-03..05) -------------------
+  evals-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - evals-domain
+      - traces-domain
+  evals-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - evals-domain
+      - traces-domain
+      - llmgw-domain
+  evals-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - evals-adapters
+      - evals-ports
+      - evals-domain
+      - traces-domain
+      - store
+  evals-service:
+    anyVendorDeps: true
+    mayDependOn:
+      - evals-service
+      - evals-ports
+      - evals-domain
+      - traces-ports
+      - traces-domain
+      - llmgw-domain
+
+  # --- composable Agent Harness (DD-018, T-HRN-01..05) ------------------------
+  harness-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-domain
+      - llmgw-domain
+  harness-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-domain
+  harness-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-service
+      - harness-ports
+      - harness-domain
+      - llmgw-domain
+
+  # --- Loop 3 opt-in local event triggers (T-TRG-01..03) ----------------------
+  triggers-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - triggers-adapters
+      - triggers-ports
+      - triggers-domain
+      - triggers-service
+      - sessions-ports
+      - sessions-domain
+      - security-domain
+      - bus
+      - store
+  triggers-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-service
+      - triggers-ports
+      - triggers-domain
+      - security-domain
+
+  # --- Phase F3a Background Agents (T-F3-01..03, DD-020) ----------------------
+  background-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - background-adapters
+      - background-ports
+      - background-domain
+      - background-service
+      - security-domain
+      - store
+  background-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-service
+      - background-ports
+      - background-domain
+      - security-domain
+
+  # --- Phase F3b MCP Server (T-F3-04..05, DD-021) -----------------------------
+  mcpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain
+
+  # --- Phase F3b ACP Server (T-F3-06..07, DD-021) -----------------------------
+  acpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain
+
+  # --- Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10, DD-022) ------------
+  wasm-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - wasm-adapters
+      - wasm-ports
+      - wasm-domain

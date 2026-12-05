@@ -1,6 +1,6 @@
 # Constitution — Umbral
 
-> Version 1.2 · Ratified: pending (proposed 2026-09-11) · Last amendment: 2026-09-20 (Art. 5, Art. 6)
+> Version 1.7 · Ratified: 2026-10-31 (proposed 2026-09-11; 1.3 ratified with PR #32, 1.4 with delta `2026-10-shell-parser`, 1.5 with delta `2026-10-yzma-provider`, 1.6 with delta `2026-10-windows-port`; 1.7, Art. 4 with delta `2026-11-model-relay`, approved by the Tech Lead on 2026-11-21) · Last amendment: 2026-11-21 (Art. 4)
 > Scope: the `umbral` repository (daemon `umbrald`, clients `umbral-tui`, `umbral-desktop`, CLI `umb`)
 > SDD rigor level: **spec-anchored** — `specs/` is the current truth; changes enter through `changes/`.
 
@@ -25,7 +25,8 @@ mandatory in a daemon full of goroutines.*
 THE SYSTEM SHALL respect the dependency rules in Technical Design §4, which CI verifies with
 `go-arch-lint`:
 
-- `domain` imports nothing outside the standard library;
+- `domain` imports nothing outside the standard library, except `security/domain`, which may
+  import the shell parser `mvdan.cc/sh/v3/syntax` (amendment 2026-10-24);
 - modules talk to each other only through published ports or bus events;
 - only `cmd/umbrald` does the wiring.
 
@@ -36,7 +37,14 @@ A new import cycle or a layer violation breaks CI.
 THE SYSTEM SHALL work end to end without network access, using at least one local provider
 (Ollama, llama.cpp or LM Studio). Every request that leaves the machine SHALL go through secret
 redaction and SHALL be recorded in `egress_log`. There SHALL be no remote telemetry unless the user
-enables it explicitly.
+enables it explicitly. An external agent Umbral hosts (ACP) makes its own network requests (model
+calls and anything else its process sends) and reads files in its own process, where Umbral cannot
+observe them; THE SYSTEM SHALL disclose that on the agent's thread when it is created instead of
+recording it, and SHALL keep this article's full guarantee for
+everything Umbral itself sends (amendment of 2026-10-22). An agent Umbral launches behind its
+model relay sends its model calls through Umbral, which records each that leaves the machine in
+`egress_log` and forwards it as the agent wrote it, without redaction; where the kernel confines
+that agent's network, the thread discloses what else it can reach (amendment of 2026-11-21).
 *Rationale: this is the product's core promise against terminals that require a cloud account.*
 
 ### Art. 5 — Agent safety
@@ -104,13 +112,16 @@ THE TEAM SHALL follow these process rules:
 |---|---|
 | Language | Go ≥ 1.25 (uses `iter`, `log/slog`) |
 | VT emulation | libghostty-vt through `go.mitchellh.com/libghostty`, behind the `Emulator` port |
-| PTY | `creack/pty` (Unix); ConPTY through `aymanbagabas/go-pty` once Windows is enabled |
+| PTY | `creack/pty` (Unix); ConPTY through `aymanbagabas/go-pty` (Windows, F2) |
 | Persistence | SQLite with `modernc.org/sqlite`, WAL mode, FTS5 |
-| Client-daemon protocol | JSON-RPC 2.0 over Unix socket / named pipe |
-| LLM | own `llm.Provider` port; `charm.land/fantasy` as the main adapter |
+| Client-daemon protocol | JSON-RPC 2.0 over Unix socket / named pipe (`Microsoft/go-winio` on Windows) |
+| LLM | own `llm.Provider` port; `charm.land/fantasy` as the main adapter; `github.com/hybridgroup/yzma` (`pkg/llama`, purego) for the embedded provider (phase F2) |
 | MCP | `github.com/modelcontextprotocol/go-sdk` |
+| ACP | `github.com/coder/acp-go-sdk` (phase F2) |
+| Worktrees | the `git` CLI, version 2.34 or later (phase F2) |
 | TUI | Bubble Tea v2 + Lip Gloss |
 | Desktop | Wails v3 (phase F2) |
+| Shell parsing | `mvdan.cc/sh/v3/syntax`, for the destructive-command floor (Hardening) |
 | CI | GitHub Actions or GitLab CI, with the Art. 1 gate |
 | MVP platforms | Linux (x86_64, arm64) and macOS (arm64); Windows from F2 |
 
@@ -121,6 +132,12 @@ THE TEAM SHALL follow these process rules:
 | 2026-09-20 | 5 | Secrets may come from an environment variable when the keyring is unavailable, the fallback is enabled explicitly and the state is reported as degraded | Headless Linux, SSH sessions and containers have no Secret Service; without this, remote providers are unusable there and the workaround would be plaintext configuration, which is worse | Ernesto Crespo |
 | 2026-09-20 | 5 | Rule material fetched over the network must carry a valid signature | The redaction rules and the destructive-pattern list are the product's security control; an unsigned update can silently disable it | Ernesto Crespo |
 | 2026-09-20 | 6 | Workspace, tab and pane identifiers are short addressable names (`w1`, `w1:t1`, `w1:p2`) rather than type-prefixed ULIDs | The collision risk ULIDs answer applies to identifiers that travel; these never leave the daemon that allocated them. The CLI is the addressing surface, and a 26-character id there is unusable. Raised as Analyze finding C-05; delta `2026-09-art6-structural-ids` | Ernesto Crespo |
+| 2026-10-22 | 4 | `egress_log` records what Umbral sends; a hosted external agent's own network traffic and file reads are disclosed on its thread, not recorded | Umbral cannot observe traffic made inside another agent's process; the alternative was an unjustified exception in every F2 artifact (Analyze finding F-02, PRD F2 Q-F2-02) | Ernesto Crespo |
+| 2026-10-22 | Stack | `github.com/coder/acp-go-sdk` for ACP and `git` ≥ 2.34 for worktrees, from F2 | Chosen by spike T-F2-00 (`docs/spikes/2026-10-acp-opencode.md`); 2.34 is the oldest git of the supported platforms (Ubuntu 22.04), so F2a is tested against nothing older (PRD F2 Q-F2-05) | Ernesto Crespo |
+| 2026-10-24 | 3, Stack | `security/domain` may import `mvdan.cc/sh/v3/syntax`, the one vendor a domain package may use | The destructive-command floor must read a command line as the shell does (Q1 and Q8 of delta `2026-10-hrd02-open-questions`); the parser does no I/O and imports nothing outside its module, and moving the floor behind a port would take it out of the pure policy engine `policy.explain` shares. Delta `2026-10-shell-parser` | the Tech Lead, 2026-10-24, ratifying delta `2026-10-shell-parser` |
+| 2026-10-26 | Stack | `github.com/hybridgroup/yzma` (`pkg/llama` only) for the embedded `yzma` provider, from F2 | REQ-LLM-009 names it; its purego binding loads the user's llama.cpp libraries without cgo, so the daemon's build is unchanged, and `pkg/download` is never imported. Delta `2026-10-yzma-provider` | the implementing agent, 2026-10-26, under the Tech Lead's standing F2 instruction; pending the Tech Lead's review |
+| 2026-10-31 | Stack | `Microsoft/go-winio` for the Windows named pipe; ConPTY through `aymanbagabas/go-pty` now in use | Windows ships in F2 (REQ-WIN-001…003); go-winio sets the pipe's owner-only security descriptor, which the standard library cannot. Delta `2026-10-windows-port` | the implementing agent, 2026-10-31, under the Tech Lead's standing F2 instruction; pending the Tech Lead's review |
+| 2026-11-21 | 4 | An agent behind Umbral's model relay has its model calls recorded in `egress_log` as they leave the machine, forwarded without redaction; where its network is confined the thread says what else it reaches | Delta `2026-11-model-relay`, Q2: the relay records and does not redact, and the 2026-10-22 amendment's text changes with the code that makes it true (T-HRD-20c) | the Tech Lead, 2026-11-21 ("Apruebo la enmienda del art 4 en la constitución 1.7"), proposed by the implementing agent with delta `2026-11-model-relay` |
 
 ## Constitution check (use in every artifact)
 

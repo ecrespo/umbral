@@ -33,13 +33,22 @@ import (
 // carry `env: {"PATH": "/opt/toolchain/bin"}` beside `command: ["mytool"]`, and the
 // daemon's PATH is not where that layout said to look. The environment is assembled here,
 // so this is where the answer lives.
-func (s *Service) launch(id string, params domain.CreateParams) (program string, args, env []string, cleanup func() error, err error) {
+func (s *Service) launch(ctx context.Context, id string, params domain.CreateParams) (program string, args, env []string, cleanup func() error, err error) {
 	if len(params.Command) == 0 {
-		args, env, cleanup, err = s.bootstrap(id, params)
-		return params.Shell, args, env, cleanup, err
+		var dir string
+		args, env, dir, cleanup, err = s.bootstrap(id, params)
+		if err != nil || !params.Confined {
+			return params.Shell, args, env, cleanup, err
+		}
+		return s.confine(ctx, params, args, env, dir, cleanup)
 	}
 
-	env = environ(params.Env, s.umbralEnv(id, params.Pane))
+	if params.Confined {
+		// Only a thread's own shell is confined; a command asked for confined must not run
+		// as if it were.
+		return "", nil, nil, nil, fmt.Errorf("%w: a session with a command cannot be confined", domain.ErrValidation)
+	}
+	env = environ(params.Env, s.umbralEnv(id, params.Pane, params.OwnerThreadID != ""))
 	program, err = lookPath(params.Command[0], env)
 	if err != nil {
 		return "", nil, nil, nil, err
@@ -57,7 +66,7 @@ func lookPath(name string, env []string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("%w: command names no program", domain.ErrValidation)
 	}
-	if strings.ContainsRune(name, os.PathSeparator) {
+	if strings.ContainsAny(name, pathSeparators) {
 		return name, nil
 	}
 
@@ -69,12 +78,13 @@ func lookPath(name string, env []string) (string, error) {
 			// skipped rather than resolved.
 			continue
 		}
-		candidate := filepath.Join(dir, name)
-		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-			continue
+		for _, candidate := range candidates(filepath.Join(dir, name), env) {
+			info, err := os.Stat(candidate)
+			if err != nil || info.IsDir() || !runnable(candidate, info) {
+				continue
+			}
+			return candidate, nil
 		}
-		return candidate, nil
 	}
 	return "", fmt.Errorf("%w: command %q is not on the session's PATH", domain.ErrValidation, name)
 }
@@ -85,7 +95,7 @@ func lookPath(name string, env []string) (string, error) {
 func pathFrom(env []string) string {
 	path := ""
 	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+		if key, value, ok := strings.Cut(entry, "="); ok && envKeyIs(key, "PATH") {
 			path = value
 		}
 	}
@@ -98,20 +108,58 @@ func pathFrom(env []string) string {
 // A shell with no bootstrap is not an error. The session starts without integration and
 // REQ-BLK-003 marks it `integration: none` after five seconds, which is the degraded mode
 // DD-002 describes.
-func (s *Service) bootstrap(id string, params domain.CreateParams) (args, env []string, cleanup func() error, err error) {
-	env = environ(params.Env, s.umbralEnv(id, params.Pane))
+func (s *Service) bootstrap(id string, params domain.CreateParams) (args, env []string, dir string, cleanup func() error, err error) {
+	env = environ(params.Env, s.umbralEnv(id, params.Pane, params.OwnerThreadID != ""))
 
 	if !params.ShellIntegration || s.cfg.Bootstrap == nil {
-		return nil, env, nil, nil
+		return nil, env, "", nil, nil
 	}
 
-	args, extraEnv, cleanup, err := s.cfg.Bootstrap.Prepare(params.Shell)
+	args, extraEnv, dir, cleanup, err := s.cfg.Bootstrap.Prepare(params.Shell)
 	if err != nil {
 		s.cfg.Logger.Info("starting without shell integration",
 			slog.String("shell", params.Shell), slog.Any("reason", err))
-		return nil, env, nil, nil
+		return nil, env, "", nil, nil
 	}
-	return args, append(env, extraEnv...), cleanup, nil
+	return args, append(env, extraEnv...), dir, cleanup, nil
+}
+
+// confine replaces a thread's shell's command line by the one that runs it inside the sandbox
+// (REQ-SBX-006). A shell that cannot be confined is not started: running it unconfined
+// instead would give a `full-auto` thread the whole machine while it reads as confined.
+func (s *Service) confine(ctx context.Context, params domain.CreateParams, args, env []string, dir string, cleanup func() error) (string, []string, []string, func() error, error) {
+	fail := func(err error) (string, []string, []string, func() error, error) {
+		if cleanup != nil {
+			_ = cleanup()
+		}
+		return "", nil, nil, nil, err
+	}
+	if s.cfg.Confiner == nil {
+		return fail(fmt.Errorf("%w: a confined shell was asked for and there is no sandbox", domain.ErrValidation))
+	}
+	var read []string
+	if dir != "" {
+		read = []string{dir}
+	}
+	argv, extra, release, err := s.cfg.Confiner.Confine(ctx, params.OwnerThreadID, read, append([]string{params.Shell}, args...))
+	if err != nil {
+		return fail(err)
+	}
+	if release != nil {
+		// What the confiner made for this shell goes with it, after the shell's own files.
+		bootstrap := cleanup
+		cleanup = func() error {
+			var first error
+			if bootstrap != nil {
+				first = bootstrap()
+			}
+			return errors.Join(first, release())
+		}
+	}
+	if len(argv) == 0 {
+		return fail(fmt.Errorf("%w: the sandbox gave no command to run", domain.ErrValidation))
+	}
+	return argv[0], argv[1:], append(env, extra...), cleanup, nil
 }
 
 // paneTerminal is what every pane says it is: the emulator that renders it (REQ-TERM-013).
@@ -150,13 +198,18 @@ var umbralOwned = map[string]bool{
 	"UMBRAL_SESSION": true, "UMBRAL_ENV": true, "UMBRAL_SESSION_ID": true,
 	"UMBRAL_SOCKET_PATH": true, "UMBRAL_BIN_PATH": true,
 	"UMBRAL_WORKSPACE_ID": true, "UMBRAL_TAB_ID": true, "UMBRAL_PANE_ID": true,
+	"UMBRAL_AGENT_SESSION": true,
 }
 
 // umbralEnv is REQ-INT-001's variables for one session, leaving out the ones with no value: a
 // thread's PTY is in no pane. UMBRAL_SESSION=1 is the marker every session carried before
-// REQ-INT-001, kept so that nothing that tested for it breaks.
-func (s *Service) umbralEnv(id string, pane domain.PaneLocation) []string {
+// REQ-INT-001, kept so that nothing that tested for it breaks. UMBRAL_AGENT_SESSION=1 marks a
+// session the daemon owns for a thread, which the zsh bootstrap reads to turn PROMPT_SP off.
+func (s *Service) umbralEnv(id string, pane domain.PaneLocation, agent bool) []string {
 	env := []string{"UMBRAL_SESSION=1", "UMBRAL_ENV=1", "UMBRAL_SESSION_ID=" + id}
+	if agent {
+		env = append(env, "UMBRAL_AGENT_SESSION=1")
+	}
 	for _, v := range []struct{ name, value string }{
 		{"UMBRAL_SOCKET_PATH", s.cfg.SocketPath},
 		{"UMBRAL_BIN_PATH", s.cfg.BinPath},
@@ -230,11 +283,25 @@ func (s *Service) persistCreate(ctx context.Context, session domain.Session) err
 // promises the PTY and the screen survive with no client attached. Nothing here waits on a
 // subscriber: the bus drops rather than blocks, so a stalled client cannot stall the shell.
 func (s *Service) drain(live *liveSession) {
-	defer s.finish(live)
+	released := false
+	defer func() {
+		// A session released to the next daemon is not over: its shell runs on there.
+		if !released {
+			s.finish(live)
+		}
+	}()
 
 	buf := make([]byte, readBufferSize)
 	for {
+		if !live.park() {
+			released = true
+			return
+		}
 		n, err := live.pty.Read(buf)
+		if errors.Is(err, ports.ErrPaused) {
+			// A handoff's freeze: the next turn of the loop parks.
+			continue
+		}
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
@@ -250,6 +317,7 @@ func (s *Service) drain(live *liveSession) {
 			live.mu.Lock()
 			live.seq++
 			seq := live.seq
+			live.keepRecent(seq, chunk)
 			live.mu.Unlock()
 			live.snapshotMu.Unlock()
 
@@ -280,7 +348,16 @@ func (s *Service) finish(live *liveSession) {
 	live.doneOnce.Do(func() {
 		defer close(live.done)
 
-		exitCode, waitErr := live.pty.Wait()
+		code, waitErr := live.pty.Wait()
+		// An adopted shell's code went to the daemon that started it (REQ-HND-001): the exit
+		// is recorded with none.
+		var exitCode *int
+		switch {
+		case errors.Is(waitErr, ports.ErrExitUnknown):
+			waitErr = nil
+		case waitErr == nil:
+			exitCode = &code
+		}
 		if waitErr != nil {
 			s.cfg.Logger.Error("wait failed",
 				slog.String("session_id", live.session.ID), slog.Any("error", waitErr))
@@ -303,7 +380,7 @@ func (s *Service) finish(live *liveSession) {
 
 		live.mu.Lock()
 		live.session.State = domain.StateExited
-		live.session.ExitCode = &exitCode
+		live.session.ExitCode = exitCode
 		live.session.ExitedAt = &exitedAt
 		sessionID := live.session.ID
 		live.mu.Unlock()
@@ -314,7 +391,7 @@ func (s *Service) finish(live *liveSession) {
 		defer cancel()
 		if _, err := s.cfg.Store.DB().ExecContext(ctx,
 			"UPDATE sessions SET state = 'exited', exit_code = ?, exited_at = ? WHERE id = ?",
-			exitCode, exitedAt.UTC().UnixMilli(), sessionID); err != nil {
+			nullableInt(exitCode), exitedAt.UTC().UnixMilli(), sessionID); err != nil {
 			s.cfg.Logger.Error("persist the session exit",
 				slog.String("session_id", sessionID), slog.Any("error", err))
 		}

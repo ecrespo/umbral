@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 )
 
 // Settings is what `$XDG_CONFIG_HOME/umbral/config.toml` can change about a daemon run
@@ -51,7 +53,72 @@ type Settings struct {
 	// Stall is `[waits]`: how long a running turn may go without activity before it is
 	// marked stalled (REQ-AUT-008). Read at start.
 	Stall Stall
+	// WorktreeCommitTimeoutS is `[worktrees] commit_timeout`: how long a worktree merge's
+	// commit — hooks and signing included — may run before it is killed and refused as
+	// `commit_failed` (REQ-WT-004). Read at start.
+	WorktreeCommitTimeoutS int
+	// MaxConcurrentTurns is `[agents] max_concurrent_turns`: how many agent turns, of all
+	// threads, run at once; one over it is held, queued, until a turn ends (REQ-ORC-002).
+	// Read at start.
+	MaxConcurrentTurns int
+	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
+	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
+	ACP ACP
+	// ActiveAI is `[active_ai]`: one-line suggestions on failed blocks from a local model
+	// (REQ-AAI-001). Off by default. Read at start.
+	ActiveAI ActiveAI
+	// Remote is `[remote]`: how remote daemons are reached over ssh (REQ-RMT-001). Read at
+	// start.
+	Remote Remote
+	// Sandbox is `[sandbox]`: the opt-out and the extra write list of the sandbox around
+	// hosted agents (REQ-SBX-003, REQ-SBX-004). Read at start.
+	Sandbox Sandbox
+	// Harness is `[harness]`: Loop 1 & Loop 2 middleware profile (REQ-HRN-001…005).
+	Harness harnessdomain.Profile
 }
+
+// Remote is `[remote]` (delta `2026-10-remote-hosts`).
+type Remote struct {
+	// SSH is `ssh`: the ssh binary, "ssh" on PATH by default.
+	SSH string
+	// Umb is `umb`: the command the remote side runs to answer its endpoint, "umb" by default.
+	// ssh hands it to the remote user's shell.
+	Umb string
+}
+
+// ActiveAI is `[active_ai]` (delta `2026-10-active-ai`).
+type ActiveAI struct {
+	Enabled bool // `enabled`
+	// PerMinute is `per_minute`: suggestions asked in any sliding 60 s.
+	PerMinute int
+}
+
+// DefaultActiveAIPerMinute is REQ-AAI-001's default.
+const DefaultActiveAIPerMinute = 4
+
+// The bounds of `[active_ai] per_minute`.
+const (
+	MinActiveAIPerMinute = 1
+	MaxActiveAIPerMinute = 60
+)
+
+// DefaultMaxConcurrentTurns is REQ-ORC-002's default.
+const DefaultMaxConcurrentTurns = 3
+
+// The bounds of `[agents] max_concurrent_turns`.
+const (
+	MinConcurrentTurns = 1
+	MaxConcurrentTurns = 64
+)
+
+// DefaultWorktreeCommitTimeoutS is REQ-WT-004's default, in seconds.
+const DefaultWorktreeCommitTimeoutS = 60
+
+// The bounds of `[worktrees] commit_timeout`, in seconds.
+const (
+	MinWorktreeCommitTimeoutS = 5
+	MaxWorktreeCommitTimeoutS = 3600
+)
 
 // Stall is the stall windows, in seconds (delta `2026-10-wait-monitoring`, decision 8).
 type Stall struct {
@@ -99,6 +166,9 @@ func Dir() (string, error) {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
 		return filepath.Join(dir, "umbral"), nil
 	}
+	if runtime.GOOS == "windows" {
+		return windowsDir("APPDATA", "")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("config: locate the home directory: %w", err)
@@ -134,7 +204,10 @@ func SettingsPath() (string, error) {
 func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 	settings := Settings{
 		MaxMessageBytes: DefaultMaxMessageBytes, Retention: DefaultRetention(), NotificationsEnabled: true,
-		RulesURL: DefaultRulesURL, Stall: DefaultStall(),
+		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
+		MaxConcurrentTurns: DefaultMaxConcurrentTurns, ACP: DefaultACP(),
+		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
+		Harness:  harnessdomain.DefaultProfile(),
 	}
 
 	raw, err := os.ReadFile(path) // #nosec G304 -- the path is the daemon's own config location
@@ -145,7 +218,11 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		return settings, fmt.Errorf("config: read %s: %w", path, err)
 	}
 
-	values, err := parseTOMLSubset(string(raw))
+	rest, acpText := splitACP(string(raw))
+	if settings.ACP, settings.Sandbox, err = parseACP(acpText); err != nil {
+		return Settings{}, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
+	}
+	values, err := parseTOMLSubset(rest)
 	if err != nil {
 		return settings, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
 	}
@@ -221,6 +298,44 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 			} else {
 				settings.Stall.RemoteS = secs
 			}
+		case "worktrees.commit_timeout":
+			secs, err := strconv.Atoi(value)
+			if err != nil || secs < MinWorktreeCommitTimeoutS || secs > MaxWorktreeCommitTimeoutS {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want whole seconds from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinWorktreeCommitTimeoutS, MaxWorktreeCommitTimeoutS)
+			}
+			settings.WorktreeCommitTimeoutS = secs
+		case "agents.max_concurrent_turns":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinConcurrentTurns || n > MaxConcurrentTurns {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinConcurrentTurns, MaxConcurrentTurns)
+			}
+			settings.MaxConcurrentTurns = n
+		case "active_ai.enabled":
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: active_ai.enabled is %q, want true or false",
+					ErrSettingsInvalid, path, value)
+			}
+			settings.ActiveAI.Enabled = on
+		case "remote.ssh", "remote.umb":
+			if value == "" || strings.ContainsAny(value, "\n\r\x00") || strings.HasPrefix(value, "-") {
+				return Settings{}, fmt.Errorf("%w: %s: %s must be a command, not empty or an option",
+					ErrSettingsInvalid, path, key)
+			}
+			if key == "remote.ssh" {
+				settings.Remote.SSH = value
+			} else {
+				settings.Remote.Umb = value
+			}
+		case "active_ai.per_minute":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinActiveAIPerMinute || n > MaxActiveAIPerMinute {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinActiveAIPerMinute, MaxActiveAIPerMinute)
+			}
+			settings.ActiveAI.PerMinute = n
 		case apiSection + "." + maxMessageKey:
 			n, err := parseMaxMessageBytes(value)
 			if err != nil {
@@ -228,12 +343,51 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, apiSection, maxMessageKey, err)
 			}
 			settings.MaxMessageBytes = n
+		case "harness.profile":
+			settings.Harness.Name = value
+		case "harness.doom_loop_threshold", "harness.doom_loop_window",
+			"harness.tool_repair_consecutive", "harness.tool_repair_per_turn",
+			"harness.readonly_parallel_limit", "harness.offload_threshold_bytes",
+			"harness.verify_timeout_s", "harness.max_verify_retries":
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want an integer", ErrSettingsInvalid, path, key, value)
+			}
+			switch key {
+			case "harness.doom_loop_threshold":
+				settings.Harness.DoomLoopThreshold = n
+			case "harness.doom_loop_window":
+				settings.Harness.DoomLoopWindow = n
+			case "harness.tool_repair_consecutive":
+				settings.Harness.ToolRepairConsecutive = n
+			case "harness.tool_repair_per_turn":
+				settings.Harness.ToolRepairPerTurn = n
+			case "harness.readonly_parallel_limit":
+				settings.Harness.ReadOnlyParallelLimit = n
+			case "harness.offload_threshold_bytes":
+				settings.Harness.OffloadThresholdBytes = n
+			case "harness.verify_timeout_s":
+				settings.Harness.VerifyTimeoutS = n
+			case "harness.max_verify_retries":
+				settings.Harness.MaxVerifyRetries = n
+			}
+		case "harness.verify_command":
+			if strings.TrimSpace(value) != "" {
+				settings.Harness.VerifyCommands = append(settings.Harness.VerifyCommands, value)
+			}
+		case "harness.rubric_model":
+			settings.Harness.RubricModel = value
+		case "harness.rubric_prompt":
+			settings.Harness.RubricPrompt = value
 		default:
 			if logger != nil {
 				logger.Warn("unknown setting ignored",
 					slog.String("key", key), slog.String("file", path))
 			}
 		}
+	}
+	if err := settings.Harness.Validate(); err != nil {
+		return Settings{}, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
 	}
 	return settings, nil
 }

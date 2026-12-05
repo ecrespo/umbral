@@ -10,6 +10,7 @@ import (
 	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
+	wtdomain "github.com/ecrespo/umbral/internal/worktrees/domain"
 
 	waitsports "github.com/ecrespo/umbral/internal/waits/ports"
 )
@@ -33,14 +34,58 @@ type Thread struct {
 	UpdatedAt      int64   `json:"updated_at"`
 	// Stalled is true while the running turn is marked stalled (REQ-AUT-008).
 	Stalled bool `json:"stalled"`
+	// Queued is true while the thread's turn is held for a slot under `[agents]
+	// max_concurrent_turns` (REQ-ORC-002); the thread is `running` meanwhile.
+	Queued bool `json:"queued"`
+	// WorkspaceID is the workspace the thread was created in (REQ-ORC-003); WorktreeID its
+	// latest worktree, whatever its state (REQ-WT-002). Null for none.
+	WorkspaceID *string `json:"workspace_id"`
+	WorktreeID  *string `json:"worktree_id"`
+	// Agent is the `[[acp.agents]]` entry hosting the thread, null for Umbral's own agent
+	// (REQ-ACP-001); EgressVisibility is `unobserved` for such a thread, whose own network
+	// traffic Umbral does not see (REQ-ACP-007).
+	Agent            *string `json:"agent"`
+	EgressVisibility string  `json:"egress_visibility"`
+	// Sandbox says whether the kernel confines the hosted agent's process, or the shell of
+	// Umbral's own thread while it is in `full-auto`: `confined` or `unconfined`. Null for
+	// Umbral's own thread in any other mode, which the sandbox does not cover (REQ-SBX-003,
+	// REQ-SBX-006).
+	Sandbox        *string                 `json:"sandbox"`
+	ParentThreadID *string                 `json:"parent_thread_id,omitempty"`
+	Plan           []agentsdomain.PlanStep `json:"plan,omitempty"`
+}
+
+// The values of a Thread's `sandbox`.
+const (
+	threadConfined   = "confined"
+	threadUnconfined = "unconfined"
+)
+
+// wireThread is toWireThread with what the daemon, not the thread's row, knows: whether a
+// hosted agent launched now would be confined.
+func (s *Server) wireThread(t agentsdomain.Thread) Thread {
+	out := toWireThread(t)
+	// A hosted agent, and Umbral's own thread while it is in `full-auto`, whose shell is then
+	// confined (REQ-SBX-006).
+	if t.Agent != "" || t.FullAuto {
+		state := threadUnconfined
+		if s.cfg.Sandbox.State == SandboxEnforcing {
+			state = threadConfined
+		}
+		out.Sandbox = &state
+	}
+	return out
 }
 
 func toWireThread(t agentsdomain.Thread) Thread {
 	return Thread{
-		ID: t.ID, Title: t.Title, Mode: string(t.Mode), Model: emptyAsNull(t.Model), ModelClass: t.ModelClass,
+		ID: t.ID, Title: t.Title, Mode: string(t.WireMode()), Model: emptyAsNull(t.Model), ModelClass: t.ModelClass,
 		CWD: t.Cwd, State: string(t.State), AttentionState: t.AttentionState, Ephemeral: t.Ephemeral,
 		MaxSteps: t.MaxSteps, BudgetTokens: t.BudgetTokens, TokensUsed: t.TokensUsed, CostMicroUSD: t.CostMicroUSD,
-		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Stalled: t.Stalled,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Stalled: t.Stalled, Queued: t.Queued,
+		WorkspaceID: emptyAsNull(t.WorkspaceID), WorktreeID: emptyAsNull(t.WorktreeID),
+		Agent: emptyAsNull(t.Agent), EgressVisibility: t.WireEgress(),
+		ParentThreadID: emptyAsNull(t.ParentThreadID), Plan: t.Plan,
 	}
 }
 
@@ -160,14 +205,143 @@ func threads(c *conn) (agentsports.Threads, error) {
 // thread to `auto-edit`, and it views nothing.
 func threadMethods() map[string]method {
 	return map[string]method{
-		"thread.create": {handle: handleThreadCreate, params: createThreadParams{}, result: Thread{}},
+		"thread.create": {handle: handleThreadCreate, params: createThreadParams{}, result: createThreadResult{}},
 		"thread.send":   {handle: handleThreadSend, params: sendParams{}, result: sendResult{}},
 		"thread.cancel": {handle: handleThreadCancel, params: cancelThreadParams{}, result: cancelResult{}},
 		"thread.get":    {handle: handleThreadGet, kinds: treeClients, params: getThreadParams{}, result: threadResult{}},
 		"thread.list":   {handle: handleThreadList, kinds: interactiveClients, params: emptyResult{}, result: threadListResult{}},
-		"thread.update": {handle: handleThreadUpdate, kinds: interactiveClients, params: updateThreadParams{}, result: Thread{}},
+		"thread.update": {handle: handleThreadUpdate, userOnly: true, kinds: interactiveClients, params: updateThreadParams{}, result: Thread{}},
 		"thread.focus":  {handle: handleThreadFocus, kinds: interactiveClients, params: focusThreadParams{}, result: emptyResult{}},
+		// The take-over chord's two halves (REQ-FTU-002): refused to an agent's terminal, which
+		// must not hand itself its terminal back.
+		"thread.take_over": {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
+		"thread.hand_back": {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
+		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
+		"thread.fork":      {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
 	}
+}
+
+type forkThreadParams struct {
+	ThreadID string `json:"thread_id"`
+	Step     int    `json:"step,omitempty"`
+	Title    string `json:"title,omitempty"`
+}
+
+func handleThreadFork(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.fork", ErrNotImplemented)
+	}
+	ft, ok := c.server.cfg.Threads.(agentsports.ForkThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.fork", ErrNotImplemented)
+	}
+	var p forkThreadParams
+	if err := decode(raw, &p, "thread.fork"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	if p.Step < 0 {
+		return nil, ValidationError("step must be >= 0", ErrorField{Field: "step", Issue: "range"})
+	}
+	th, err := ft.Fork(ctx, agentsports.ForkParams{ThreadID: p.ThreadID, Step: p.Step, Title: p.Title})
+	if err != nil {
+		return nil, err
+	}
+	return c.server.wireThread(th), nil
+}
+
+type threadPlanResult struct {
+	ThreadID string                  `json:"thread_id"`
+	Steps    []agentsdomain.PlanStep `json:"steps"`
+}
+
+func handleThreadPlanGet(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.plan.get", ErrNotImplemented)
+	}
+	pt, ok := c.server.cfg.Threads.(agentsports.PlanThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.plan.get", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.plan.get"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	steps, err := pt.Plan(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if steps == nil {
+		steps = []agentsdomain.PlanStep{}
+	}
+	return threadPlanResult{ThreadID: p.ThreadID, Steps: steps}, nil
+}
+
+// hasTerminals is take-over's availability: the agent runtime and the sessions module's
+// terminal owner.
+func hasTerminals(cfg Config) bool { return cfg.Threads != nil && cfg.Terminals != nil }
+
+type threadIDParams struct {
+	ThreadID string `json:"thread_id"`
+}
+
+// takeOverResult is thread.take_over's answer: the session the client now types into.
+type takeOverResult struct {
+	SessionID string `json:"session_id"`
+}
+
+// terminalThread reads a take-over's thread id and checks the thread exists.
+func terminalThread(ctx context.Context, c *conn, raw json.RawMessage, method string) (string, error) {
+	svc, err := threads(c)
+	if err != nil {
+		return "", err
+	}
+	if c.server.cfg.Terminals == nil {
+		return "", fmt.Errorf("%w: the sessions module is not wired in", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, method); err != nil {
+		return "", err
+	}
+	if p.ThreadID == "" {
+		return "", ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	if _, err := svc.Get(ctx, p.ThreadID); err != nil {
+		return "", err
+	}
+	return p.ThreadID, nil
+}
+
+// handleThreadTakeOver is thread.take_over (REQ-FTU-002): the thread's PTY's input moves to the
+// user at once, and the agent's next terminal_interact call reads taken_over.
+func handleThreadTakeOver(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	threadID, err := terminalThread(ctx, c, raw, "thread.take_over")
+	if err != nil {
+		return nil, err
+	}
+	sessionID, err := c.server.cfg.Terminals.TakeOver(ctx, threadID, c.connectionID)
+	if err != nil {
+		return nil, err
+	}
+	c.holdsTerminal.Store(true)
+	return takeOverResult{SessionID: sessionID}, nil
+}
+
+// handleThreadHandBack is thread.hand_back: the input goes back to the agent.
+func handleThreadHandBack(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	threadID, err := terminalThread(ctx, c, raw, "thread.hand_back")
+	if err != nil {
+		return nil, err
+	}
+	if err := c.server.cfg.Terminals.HandBack(ctx, threadID); err != nil {
+		return nil, err
+	}
+	return emptyResult{}, nil
 }
 
 type createThreadParams struct {
@@ -179,6 +353,12 @@ type createThreadParams struct {
 	Ephemeral    bool   `json:"ephemeral" api:"optional"`
 	MaxSteps     int    `json:"max_steps" api:"optional"`
 	BudgetTokens int64  `json:"budget_tokens" api:"optional"`
+	// Workspace is the workspace the thread belongs to (REQ-ORC-003); Worktree makes its
+	// worktree with it (REQ-WT-001).
+	Workspace string `json:"workspace" api:"optional"`
+	Worktree  bool   `json:"worktree" api:"optional"`
+	// Agent hosts the thread in an `[[acp.agents]]` entry (REQ-ACP-001).
+	Agent string `json:"agent" api:"optional"`
 }
 
 func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -193,14 +373,91 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if p.CWD == "" {
 		return nil, ValidationError("cwd is required", ErrorField{Field: "cwd", Issue: requiredTag})
 	}
+	if p.Worktree && !hasWorktrees(c.server.cfg) {
+		return nil, fmt.Errorf("%w: thread.create's worktree: the worktree engine is not wired in", ErrNotImplemented)
+	}
+	if p.Workspace != "" {
+		if err := openWorkspace(ctx, c, p.Workspace); err != nil {
+			return nil, err
+		}
+	}
 	t, err := svc.Create(ctx, agentsdomain.CreateParams{
 		Mode: secdomain.Mode(p.Mode), Model: p.Model, ModelClass: p.ModelClass, Cwd: p.CWD, Title: p.Title,
 		Ephemeral: p.Ephemeral, MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens,
+		Workspace: p.Workspace, Worktree: p.Worktree, Agent: p.Agent,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return toWireThread(t), nil
+	result := createThreadResult{Thread: c.server.wireThread(t)}
+	if t.WorktreeRefusal != nil {
+		var data errorData
+		worktreeErrorData(t.WorktreeRefusal, &data)
+		// The engine's own refusal, without the runtime's wrapping, is what the user reads.
+		msg := t.WorktreeRefusal.Error()
+		var refusal *wtdomain.Refusal
+		if errors.As(t.WorktreeRefusal, &refusal) {
+			msg = refusal.Error()
+		}
+		result.WorktreeRefused = &WorktreeRefusal{Reason: data.Reason, Message: msg}
+	}
+	if t.AgentUnavailable != nil {
+		result.AgentUnavailable = agentUnavailable(t.AgentUnavailable)
+	}
+	return result, nil
+}
+
+// agentUnavailable is `agent_unavailable` of thread.create: why the thread's agent did not
+// start once the thread was written. A refusal keeps its reason; anything else is
+// `launch_failed`.
+func agentUnavailable(err error) *AgentUnavailable {
+	var refusal *agentsports.AgentRefusal
+	if errors.As(err, &refusal) {
+		return &AgentUnavailable{Reason: refusal.Reason, Message: refusal.Detail}
+	}
+	return &AgentUnavailable{Reason: reasonLaunchFailed, Message: err.Error()}
+}
+
+// reasonLaunchFailed is an agent that could not be started or did not complete its handshake.
+const reasonLaunchFailed = "launch_failed"
+
+// AgentUnavailable is `agent_unavailable` of thread.create (REQ-ACP-001): the thread exists,
+// its agent is not running, and the next thread.send launches it again.
+type AgentUnavailable struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// createThreadResult is thread.create's answer: the Thread, and why it has no worktree when
+// one was asked for and git refused it (§5.19, REQ-WT-008).
+type createThreadResult struct {
+	Thread
+	WorktreeRefused  *WorktreeRefusal  `json:"worktree_refused,omitempty"`
+	AgentUnavailable *AgentUnavailable `json:"agent_unavailable,omitempty"`
+}
+
+// WorktreeRefusal is `worktree_refused` of thread.create: the reason worktree.create would have
+// answered in `data.reason`, and its message.
+type WorktreeRefusal struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// openWorkspace refuses a workspace that is not open: a thread belongs to one the user can see.
+func openWorkspace(ctx context.Context, c *conn, id string) error {
+	if c.server.cfg.Workspaces == nil {
+		return fmt.Errorf("%w: thread.create's workspace: the workspace tree is not wired in", ErrNotImplemented)
+	}
+	open, err := c.server.cfg.Workspaces.ListWorkspaces(ctx)
+	if err != nil {
+		return err
+	}
+	for _, w := range open {
+		if w.ID == id {
+			return nil
+		}
+	}
+	return ValidationError(fmt.Sprintf("workspace %q is not open", id), ErrorField{Field: "workspace", Issue: "unknown"})
 }
 
 // sendAttachment is one of thread.send's attachments: a `ref`, or for `stdin` the data
@@ -376,7 +633,7 @@ func handleThreadGet(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
-	out := threadResult{Thread: toWireThread(t)}
+	out := threadResult{Thread: c.server.wireThread(t)}
 	if !p.IncludeMessages {
 		return out, nil
 	}
@@ -429,7 +686,7 @@ func handleThreadList(ctx context.Context, c *conn, _ json.RawMessage) (any, err
 	}
 	out := threadListResult{Items: make([]Thread, 0, len(list))}
 	for _, t := range list {
-		out.Items = append(out.Items, toWireThread(t))
+		out.Items = append(out.Items, c.server.wireThread(t))
 	}
 	return out, nil
 }
@@ -462,7 +719,7 @@ func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if err != nil {
 		return nil, err
 	}
-	return toWireThread(t), nil
+	return c.server.wireThread(t), nil
 }
 
 // focusThreadParams is the schema's view of thread.focus: a pointer for its null, and
@@ -539,7 +796,7 @@ func agentsDomainError(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, agentsdomain.ErrNotFound):
 		return codeNotFound, domainNotFound, true
-	case errors.Is(err, agentsdomain.ErrValidation):
+	case errors.Is(err, agentsdomain.ErrValidation), errors.Is(err, agentsports.ErrAgentRefused):
 		return codeValidationError, domainValidationError, true
 	case errors.Is(err, agentsdomain.ErrConflict):
 		return codeConflict, domainConflict, true

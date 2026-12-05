@@ -10,6 +10,9 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 )
 
+// fieldExpectedSHA256 is the digest a write or an install checks against (§5.25, §5.42, §5.45).
+const fieldExpectedSHA256 = "expected_sha256"
+
 // Skill is API Spec §4's Skill (delta `2026-09-skills-cli`).
 type Skill struct {
 	ID          string  `json:"id"`
@@ -45,16 +48,16 @@ func skillStore(c *conn) (ctxports.Skills, error) {
 	return c.server.cfg.Skills, nil
 }
 
-// skillMethods is §5.37. Every client kind may call them: `umb skill` is how skills are
+// skillMethods is §5.42. Every client kind may call them: `umb skill` is how skills are
 // installed (decision 7).
 func skillMethods() map[string]method {
 	return map[string]method{
 		"skill.inspect":     {handle: handleSkillInspect, kinds: treeClients, params: skillPathParams{}, result: skillManifest{}},
-		"skill.install":     {handle: handleSkillInstall, kinds: treeClients, params: skillInstallParams{}, result: Skill{}},
+		"skill.install":     {handle: handleSkillInstall, userOnly: true, kinds: treeClients, params: skillInstallParams{}, result: Skill{}},
 		"skill.list":        {handle: handleSkillList, kinds: treeClients, params: emptyResult{}, result: skillListResult{}},
 		"skill.get":         {handle: handleSkillGet, kinds: treeClients, params: skillGetParams{}, result: skillGetResult{}},
-		"skill.set_enabled": {handle: handleSkillSetEnabled, kinds: treeClients, params: skillSetEnabledParams{}, result: Skill{}},
-		"skill.remove":      {handle: handleSkillRemove, kinds: treeClients, params: skillNameParams{}, result: emptyResult{}},
+		"skill.set_enabled": {handle: handleSkillSetEnabled, userOnly: true, kinds: treeClients, params: skillSetEnabledParams{}, result: Skill{}},
+		"skill.remove":      {handle: handleSkillRemove, userOnly: true, kinds: treeClients, params: skillNameParams{}, result: emptyResult{}},
 	}
 }
 
@@ -126,7 +129,7 @@ func handleSkillInstall(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	}
 	if p.ExpectedSHA256 == "" {
 		return nil, ValidationError("expected_sha256 is required: install exactly what skill.inspect showed",
-			ErrorField{Field: "expected_sha256", Issue: requiredTag})
+			ErrorField{Field: fieldExpectedSHA256, Issue: requiredTag})
 	}
 	sk, err := svc.Install(ctx, ctxdomain.InstallParams{Path: p.Path, ExpectedSHA256: p.ExpectedSHA256, Replace: p.Replace})
 	if err != nil {

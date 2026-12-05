@@ -28,6 +28,9 @@ type Screen interface {
 	Lines() ([]string, error)
 	// Cursor reports the cursor's cell.
 	Cursor() (x, y uint16, err error)
+	// AtPrompt reports whether the cursor sits at a shell prompt or its input, as the
+	// OSC 133 markers say; false on the alternate screen and when no marker was seen.
+	AtPrompt() (bool, error)
 	// Reset empties the screen and its scrollback, leaving it as a newly created one of
 	// the same size.
 	//
@@ -64,9 +67,13 @@ type Daemon interface {
 	// Blocks lists a session's blocks, newest first.
 	Blocks(ctx context.Context, sessionID string, limit int) ([]sessdomain.Block, error)
 
-	// CreateThread starts an agent thread working in cwd, in the default mode
-	// (`thread.create`).
-	CreateThread(ctx context.Context, cwd string) (threadID string, err error)
+	// CreateThread starts an agent thread working in cwd, in the default mode, belonging to
+	// workspaceID, or to none when it is "" (`thread.create`, REQ-ORC-003).
+	CreateThread(ctx context.Context, cwd, workspaceID string) (threadID string, err error)
+	// Threads lists the threads that are not ephemeral, of every workspace, with the
+	// workspace the daemon has focused (`session.snapshot`): the panel shows the focused
+	// workspace's (REQ-ORC-003).
+	Threads(ctx context.Context) (ThreadList, error)
 	// Send sends a message to a thread, with its attachments (`thread.send`). The adapter
 	// gives every call a fresh client_msg_id (REQ-AGT-015); the panel never retries a send,
 	// so there is no second call that would need the first one's.
@@ -88,6 +95,33 @@ type Daemon interface {
 	// empty list, not an error: having no MCP client or skill store is a configuration.
 	McpServers(ctx context.Context) ([]McpServer, error)
 	Skills(ctx context.Context) ([]Skill, error)
+	// McpTools is a server's live tool listing with its digest (`mcp.server.tools`), and
+	// TrustMcp trusts the server pinned to digest (`mcp.server.trust`, REQ-SEC-006). A digest
+	// that is no longer the server's, or a server no longer connected, is ErrMcpToolsChanged.
+	McpTools(ctx context.Context, name string) (McpListing, error)
+	TrustMcp(ctx context.Context, name, digest string) error
+	// PluginKeys is every installed plugin's key bindings with the argv each runs
+	// (`plugin.list`, delta `2026-10-plugins`); a daemon without plugins answers none.
+	PluginKeys(ctx context.Context) ([]PluginKey, error)
+	// TakeOver gives the user a thread's terminal and returns its session
+	// (`thread.take_over`, REQ-FTU-002); HandBack gives it back to the agent
+	// (`thread.hand_back`).
+	TakeOver(ctx context.Context, threadID string) (sessionID string, err error)
+	HandBack(ctx context.Context, threadID string) error
+	// Provider authentication and config reload (REQ-TUI-005).
+	AuthStatus(ctx context.Context) ([]ProviderAuth, error)
+	SetProviderKey(ctx context.Context, providerID, secret string) error
+	DeleteProviderKey(ctx context.Context, providerID string) error
+	StartOAuth(ctx context.Context, providerID string) (OAuthFlow, error)
+	OAuthStatus(ctx context.Context, flowID string) (OAuthFlow, error)
+	CancelOAuth(ctx context.Context, flowID string) error
+	LogoutProvider(ctx context.Context, providerID string) error
+	TestProvider(ctx context.Context, providerID string) (ProviderTestResult, error)
+	ReloadConfig(ctx context.Context) error
+	// Local trace inspection and annotation (REQ-TRC-002).
+	TraceList(ctx context.Context, limit int) ([]TraceTurn, error)
+	TraceGet(ctx context.Context, traceID string) (TraceDetail, error)
+	TraceAnnotate(ctx context.Context, traceID, label string, score *float64, comment string) (TraceAnnotation, error)
 	// Events is closed when the connection ends; the model then shows a disconnected
 	// state instead of a frozen screen.
 	Events() <-chan Event
@@ -96,6 +130,10 @@ type Daemon interface {
 // ErrApprovalGone is Respond's error for an approval that was already decided or has
 // expired (`CONFLICT`, `NOT_FOUND`): there is nothing left to answer.
 var ErrApprovalGone = errors.New("the approval was already decided or has expired")
+
+// ErrMcpToolsChanged is TrustMcp's error when the server's tools are no longer the ones
+// shown (`CONFLICT`): nothing was trusted, and the listing is to be shown again.
+var ErrMcpToolsChanged = errors.New("the server's tools changed since they were shown")
 
 // Attachment is one of thread.send's attachments: kind `file`, `dir` or `block`, and the
 // path or block id it names (REQ-CTX-002).
@@ -116,18 +154,117 @@ type Approval struct {
 	Diff     string
 }
 
+// ThreadList is the daemon's threads and its focused workspace, "" when none is focused.
+// Seq is the snapshot's envelope `seq` (API §5.3): listings are asked for concurrently, and
+// one older than the last applied is stale.
+type ThreadList struct {
+	Seq         uint64
+	WorkspaceID string
+	Threads     []Thread
+}
+
+// ProviderAuth is one configured provider's live authentication state (`auth.status`, REQ-TUI-005).
+type ProviderAuth struct {
+	ProviderID    string
+	Type          string
+	Kind          string
+	KeyringPath   string
+	Authenticated bool
+	ExpiresAtMs   int64
+	HasRefresh    bool
+	Reason        string
+}
+
+// OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
+type OAuthFlow struct {
+	FlowID          string
+	ProviderID      string
+	Flow            string
+	State           string
+	AuthURL         string
+	VerificationURI string
+	UserCode        string
+	ExpiresAtMs     int64
+	Error           string
+}
+
+// ProviderTestResult is the result of probing a provider via `provider.test`.
+type ProviderTestResult struct {
+	ProviderID  string
+	OK          bool
+	ModelsCount int
+	LatencyMs   int64
+	Error       string
+}
+
+// PlanStep is one structured item in a thread's persisted plan checklist (REQ-HRN-006).
+type PlanStep struct {
+	ID     string
+	Title  string
+	Status string
+	Notes  string
+}
+
+// Thread is a thread as the panel lists it (API §4's Thread): WorkspaceID and WorktreeID are
+// "" for none. Agent is the hosted ACP agent's name, "" for Umbral's own (REQ-ACP-001), and
+// EgressVisibility `observed`, `unobserved` or `confined` (REQ-ACP-007).
+type Thread struct {
+	ID          string
+	Title       string
+	WorkspaceID string
+	WorktreeID  string
+	// ParentThreadID links a subagent or forked child thread to its parent (REQ-HRN-007/008).
+	ParentThreadID string
+	// Plan holds the thread's persisted checklist steps (REQ-HRN-006).
+	Plan []PlanStep
+	// Attention is `attention_state`; State is the thread's `state`.
+	Attention        string
+	State            string
+	Queued           bool
+	Agent            string
+	EgressVisibility string
+	// Sandbox is `confined` or `unconfined` for a hosted thread, "" for Umbral's own and for
+	// a daemon that does not say (REQ-SBX-003).
+	Sandbox string
+}
+
 // McpServer is an MCP server as the panel shows it (API §4's McpServer): LastError is ""
 // when there is none.
 type McpServer struct {
 	Name      string
 	State     string
 	LastError string
+	// Held are the tools listed and not offered until the user trusts the server
+	// (`held`, REQ-SEC-006).
+	Held []string
+}
+
+// McpListing is what `mcp.server.tools` answers: the digest a trust is pinned to and every
+// tool, its input schema as the JSON text the server sent.
+type McpListing struct {
+	Name   string
+	Digest string
+	Tools  []McpTool
+}
+
+// McpTool is one tool of a listing: everything the digest covers, as the model would read it.
+type McpTool struct {
+	Name        string
+	Description string
+	InputSchema string
 }
 
 // Skill is an installed skill as the panel shows it (API §4's Skill).
 type Skill struct {
 	Name    string
 	Enabled bool
+}
+
+// PluginKey is a plugin's key binding: Key, as Bubble Tea names it, types Argv at the focused
+// pane's prompt.
+type PluginKey struct {
+	Key, Plugin, Command string
+	Argv                 []string
 }
 
 // EventKind says what an Event carries.
@@ -151,6 +288,12 @@ const (
 	EventUnsubscribed
 	// EventDisconnected is the stream ending. Err says why.
 	EventDisconnected
+	// EventReconnecting is the daemon closing the stream while this client dials it again, as
+	// on a live handoff (REQ-HND-001); Err says why it closed. EventReconnected is the new
+	// connection: every subscription and the thread list are gone with the old one, and the
+	// model attaches again from fresh snapshots.
+	EventReconnecting
+	EventReconnected
 	// EventThreadDelta is a chunk of a thread's answer (`thread.delta`); Reasoning marks
 	// the model's thinking rather than its answer.
 	EventThreadDelta
@@ -169,6 +312,25 @@ const (
 	// from what it stored before it published (DD-007).
 	EventMcpServerState
 	EventSkillChanged
+	// EventPluginChanged is a plugin installed or removed (`plugin.changed`): the TUI lists
+	// its key bindings again.
+	EventPluginChanged
+	// EventAttentionChanged is a thread's attention state changing
+	// (`thread.attention_changed`), and EventWorkspaceFocused the daemon's focused workspace
+	// changing (`workspace.focused`, or `workspace.closed`, which can move it). The panel
+	// lists its threads again on either.
+	EventAttentionChanged
+	EventWorkspaceFocused
+	// EventBlockSuggestion is a local model's one line for a failed block
+	// (`block.suggestion`, REQ-AAI-001): BlockID and SessionID, and Text.
+	EventBlockSuggestion
+	// EventRemoteState is a remote host's link changing (`remote.state_changed`,
+	// REQ-RMT-002): Host and Status, its state. Panes of a host that comes back are attached
+	// again.
+	EventRemoteState
+	// EventPlanUpdated is a thread's structured plan checklist updating (`thread.plan_updated`,
+	// REQ-HRN-006).
+	EventPlanUpdated
 )
 
 // Event is one thing that happened, flattened so the model does not decode JSON.
@@ -184,8 +346,15 @@ type Event struct {
 	Seq uint64
 	// Err is why the connection ended, for EventDisconnected.
 	Err error
+	// Reason is why a subscription was dropped, for EventUnsubscribed.
+	Reason string
+	// Host is the remote host, for EventRemoteState.
+	Host string
 	// CWD is where a closed block's command ran, for EventBlockClosed.
 	CWD string
+	// BlockID is the closed block, for EventBlockClosed, and the block a suggestion is for, for
+	// EventBlockSuggestion.
+	BlockID string
 
 	// ThreadID names the thread of the agent events.
 	ThreadID string
@@ -205,4 +374,42 @@ type Event struct {
 	// Title and Sound are a notification's, for EventNotification; its body is in Text.
 	Title string
 	Sound string
+	// PlanSteps is the updated structured checklist for EventPlanUpdated (REQ-HRN-006).
+	PlanSteps []PlanStep
+}
+
+// TraceTurn is a compact local trace summary displayed in the TUI alt+t overlay (REQ-TRC-002).
+type TraceTurn struct {
+	TurnID       string
+	ThreadID     string
+	TraceID      string
+	Status       string
+	StopReason   string
+	Steps        int
+	InTokens     int
+	OutTokens    int
+	CostMicroUSD int64
+}
+
+// TraceSpan is a span inside a trace detail.
+type TraceSpan struct {
+	Kind   string
+	Name   string
+	Status string
+}
+
+// TraceAnnotation is a human/automated label attached to a trace.
+type TraceAnnotation struct {
+	ID      string
+	TraceID string
+	Label   string
+	Score   *float64
+	Comment string
+}
+
+// TraceDetail is the full trace inspected in the TUI.
+type TraceDetail struct {
+	Turn        TraceTurn
+	Spans       []TraceSpan
+	Annotations []TraceAnnotation
 }

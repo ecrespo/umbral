@@ -263,3 +263,96 @@ func TestRuleUpdatesAreOffUnlessAsked_REQ_SEC_011(t *testing.T) {
 		}
 	}
 }
+
+// TestWorktreeCommitTimeoutIsConfigurable_REQ_WT_004: `[worktrees] commit_timeout` bounds a
+// merge's commit in whole seconds from 5 to 3600, 60 by default; a value outside the range
+// stops the daemon naming the key.
+func TestWorktreeCommitTimeoutIsConfigurable_REQ_WT_004(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.WorktreeCommitTimeoutS != 60 {
+		t.Fatalf("default commit_timeout %d, want 60", settings.WorktreeCommitTimeoutS)
+	}
+	settings, err = LoadSettings(nil, write(t, "[worktrees]\ncommit_timeout = 300\n"))
+	if err != nil || settings.WorktreeCommitTimeoutS != 300 {
+		t.Fatalf("commit_timeout = 300: %d, %v", settings.WorktreeCommitTimeoutS, err)
+	}
+	for _, bad := range []string{"commit_timeout = 4", "commit_timeout = 3601", "commit_timeout = 60s"} {
+		_, err := LoadSettings(nil, write(t, "[worktrees]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) || !strings.Contains(err.Error(), "worktrees.commit_timeout") {
+			t.Errorf("%q: %v, want ErrSettingsInvalid naming worktrees.commit_timeout", bad, err)
+		}
+	}
+}
+
+// TestMaxConcurrentTurnsIsConfigurable_REQ_ORC_002: `[agents] max_concurrent_turns` is a whole
+// number from 1 to 64, 3 by default; a value outside the range stops the daemon naming the key.
+func TestMaxConcurrentTurnsIsConfigurable_REQ_ORC_002(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.MaxConcurrentTurns != 3 {
+		t.Fatalf("default max_concurrent_turns %d, want 3", settings.MaxConcurrentTurns)
+	}
+	settings, err = LoadSettings(nil, write(t, "[agents]\nmax_concurrent_turns = 8\n"))
+	if err != nil || settings.MaxConcurrentTurns != 8 {
+		t.Fatalf("max_concurrent_turns = 8: %d, %v", settings.MaxConcurrentTurns, err)
+	}
+	for _, bad := range []string{"max_concurrent_turns = 0", "max_concurrent_turns = 65", "max_concurrent_turns = 2.5"} {
+		_, err := LoadSettings(nil, write(t, "[agents]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) || !strings.Contains(err.Error(), "agents.max_concurrent_turns") {
+			t.Errorf("%q: %v, want ErrSettingsInvalid naming agents.max_concurrent_turns", bad, err)
+		}
+	}
+}
+
+// TestActiveAIIsReadFromConfig_REQ_AAI_001: `[active_ai]` is off unless the file turns it on,
+// asks at most four suggestions a minute unless it says otherwise, and a value out of bounds
+// stops the daemon rather than being replaced by the default.
+func TestActiveAIIsReadFromConfig_REQ_AAI_001(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ActiveAI != (ActiveAI{Enabled: false, PerMinute: 4}) {
+		t.Fatalf("default active_ai %+v, want off at 4 a minute", settings.ActiveAI)
+	}
+	settings, err = LoadSettings(nil, write(t, "[active_ai]\nenabled = true\nper_minute = 10\n"))
+	if err != nil || settings.ActiveAI != (ActiveAI{Enabled: true, PerMinute: 10}) {
+		t.Fatalf("enabled at 10: %+v, %v", settings.ActiveAI, err)
+	}
+	for _, bad := range []string{"enabled = yes", "per_minute = 0", "per_minute = 61", "per_minute = 1.5"} {
+		_, err := LoadSettings(nil, write(t, "[active_ai]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) || !strings.Contains(err.Error(), "active_ai.") {
+			t.Errorf("%q: %v, want ErrSettingsInvalid naming active_ai", bad, err)
+		}
+	}
+}
+
+func TestRemoteSSHIsReadFromConfig_REQ_RMT_001(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil || settings.Remote != (Remote{}) {
+		t.Fatalf("default remote %+v, %v, want empty (ssh and umb on PATH)", settings.Remote, err)
+	}
+	settings, err = LoadSettings(nil, write(t, "[remote]\nssh = \"/usr/bin/ssh\"\numb = \"~/.local/bin/umb\"\n"))
+	if err != nil || settings.Remote != (Remote{SSH: "/usr/bin/ssh", Umb: "~/.local/bin/umb"}) {
+		t.Fatalf("remote: %+v, %v", settings.Remote, err)
+	}
+	for _, bad := range []string{`ssh = ""`, `ssh = "-oProxyCommand=x"`, `umb = ""`, `umb = "-c"`} {
+		_, err := LoadSettings(nil, write(t, "[remote]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) {
+			t.Errorf("%q: %v, want ErrSettingsInvalid", bad, err)
+		}
+	}
+}

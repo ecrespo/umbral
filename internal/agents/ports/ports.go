@@ -20,6 +20,13 @@ var ErrDuplicate = errors.New("the thread already has this client_msg_id")
 // publishes an event for comes first (DD-007).
 type Store interface {
 	CreateThread(ctx context.Context, t domain.Thread) error
+	// DeleteThread removes a thread nothing refers to yet: one whose worktree was refused as it
+	// was being created.
+	DeleteThread(ctx context.Context, id string) error
+	// SetWorktree records the thread's latest worktree.
+	SetWorktree(ctx context.Context, threadID, worktreeID string, now int64) error
+	// ThreadsInWorkspace lists a workspace's threads, ephemeral ones included, oldest first.
+	ThreadsInWorkspace(ctx context.Context, workspaceID string) ([]domain.Thread, error)
 	Thread(ctx context.Context, id string) (domain.Thread, error)
 	// Threads lists the threads that are not ephemeral, most recently updated first.
 	Threads(ctx context.Context) ([]domain.Thread, error)
@@ -32,7 +39,10 @@ type Store interface {
 	// domain.ErrBudgetExceeded; an unknown thread is domain.ErrNotFound. It returns
 	// the thread as the transaction read it, which is what the turn runs with: a mode change
 	// that lands after the send's own read cannot leave the turn with a stale mode.
-	BeginTurn(ctx context.Context, msg domain.Message, maxCostMicroUSD, now int64) (domain.Message, domain.Thread, error)
+	// queued writes the turn as held for a slot (REQ-ORC-002).
+	BeginTurn(ctx context.Context, msg domain.Message, queued bool, maxCostMicroUSD, now int64) (domain.Message, domain.Thread, error)
+	// Dequeue records that the thread's held turn took its slot and starts now.
+	Dequeue(ctx context.Context, threadID string, now int64) error
 	// AppendMessage persists a message of a running turn.
 	AppendMessage(ctx context.Context, msg domain.Message) error
 	// AppendContent adds streamed text to a message already persisted.
@@ -40,7 +50,8 @@ type Store interface {
 	// SaveToolCall inserts a tool call or updates its status and result.
 	SaveToolCall(ctx context.Context, call domain.ToolCall) error
 	// FinishTurn adds the turn's usage to the thread and sets its state, with the attention
-	// state domain.AttentionAfter gives; a thread a client views is seen at now as well.
+	// state domain.AttentionAfter gives, and clears queued: a held turn cancelled ends here
+	// too. A thread a client views is seen at now as well.
 	FinishTurn(ctx context.Context, threadID string, state domain.State, viewed bool, usage domain.Usage, now int64) error
 	// MarkSeen records that a client focused the thread at now, and moves its attention from
 	// `done` to `idle` (REQ-AGT-016). changed reports that move; an unknown thread is
@@ -71,6 +82,44 @@ type Store interface {
 	// rule is set — and marks its thread running again, in one transaction. An approval that is
 	// not pending is domain.ErrConflict.
 	DecideApproval(ctx context.Context, id string, state domain.ApprovalState, scope domain.Scope, rule *secdomain.Rule, now int64) (domain.Approval, error)
+	// SetPlan persists a thread's structured plan checklist in `threads.plan_json` (REQ-HRN-006).
+	SetPlan(ctx context.Context, threadID string, steps []domain.PlanStep, now int64) error
+	// Plan reads a thread's structured plan checklist.
+	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)
+}
+
+// Worktree is a thread's worktree as the runtime uses it: where its turns run (REQ-WT-002).
+type Worktree struct {
+	ID       string
+	Path     string
+	RepoRoot string // the main working copy's top level, a real path
+}
+
+// ErrWorktreeRefused wraps a refusal of Worktrees.Create the user can act on — the directory
+// is not in a repository, the repository is bare, git is too old (REQ-WT-008) — as opposed to a
+// failure of git or of the store.
+var ErrWorktreeRefused = errors.New("agents: the worktree was refused")
+
+// Worktrees is the worktree engine as the runtime reaches it; cmd/umbrald wires it.
+type Worktrees interface {
+	// Create makes the thread's worktree from the repository cwd is in, at base (HEAD when
+	// empty). A refusal is the engine's error, passed through as it is.
+	Create(ctx context.Context, threadID, cwd, base string) (Worktree, error)
+	// Active is the thread's active worktree; a worktree gone from disk is not active
+	// (REQ-WT-006).
+	Active(ctx context.Context, threadID string) (Worktree, bool, error)
+}
+
+// WorktreeThreads is the runtime's side of worktree.*, which internal/api serves.
+type WorktreeThreads interface {
+	// CreateWorktree makes the thread's worktree and records it, while no turn runs.
+	CreateWorktree(ctx context.Context, threadID, base string) (string, error)
+	// WhileIdle runs fn while the thread has no turn running, holding off a new one until fn
+	// returns: a merge or a discard never pulls a worktree from under a turn. A thread with a
+	// turn running is domain.ErrTurnRunning; an unknown one domain.ErrNotFound.
+	WhileIdle(ctx context.Context, threadID string, fn func() error) error
+	// InWorkspace lists a workspace's threads, oldest first.
+	InWorkspace(ctx context.Context, workspaceID string) ([]domain.Thread, error)
 }
 
 // Publisher is where the runtime announces what it persisted: the daemon's bus.
@@ -81,11 +130,12 @@ type Publisher interface {
 // ModelCall is one call through the model gateway. Model, when set, is the only candidate;
 // otherwise Class picks them.
 type ModelCall struct {
-	ThreadID string
-	TurnID   string
-	Class    string
-	Model    string
-	Request  llm.Request
+	ThreadID  string
+	TurnID    string
+	StepIndex int
+	Class     string
+	Model     string
+	Request   llm.Request
 }
 
 // Models is the model gateway as the runtime sees it.
@@ -100,6 +150,24 @@ type Models interface {
 	// Local reports whether any candidate of this class, or this model, is served on this
 	// machine: such a turn gets the longer stall window (REQ-AUT-008).
 	Local(ctx context.Context, class, model string) bool
+}
+
+// PlanThreads is optionally implemented by Threads to serve `thread.plan.get` (REQ-HRN-006).
+type PlanThreads interface {
+	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)
+}
+
+// ForkParams configures `thread.fork` (REQ-HRN-008).
+type ForkParams struct {
+	ThreadID string
+	// Step is the 1-based assistant step cutoff (0 copies the entire thread history).
+	Step  int
+	Title string
+}
+
+// ForkThreads is optionally implemented by Threads to serve `thread.fork` (REQ-HRN-008).
+type ForkThreads interface {
+	Fork(ctx context.Context, p ForkParams) (domain.Thread, error)
 }
 
 // Threads is the module's inbound port, which internal/api serves as thread.*.
@@ -183,11 +251,18 @@ type Tracer interface {
 	Tool(ctx context.Context, callID, tool string) (context.Context, func(ToolTrace))
 }
 
+// SpanTracer is optionally implemented by a Tracer to capture fine-grained execution
+// spans (step, compact, policy, approval, verify, subagent) locally (REQ-TRC-001).
+type SpanTracer interface {
+	Span(ctx context.Context, kind, name string, stepIndex int, attrs map[string]any) (context.Context, func(status string, extra map[string]any))
+}
+
 // TurnTrace is how a turn ended, for its span.
 type TurnTrace struct {
 	StopReason domain.StopReason
 	// Model is the catalog id that served the turn's last model call, if any did.
 	Model string
+	Steps int
 	Usage domain.Usage
 }
 
@@ -206,4 +281,124 @@ type Metrics interface {
 	// WaitStalled counts a turn marked stalled: umbral_waits_stalled_total (REQ-AUT-008,
 	// REQ-OBS-004).
 	WaitStalled()
+}
+
+// ErrAgentFailed is a hosted agent that failed its turn: it exited, sent something that is not
+// ACP, or fell silent (REQ-ACP-006). The turn ends `agent_error`.
+var ErrAgentFailed = errors.New("agents: the hosted agent failed")
+
+// ErrAgentRefused is a hosted agent that may not run where it was asked to: no such entry, no
+// manifest, a repository's own configuration of it (REQ-ACP-009). errors.As finds the
+// *AgentRefusal.
+var ErrAgentRefused = errors.New("agents: the hosted agent was refused")
+
+// AgentRefusal is why a hosted agent may not run, with the reason API §5.19 gives in
+// `data.reason`.
+type AgentRefusal struct {
+	Reason string
+	Detail string
+}
+
+func (r *AgentRefusal) Error() string { return r.Detail }
+
+// Is makes errors.Is(err, ErrAgentRefused) true for every refusal.
+func (r *AgentRefusal) Is(target error) bool { return target == ErrAgentRefused }
+
+// ExternalAgents hosts the threads created with an `agent` (REQ-ACP-001): third-party agents
+// that speak ACP. cmd/umbrald wires internal/acp in.
+type ExternalAgents interface {
+	// Check refuses an agent that may not run in dir, before anything is written.
+	Check(ctx context.Context, agent, dir string) error
+	// Open launches the thread's agent in dir and opens its session.
+	Open(ctx context.Context, req ExternalRequest) error
+	// Prompt runs one turn of the thread's agent, launching it again if it is not running, and
+	// returns how the turn ended. A turn the agent failed is ErrAgentFailed.
+	Prompt(ctx context.Context, req ExternalRequest, text string, sink ExternalSink) (domain.StopReason, error)
+	// Close stops the thread's agent.
+	Close(threadID string)
+}
+
+// ExternalRequest names a thread's agent and the directory it runs in.
+type ExternalRequest struct {
+	ThreadID string
+	Agent    string
+	Dir      string
+}
+
+// ExternalToolCall is a tool call a hosted agent reports, as its updates left it so far.
+type ExternalToolCall struct {
+	// ID is the agent's own id for the call, unique within its session.
+	ID       string
+	Title    string
+	Kind     string
+	Risk     string
+	Status   string // pending, in_progress, completed, failed
+	RawInput []byte
+	Output   string
+	// Locations are the paths the call says it touches.
+	Locations []string
+	// Command, Cwd and URL are what the call's raw input names, for deciding its permission:
+	// an `execute` call's command line and directory, a `fetch` call's URL.
+	Command string
+	Cwd     string
+	URL     string
+}
+
+// The requests a hosted agent makes of Umbral that a turn decides and records (REQ-ACP-004,
+// REQ-ACP-005).
+const (
+	OpReadFile  = "fs/read_text_file"
+	OpWriteFile = "fs/write_text_file" //nolint:gosec // G101: an ACP method name, not a credential
+	OpTerminal  = "terminal/create"
+)
+
+// ExternalOp is one of a hosted agent's requests of Umbral: a file read or write by its absolute
+// Path (a write with its Content, for the approval's diff), or a terminal's Command line in Cwd.
+type ExternalOp struct {
+	Method  string
+	Path    string
+	Content string
+	Command string
+	// Policy is a terminal's line with one token per word the shell sees, decided with Command.
+	Policy string
+	// Script marks a terminal whose words hold shell syntax the policy cannot read; it asks.
+	Script bool
+	Cwd    string
+}
+
+type fullAutoKey struct{}
+
+// WithFullAuto marks ctx as the request of a turn that decides under `full-auto`
+// (REQ-SBX-007). The turn read its mode once, at its start, and let a terminal run unasked on
+// that reading; whoever starts the terminal confines its shell on the same one, whatever the
+// thread's record says by then.
+func WithFullAuto(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fullAutoKey{}, true)
+}
+
+// FullAuto reports whether ctx carries WithFullAuto's mark.
+func FullAuto(ctx context.Context) bool {
+	marked, _ := ctx.Value(fullAutoKey{}).(bool)
+	return marked
+}
+
+// ErrDenied is a hosted agent's request the policy or the user did not allow.
+var ErrDenied = errors.New("agents: the request was not allowed")
+
+// ExternalSink is where a hosted agent's turn reports: the runtime persists each report
+// before it publishes it (DD-007). An error is a write that failed and ends the turn.
+type ExternalSink interface {
+	Text(text string) error
+	Thought(text string)
+	ToolCall(call ExternalToolCall) error
+	// Permission decides the agent's `session/request_permission` for call, through the
+	// policy engine and, for an ask, the approval queue (REQ-ACP-003). It allows once or not
+	// at all.
+	Permission(ctx context.Context, call ExternalToolCall) (bool, error)
+	// Request decides op and records it as a tool call of its own; allowed, it runs perform
+	// with the target the decision was made on — a file's path with its links resolved, or
+	// the command line — and the write root it was decided against, from which a file inside
+	// it is reached, and records how that went (REQ-ACP-004, REQ-ACP-005). A request not
+	// allowed is ErrDenied and perform is not run.
+	Request(ctx context.Context, op ExternalOp, perform func(ctx context.Context, root, target string) (string, error)) error
 }

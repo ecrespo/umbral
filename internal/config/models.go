@@ -75,7 +75,19 @@ type Router struct {
 	// MaxCostMicroUSDPerThread is `max_cost_usd_per_thread` converted at the boundary, since
 	// money is int64 micro-USD everywhere past it (Art. 6). Zero means no ceiling.
 	MaxCostMicroUSDPerThread int64
+	// BreakerFailures is `breaker_failures`: consecutive failed calls that open a provider's
+	// circuit breaker (REQ-RTR-002), 1 to 100, 3 by default.
+	BreakerFailures int
+	// BreakerCooldownS is `breaker_cooldown`, in seconds: how long an open breaker skips its
+	// provider before one probe, 1 to 3600, 60 by default.
+	BreakerCooldownS int
 }
+
+// The defaults of REQ-RTR-002's breaker keys.
+const (
+	DefaultBreakerFailures  = 3
+	DefaultBreakerCooldownS = 60
+)
 
 // Provider is one `[[providers]]` entry.
 type Provider struct {
@@ -83,9 +95,56 @@ type Provider struct {
 	Type       string
 	BaseURL    string
 	Credential CredentialRef
+	OAuth      *OAuthConfig
 	Options    map[string]any
 	LibPath    string
 	ModelsDir  string
+	// MaxParallel is `max_parallel`: how many calls the router sends the provider at once,
+	// the rest queued in arrival order (REQ-ORC-005). 0 is unset: one for a local provider,
+	// no limit for a remote one.
+	MaxParallel int
+}
+
+// OAuthConfig is the validated `[providers.oauth]` block (REQ-SEC-020). Secrets live only in
+// the OS keyring: ClientSecret is a reference (never plaintext) and the resulting OAuth token
+// bundle is stored under KeyringPath.
+type OAuthConfig struct {
+	Preset       string
+	Flow         string
+	ClientID     string
+	ClientSecret CredentialRef
+	AuthURL      string
+	TokenURL     string
+	DeviceURL    string
+	Scopes       []string
+	KeyringPath  string
+}
+
+// OAuth preset and flow constants.
+const (
+	OAuthPresetGoogle     = "google"
+	OAuthPresetOpenRouter = "openrouter"
+	OAuthPresetCustom     = "custom"
+
+	OAuthFlowPKCE   = "pkce"
+	OAuthFlowDevice = "device"
+)
+
+// DefaultProviderBaseURL returns the canonical API endpoint for native cloud providers when
+// base_url is omitted in models.toml (REQ-LLM-010).
+func DefaultProviderBaseURL(providerType string) string {
+	switch providerType {
+	case "anthropic":
+		return "https://api.anthropic.com"
+	case "openai":
+		return "https://api.openai.com/v1"
+	case "google":
+		return "https://generativelanguage.googleapis.com"
+	case "xai":
+		return "https://api.x.ai/v1"
+	default:
+		return ""
+	}
 }
 
 // CredentialKind is where a provider's key comes from.
@@ -97,6 +156,7 @@ const (
 	CredentialNone    CredentialKind = "none"
 	CredentialKeyring CredentialKind = "keyring"
 	CredentialEnv     CredentialKind = "env"
+	CredentialOAuth   CredentialKind = "oauth"
 )
 
 // CredentialRef is a reference to a secret, never the secret: the keyring path or the
@@ -128,7 +188,12 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // schema refuses is ErrSettingsInvalid naming why; a provider carrying a plaintext key is
 // left out and listed in Rejected.
 func LoadModels(path string) (Models, error) {
-	models := Models{Router: Router{Policy: "local-first"}, Classes: map[string][]string{}}
+	models := Models{
+		Router: Router{
+			Policy: "local-first", BreakerFailures: DefaultBreakerFailures, BreakerCooldownS: DefaultBreakerCooldownS,
+		},
+		Classes: map[string][]string{},
+	}
 
 	raw, err := os.ReadFile(path) // #nosec G304 -- the daemon's own configuration location
 	if errors.Is(err, fs.ErrNotExist) {
@@ -160,6 +225,8 @@ func LoadModels(path string) (Models, error) {
 			Policy              string  `toml:"policy"`
 			Offline             bool    `toml:"offline"`
 			MaxCostUSDPerThread float64 `toml:"max_cost_usd_per_thread"`
+			BreakerFailures     int     `toml:"breaker_failures"`
+			BreakerCooldown     int     `toml:"breaker_cooldown"`
 		} `toml:"router"`
 		Classes   map[string][]string `toml:"classes"`
 		Providers []struct {
@@ -167,9 +234,12 @@ func LoadModels(path string) (Models, error) {
 			Type      string         `toml:"type"`
 			BaseURL   string         `toml:"base_url"`
 			APIKey    string         `toml:"api_key"`
+			OAuth     *rawOAuth      `toml:"oauth"`
 			Options   map[string]any `toml:"options"`
 			LibPath   string         `toml:"lib_path"`
 			ModelsDir string         `toml:"models_dir"`
+			// MaxParallel is bounded by the schema, so 0 is only ever "absent".
+			MaxParallel int `toml:"max_parallel"`
 		} `toml:"providers"`
 	}
 	if err := toml.Unmarshal(raw, &file); err != nil {
@@ -180,6 +250,13 @@ func LoadModels(path string) (Models, error) {
 		models.Router.Policy = file.Router.Policy
 	}
 	models.Router.Offline = file.Router.Offline
+	// The schema bounds both; zero is only ever "absent".
+	if file.Router.BreakerFailures != 0 {
+		models.Router.BreakerFailures = file.Router.BreakerFailures
+	}
+	if file.Router.BreakerCooldown != 0 {
+		models.Router.BreakerCooldownS = file.Router.BreakerCooldown
+	}
 	models.Router.MaxCostMicroUSDPerThread = int64(math.Round(file.Router.MaxCostUSDPerThread * 1e6))
 	// 0 means no cap, so a cap that rounds to 0 micro-USD would lift the limit it was meant to set.
 	if file.Router.MaxCostUSDPerThread > 0 && models.Router.MaxCostMicroUSDPerThread == 0 {
@@ -197,9 +274,26 @@ func LoadModels(path string) (Models, error) {
 		}
 		seen[p.ID] = true
 
-		cred, rejection, err := parseCredential(p.ID, p.APIKey)
-		if err != nil {
-			return models, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
+		if p.APIKey != "" && p.OAuth != nil {
+			return models, fmt.Errorf("%w: %s: provider %q sets both api_key and [providers.oauth]; choose one",
+				ErrSettingsInvalid, path, p.ID)
+		}
+
+		var (
+			cred      CredentialRef
+			oauthCfg  *OAuthConfig
+			rejection *Rejection
+		)
+		if p.OAuth != nil {
+			oauthCfg, cred, rejection, err = parseOAuthConfig(p.ID, p.OAuth)
+			if err != nil {
+				return models, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
+			}
+		} else {
+			cred, rejection, err = parseCredential(p.ID, "api_key", p.APIKey)
+			if err != nil {
+				return models, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
+			}
 		}
 		if rejection == nil {
 			rejection = secretOption(p.ID, p.Options)
@@ -208,42 +302,137 @@ func LoadModels(path string) (Models, error) {
 			models.Rejected = append(models.Rejected, *rejection)
 			continue
 		}
+		baseURL := p.BaseURL
+		if baseURL == "" {
+			baseURL = DefaultProviderBaseURL(p.Type)
+		}
 		models.Providers = append(models.Providers, Provider{
-			ID: p.ID, Type: p.Type, BaseURL: p.BaseURL, Credential: cred,
-			Options: p.Options, LibPath: p.LibPath, ModelsDir: p.ModelsDir,
+			ID: p.ID, Type: p.Type, BaseURL: baseURL, Credential: cred, OAuth: oauthCfg,
+			Options: p.Options, LibPath: p.LibPath, ModelsDir: p.ModelsDir, MaxParallel: p.MaxParallel,
 		})
 	}
 	return models, nil
 }
 
-// parseCredential reads an api_key. A reference is parsed; a malformed reference is an error
-// (the user meant a reference and mistyped it) that names the provider and the field but not
-// the value, which may be the key itself pasted after the prefix; anything else is a key in the clear, which
-// rejects the entry and names what to write instead, without repeating the value.
-func parseCredential(providerID, value string) (CredentialRef, *Rejection, error) {
+type rawOAuth struct {
+	Preset       string   `toml:"preset"`
+	Flow         string   `toml:"flow"`
+	ClientID     string   `toml:"client_id"`
+	ClientSecret string   `toml:"client_secret"`
+	AuthURL      string   `toml:"auth_url"`
+	TokenURL     string   `toml:"token_url"`
+	DeviceURL    string   `toml:"device_url"`
+	Scopes       []string `toml:"scopes"`
+	KeyringPath  string   `toml:"keyring_path"`
+}
+
+func parseOAuthConfig(providerID string, raw *rawOAuth) (*OAuthConfig, CredentialRef, *Rejection, error) {
+	preset := raw.Preset
+	if preset == "" {
+		preset = OAuthPresetCustom
+	}
+	flow := raw.Flow
+	if flow == "" {
+		flow = OAuthFlowPKCE
+	}
+	secretRef, rej, err := parseCredential(providerID, "oauth.client_secret", raw.ClientSecret)
+	if err != nil {
+		return nil, CredentialRef{}, nil, err
+	}
+	if rej != nil {
+		return nil, CredentialRef{}, rej, nil
+	}
+
+	cfg := &OAuthConfig{
+		Preset:       preset,
+		Flow:         flow,
+		ClientID:     raw.ClientID,
+		ClientSecret: secretRef,
+		AuthURL:      raw.AuthURL,
+		TokenURL:     raw.TokenURL,
+		DeviceURL:    raw.DeviceURL,
+		Scopes:       append([]string(nil), raw.Scopes...),
+		KeyringPath:  raw.KeyringPath,
+	}
+
+	switch preset {
+	case OAuthPresetGoogle:
+		if cfg.ClientID == "" {
+			return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: oauth preset %q requires client_id", providerID, preset)
+		}
+		if cfg.AuthURL == "" {
+			cfg.AuthURL = "https://accounts.google.com/o/oauth2/v2/auth"
+		}
+		if cfg.TokenURL == "" {
+			cfg.TokenURL = "https://oauth2.googleapis.com/token"
+		}
+		if len(cfg.Scopes) == 0 {
+			cfg.Scopes = []string{"https://www.googleapis.com/auth/generative-language.retriever"}
+		}
+	case OAuthPresetOpenRouter:
+		if cfg.Flow != OAuthFlowPKCE {
+			return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: openrouter oauth supports only flow = %q", providerID, OAuthFlowPKCE)
+		}
+		if cfg.AuthURL == "" {
+			cfg.AuthURL = "https://openrouter.ai/auth"
+		}
+		if cfg.TokenURL == "" {
+			cfg.TokenURL = "https://openrouter.ai/api/v1/auth/keys"
+		}
+	case OAuthPresetCustom:
+		if cfg.ClientID == "" {
+			return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: custom oauth requires client_id", providerID)
+		}
+		if cfg.TokenURL == "" {
+			return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: custom oauth requires token_url", providerID)
+		}
+		if cfg.Flow == OAuthFlowDevice {
+			if cfg.DeviceURL == "" {
+				return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: custom oauth device flow requires device_url", providerID)
+			}
+		} else if cfg.AuthURL == "" {
+			return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: custom oauth pkce flow requires auth_url", providerID)
+		}
+	}
+
+	if cfg.KeyringPath == "" {
+		cfg.KeyringPath = "umbral/oauth/" + providerID
+	}
+	if strings.ContainsAny(cfg.KeyringPath, " \t\n") {
+		return nil, CredentialRef{}, nil, fmt.Errorf("provider %q: oauth.keyring_path must not contain whitespace", providerID)
+	}
+	return cfg, CredentialRef{Kind: CredentialOAuth, Ref: cfg.KeyringPath}, nil, nil
+}
+
+// parseCredential reads an api_key or oauth.client_secret. A reference is parsed; a malformed
+// reference is an error (the user meant a reference and mistyped it) that names the provider
+// and the field but not the value, which may be the key itself pasted after the prefix;
+// anything else is a key in the clear, which rejects the entry and names what to write
+// instead, without repeating the value.
+func parseCredential(providerID, field, value string) (CredentialRef, *Rejection, error) {
 	switch {
 	case value == "":
 		return CredentialRef{Kind: CredentialNone}, nil, nil
 	case strings.HasPrefix(value, "keyring:"):
 		ref := strings.TrimPrefix(value, "keyring:")
 		if strings.TrimSpace(ref) == "" || strings.ContainsAny(ref, " \t\n") {
-			return CredentialRef{}, nil, fmt.Errorf("provider %q: api_key is not a keyring path; write keyring:<service>/<account>",
-				providerID)
+			return CredentialRef{}, nil, fmt.Errorf("provider %q: %s is not a keyring path; write keyring:<service>/<account>",
+				providerID, field)
 		}
 		return CredentialRef{Kind: CredentialKeyring, Ref: ref}, nil, nil
 	case strings.HasPrefix(value, "env:"):
 		ref := strings.TrimPrefix(value, "env:")
 		if !envName.MatchString(ref) {
-			return CredentialRef{}, nil, fmt.Errorf("provider %q: api_key is not an environment variable name; write env:<VAR>",
-				providerID)
+			return CredentialRef{}, nil, fmt.Errorf("provider %q: %s is not an environment variable name; write env:<VAR>",
+				providerID, field)
 		}
 		return CredentialRef{Kind: CredentialEnv, Ref: ref}, nil, nil
 	default:
 		return CredentialRef{}, &Rejection{
 			ProviderID: providerID,
-			Field:      "api_key",
+			Field:      field,
 			Issue: "holds a key in plaintext; store it in the keyring and write " +
-				`api_key = "keyring:<path>"`,
+				field + ` = "keyring:<path>"`,
 		}, nil
 	}
 }

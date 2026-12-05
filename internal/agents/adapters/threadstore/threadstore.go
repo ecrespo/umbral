@@ -32,31 +32,146 @@ func New(st *store.Store) (*Store, error) {
 }
 
 const threadColumns = `id, title, mode, COALESCE(model, ''), model_class, cwd, state, attention_state,
-	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at`
+	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at,
+	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile,
+	COALESCE(parent_thread_id, ''), plan_json, harness_profile`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanThread(row scanner) (domain.Thread, error) {
 	var t domain.Thread
-	var mode, state string
+	var mode, state, planRaw string
 	err := row.Scan(&t.ID, &t.Title, &mode, &t.Model, &t.ModelClass, &t.Cwd, &state, &t.AttentionState,
-		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt)
+		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt,
+		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile,
+		&t.ParentThreadID, &planRaw, &t.HarnessProfile)
 	t.Mode, t.State = secdomain.Mode(mode), domain.State(state)
+	if planRaw != "" {
+		_ = json.Unmarshal([]byte(planRaw), &t.Plan)
+	}
 	return t, err
 }
 
 // CreateThread inserts a thread.
 func (s *Store) CreateThread(ctx context.Context, t domain.Thread) error {
+	planBytes := []byte("[]")
+	if len(t.Plan) > 0 {
+		if b, err := json.Marshal(t.Plan); err == nil {
+			planBytes = b
+		}
+	}
+	profile := t.HarnessProfile
+	if profile == "" {
+		profile = "default"
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO threads(id, title, mode, model, model_class, cwd, state, attention_state, ephemeral,
-		                    max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+		                    max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at, workspace_id,
+		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.Title, string(t.Mode), nullable(t.Model), t.ModelClass, t.Cwd, string(t.State), t.AttentionState,
-		t.Ephemeral, t.MaxSteps, t.BudgetTokens, t.CreatedAt, t.UpdatedAt)
+		t.Ephemeral, t.MaxSteps, t.BudgetTokens, t.CreatedAt, t.UpdatedAt, nullable(t.WorkspaceID),
+		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile)
 	if err != nil {
 		return fmt.Errorf("threadstore: create thread: %w", err)
 	}
 	return nil
+}
+
+// SetPlan persists a thread's structured plan checklist in `threads.plan_json` (REQ-HRN-006).
+func (s *Store) SetPlan(ctx context.Context, threadID string, steps []domain.PlanStep, now int64) error {
+	if err := domain.ValidatePlan(steps); err != nil {
+		return err
+	}
+	if steps == nil {
+		steps = []domain.PlanStep{}
+	}
+	blob, err := json.Marshal(steps)
+	if err != nil {
+		return fmt.Errorf("threadstore: marshal plan: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE threads SET plan_json = ?, updated_at = ? WHERE id = ?`, string(blob), now, threadID)
+	if err != nil {
+		return fmt.Errorf("threadstore: set plan: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	return nil
+}
+
+// Plan returns a thread's persisted checklist.
+func (s *Store) Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT plan_json FROM threads WHERE id = ?`, threadID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("threadstore: read plan: %w", err)
+	}
+	var out []domain.PlanStep
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return nil, fmt.Errorf("threadstore: decode plan: %w", err)
+		}
+	}
+	if out == nil {
+		out = []domain.PlanStep{}
+	}
+	return out, nil
+}
+
+// DeleteThread removes a thread nothing refers to yet.
+func (s *Store) DeleteThread(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM threads WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete thread: %w", err)
+	}
+	return nil
+}
+
+// SetWorktree records the thread's latest worktree.
+func (s *Store) SetWorktree(ctx context.Context, threadID, worktreeID string, now int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE threads SET worktree_id = ?, updated_at = ? WHERE id = ?`, worktreeID, now, threadID)
+	if err != nil {
+		return fmt.Errorf("threadstore: set worktree: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	return nil
+}
+
+// SetNetworkProfile records whether the thread's hosted agent was launched with a network the
+// sandbox enforces (REQ-ACP-007).
+func (s *Store) SetNetworkProfile(ctx context.Context, threadID, profile string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE threads SET network_profile = ? WHERE id = ?`, profile, threadID)
+	if err != nil {
+		return fmt.Errorf("threadstore: set network profile: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	return nil
+}
+
+// ThreadsInWorkspace lists a workspace's threads, ephemeral ones included, oldest first.
+func (s *Store) ThreadsInWorkspace(ctx context.Context, workspaceID string) ([]domain.Thread, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+threadColumns+` FROM threads
+		WHERE workspace_id = ? ORDER BY created_at, id`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("threadstore: list a workspace's threads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, fmt.Errorf("threadstore: list a workspace's threads: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // Thread reads one thread.
@@ -94,8 +209,13 @@ func (s *Store) Threads(ctx context.Context) ([]domain.Thread, error) {
 // domain.ErrConflict (API §5.22).
 func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdateParams, now int64) (domain.Thread, error) {
 	sets, args := []string{"updated_at = ?"}, []any{now}
-	if p.Mode != nil {
-		sets, args = append(sets, "mode = ?"), append(args, string(*p.Mode))
+	fullAuto := p.Mode != nil && *p.Mode == secdomain.ModeFullAuto
+	switch {
+	case fullAuto:
+		// The flag, beside the mode the thread returns to (REQ-ORC-004, Data Model §2.5).
+		sets = append(sets, "full_auto = 1")
+	case p.Mode != nil:
+		sets, args = append(sets, "mode = ?", "full_auto = 0"), append(args, string(*p.Mode))
 	}
 	if p.Model != nil {
 		sets, args = append(sets, "model = ?"), append(args, nullable(*p.Model))
@@ -107,13 +227,22 @@ func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdatePara
 	if p.Mode != nil {
 		where += " AND state NOT IN ('running', 'awaiting_approval')"
 	}
+	if fullAuto {
+		// Checked in the write itself: a worktree that left `active` since the runtime asked
+		// cannot be entered, and 0008's triggers clear the flag once it leaves.
+		where += " AND EXISTS (SELECT 1 FROM worktrees WHERE worktrees.id = threads.worktree_id AND worktrees.state = 'active')"
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE threads SET `+strings.Join(sets, ", ")+` WHERE `+where, append(args, id)...) //nolint:gosec // the SET list is fixed column names
 	if err != nil {
 		return domain.Thread{}, fmt.Errorf("threadstore: update thread: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.Thread(ctx, id); err != nil {
+		t, err := s.Thread(ctx, id)
+		if err != nil {
 			return domain.Thread{}, err
+		}
+		if fullAuto && t.State != domain.StateRunning && t.State != domain.StateAwaitingApproval {
+			return domain.Thread{}, fmt.Errorf("%w: thread %s has no active worktree", domain.ErrValidation, id)
 		}
 		return domain.Thread{}, fmt.Errorf("%w: the mode cannot change during a turn", domain.ErrConflict)
 	}
@@ -122,7 +251,7 @@ func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdatePara
 
 // BeginTurn persists the user's message and marks the thread running (ports.Store). The
 // database's transactions are IMMEDIATE (store.Open), so no other writer runs in between.
-func (s *Store) BeginTurn(ctx context.Context, msg domain.Message, maxCostMicroUSD, now int64) (domain.Message, domain.Thread, error) {
+func (s *Store) BeginTurn(ctx context.Context, msg domain.Message, queued bool, maxCostMicroUSD, now int64) (domain.Message, domain.Thread, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Message{}, domain.Thread{}, fmt.Errorf("threadstore: begin turn: %w", err)
@@ -156,15 +285,23 @@ func (s *Store) BeginTurn(ctx context.Context, msg domain.Message, maxCostMicroU
 	if err := insertMessage(ctx, tx, msg); err != nil {
 		return domain.Message{}, domain.Thread{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = 'running', attention_state = 'working', updated_at = ? WHERE id = ?`,
-		now, msg.ThreadID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE threads SET state = 'running', attention_state = 'working', queued = ?, updated_at = ? WHERE id = ?`,
+		queued, now, msg.ThreadID); err != nil {
 		return domain.Message{}, domain.Thread{}, fmt.Errorf("threadstore: begin turn: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Message{}, domain.Thread{}, fmt.Errorf("threadstore: begin turn: %w", err)
 	}
-	t.State, t.AttentionState, t.UpdatedAt = domain.StateRunning, "working", now
+	t.State, t.AttentionState, t.Queued, t.UpdatedAt = domain.StateRunning, "working", queued, now
 	return msg, t, nil
+}
+
+// Dequeue clears the thread's queued flag: its held turn took a slot (ports.Store).
+func (s *Store) Dequeue(ctx context.Context, threadID string, now int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE threads SET queued = 0, updated_at = ? WHERE id = ?`, now, threadID); err != nil {
+		return fmt.Errorf("threadstore: dequeue: %w", err)
+	}
+	return nil
 }
 
 type querier interface {
@@ -262,24 +399,25 @@ func (s *Store) SaveToolCall(ctx context.Context, c domain.ToolCall) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO tool_calls(id, thread_id, message_id, tool, risk, args_json, status, result_summary, result_json,
-		                       block_id, started_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                       block_id, started_at, ended_at, via, decision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET status = excluded.status, result_summary = excluded.result_summary,
-			result_json = excluded.result_json, block_id = excluded.block_id, ended_at = excluded.ended_at`,
+			result_json = excluded.result_json, block_id = excluded.block_id, ended_at = excluded.ended_at,
+			tool = excluded.tool, risk = excluded.risk, args_json = excluded.args_json, decision = excluded.decision`,
 		c.ID, c.ThreadID, c.MessageID, c.Tool, c.Risk, args, string(c.Status), nullable(c.ResultSummary), resultJSON,
-		nullable(c.BlockID), c.StartedAt, c.EndedAt)
+		nullable(c.BlockID), c.StartedAt, c.EndedAt, via(c.Via), nullable(c.Decision))
 	if err != nil {
 		return fmt.Errorf("threadstore: save tool call: %w", err)
 	}
 	return nil
 }
 
-// FinishTurn adds the turn's usage to the thread and sets its state and attention state; a
-// thread a client views is seen at now as well (REQ-AGT-016).
+// FinishTurn adds the turn's usage to the thread, sets its state and attention state and
+// clears queued; a thread a client views is seen at now as well (REQ-AGT-016).
 func (s *Store) FinishTurn(ctx context.Context, threadID string, state domain.State, viewed bool, usage domain.Usage, now int64) error {
 	attention := domain.AttentionAfter(state, viewed)
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE threads SET state = ?, attention_state = ?, tokens_used = tokens_used + ?,
+		UPDATE threads SET state = ?, attention_state = ?, queued = 0, tokens_used = tokens_used + ?,
 			cost_micro_usd = cost_micro_usd + ?, updated_at = ?,
 			seen_at = CASE WHEN ? THEN ? ELSE seen_at END
 		WHERE id = ?`,
@@ -359,7 +497,7 @@ func (s *Store) Messages(ctx context.Context, threadID string) ([]domain.Message
 func (s *Store) ToolCalls(ctx context.Context, threadID string) ([]domain.ToolCall, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, thread_id, message_id, tool, risk, args_json, status, COALESCE(result_summary, ''),
-		       COALESCE(result_json, ''), COALESCE(block_id, ''), started_at, ended_at
+		       COALESCE(result_json, ''), COALESCE(block_id, ''), started_at, ended_at, via, COALESCE(decision, '')
 		FROM tool_calls WHERE thread_id = ? ORDER BY started_at, rowid`, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("threadstore: tool calls: %w", err)
@@ -371,7 +509,7 @@ func (s *Store) ToolCalls(ctx context.Context, threadID string) ([]domain.ToolCa
 		var args, status, resultJSON string
 		var ended sql.NullInt64
 		if err := rows.Scan(&c.ID, &c.ThreadID, &c.MessageID, &c.Tool, &c.Risk, &args, &status, &c.ResultSummary,
-			&resultJSON, &c.BlockID, &c.StartedAt, &ended); err != nil {
+			&resultJSON, &c.BlockID, &c.StartedAt, &ended, &c.Via, &c.Decision); err != nil {
 			return nil, fmt.Errorf("threadstore: tool calls: %w", err)
 		}
 		c.Args, c.Status = json.RawMessage(args), domain.ToolStatus(status)
@@ -410,6 +548,22 @@ func (s *Store) Rules(ctx context.Context, threadID string) ([]secdomain.Rule, e
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// egressVisibility is the column's value; a thread of Umbral's own agent is observed.
+func egressVisibility(v string) string {
+	if v == "" {
+		return domain.EgressObserved
+	}
+	return v
+}
+
+// via is `tool_calls.via`; a call of Umbral's own agent is Umbral's.
+func via(v string) string {
+	if v == "" {
+		return domain.ViaUmbral
+	}
+	return v
 }
 
 func nullable(s string) any {

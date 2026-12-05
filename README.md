@@ -11,9 +11,9 @@
 
 <p align="center">
   <a href="https://github.com/ecrespo/umbral/actions/workflows/ci.yml"><img src="https://github.com/ecrespo/umbral/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-pre--alpha%20(F0%20done)-orange" alt="status">
+  <img src="https://img.shields.io/badge/status-pre--alpha%20(F0%E2%80%93F2%20built%2C%20hardening)-orange" alt="status">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license">
-  <img src="https://img.shields.io/badge/Go-%E2%89%A51.25-00ADD8" alt="Go">
+  <img src="https://img.shields.io/badge/Go-%E2%89%A51.27-00ADD8" alt="Go">
 </p>
 
 > *Umbral* is Spanish for **threshold**: the stone step under a door, the exact point between inside and outside.
@@ -22,31 +22,113 @@
 
 ## Status
 
-🚧 **Phase F0 is closed (2026-09-26); F1, the agent, is next.** The terminal core is built and
-verified against a running daemon, and the full SDD package (constitution, PRD with EARS, API,
-technical design, data model, plan, tasks and Analyze) stays the current truth.
+🚧 **Pre-alpha. F0 and F1 are closed, every F2 slice is built, and the Hardening phase before
+release 0.1 is under way.** Nothing has been released yet: there is no tag and no published
+package. The full SDD package (constitution, PRD with EARS, API, technical design, data model,
+plan, tasks and Analyze) stays the current truth, and [`AGENTS.md`](AGENTS.md) carries the
+detailed status.
 
-**What works today** — tasks [`T-F0-01` … `T-F0-27`](specs/tasks/umbral-f0-tasks.md):
+**What is built** — verified against a running daemon, phase by phase:
 
-- **`umbrald`** owns durable PTY sessions with a libghostty emulator and streams them over a 0600
-  JSON-RPC socket. Every pane gets `TERM=xterm-256color`, whatever terminal the daemon started from.
-- **Blocks:** one per command from the shell integration (bash, zsh, fish), searched across
-  100,000 blocks in a few milliseconds against a 200 ms budget.
-- **The workspace tree:** workspaces, tabs and panes addressed as `w1`, `w1:t2` and `w1:p3`, and
-  portable layouts that rebuild anywhere, panes, working directories and launch commands included.
-  After a `kill -9` the tree comes back, and a stored command is typed at the prompt, never run.
-- **`umb`** drives all of it from a script: `umb status`, `umb block …`, `umb workspace`, `tab`,
-  `pane` and `layout`, and `umb api schema --json` publishes the protocol.
-- **`umbral-tui`** — tabs, splits and a block list — passes its tests and its
-  [manual checklist](docs/qa/f0-tui.md). A week of it as the main terminal is the release 0.1 gate.
-- **Gates, not prose:** three of the four performance NFRs fail CI on a regression, and CI is green
-  on Linux and macOS.
+- **The terminal core (F0, closed 2026-09-26).** `umbrald` owns durable PTY sessions with a
+  libghostty emulator and streams them over a 0600 JSON-RPC socket. One block per command from
+  the shell integration (bash, zsh, fish), searched across 100,000 blocks in a few milliseconds.
+  Workspaces, tabs and panes addressed as `w1`, `w1:t2` and `w1:p3`, with portable layouts;
+  after a `kill -9` the tree comes back, and a stored command is typed at the prompt, never run.
+- **The agent (F1, closed 2026-10-22).** A permissioned agent in `ask` / `normal` / `auto-edit`
+  modes, with approvals, a destructive-command floor and secret redaction; a model gateway over
+  Ollama, OpenAI-compatible providers and OpenRouter with fallback; MCP servers (`umb mcp`) and
+  skills (`umb skill`); waits a script can drive (`umb thread`, `umb wait`); OpenTelemetry
+  traces; signed rule bundles. On an idle local `gpt-oss:20b` the reference scenario passed
+  18 of 20 runs with no request leaving the machine.
+- **The agentic development environment (F2, built; F2a closed 2026-10-24).**
+  - *F2a:* git worktrees per thread with reviewed squash merges, parallel turns, `full-auto`
+    inside a worktree, third-party agents hosted over ACP (OpenCode) with every permission
+    mediated, and a policy router.
+  - *F2b:* `terminal_interact` on the thread's PTY, an embedded llama.cpp provider, and Active
+    AI suggestions from a local model.
+  - *F2c:* a pure-Go Fyne v2 desktop client (zero WebView/WebKitGTK/WebView2) with per-hunk review, a file tree editor, and MCP digest-pinned trust.
+  - *F2d:* live handoff of running sessions to a new daemon, and remote daemons over ssh.
+  - *F2e:* Windows 11 (named pipe, ConPTY, Job Objects, PowerShell 7).
+  - *F2f:* declarative plugins and pane graphics.
+- **Clients.** `umb` drives all of it from a script and publishes the protocol
+  (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
+  `umbral-desktop` is built and smoke-tested in CI.
+- **Multi-provider native LLMs, OAuth 2.0, and multi-agent ACP hosting (2026-12-04, PRs #118 & #119).**
+  First-class adapters for **Anthropic**, **OpenAI**, **Google Gemini / Vertex**, and **xAI (Grok)**
+  alongside Ollama, llama.cpp, LM Studio, OpenRouter, and yzma; OS keyring R/W and daemon-owned
+  OAuth 2.0 (PKCE loopback + RFC 8628 Device Code + single-flight refresh) managed via `umb auth`,
+  Fyne Desktop's **Providers** tab, and the TUI's `alt+p` view; built-in ACP hosting manifests for
+  `claude-code`, `codex`, `gemini-cli`, `grok`, and `opencode` behind a multi-provider/OAuth Model Relay.
+- **Packaging.** Split `.deb` (Debian/Ubuntu), `.rpm` (Fedora), Flatpak, Snap, AppImage,
+  Windows Inno Setup `.exe`, macOS `.dmg`, and `tar.gz` archives, all built and verified in CI.
+  The release workflow (`T-REL-03`) has been verified end-to-end on draft release `v0.1.0-rc.2`
+  (checksums, SLSA and CycloneDX attestations, and stray-commit tag refusal).
+- **Phase H3 — Local Trace Store & Native `agentevals` Engine (implemented 2026-12-04).**
+  SQLite migrations `0013`–`0014` (`turns`, `trace_spans`, `trace_annotations`, `eval_datasets`,
+  `eval_cases`, `eval_runs`, `eval_results`), `internal/traces` and `internal/evals` (pure-Go
+  `strict`/`unordered`/`subset`/`superset` trajectory matchers, deterministic state & zero-egress
+  graders, `pass@k`/`pass^k`, opt-in LLM-as-a-Judge via `llmgw.Router`), `userOnly` `trace.*` and
+  `eval.*` RPCs, `umb trace` / `umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002`
+  datasets, Fyne Desktop's **Traces & Evals** tab, and TUI `alt+t` Trace Inspector.
+- **Phase H1 — Loop 1 & Loop 2 Composable Agent Harness (implemented 2026-12-04).**
+  Ordered middleware pipeline (`internal/harness`) configured via `[harness]` in `config.toml` and
+  strictly subordinate to `security.Decide()` and OS sandbox confinement: `DoomLoopMiddleware`
+  (cycle/oscillation nudge + `stop_reason = doom_loop`), sliding-window `ToolRepairMiddleware`,
+  deterministic parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-stable
+  system prefix + multi-turn compaction checkpoint reuse, and Loop 2 `BeforeStop`
+  `VerificationMiddleware` + opt-in `RubricMiddleware`.
+- **Phase H2 — Structured Planning, Scoped Subagents & Thread Fork (implemented 2026-12-05).**
+  Built-in `plan_update` tool persisting structured checklists in `threads.plan_json` (`thread.plan.get`
+  and `thread.plan_updated` live strips in Fyne Desktop and TUI); `delegate_subagent` spawning scoped
+  child threads (`threads.parent_thread_id`) with recursion depth cap (default 2), inherited-or-narrowed
+  permission mode (never `full-auto`), deducted parent token/cost budget, parent-child `subagent`
+  trace spans, and upward taint propagation (`REQ-SEC-006`); and `thread.fork` (`umb thread fork --step N`)
+  for immutable trajectory branching.
+- **Phase H4 — Loop 3 Opt-In Event Triggers (implemented 2026-12-05).**
+  SQLite migration `0015_triggers.sql` (`triggers`, `trigger_runs`), `internal/triggers` core
+  service + `block.closed` bus subscriber, local 5-field cron evaluator, and git/fs hook adapters,
+  `userOnly` `trigger.*` RPCs, and `umb trigger` CLI (`docs/user/triggers.md`). Enforces
+  disabled-by-default creation, hourly rate limits, deduplication windows, per-run cost/step caps,
+  `router.offline = true` skips, and strict refusal of `full-auto`.
+- **Phase F3 Platform — Background Agents, MCP/ACP Server & Pure-Go WASM Plugins (implemented 2026-12-05).**
+  - *F3a Background Agents:* SQLite migration `0016_background_jobs.sql` (`bgj_`), `internal/background` persistent queue & restart recovery, mandatory git worktree isolation, per-job step/token/cost/timeout budgets, `userOnly` `background.*` RPCs, `umb bg` CLI, and sandbox-gated `full-auto` policy ceiling.
+  - *F3b MCP Server & ACP Server:* `internal/mcpserver` (`umb mcp serve`) and `internal/acpserver` (`umb acp serve`) over stdio (default, zero open ports) and opt-in loopback-only (`127.0.0.1`) Streamable HTTP with constant-time Bearer auth, exposing read + policy-mediated mutating surfaces with secret redaction (`REQ-SEC-004`).
+  - *F3c Pure-Go WASM Plugins:* `internal/wasm` over pure-Go `github.com/tetratelabs/wazero` (zero cgo) enforcing SHA-256 digest pinning, memory page limits, wall-clock timeout termination, and capability-based WASI mounts; registered as `wasm_<plugin>_<tool>` under `security.Decide()` with mandatory `tainted = true` output propagation (`docs/user/platform-f3.md`).
+- **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
+  shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
+  and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
+  directory, its isolation root and the git paths a commit needs, no read of Umbral's data or
+  runtime directories, no Unix-domain socket. A hosted agent's model traffic goes through a
+  per-thread loopback relay that holds the provider's key (`T-HRD-20`), and libffi is loaded
+  only from a checked copy on macOS and Windows (`T-HRD-18`). Where the kernel cannot
+  confine — Windows, an older Linux kernel, or `[sandbox] mode` off — they are bounded by
+  what Umbral decides and by the worktree, and `system.status` says so.
+- **A security audit, every lead fixed (Hardening, 2026-12-01).** An audit of 2026-11-30
+  raised 15 leads; each was decided by a test, and all 15 are fixed with that test as their
+  regression test (`T-HRD-24` … `38`, [results](docs/security/audit-2026-11-30/RESULTS.md)).
+  Among the fixes: an untrusted MCP server's tools are not offered to the agent until the user
+  has seen them and trusted that exact set, pinned to a digest, from `umb mcp trust`, the TUI's
+  agent panel or the desktop's MCP tab (`T-HRD-31`, `39`, `40`); `layout.apply` applies a
+  layout's environment only when asked to (`T-HRD-34`); and a hosted agent's permission
+  covers only what it was shown (`T-HRD-26`).
+- **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
+  on Linux, macOS and Windows.
 
-**Next, in F1:** first a handshake deadline (`T-F1-32`) and a frame limit the daemon enforces in
-both directions, watches and lets `umb limits` adjust (`T-F1-33`); then the permissioned agent, the
-model gateway, MCP servers managed with `umb mcp`, and skills installed with `umb skill`.
+**What is open** — the [hardening tasks](specs/tasks/umbral-hardening-tasks.md):
 
-## What Umbral will be
+- **Release 0.1 gates, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`),
+  and the F1 manual QA walk (`T-REL-02`).
+- **The rule-signing key's last check** (`T-HRD-01`): the trust seed carries the project's key
+  and a bundle signed by another key is verified refused; what is left is signing a test bundle
+  with the offline release key and confirming a daemon accepts it.
+- **Smaller items:** the macOS app icon (`T-PKG-05`), and the fourteen areas the audit left
+  for a second run (Windows IPC, `internal/integrations`, the OpenRouter adapter, among others).
+- **Verdicts still to give:** the F2b … F2f slices are built and not yet closed, and the F2b
+  reference scenario, a local model driving `vim` through a rebase, went 0 of 10
+  ([report](docs/reports/usf2-002-2026-10-30.md)).
+
+## What Umbral is
 
 - **A modern terminal:**
   - VT emulation with libghostty;
@@ -65,48 +147,59 @@ model gateway, MCP servers managed with `umb mcp`, and skills installed with `um
   - workspaces, tabs and panes owned by the daemon, with portable layouts;
   - one glance tells you which project is blocked, working or ready to review;
   - waits (`thread.wait`, `send --wait`) so another agent or a shell script can drive a thread.
-- **Open protocols:** MCP for tools, ACP for external agents (Claude Code, Gemini CLI, Codex…) and OpenAI-compatible APIs for models.
+- **Open protocols:** MCP for tools, ACP for external agents (Claude Code, Codex, Gemini CLI, Grok, OpenCode…), OAuth 2.0 (PKCE & Device Code), OpenTelemetry traces, and native provider protocols (Anthropic, OpenAI, Google Gemini, xAI, Ollama).
 
-![Umbral architecture, components and features](docs/diagrams/umbral-architecture.png)
+![Umbral architecture, components, harness, evals and platform](docs/diagrams/umbral-architecture.png)
 
-<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (open it at excalidraw.com).</sub>
+<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (v3.1 — open at excalidraw.com).</sub>
+
+![Umbral Agent Harness, Four-Loop Stack and Agent Evals](docs/diagrams/umbral-agent-harness-loops.png)
+
+<sub>Editable source: [`docs/diagrams/umbral-agent-harness-loops.excalidraw`](docs/diagrams/umbral-agent-harness-loops.excalidraw) (v2.0 — open at excalidraw.com).</sub>
 
 ```mermaid
 flowchart LR
   subgraph Clients
-    TUI["umbral-tui"]
-    CLI["umb"]
-    GUI["umbral-desktop (F2)"]
+    TUI["umbral-tui (Bubble Tea v2)"]
+    CLI["umb CLI (mcp/acp serve)"]
+    GUI["umbral-desktop (Fyne v2)"]
+    IDE["Zed / JetBrains / Neovim"]
   end
   subgraph D["umbrald"]
     API["api JSON-RPC"]
     BUS(("bus"))
-    WSP["workspaces"]
+    WSP["workspaces + worktrees"]
     SES["sessions: PTY + VT + blocks"]
-    AGT["agents"]
-    CTX["context + skills"]
-    TOOLS["tools"]
-    MCPC["mcp client"]
-    GW["llmgw"]
-    SEC["security"]
+    AGT["agents + harness (Loop 1/2)"]
+    TRG["waits + triggers (Loop 3) + bg jobs"]
+    CTX["context + offload + skills"]
+    TOOLS["tools + plugins + wazero WASM"]
+    MCPC["mcp + acp + relay + servers"]
+    GW["llmgw (10 providers + OAuth)"]
+    SEC["security + OS sandbox"]
+    TRC["traces + evals (Loop 4)"]
     STORE[("store: SQLite WAL + FTS5")]
   end
-  LOC["Ollama / llama.cpp / LM Studio"]
-  REM["OpenRouter / HF / OmniRoute"]
-  EXT["MCP servers"]
+  LOC["Ollama / llama.cpp / LM Studio / yzma"]
+  REM["Anthropic / OpenAI / Gemini / xAI / OpenRouter"]
+  EXT["MCP servers / ACP agents / WASM"]
   SKL["skill bundles (SKILL.md)"]
   TUI --> API
   CLI --> API
   GUI --> API
+  IDE --> CLI
   API --> BUS
   BUS --> WSP
   BUS --> SES
   BUS --> AGT
+  BUS --> TRG
   WSP --> SES
+  TRG --> AGT
   AGT --> CTX
   AGT --> TOOLS
   AGT --> SEC
   AGT --> GW
+  AGT --> TRC
   TOOLS --> MCPC
   MCPC --> EXT
   CTX --> SKL
@@ -115,6 +208,8 @@ flowchart LR
   SES --> STORE
   WSP --> STORE
   AGT --> STORE
+  TRG --> STORE
+  TRC --> STORE
 ```
 
 ## Roadmap
@@ -122,20 +217,36 @@ flowchart LR
 | Phase | Content | Status |
 |---|---|---|
 | F0 Core | daemon, PTY, libghostty, blocks, search, workspaces and layouts, restore, snapshot, TUI, `umb` for blocks and the workspace tree | ✅ closed 2026-09-26 |
-| F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ⏳ next |
-| F2 ADE | Wails v3 GUI, Full Terminal Use, Active AI, ACP, worktrees, SSH, Windows | 🔭 horizon |
-| F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon |
+| F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ✅ closed 2026-10-22 |
+| F2a Orchestration | worktrees, parallel threads, `full-auto`, ACP-hosted agents, policy router | ✅ closed 2026-10-24 |
+| F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | 🧪 built, awaiting close |
+| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust | 🧪 built & smoke-tested, awaiting Wayland QA walk |
+| F2d Handoff and remote | live PTY handoff, remote daemons over ssh | 🧪 built, awaiting close |
+| F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
+| F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |
+| Hardening → release 0.1 | signed releases, OS sandbox + Model Relay, multi-provider & OAuth 2.0, multi-platform packages (done); manual release gates (open) | ⏳ in progress |
+| H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ built (2026-12-04) |
+| H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ built (2026-12-04) |
+| H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ built (2026-12-05) |
+| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | ✅ built (2026-12-05) |
+| F3 Platform | background agents (`background_jobs` + git worktrees, `umb bg`), MCP & ACP Server (`umb mcp\|acp serve`, stdio + `127.0.0.1` HTTP), pure-Go `wazero` WASM plugins (`wasm_<plugin>_<tool>`) | ✅ built (2026-12-05) |
 
 ## Documentation
 
 | Document | Purpose |
 |---|---|
+| [`docs/index.md`](docs/index.md) | full documentation home: user guides, CLI/daemon/config/protocol references, and architecture |
+| [`docs/user/installation.md`](docs/user/installation.md) & [`quickstart.md`](docs/user/quickstart.md) | install Umbral (Linux, macOS, Windows, or from source) and run your first session |
+| [`docs/reference/cli.md`](docs/reference/cli.md) | complete `umb` CLI reference (commands, flags, exit codes, scripting) |
+| [`docs/reference/configuration.md`](docs/reference/configuration.md) | `config.toml` and `models.toml` schema, defaults, and bounds |
+| [`docs/reference/protocol.md`](docs/reference/protocol.md) | JSON-RPC 2.0 transport, handshake, error codes, notifications, and live schema |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | research (Warp, Wave, Crush, Zed/ACP) and conceptual architecture |
 | [`docs/adr/`](docs/adr/) | architectural style (ADR-0001) and orchestration surface (ADR-0002) |
 | [`specs/constitution.md`](specs/constitution.md) | non-negotiable principles |
 | [`specs/`](specs/README.md) | PRD, API, technical design, data model, plan, tasks and Analyze |
-| [`changes/_archive/`](changes/_archive/) | the twenty-nine folded change proposals, kept as history |
-| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0 closure](docs/checkpoints/2026-09-26-f0-closed.md) |
+| [`changes/`](changes/) | change proposals (deltas): the folded ones under `_archive/`, the open ones beside it |
+| [`docs/security/`](docs/security/audit-2026-11-30/README.md) | the 2026-11-30 security audit: its leads, what each test showed, and the fixes |
+| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md) and [F2a](docs/checkpoints/2026-10-24-f2a-closed.md) closures |
 | [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) | how to start development with Claude Code |
 | [`assets/branding/umbral-icons/`](assets/branding/umbral-icons/README.md) | icons for Linux, Windows and macOS |
 
@@ -153,6 +264,16 @@ Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) before op
 ```bash
 python3 tools/sdd_check.py     # REQ → task coverage and schema validation
 node tools/mermaid_check.mjs   # validates Mermaid diagrams (run npm install --prefix tools first)
+```
+
+## Rule-signing key
+
+Rule bundles that arrive over the network are verified against a public key built into the
+binary (Constitution Art. 5, [`docs/runbooks/rule-signing.md`](docs/runbooks/rule-signing.md)).
+The current key, `umbral-rules-2026a`, has the fingerprint:
+
+```
+SHA256:KDVQHGXp79RqucL/1XN2bweYM/CsTnGyLrzNYgDDH9c
 ```
 
 ## License

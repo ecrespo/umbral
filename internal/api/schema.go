@@ -229,9 +229,13 @@ var notificationShapes = map[string]any{
 	"context.compacted":        contextCompactedPayload{},
 	"thread.attention_changed": attentionChangedPayload{},
 	"thread.stalled":           threadStalledPayload{},
+	"thread.plan_updated":      threadPlanResult{},
 	"skill.changed":            skillChangedPayload{},
+	"plugin.changed":           pluginChangedPayload{},
+	"block.suggestion":         blockSuggestionPayload{},
 	"approval.requested":       Approval{},
 	"mcp.server_state":         mcpServerStatePayload{},
+	"remote.state_changed":     remoteStatePayload{},
 	"pane.state_changed":       paneStateChangedPayload{},
 	"rules.update_rejected":    ruleUpdateRejectedPayload{},
 	// Sent to the foreground client only, not broadcast (§5.35).

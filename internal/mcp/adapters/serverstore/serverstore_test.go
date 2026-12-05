@@ -70,3 +70,33 @@ func TestServersRoundTrip_REQ_MCP_001(t *testing.T) {
 		t.Fatalf("deleting it again: %v", err)
 	}
 }
+
+// TestATrustIsStoredWithItsDigest_REQ_SEC_006: a server's trust is stored with the digest of the
+// tools it is pinned to, and revoking it clears the digest (T-HRD-31).
+func TestATrustIsStoredWithItsDigest_REQ_SEC_006(t *testing.T) {
+	s := open(t)
+	in := domain.Server{
+		ID: store.NewID(store.PrefixMcpServer), Name: "gitlab", Transport: domain.TransportStdio, Command: "x",
+		Trust: domain.TrustUntrusted, State: domain.StateConnecting, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := s.Insert(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTrust(t.Context(), in.ID, domain.TrustTrusted, "sha256:ab", 7); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.List(t.Context())
+	if got := list[0]; got.Trust != domain.TrustTrusted || got.TrustedDigest != "sha256:ab" || got.UpdatedAt != 7 {
+		t.Fatalf("after trust: %+v", got)
+	}
+	if err := s.SetTrust(t.Context(), in.ID, domain.TrustUntrusted, "", 8); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = s.List(t.Context())
+	if got := list[0]; got.Trust != domain.TrustUntrusted || got.TrustedDigest != "" {
+		t.Fatalf("after revoking: %+v", got)
+	}
+	if err := s.SetTrust(t.Context(), "mcp_nope", domain.TrustTrusted, "x", 9); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("an unknown id: %v", err)
+	}
+}

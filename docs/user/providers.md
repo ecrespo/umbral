@@ -21,13 +21,15 @@ mkdir -p ~/.config/umbral
 cp examples/models.toml ~/.config/umbral/models.toml
 ```
 
-**The daemon reads the file when it starts.** It can also reload providers live, through the
-API's `config.reload` (§5.28), which checks the whole file before applying anything. `umb` has no
-command for it yet, so from a terminal, after an edit:
-1. Stop the daemon: `pkill -INT umbrald`. A clean stop closes the database properly.
-2. Run any `umb` command, or open `umbral-tui`. Either one starts the daemon again.
+**The daemon reads the file when it starts, and can reload it live.** After editing
+`models.toml` or `config.toml`, apply changes without restarting `umbrald`:
 
-Your workspaces come back, with a fresh shell in each pane.
+```sh
+umb config reload
+```
+
+`config.reload` (§5.28) validates both files before applying anything — if any provider entry is
+invalid or contains a plaintext secret, nothing is applied and the error names the exact field.
 
 ## The shape
 
@@ -43,7 +45,7 @@ code = ["ollama/gpt-oss:20b", "openrouter/moonshotai/kimi-k2"]
 
 [[providers]]
 id = "ollama"                   # a-z, 0-9, _ and -; unique
-type = "ollama"                 # ollama | openai-compat | lmstudio | llamacpp | openrouter
+type = "ollama"                 # ollama | openai-compat | lmstudio | llamacpp | openrouter | yzma | anthropic | openai | google | xai
 base_url = "http://127.0.0.1:11434"
 [providers.options]             # tuning for the adapter, never a credential
 num_ctx = 32768
@@ -62,9 +64,13 @@ api_key = "keyring:umbral/openrouter"
     tool calls.
   - It falls back to the next candidate on a 429, a 5xx, a transport error, an empty stream or
     a slow first token. It does not fall back once a token has reached you.
-- **Model names are what the provider lists.** The daemon's catalog is API `model.list`
-  (§5.26). `umb` has no command for it yet; `curl http://127.0.0.1:11434/api/tags` shows what an
-  Ollama has pulled.
+- **Model names are what the provider lists.** Inspect the live catalog or routing plan from the CLI:
+  ```sh
+  umb model list
+  umb model route code
+  umb provider list
+  umb provider test anthropic
+  ```
 - **`[providers.options]`** go to the adapter. For Ollama, `num_ctx` sets the context window on
   every request (default 32768, capped at the model's own) and `keep_alive` how long the model
   stays loaded.
@@ -86,17 +92,93 @@ api_key = "keyring:umbral/openrouter"
 | `keyring:<service>/<account>` | An entry in the OS keyring. A path with no `/` is an account of the `umbral` service. |
 | `env:<VAR>` | An environment variable. Only accepted as a fallback; see below. |
 
-Store a key in the keyring:
+Store a key in the keyring using `umb auth set-key` (reads silently from the TTY or `--stdin`,
+never as a command-line argument):
 
 ```sh
-# Linux (Secret Service: GNOME Keyring, KWallet)
-secret-tool store --label "umbral openrouter" service umbral username openrouter
+# Interactive no-echo prompt (Linux, macOS, Windows):
+umb auth set-key anthropic
+umb auth set-key openai
+umb auth set-key gemini
+umb auth set-key grok
+umb auth set-key openrouter
 
-# macOS (Keychain)
-security add-generic-password -s umbral -a openrouter -w
+# Or from a password manager / pipe:
+pass show api/anthropic | umb auth set-key anthropic --stdin
 ```
 
-Then write `api_key = "keyring:umbral/openrouter"`.
+Then reference it in `models.toml`:
+
+```toml
+[[providers]]
+id = "anthropic"
+type = "anthropic"                        # defaults to https://api.anthropic.com
+api_key = "keyring:umbral/anthropic"
+
+[[providers]]
+id = "openai"
+type = "openai"                           # defaults to https://api.openai.com/v1
+api_key = "keyring:umbral/openai"
+
+[[providers]]
+id = "gemini"
+type = "google"                           # defaults to https://generativelanguage.googleapis.com
+api_key = "keyring:umbral/google"
+
+[[providers]]
+id = "grok"
+type = "xai"                              # defaults to https://api.x.ai/v1
+api_key = "keyring:umbral/xai"
+```
+
+## OAuth 2.0 login (PKCE and Device Code)
+
+Providers that support OAuth 2.0 can authenticate through `umbrald` using `[providers.oauth]`
+instead of `api_key`. Umbral supports three presets:
+- `google`: Google OAuth 2.0 PKCE loopback (`127.0.0.1:0`) for Gemini / Vertex AI;
+- `openrouter`: OpenRouter's official PKCE exchange (stores the returned key in the OS keyring);
+- `custom`: Generic OAuth 2.0 / OIDC with `flow = "pkce"` or `flow = "device"` (RFC 8628) for
+  enterprise gateways or user-configured OAuth clients.
+
+```toml
+[[providers]]
+id = "gemini-oauth"
+type = "google"
+[providers.oauth]
+preset = "google"
+client_id = "<your-google-desktop-oauth-client-id>"
+# Optional client_secret must also be a keyring reference, never plaintext:
+# client_secret = "keyring:umbral/google-client-secret"
+```
+
+Sign in, check status, and revoke tokens from the CLI:
+
+```sh
+umb auth login gemini-oauth        # opens browser (or pass --no-browser on headless hosts)
+umb auth status
+umb provider test gemini-oauth
+umb auth logout gemini-oauth
+```
+
+Tokens are stored exclusively in the OS keyring (`umbral/oauth/<provider>`), refreshed
+automatically in single-flight before expiry, logged in `egress_log` (with secrets redacted), and
+strictly refused while `router.offline = true`.
+
+## Managing providers from Desktop and TUI
+
+- **Fyne Desktop (`umbral-desktop`):** open the **Providers** tab in the right side panel to view
+  every configured provider's live auth status, enter API keys through a masked password input,
+  start or cancel OAuth 2.0 logins with live polling, run **Test** probes, revoke credentials, and
+  trigger **Reload Config**.
+- **Bubble Tea TUI (`umbral-tui`):** enter agent mode (`ctrl+space`) and press `alt+p` to open the
+  **Providers & Auth** view. Use `up`/`down` to pick a provider, `k` for masked API key entry, `l`
+  for OAuth login (`c` to cancel), `t` to test connectivity, `d` to delete key / logout, `r` to
+  reload configuration, and `esc` to close.
+- **Hosted ACP agents behind Model Relay:** `claude-code`, `codex`, `gemini-cli`, `grok`, and
+  `opencode` ship with built-in ACP manifests. Setting `relay = "<provider-id>"` on an
+  `[[acp.agents]]` entry routes the agent's model traffic through Umbral's per-thread loopback
+  relay with native Anthropic (`x-api-key`), Google (`x-goog-api-key`), OpenAI/xAI (`Bearer`), and
+  dynamic OAuth token injection so the hosted agent never receives your real credential.
 
 **A key written in the clear refuses its own entry, not the file.** That provider is left out,
 reported `down` with `plaintext_secret`, and the log names the field and what to write instead.
@@ -142,6 +224,11 @@ remote candidate listed first, sent zero requests off the machine.
 `base_url`. What it forwards to the cloud is invisible to Umbral: `offline` does not stop it,
 and its onward requests are not in `egress_log`. The example file keeps it out of every class
 for that reason. Leave it out of yours whenever a call must stay on the machine.
+
+**Active AI uses the same `local`.** With `[active_ai] enabled = true` in `config.toml`, a
+failed command's text and the end of its output go to the first local candidate of `fast`, and
+never to a remote one. A loopback gateway in `fast` is local here too, so keep it out of `fast`
+if you turn Active AI on.
 
 ## Presets
 

@@ -49,6 +49,11 @@ type method struct {
 	// capability overrides the namespace the method is advertised under, for a method
 	// whose prefix names another one: thread.wait and block.wait_output are `waits`.
 	capability string
+	// userOnly marks a method an agent may not call on its own work: it lands, drops or
+	// approves what a turn did, changes what decides for it, or starts a process outside the
+	// agent's terminal, where its command, shell or environment would run unchecked. A client running inside an
+	// agent's terminal is refused it with PERMISSION_DENIED (delta `2026-10-full-auto`).
+	userOnly bool
 }
 
 // deferred is an answer that comes later. A handler returns one when it has done, in
@@ -101,9 +106,16 @@ type conn struct {
 	reader  *bufio.Scanner
 	logger  *slog.Logger
 
-	// writeMu serialises writes: replies come from the read loop, notifications will
-	// come from the bus goroutine in T-F0-06.
+	// writeMu serialises writes: replies come from the read loop, notifications from the
+	// connection's own writers (the outbox, each subscription, `notification.posted`).
 	writeMu sync.Mutex
+	// out queues the control notifications broadcast to every client, for writeOutbox;
+	// overflowOnce closes the connection the first time it overflows (REQ-API-006).
+	out          *outbox
+	overflowOnce sync.Once
+	// notifiable is set once the handshake has succeeded and writeOutbox runs: from then on
+	// broadcasts reach this connection. It is atomic because the dispatcher reads it.
+	notifiable atomic.Bool
 
 	// limit is this connection's frame limit in both directions (API Spec §1): the fixed
 	// MaxMessageBytes until `system.hello` succeeds, then the daemon's configured limit as it
@@ -116,6 +128,17 @@ type conn struct {
 	authenticated bool
 	clientKind    ClientKind
 	connectionID  string
+	// graphics says the client's hello listed `graphics`: its output and snapshots carry a
+	// pane's Kitty graphics escapes. Without it they are filtered (REQ-PLG-003). Written by
+	// system.hello before any subscription exists, and read by them.
+	graphics bool
+	// peerPID is the pid of the process that connected, as the kernel reports it; 0 when it
+	// cannot be read. It is read once, on accept.
+	peerPID int
+	// agentAtAccept is AgentPeer's verdict on the peer as its connection started: a process
+	// that connects from an agent's terminal and hands the socket to a child it leaves behind
+	// stays an agent's connection. Written before the read loop starts.
+	agentAtAccept bool
 	// interactive and lastRequest choose the foreground client of `notification.show`
 	// (API Spec §5.35): an interactive connection's latest request takes a number from
 	// Server.activity. Both are atomic because the notify module reads them from whichever
@@ -128,6 +151,9 @@ type conn struct {
 	// viewing says this connection called thread.focus, so its view is forgotten when it
 	// closes (REQ-AGT-016). It stays on the read goroutine.
 	viewing bool
+	// holdsTerminal says this connection took a thread's terminal over, so whatever it still
+	// holds is handed back when it closes (REQ-FTU-002).
+	holdsTerminal atomic.Bool
 
 	// subsMu guards subs, which the read goroutine writes and the dispatch goroutine
 	// reads on every output chunk.
@@ -139,6 +165,11 @@ type conn struct {
 	// if the connection closes instead. It belongs to the read goroutine, which is the only
 	// one that dispatches and replies.
 	afterReply []func()
+
+	// relays are this connection's links to remote hosts' daemons, opened on first use
+	// (REQ-RMT-001); relayMu guards the map, which the read goroutine and close touch.
+	relayMu sync.Mutex
+	relays  map[string]*relayLink
 
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -236,8 +267,10 @@ func (s *Server) newConn(netConn net.Conn) *conn {
 		subs:    make(map[string]*subscription),
 		closed:  make(chan struct{}),
 		posted:  make(chan postedNotification, postedQueue),
+		out:     newOutbox(),
 		netConn: netConn,
 		logger:  s.cfg.Logger,
+		peerPID: peerPID(netConn),
 	}
 	c.limit.Store(MaxMessageBytes)
 
@@ -274,6 +307,16 @@ func (c *conn) splitLine(data []byte, atEOF bool) (int, []byte, error) {
 
 // serve reads NDJSON messages until the peer disconnects or the daemon shuts down.
 func (c *conn) serve(ctx context.Context) {
+	if check := c.server.cfg.AgentPeer; check != nil && c.peerPID > 0 {
+		c.agentAtAccept = check(c.peerPID)
+	}
+	// Registered first so it runs last, after every handler has returned: a take-over still
+	// in flight is released too.
+	defer func() {
+		if c.holdsTerminal.Load() && c.server.cfg.Terminals != nil {
+			c.server.cfg.Terminals.Release(context.WithoutCancel(ctx), c.connectionID)
+		}
+	}()
 	defer c.pending.Wait()
 	defer func() { _ = c.close() }()
 	defer func() {
@@ -307,7 +350,7 @@ func (c *conn) serve(ctx context.Context) {
 	}
 
 	if err := c.reader.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
-		if !c.authenticated && errors.Is(err, os.ErrDeadlineExceeded) {
+		if !c.authenticated && isDeadline(err) {
 			c.writeError(nil, fmt.Errorf("%w: system.hello was not completed within %v",
 				ErrUnauthorized, c.server.cfg.handshakeTimeout))
 			return
@@ -401,6 +444,27 @@ func (c *conn) handleLine(ctx context.Context, line []byte) (closeConn bool) {
 	if !known || (c.authenticated && !m.allows(c.clientKind)) {
 		c.reply(req, nil, fmt.Errorf("%w: %s", ErrMethodNotFound, req.Method))
 		return false
+	}
+
+	// An agent's terminal may not land, drop or approve its own work, whatever client kind it
+	// claims (REQ-ORC-004). Before NOT_IMPLEMENTED: the refusal is about the caller.
+	if m.userOnly && c.fromAgent() {
+		c.reply(req, nil, fmt.Errorf("%w: %s may not be called from inside an agent's terminal", ErrPermissionDenied, req.Method))
+		return false
+	}
+
+	// A request for a remote host's state goes to that host's daemon (REQ-RMT-003), after the
+	// checks above and before NOT_IMPLEMENTED: what this build serves is not what the host does.
+	if c.server.cfg.Remotes != nil && !noRelay(req.Method) {
+		host, params, routed, err := routeParams(req.Params, c.server.cfg.Remotes.Known)
+		if err != nil {
+			c.reply(req, nil, err)
+			return false
+		}
+		if routed {
+			c.relay(ctx, req, host, params)
+			return false
+		}
 	}
 
 	// A name this build knows but cannot serve. REQ-API-003 keeps the connection and every
@@ -532,6 +596,11 @@ func (c *conn) writeRaw(msg any) {
 		c.logger.Error("encode an outgoing message", slog.Any("error", err))
 		return
 	}
+	c.writeLine(line)
+}
+
+// writeLine writes one framed line, whole, between any other writer's lines.
+func (c *conn) writeLine(line []byte) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if _, err := c.netConn.Write(line); err != nil {
@@ -551,7 +620,10 @@ func (c *conn) close() error {
 	c.closeOnce.Do(func() {
 		close(c.closed)
 		c.closeSubscriptions()
+		// The socket first: a writer stuck on a client that stopped reading returns, and the
+		// links that end next write nothing (REQ-API-006).
 		err = c.netConn.Close()
+		c.closeRelays()
 	})
 	return err
 }
@@ -569,4 +641,31 @@ func invalidRequestID(id json.RawMessage) json.RawMessage {
 		return nullID
 	}
 	return id
+}
+
+// fromAgent reports whether the connection's process runs inside an agent's terminal. A peer
+// whose pid could not be read is taken for one: the methods it is refused are the user's.
+func (c *conn) fromAgent() bool {
+	check := c.server.cfg.AgentPeer
+	if check == nil {
+		return false
+	}
+	return c.agentAtAccept || c.peerPID <= 0 || check(c.peerPID)
+}
+
+// isDeadline is a read stopped by its deadline: os.ErrDeadlineExceeded on a socket, a timeout of
+// go-winio's own on a Windows pipe.
+func isDeadline(err error) bool {
+	var ne net.Error
+	return errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+// clientCapabilities are the client's own capabilities as its hello gave them, as far as the
+// daemon reads them: what the relay asks a host's daemon for in the client's name, so a host
+// filters its panes' graphics for exactly the clients this daemon would (REQ-PLG-003).
+func (c *conn) clientCapabilities() []string {
+	if c.graphics {
+		return []string{capabilityGraphics}
+	}
+	return nil
 }

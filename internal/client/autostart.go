@@ -184,9 +184,11 @@ func launchDaemon(socketPath, daemonPath string) (found, launched bool, err erro
 	// On a machine where the daemon has never run there is no runtime directory yet, so
 	// the log file has nowhere to go. The daemon would create the directory itself, but
 	// not before this process needs to open a file in it.
+	// It is checked once made, as the daemon checks it: one another user made in /tmp in the
+	// meantime would hold the log this process opens and the socket it then dials (T-HRD-37).
 	dir := filepath.Dir(socketPath)
-	if err := os.MkdirAll(dir, config.RuntimeDirMode); err != nil {
-		return true, false, fmt.Errorf("client: create the runtime directory %s: %w", dir, err)
+	if err := config.MakePrivateDir(dir); err != nil {
+		return true, false, fmt.Errorf("client: %w", err)
 	}
 
 	logPath := filepath.Join(dir, LogFileName)

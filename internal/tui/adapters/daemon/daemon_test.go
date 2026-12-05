@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/ecrespo/umbral/internal/client"
@@ -165,8 +166,15 @@ func TestToEventMapsTheAgentsNotifications_REQ_TUI_001(t *testing.T) {
 	// A closed block says where its command ran: the panel's thread starts there.
 	ev, ok = toEvent(client.Notification{Method: "block.closed", Params: json.RawMessage(
 		`{"id":"blk_x","session_id":"ses_x","command":"ls","cwd":"/work/scratch","state":"closed"}`)})
-	if !ok || ev.Kind != ports.EventBlockClosed || ev.SessionID != "ses_x" || ev.CWD != "/work/scratch" {
+	if !ok || ev.Kind != ports.EventBlockClosed || ev.SessionID != "ses_x" || ev.CWD != "/work/scratch" || ev.BlockID != "blk_x" {
 		t.Fatalf("block.closed = %+v %v", ev, ok)
+	}
+	// A suggestion names its block, so the TUI keeps it only for the pane's last one
+	// (REQ-AAI-002).
+	ev, ok = toEvent(client.Notification{Method: "block.suggestion", Params: json.RawMessage(
+		`{"block_id":"blk_x","session_id":"ses_x","text":"git status","model":"ollama/m"}`)})
+	if !ok || ev.Kind != ports.EventBlockSuggestion || ev.SessionID != "ses_x" || ev.BlockID != "blk_x" || ev.Text != "git status" {
+		t.Fatalf("block.suggestion = %+v %v", ev, ok)
 	}
 }
 
@@ -228,5 +236,101 @@ func TestADaemonWithoutTheModuleListsNothing(t *testing.T) {
 	}
 	if err := notImplementedIsEmpty(&client.Error{DomainCode: "INTERNAL_ERROR"}); err == nil {
 		t.Error("INTERNAL_ERROR was swallowed")
+	}
+}
+
+// TestToEventMapsTheThreadListNotifications_REQ_ORC_003: the two notifications after which
+// the panel lists its threads again, an attention change carrying its thread.
+func TestToEventMapsTheThreadListNotifications_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+
+	ev, ok := toEvent(client.Notification{
+		Method: "thread.attention_changed",
+		Params: json.RawMessage(`{"thread_id":"thr_x","attention_state":"blocked"}`),
+	})
+	if !ok || ev.Kind != ports.EventAttentionChanged || ev.ThreadID != "thr_x" {
+		t.Errorf("thread.attention_changed became %+v, %v", ev, ok)
+	}
+	ev, ok = toEvent(client.Notification{
+		Method: "workspace.focused",
+		Params: json.RawMessage(`{"workspace_id":"w2"}`),
+	})
+	if !ok || ev.Kind != ports.EventWorkspaceFocused {
+		t.Errorf("workspace.focused became %+v, %v", ev, ok)
+	}
+	// Closing a workspace can move the focus too.
+	ev, ok = toEvent(client.Notification{
+		Method: "workspace.closed",
+		Params: json.RawMessage(`{"id":"w2"}`),
+	})
+	if !ok || ev.Kind != ports.EventWorkspaceFocused {
+		t.Errorf("workspace.closed became %+v, %v", ev, ok)
+	}
+}
+
+// TestTheThreadListReadsTheSnapshotsNames_REQ_ORC_003: a `session.snapshot` result of API
+// §5.3's shape, with §4's Thread fields, becomes the list the panel shows. A wrong field name
+// would decode as empty and every fake-daemon test would pass through it.
+func TestTheThreadListReadsTheSnapshotsNames_REQ_ORC_003(t *testing.T) {
+	t.Parallel()
+
+	var w wireSnapshot
+	raw := `{"seq":42,"focused":{"workspace_id":"w1","tab_id":null,"thread_id":null},
+		"threads":[{"id":"thr_a","title":"fix","workspace_id":"w1","worktree_id":"wtr_a",
+		"attention_state":"blocked","state":"awaiting_approval","queued":true},
+		{"id":"thr_b","workspace_id":null,"worktree_id":null,"attention_state":"idle","state":"idle","queued":false}]}`
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		t.Fatal(err)
+	}
+	got := w.list()
+	want := ports.ThreadList{Seq: 42, WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_a", Title: "fix", WorkspaceID: "w1", WorktreeID: "wtr_a", Attention: "blocked", State: "awaiting_approval", Queued: true},
+		{ID: "thr_b", Attention: "idle", State: "idle"},
+	}}
+	if got.Seq != want.Seq || got.WorkspaceID != want.WorkspaceID || len(got.Threads) != 2 ||
+		!reflect.DeepEqual(got.Threads[0], want.Threads[0]) || !reflect.DeepEqual(got.Threads[1], want.Threads[1]) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	var none wireSnapshot
+	if err := json.Unmarshal([]byte(`{"seq":1,"focused":{"workspace_id":null},"threads":[]}`), &none); err != nil {
+		t.Fatal(err)
+	}
+	if none.list().WorkspaceID != "" {
+		t.Fatal("a null focused workspace is not none")
+	}
+}
+
+// TestTheThreadListReadsAHostedThread_REQ_ACP_007: a hosted thread's `agent` and
+// `egress_visibility` reach the panel; Umbral's own thread has a null agent and `observed`.
+func TestTheThreadListReadsAHostedThread_REQ_ACP_007(t *testing.T) {
+	t.Parallel()
+	var w wireSnapshot
+	raw := `{"seq":1,"focused":{"workspace_id":"w1"},"threads":[
+		{"id":"thr_h","agent":"opencode","egress_visibility":"unobserved","attention_state":"idle","state":"idle"},
+		{"id":"thr_o","agent":null,"egress_visibility":"observed","attention_state":"idle","state":"idle"}]}`
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		t.Fatal(err)
+	}
+	got := w.list().Threads
+	if len(got) != 2 || got[0].Agent != "opencode" || got[0].EgressVisibility != "unobserved" ||
+		got[1].Agent != "" || got[1].EgressVisibility != "observed" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// TestTheMcpListingReadsTheWiresNames_REQ_SEC_006: `mcp.server.tools`'s result of API §5.27's
+// shape becomes the listing the trust view shows, the schema as the JSON text sent; a wrong
+// field name would decode as empty and every fake-daemon test would pass through it.
+func TestTheMcpListingReadsTheWiresNames_REQ_SEC_006(t *testing.T) {
+	t.Parallel()
+	var w wireMcpListing
+	raw := `{"name":"gitlab","digest":"sha256:ab","tools":[{"name":"get_issue","description":"Reads.","input_schema":{"type":"object"}}]}`
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		t.Fatal(err)
+	}
+	got := w.listing()
+	if got.Name != "gitlab" || got.Digest != "sha256:ab" || len(got.Tools) != 1 ||
+		got.Tools[0] != (ports.McpTool{Name: "get_issue", Description: "Reads.", InputSchema: `{"type":"object"}`}) {
+		t.Fatalf("got %+v", got)
 	}
 }

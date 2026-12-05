@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -378,6 +377,7 @@ var domainErrors = map[string]int{
 	"VALIDATION_ERROR": -32602,
 	"NOT_FOUND":        -32002,
 	"TIMEOUT":          -32011,
+	"CONFLICT":         -32003,
 }
 
 // serveRecordingDaemon starts a socket that answers the handshake and the given methods and
@@ -392,8 +392,7 @@ func serveRecordingDaemon(t *testing.T, replies map[string]fakeReply) *recording
 		t.Fatalf("write the token: %v", err)
 	}
 
-	var lc net.ListenConfig
-	ln, err := lc.Listen(context.Background(), "unix", d.socket)
+	ln, err := listenFake(d.socket)
 	if err != nil {
 		t.Fatalf("listen on %s: %v", d.socket, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/store"
@@ -35,14 +36,14 @@ func (s *Server) registry() map[string]method {
 		methodHello:     {handle: handleHello, beforeHello: true, params: helloParams{}, result: helloResult{}},
 		"system.status": {handle: handleStatus, params: emptyResult{}, result: StatusResult{}},
 
-		// The configuration and its providers (API Spec §5.28). Interactive clients only:
-		// §2 gives `umb` limits.* and not config.*.
+		// The configuration and its providers (API Spec §5.28). config.get stays interactive-
+		// only; config.reload is widened to cli (still userOnly, REQ-CLI-010, REQ-ORC-004).
 		"config.get": {
 			handle: handleConfigGet, kinds: interactiveClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
 		"config.reload": {
-			handle: handleConfigReload, kinds: interactiveClients, available: configWired,
+			handle: handleConfigReload, userOnly: true, kinds: treeClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
 
@@ -50,6 +51,12 @@ func (s *Server) registry() map[string]method {
 		"model.list": {
 			handle: handleModelList, available: modelsWired,
 			params: listModelsParams{}, result: modelsResult{},
+		},
+		// How the router would order a class for a request's shape (API Spec §5.40); read-only,
+		// so `umb` may ask too.
+		"model.route": {
+			handle: handleModelRoute, available: routesWired,
+			params: ModelRouteParams{}, result: ModelRoute{},
 		},
 
 		// The frame limit's two narrow methods (REQ-OBS-005, REQ-CLI-007). Every client kind
@@ -67,9 +74,9 @@ func (s *Server) registry() map[string]method {
 
 		// session.* is not in the `cli` allowlist of API Spec §2: `umb` reads blocks and
 		// talks to threads, it does not drive terminals.
-		"session.create": {handle: handleSessionCreate, kinds: interactiveClients, available: hasSessions, params: createSessionParams{}, result: Session{}},
+		"session.create": {handle: handleSessionCreate, userOnly: true, kinds: interactiveClients, available: hasSessions, params: createSessionParams{}, result: Session{}},
 		"session.list":   {handle: handleSessionList, kinds: interactiveClients, available: hasSessions, params: emptyResult{}, result: sessionListResult{}},
-		"session.input":  {handle: handleSessionInput, kinds: interactiveClients, available: hasSessions, params: sessionInputParams{}, result: emptyResult{}},
+		"session.input":  {handle: handleSessionInput, userOnly: true, kinds: interactiveClients, available: hasSessions, params: sessionInputParams{}, result: emptyResult{}},
 		"session.resize": {handle: handleSessionResize, kinds: interactiveClients, available: hasSessions, params: sessionResizeParams{}, result: emptyResult{}},
 		"session.close":  {handle: handleSessionClose, kinds: interactiveClients, available: hasSessions, params: sessionIDParams{}, result: emptyResult{}},
 
@@ -127,9 +134,53 @@ func (s *Server) registry() map[string]method {
 		m.available = hasSkills
 		table[name] = m
 	}
+	for name, m := range pluginMethods() {
+		m.available = hasPlugins
+		m.capability = capabilityPlugins
+		table[name] = m
+	}
+	for name, m := range agentMethods() {
+		m.available = hasAgents
+		m.capability = capabilityAgentDetection
+		table[name] = m
+	}
+	for name, m := range worktreeMethods() {
+		m.available = hasWorktrees
+		table[name] = m
+	}
+	for name, m := range remoteMethods() {
+		m.available = hasRemotes
+		m.capability = capabilityFederation
+		table[name] = m
+	}
 	for name, m := range integrationMethods() {
 		m.available = hasIntegrations
 		m.capability = capabilityIntegrations
+		table[name] = m
+	}
+	for name, m := range authMethods() {
+		m.available = hasAuth
+		m.capability = capabilityAuth
+		table[name] = m
+	}
+	for name, m := range traceMethods() {
+		m.available = hasTraces
+		m.capability = capabilityTraces
+		table[name] = m
+	}
+	for name, m := range evalMethods() {
+		m.available = hasEvals
+		m.capability = capabilityEvals
+		table[name] = m
+	}
+	for name, m := range triggerMethods() {
+		m.available = hasTriggers
+		m.capability = capabilityTriggers
+		table[name] = m
+	}
+	for name, m := range backgroundMethods() {
+		m.available = hasBackground
+		m.capability = capabilityBackground
 		table[name] = m
 	}
 	return table
@@ -149,19 +200,19 @@ func workspaceMethods() map[string]method {
 		// API Spec §2 gives `cli` the tree, because `umb` addresses it (REQ-CLI-005), but
 		// not `pane.move`, which has no `umb` verb, and not session.*: `umb` arranges panes
 		// and never drives the PTY inside one.
-		"workspace.create": {handle: handleWorkspaceCreate, kinds: treeClients, params: createWorkspaceParams{}, result: workspaceCreateResult{}},
+		"workspace.create": {handle: handleWorkspaceCreate, userOnly: true, kinds: treeClients, params: createWorkspaceParams{}, result: workspaceCreateResult{}},
 		"workspace.list":   {handle: handleWorkspaceList, kinds: treeClients, params: emptyResult{}, result: workspaceListResult{}},
 		"workspace.focus":  {handle: handleWorkspaceFocus, kinds: treeClients, params: workspaceIDParams{}, result: workspaceResult{}},
 		"workspace.rename": {handle: handleWorkspaceRename, kinds: treeClients, params: workspaceRenameParams{}, result: workspaceResult{}},
 		"workspace.close":  {handle: handleWorkspaceClose, kinds: treeClients, params: workspaceCloseParams{}, result: closedResult{}},
 
-		"tab.create": {handle: handleTabCreate, kinds: treeClients, params: tabCreateParams{}, result: tabCreateResult{}},
+		"tab.create": {handle: handleTabCreate, userOnly: true, kinds: treeClients, params: tabCreateParams{}, result: tabCreateResult{}},
 		"tab.list":   {handle: handleTabList, kinds: treeClients, params: workspaceIDParams{}, result: tabListResult{}},
 		"tab.focus":  {handle: handleTabFocus, kinds: treeClients, params: tabParams{}, result: tabResult{}},
 		"tab.rename": {handle: handleTabRename, kinds: treeClients, params: tabRenameParams{}, result: tabResult{}},
 		"tab.close":  {handle: handleTabClose, kinds: treeClients, params: tabParams{}, result: closedResult{}},
 
-		"pane.split":  {handle: handlePaneSplit, kinds: treeClients, params: splitParams{}, result: paneSplitResult{}},
+		"pane.split":  {handle: handlePaneSplit, userOnly: true, kinds: treeClients, params: splitParams{}, result: paneSplitResult{}},
 		"pane.list":   {handle: handlePaneList, kinds: treeClients, params: tabParams{}, result: paneListResult{}},
 		"pane.get":    {handle: handlePaneGet, kinds: treeClients, params: paneParams{}, result: paneResult{}},
 		"pane.focus":  {handle: handlePaneFocus, kinds: treeClients, params: paneParams{}, result: paneResult{}},
@@ -172,7 +223,7 @@ func workspaceMethods() map[string]method {
 		// §2 lists `layouts` as a capability of its own, which is why these two are not
 		// folded into the workspace surface above.
 		"layout.export": {handle: handleLayoutExport, kinds: treeClients, params: layoutExportParams{}, result: Layout{}},
-		"layout.apply":  {handle: handleLayoutApply, kinds: treeClients, params: applyParams{}, result: layoutApplyResult{}},
+		"layout.apply":  {handle: handleLayoutApply, userOnly: true, kinds: treeClients, params: applyParams{}, result: layoutApplyResult{}},
 	}
 }
 
@@ -224,11 +275,15 @@ func handleHello(_ context.Context, c *conn, raw json.RawMessage) (any, error) {
 	c.limit.Store(limit)
 	c.authenticated = true
 	c.clientKind = kind
+	c.graphics = slices.Contains(params.Capabilities, capabilityGraphics)
 	c.interactive.Store(isInteractive(kind))
+	c.connectionID = store.NewID(store.PrefixConnection)
 	if isInteractive(kind) {
 		go c.writePosted()
 	}
-	c.connectionID = store.NewID(store.PrefixConnection)
+	go c.writeOutbox()
+	// Last: the dispatcher reads the connection's fields once this is set.
+	c.notifiable.Store(true)
 
 	return helloResult{
 		DaemonVersion:   c.server.cfg.DaemonVersion,
@@ -265,5 +320,17 @@ func handleStatus(ctx context.Context, c *conn, _ json.RawMessage) (any, error) 
 		status = reported
 	}
 	status.Frames = c.server.framesNow()
+	status.Sandbox = c.server.sandboxStatus()
 	return status, nil
 }
+
+// sandboxStatus is the configured sandbox state; one never configured cannot confine.
+func (s *Server) sandboxStatus() SandboxStatus {
+	if s.cfg.Sandbox.State == "" {
+		return SandboxStatus{State: SandboxUnavailable, Reason: sandboxNotConfigured}
+	}
+	return s.cfg.Sandbox
+}
+
+// sandboxNotConfigured is the reason of a daemon built with no sandbox wired in.
+const sandboxNotConfigured = "not_configured"

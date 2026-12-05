@@ -1,0 +1,60 @@
+package fyneapp
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/ecrespo/umbral/internal/desktop"
+)
+
+// BridgeClient is the narrow RPC and terminal surface satisfied by *internal/desktop.Bridge
+// and by fake bridges in headless tests.
+type BridgeClient interface {
+	Call(method string, params json.RawMessage) (json.RawMessage, error)
+	Attach(sessionID string, cols, rows int) error
+	Detach(sessionID string) error
+	Input(sessionID, data string) error
+	Resize(sessionID string, cols, rows int) error
+	Threads(workspaceID string) ([]desktop.ThreadRow, error)
+	McpTools(name string) (desktop.McpListing, error)
+	TrustMcp(name, digest string) (json.RawMessage, error)
+	AuthStatus() ([]desktop.ProviderAuthView, error)
+	AuthSetKey(providerID, secret string) error
+	AuthDeleteKey(providerID string) error
+	AuthStartOAuth(providerID string) (desktop.OAuthFlowView, error)
+	AuthOAuthStatus(flowID string) (desktop.OAuthFlowView, error)
+	AuthCancelOAuth(flowID string) error
+	AuthLogout(providerID string) error
+	ProviderTest(providerID string) (desktop.ProviderTestResult, error)
+	ConfigReload() error
+	TraceList(limit int) ([]desktop.TraceTurnView, error)
+	TraceGet(traceID string) (desktop.TraceDetailView, error)
+	TraceAnnotate(traceID, label string, score *float64, comment string) (desktop.TraceAnnotationView, error)
+	EvalCaseFromTrace(dataset, traceID, caseName string) (string, error)
+	EvalListRuns(dataset string, limit int) ([]desktop.EvalRunView, error)
+	EvalCompare(baselineRunID, candidateRunID string) (desktop.EvalComparisonView, error)
+}
+
+func callJSON(b BridgeClient, method string, params, out any) error {
+	var rawParams json.RawMessage
+	if params == nil {
+		rawParams = json.RawMessage(`{}`)
+	} else {
+		enc, err := json.Marshal(params)
+		if err != nil {
+			return fmt.Errorf("encode %s params: %w", method, err)
+		}
+		rawParams = enc
+	}
+	resp, err := b.Call(method, rawParams)
+	if err != nil {
+		return err
+	}
+	if out == nil || len(resp) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(resp, out); err != nil {
+		return fmt.Errorf("decode %s result: %w", method, err)
+	}
+	return nil
+}

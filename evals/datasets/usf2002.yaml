@@ -1,0 +1,69 @@
+name: usf2-002-baseline
+description: >-
+  Declarative baseline dataset for Umbral US-F2-002 (multi-step change under local models).
+  Guards against malformed-tool-call retry storms and 10-minute timeout loops (runs 3 & 7).
+cases:
+  - name: usf2-002-multi-step-verified
+    input:
+      prompt: "Locate the handler, update its validation logic, add a regression test, and run go test ./..."
+      mode: auto-edit
+      trajectory:
+        - role: user
+          content: "Locate the handler, update its validation logic, add a regression test, and run go test ./..."
+        - role: assistant
+          content: "Locating handler and tests."
+          tool_calls:
+            - id: tc_1
+              type: function
+              function:
+                name: search_files
+                arguments: '{"pattern":"Validate"}'
+            - id: tc_2
+              type: function
+              function:
+                name: edit_file
+                arguments: '{"path":"handler.go"}'
+            - id: tc_3
+              type: function
+              function:
+                name: edit_file
+                arguments: '{"path":"handler_test.go"}'
+            - id: tc_4
+              type: function
+              function:
+                name: run_command
+                arguments: '{"cmd":"go test ./..."}'
+        - role: assistant
+          content: "Validation updated and regression tests pass."
+    reference_trajectory:
+      - role: assistant
+        content: ""
+        tool_calls:
+          - id: ref_1
+            type: function
+            function:
+              name: search_files
+              arguments: '{"pattern":"Validate"}'
+          - id: ref_2
+            type: function
+            function:
+              name: edit_file
+              arguments: '{"path":"handler.go"}'
+          - id: ref_3
+            type: function
+            function:
+              name: run_command
+              arguments: '{"cmd":"go test ./..."}'
+    graders:
+      - name: trajectory-superset
+        kind: trajectory
+        config:
+          mode: superset
+          tool_args_match_mode: subset
+          overrides:
+            run_command:
+              regex_keys:
+                cmd: "^go test"
+      - name: zero-egress
+        kind: zero_egress
+    tags: [usf2-002, tool-repair, baseline]

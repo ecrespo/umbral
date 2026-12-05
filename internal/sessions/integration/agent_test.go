@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -351,5 +353,193 @@ func dumpThreadPTY(t *testing.T, h *harness, threadID string) {
 			data = data[len(data)-3000:]
 		}
 		t.Logf("the thread's screen (%s): %q", s.ID, data)
+	}
+}
+
+// TestAThreadsPTYFollowsItsCwd_REQ_WT_002: the thread's PTY is its own while its cwd stays the
+// same, and when the cwd changes — the thread moved into its worktree, or back out — the old
+// shell is closed and the next command runs in a new one started there.
+func TestAThreadsPTYFollowsItsCwd_REQ_WT_002(t *testing.T) {
+	h := newHarness(t)
+	repo, worktree := t.TempDir(), t.TempDir()
+	threadID := thread(t, h, repo)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	first, err := h.RunForThread(ctx, threadID, repo, `pwd`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := h.RunForThread(ctx, threadID, repo, `cd /; pwd`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Block.SessionID != first.Block.SessionID {
+		t.Fatal("one cwd, two PTYs")
+	}
+	moved, err := h.RunForThread(ctx, threadID, worktree, `pwd`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Block.SessionID == first.Block.SessionID {
+		t.Fatal("the thread's new cwd reused the old PTY")
+	}
+	if !strings.Contains(moved.Output, worktree) {
+		t.Fatalf("the command ran in %q, want %s", moved.Output, worktree)
+	}
+	old, err := h.Get(t.Context(), first.Block.SessionID)
+	if err != nil || old.State != domain.StateExited {
+		t.Fatalf("the old PTY is %+v (%v), want exited", old.State, err)
+	}
+}
+
+// TestAgentShellsAreKnown_REQ_ORC_004: the daemon knows which shells are an agent's terminal —
+// a thread's live PTY — so the API can refuse what such a terminal may not ask; a user's own
+// pane is not one, and a thread's closed PTY no longer is.
+func TestAgentShellsAreKnown_REQ_ORC_004(t *testing.T) {
+	h := newHarness(t)
+	cwd := t.TempDir()
+	threadID := thread(t, h, cwd)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	user, err := h.Create(ctx, domain.CreateParams{CWD: cwd, Size: domain.Size{Cols: 80, Rows: 24}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.RunForThread(ctx, threadID, cwd, `echo $$`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentPID, ok := h.ShellPID(run.Block.SessionID)
+	if !ok || !strings.Contains(run.Output, strconv.Itoa(agentPID)) {
+		t.Fatalf("the thread's shell is pid %d (%v), and said %q", agentPID, ok, run.Output)
+	}
+	userPID, _ := h.ShellPID(user.ID)
+	shells := h.AgentShellPIDs()
+	if !slices.Contains(shells, agentPID) || slices.Contains(shells, userPID) {
+		t.Fatalf("agent shells %v: want the thread's %d and not the user's %d", shells, agentPID, userPID)
+	}
+
+	if err := h.Close(ctx, run.Block.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for slices.Contains(h.AgentShellPIDs(), agentPID) {
+		if time.Now().After(deadline) {
+			t.Fatal("a closed thread PTY is still an agent's terminal")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestAZshThreadKeepsAnUnterminatedLastLine_REQ_AGT_007: zsh's PROMPT_SP writes a mark, spaces
+// and a carriage return before each prompt, which erased a last line printed without a
+// newline from what run_command returned. A session the daemon owns for a thread turns the
+// option off after the user's rc, so `printf x` comes back as `x`; a user's own zsh pane keeps
+// the option (delta `2026-10-zsh-prompt-sp`, Q9 of `2026-10-hrd02-open-questions`).
+func TestAZshThreadKeepsAnUnterminatedLastLine_REQ_AGT_007(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skipf("zsh is not installed: %v", err)
+	}
+	h := newHarnessForShell(t, "zsh", func(c *sessions.Config) { c.DefaultShell = zsh })
+	cwd := t.TempDir()
+	threadID := thread(t, h, cwd)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	run, err := h.RunForThread(ctx, threadID, cwd, "printf x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(run.Output, "\r\n"); got != "x" {
+		t.Errorf("printf x in a zsh thread returned %q, want %q", run.Output, "x")
+	}
+	opt, err := h.RunForThread(ctx, threadID, cwd, "echo promptsp=$options[promptsp]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(opt.Output, "promptsp=off") {
+		t.Errorf("the thread's zsh reports %q, want PROMPT_SP off", opt.Output)
+	}
+
+	pane := h.create(t, domain.CreateParams{ShellIntegration: true})
+	waitUntilArmed(t, h, pane.ID)
+	typeCommand(t, h, pane.ID, "echo pane-promptsp=$options[promptsp]")
+	if !waitForScreen(t, h, pane.ID, "pane-promptsp=on") {
+		t.Error("a user's zsh pane lost PROMPT_SP")
+	}
+}
+
+// TestAZshThreadKeepsPromptSPOffUnderAFramework_REQ_AGT_007: a prompt framework that turns
+// PROMPT_SP back on from its own precmd hook, every prompt, does not bring the lost last line
+// back — neither one its rc registers nor one a lazy loader appends after the bootstrap's own
+// hook at the first prompt.
+func TestAZshThreadKeepsPromptSPOffUnderAFramework_REQ_AGT_007(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skipf("zsh is not installed: %v", err)
+	}
+	for name, rcText := range map[string]string{
+		"registered by the rc": "setopt PROMPT_SP\nautoload -Uz add-zsh-hook\n__framework() { setopt PROMPT_SP }\nadd-zsh-hook precmd __framework\n",
+		"appended late": "autoload -Uz add-zsh-hook\n__late() { setopt PROMPT_SP }\n" +
+			"__defer() { precmd_functions+=(__late); add-zsh-hook -d precmd __defer }\nadd-zsh-hook precmd __defer\n",
+	} {
+		t.Run(name, func(t *testing.T) { zshFrameworkRun(t, zsh, rcText) })
+	}
+}
+
+func zshFrameworkRun(t *testing.T, zsh, rcText string) {
+	rc := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rc, ".zshrc"), []byte(rcText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZDOTDIR", rc)
+	h := newHarnessForShell(t, "zsh", func(c *sessions.Config) { c.DefaultShell = zsh })
+	cwd := t.TempDir()
+	threadID := thread(t, h, cwd)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	for range 3 {
+		run, err := h.RunForThread(ctx, threadID, cwd, "printf x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimRight(run.Output, "\r\n"); got != "x" {
+			t.Fatalf("printf x under a framework returned %q, want %q", run.Output, "x")
+		}
+	}
+}
+
+// TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005: a session the daemon owns for a thread turns
+// zsh's interactive_comments on after the user's rc, so a line reads there as the destructive
+// floor's bash parser reads it: `true # ; echo ran-hash` runs no second command (T-HRD-25, lead
+// L02 of the 2026-11-30 audit; the floor also reads the line as a zsh without the option would).
+func TestAZshThreadReadsCommentsAsBashDoes_REQ_SEC_005(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skipf("zsh is not installed: %v", err)
+	}
+	h := newHarnessForShell(t, "zsh", func(c *sessions.Config) { c.DefaultShell = zsh })
+	cwd := t.TempDir()
+	threadID := thread(t, h, cwd)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+
+	run, err := h.RunForThread(ctx, threadID, cwd, "true # ; echo ran-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(run.Output, "ran-hash") {
+		t.Errorf("the thread's zsh ran what bash reads as a comment: %q", run.Output)
+	}
+	opt, err := h.RunForThread(ctx, threadID, cwd, "echo ic=$options[interactivecomments]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(opt.Output, "ic=on") {
+		t.Errorf("the thread's zsh reports %q, want interactive_comments on", opt.Output)
 	}
 }

@@ -257,6 +257,29 @@ type ApplyLayoutParams struct {
 	TabLabel    string
 	Root        *Node
 	Focus       bool
+	// ApplyEnv is the user's explicit consent to the layout's env (`apply_env`, `umb layout
+	// apply --with-env`). Without it every pane's env is dropped: a start-up variable such as
+	// PROMPT_COMMAND, ENV or LD_PRELOAD would run in the shell before any Enter, which
+	// REQ-TERM-011's consent does not cover (delta `2026-11-security-audit`, decision 5).
+	ApplyEnv bool
+}
+
+// EnvDroppedWarning says a layout's env was not applied, and how to apply it.
+const EnvDroppedWarning = "the layout's env was not applied: its variables could run code as each shell starts; apply it again with apply_env (umb layout apply --with-env) to set them"
+
+// WithoutEnv is a copy of the tree with every pane's env dropped, and whether any pane had one.
+// The caller's tree is not changed.
+func (n *Node) WithoutEnv() (*Node, bool) {
+	if n == nil {
+		return nil, false
+	}
+	cp := *n
+	dropped := len(cp.Env) > 0
+	cp.Env = nil
+	var d1, d2 bool
+	cp.First, d1 = n.First.WithoutEnv()
+	cp.Second, d2 = n.Second.WithoutEnv()
+	return &cp, dropped || d1 || d2
 }
 
 // Applied is what `layout.apply` returns: the tab it built, its panes in tree order, and

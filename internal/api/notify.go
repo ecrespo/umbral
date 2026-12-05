@@ -4,11 +4,15 @@ import (
 	"context"
 	"log/slog"
 
+	aaiports "github.com/ecrespo/umbral/internal/activeai/ports"
+
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
+	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
+	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 
 	"github.com/ecrespo/umbral/internal/bus"
@@ -42,6 +46,7 @@ var dispatchedKinds = []bus.Kind{
 	sessports.KindBlockStarted,
 	sessports.KindBlockUpdated,
 	sessports.KindBlockClosed,
+	aaiports.KindBlockSuggestion,
 	wsports.KindWorkspaceCreated,
 	wsports.KindWorkspaceUpdated,
 	wsports.KindWorkspaceClosed,
@@ -62,10 +67,13 @@ var dispatchedKinds = []bus.Kind{
 	agentsports.KindApprovalRequested,
 	agentsports.KindAttentionChanged,
 	agentsports.KindThreadStalled,
+	agentsports.KindThreadPlanUpdated,
 	ctxports.KindSkillChanged,
+	plgports.KindPluginChanged,
 	mcpports.KindServerState,
 	intports.KindPaneStateChanged,
 	secports.KindRuleUpdateRejected,
+	remoteports.KindHostState,
 }
 
 // Notify forwards module events to connected clients as JSON-RPC notifications
@@ -138,6 +146,8 @@ func toNotification(event bus.Event) (string, any) {
 		}
 	case sessports.BlockClosed:
 		return "block.closed", toWireBlock(e.Block)
+	case aaiports.BlockSuggestion:
+		return "block.suggestion", blockSuggestionPayload{BlockID: e.BlockID, SessionID: e.SessionID, Text: e.Text, Model: e.Model}
 
 	// The workspace tree's kinds are already the §6 method names, so the event carries its
 	// own method and only the payload has to be built.
@@ -179,8 +189,12 @@ func toNotification(event bus.Event) (string, any) {
 		return "thread.attention_changed", attentionChangedPayload{ThreadID: e.ThreadID, AttentionState: e.AttentionState}
 	case ctxports.SkillChanged:
 		return "skill.changed", skillChangedPayload{Name: e.Name, Change: e.Change}
+	case plgports.PluginChanged:
+		return "plugin.changed", pluginChangedPayload{Name: e.Name, Change: e.Change}
 	case agentsports.ThreadStalled:
 		return "thread.stalled", threadStalledPayload{ThreadID: e.ThreadID, TurnID: e.TurnID, IdleMS: e.IdleMS, LastEvent: e.LastEvent}
+	case agentsports.ThreadPlanUpdated:
+		return "thread.plan_updated", threadPlanResult{ThreadID: e.ThreadID, Steps: e.Steps}
 	case agentsports.ContextCompacted:
 		return "context.compacted", contextCompactedPayload{ThreadID: e.ThreadID, BeforeTokens: e.BeforeTokens, AfterTokens: e.AfterTokens}
 	case mcpports.ServerState:
@@ -189,6 +203,8 @@ func toNotification(event bus.Event) (string, any) {
 		return "pane.state_changed", paneStateChangedPayload{
 			PaneID: e.PaneID, AttentionState: string(e.AttentionState), StateSource: emptyAsNull(e.StateSource),
 		}
+	case remoteports.HostState:
+		return notificationRemoteStateChanged, remoteStatePayload{Name: e.Name, State: string(e.State), LastError: emptyAsNull(e.LastError)}
 	case secports.RuleUpdateRejected:
 		return "rules.update_rejected", ruleUpdateRejectedPayload{Reason: string(e.Reason), Version: e.Version, Source: e.Source}
 
@@ -219,7 +235,9 @@ func (s *Server) dispatchOutput(output sessports.SessionOutput) {
 	}
 }
 
-// broadcast sends a notification to every connection that completed the handshake.
+// broadcast queues a notification for every connection that completed the handshake. It
+// never writes a socket itself: each connection's writer does, so a client that stops reading
+// holds up only itself, and is closed once it is a queue limit behind (REQ-API-006).
 func (s *Server) broadcast(method string, params any, seq uint64) {
 	s.mu.Lock()
 	conns := make([]*conn, 0, len(s.conns))
@@ -229,10 +247,10 @@ func (s *Server) broadcast(method string, params any, seq uint64) {
 	s.mu.Unlock()
 
 	for _, c := range conns {
-		if !c.authenticated {
+		if !c.notifiable.Load() {
 			continue
 		}
-		c.notify(method, params, seq)
+		c.enqueue(method, params, seq)
 	}
 }
 

@@ -29,6 +29,13 @@ type Previewer interface {
 	Preview(ctx context.Context, env domain.Env, input json.RawMessage) (string, error)
 }
 
+// Partial is a Previewer that can run with only some hunks of its preview applied: the ones the
+// user accepted (REQ-DSK-002, delta `2026-10-hunks-file-tree`, decision 4). keep holds their ids.
+type Partial interface {
+	Previewer
+	RunHunks(ctx context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error)
+}
+
 // Registry is the tools the agent runtime offers the model (REQ-AGT-002).
 type Registry interface {
 	// Specs lists every tool, ordered by name.
@@ -51,4 +58,33 @@ type EgressLog interface {
 // SKILL.md when file is empty, or one file of its stored bundle, never anything outside it.
 type SkillReader interface {
 	ReadSkill(ctx context.Context, name, file string) ([]byte, error)
+}
+
+// PlanUpdater persists a thread's structured plan checklist from the built-in `plan_update`
+// tool (REQ-HRN-006).
+type PlanUpdater interface {
+	UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error
+}
+
+// SubagentRequest configures a scoped child thread launched by `delegate_subagent` (REQ-HRN-007).
+type SubagentRequest struct {
+	ParentThreadID string
+	Title          string
+	Prompt         string
+	Mode           string
+	MaxSteps       int
+	BudgetTokens   int64
+}
+
+// SubagentResult returns the distilled summary and taint flag from a child thread.
+type SubagentResult struct {
+	ChildThreadID string
+	StopReason    string
+	Summary       string
+	Tainted       bool
+}
+
+// SubagentRunner executes a scoped child thread on behalf of `delegate_subagent` (REQ-HRN-007).
+type SubagentRunner interface {
+	DelegateSubagent(ctx context.Context, req SubagentRequest) (SubagentResult, error)
 }

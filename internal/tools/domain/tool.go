@@ -17,6 +17,10 @@ type Spec struct {
 	Name        string
 	Description string
 	Risk        secdomain.Risk
+	// ReadOnlyCalls lets the tool decide a call that only reads as ReadOnly: terminal_interact's
+	// read_screen and wait_for type nothing (delta `2026-10-terminal-interact`, decision 3). The
+	// tool is still listed, and exposed, by Risk.
+	ReadOnlyCalls bool
 	// InputSchema is a JSON Schema object (draft 2020-12).
 	InputSchema map[string]any
 }
@@ -27,10 +31,18 @@ type Env struct {
 	ThreadID  string
 	Cwd       string
 	WriteRoot string
+	// FullAuto says the turn that makes this call decides under `full-auto`, as it read once
+	// at its start. A tool that runs commands tells the terminal, which confines the shell
+	// where a sandbox enforces (REQ-SBX-006): what the policy let run unasked and what the
+	// kernel bounds are then decided from the same reading.
+	FullAuto bool
 	// Target is set by the registry to the target the grant was checked against, with its
 	// links resolved at that check. A writer writes there and resolves nothing again, so a
 	// link swapped in since fails the write instead of redirecting it.
 	Target string
+	// ProgramInput is the grant's action's: its Target is keys to a program, not a shell
+	// line (terminal_interact).
+	ProgramInput bool
 }
 
 // Result is what a tool returns to the model. Summary is the one line `tool_calls.
@@ -43,6 +55,30 @@ type Result struct {
 	Tainted bool
 }
 
+// TaintedError is a failure whose text came from outside the user's machine and control — a
+// server's redirect URL quoted by an HTTP client's error — so the turn that reads it is tainted
+// as by a Result's Tainted, while the call is still recorded as failed (T-HRD-32). Make one
+// with Taint; IsTainted reads it by value or by pointer.
+type TaintedError struct{ Err error }
+
+func (e TaintedError) Error() string { return e.Err.Error() }
+func (e TaintedError) Unwrap() error { return e.Err }
+
+// Taint marks err as carrying outside text; nil stays nil.
+func Taint(err error) error {
+	if err == nil {
+		return nil
+	}
+	return TaintedError{Err: err}
+}
+
+// IsTainted reports whether err, or an error it wraps, carries outside text.
+func IsTainted(err error) bool {
+	var te TaintedError
+	var pte *TaintedError
+	return errors.As(err, &te) || errors.As(err, &pte)
+}
+
 // Grant is the policy decision a call runs under, and the action it was decided on. The
 // registry recomputes the call's action and refuses the call unless it is that one and the
 // decision allows it: a grant cannot be carried to another call, nor survive a target that
@@ -52,6 +88,9 @@ type Grant struct {
 	Action   secdomain.Action
 	Decision secdomain.Decision
 	Approved bool
+	// Hunks are the ids of the hunks of the call's diff the user accepted, nil when the call
+	// was approved whole (delta `2026-10-hunks-file-tree`, decision 4).
+	Hunks []string
 }
 
 // Allows reports whether the grant lets the call run: the policy allowed it, or it asked and

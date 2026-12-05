@@ -261,3 +261,21 @@ func TestUmbralIDsAreNeverRedacted(t *testing.T) {
 		t.Error("no id crossed the other thresholds; this test proves nothing about the id filter")
 	}
 }
+
+func TestRedactCatchesXAIKey_REQ_SEC_019(t *testing.T) {
+	t.Parallel()
+
+	sample := "xai-" + "AbCdEf0123456789GhIjKlMnOpQrStUvWxYz"
+	got := Redact("Authorization: Bearer " + sample)
+	if strings.Contains(got.Text, "AbCdEf0123") {
+		t.Fatalf("xai key survived redaction: %s", got.Text)
+	}
+	if got.Counts["xai_key"] != 1 || !strings.Contains(got.Text, "[REDACTED:xai_key]") {
+		t.Fatalf("want xai_key count 1 and [REDACTED:xai_key], got counts=%v text=%q", got.Counts, got.Text)
+	}
+	// Short prefix should not trigger false positive.
+	safe := Redact("model xai-grok-3")
+	if safe.Counts["xai_key"] != 0 {
+		t.Fatalf("non-secret model name triggered xai_key: %v", safe.Counts)
+	}
+}

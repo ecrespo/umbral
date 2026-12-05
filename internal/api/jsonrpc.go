@@ -90,6 +90,12 @@ type errorData struct {
 	LimitBytes *int64 `json:"limit_bytes,omitempty"`
 	// LastState is set only on TIMEOUT: what the wait last observed (REQ-AUT-004).
 	LastState *string `json:"last_state,omitempty"`
+	// Reason names why a worktree request was refused, on VALIDATION_ERROR and CONFLICT; Paths
+	// are a conflicting squash's paths and Output git's error output, at most 4 KiB, for a
+	// commit that failed (REQ-WT-004).
+	Reason string   `json:"reason,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
+	Output string   `json:"output,omitempty"`
 }
 
 // ErrorField explains which field of the request was wrong.
@@ -104,6 +110,10 @@ type helloParams struct {
 	ClientKind      string `json:"client_kind"`
 	ClientVersion   string `json:"client_version"`
 	ProtocolVersion int    `json:"protocol_version"`
+	// Capabilities are the client's own, optional: today only `graphics`, which asks for a
+	// pane's Kitty graphics escapes as they came (API Spec §5.1, REQ-PLG-003). A value the
+	// daemon does not know is ignored, so a newer client meets an older daemon.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // helloResult is the handshake reply.
@@ -128,7 +138,30 @@ type StatusResult struct {
 	// Frames is how close traffic has come to the frame limit this run (REQ-OBS-005). The
 	// daemon fills it; a StatusFunc leaves it alone.
 	Frames Frames `json:"frames"`
+	// Sandbox is the sandbox around hosted agents on this system (REQ-SBX-003). The daemon
+	// fills it from its configuration; a StatusFunc leaves it alone.
+	Sandbox SandboxStatus `json:"sandbox"`
 }
+
+// SandboxStatus is `sandbox` of system.status.
+type SandboxStatus struct {
+	// State is `enforcing`, `unavailable` — this system cannot confine, a degraded mode — or
+	// `off`, the user's `[sandbox] mode = "off"`.
+	State string `json:"state"`
+	// Mechanism names what enforces it, `landlock`; absent unless enforcing.
+	Mechanism string `json:"mechanism,omitempty"`
+	// Reason says why it is not enforcing — `landlock_unavailable`, `landlock_too_old`,
+	// `unsupported_arch`, `unsupported_os`, `no_helper`, `not_configured`, `config` — and is
+	// absent when it is.
+	Reason string `json:"reason,omitempty"`
+}
+
+// The values of SandboxStatus.State.
+const (
+	SandboxEnforcing   = "enforcing"
+	SandboxUnavailable = "unavailable"
+	SandboxOff         = "off"
+)
 
 // ProviderStatus is one model provider's health in system.status.
 type ProviderStatus struct {

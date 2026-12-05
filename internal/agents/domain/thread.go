@@ -6,6 +6,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
@@ -31,10 +32,33 @@ const (
 	StopCancelled       StopReason = "cancelled"
 	StopMaxSteps        StopReason = "max_steps"
 	StopBudget          StopReason = "budget"
+	StopDoomLoop        StopReason = "doom_loop"
 	StopToolError       StopReason = "tool_error"
 	StopProviderError   StopReason = "provider_error"
 	StopStorageError    StopReason = "storage_error"
 	StopContextOverflow StopReason = "context_overflow"
+	// StopAgentError is an ACP agent that exited, sent something that is not ACP, or fell
+	// silent (REQ-ACP-006).
+	StopAgentError StopReason = "agent_error"
+)
+
+// Egress visibility (`threads.egress_visibility`, REQ-ACP-007): whether Umbral sees the
+// thread's network traffic. Umbral's own agent's is all its own model calls and `fetch_url`;
+// a hosted ACP agent's process sends what it likes.
+const (
+	EgressObserved   = "observed"
+	EgressUnobserved = "unobserved"
+	// EgressConfined is never stored: it is what a hosted thread whose network profile is
+	// NetworkConfined reads on the wire (delta `2026-11-model-relay`, Q3).
+	EgressConfined = "confined"
+)
+
+// Network profile (`threads.network_profile`, REQ-ACP-007): whether the thread's hosted agent
+// was launched last with a network the sandbox enforces — its relay's port and its own, nothing
+// else (REQ-SBX-008, REQ-SBX-009).
+const (
+	NetworkOpen     = "open"
+	NetworkConfined = "confined"
 )
 
 // Model classes (`threads.model_class`).
@@ -48,6 +72,30 @@ const (
 	DefaultModelClass   = "code"
 	MaxMessageChars     = 100000
 )
+
+// PlanStep is one structured item in a thread's persisted checklist (`threads.plan_json`,
+// REQ-HRN-006).
+type PlanStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // pending | in_progress | done | blocked
+	Notes  string `json:"notes,omitempty"`
+}
+
+// ValidatePlan enforces REQ-HRN-006 invariants on a thread's structured plan checklist.
+func ValidatePlan(steps []PlanStep) error {
+	for i, s := range steps {
+		if strings.TrimSpace(s.Title) == "" {
+			return fmt.Errorf("%w: plan step %d title must not be empty", ErrValidation, i)
+		}
+		switch s.Status {
+		case "pending", "in_progress", "done", "blocked":
+		default:
+			return fmt.Errorf("%w: plan step %d invalid status %q", ErrValidation, i, s.Status)
+		}
+	}
+	return nil
+}
 
 // Thread is API §4's Thread.
 type Thread struct {
@@ -69,6 +117,50 @@ type Thread struct {
 	// Stalled is true while the thread's running turn is marked stalled (REQ-AUT-008). It is
 	// the runtime's, never stored: it describes a turn of this daemon run.
 	Stalled bool
+	// Queued is true while the thread's turn is accepted but held for a slot under
+	// `[agents] max_concurrent_turns` (REQ-ORC-002). The thread is `running` meanwhile.
+	Queued bool
+	// FullAuto is the thread's `full_auto` flag (REQ-ORC-004): its turns decide under
+	// `full-auto` while its worktree is active, and under Mode otherwise. Mode is the mode the
+	// thread returns to when the flag clears.
+	FullAuto bool
+	// WorkspaceID is the workspace the thread was created in, "" for none (REQ-ORC-003).
+	WorkspaceID string
+	// WorktreeID is the last worktree made for the thread, whatever its state now, "" for none.
+	// Whether the thread runs in it is the worktree's state: only an active one is used.
+	WorktreeID string
+	// WorktreeRefusal is git's refusal of the worktree thread.create asked for (REQ-WT-008): the
+	// thread was made without one and works in its own directory. Set by Create only, never
+	// stored.
+	WorktreeRefusal error
+	// Agent is the `[[acp.agents]]` entry hosting the thread, "" for Umbral's own agent
+	// (REQ-ACP-001); EgressVisibility is EgressUnobserved for such a thread (REQ-ACP-007).
+	Agent            string
+	EgressVisibility string
+	// NetworkProfile is NetworkOpen or NetworkConfined, written at each launch of the thread's
+	// hosted agent.
+	NetworkProfile string
+	// AgentUnavailable is why thread.create could not start the thread's agent once the
+	// thread was written; the next thread.send tries again. Set by Create only, never stored.
+	AgentUnavailable error
+	// ParentThreadID names the parent thread for subagents and forked threads (REQ-HRN-007/008).
+	ParentThreadID string
+	// Plan holds the structured checklist persisted in `threads.plan_json` (REQ-HRN-006).
+	Plan []PlanStep
+	// HarnessProfile names the active harness profile (REQ-HRN-001).
+	HarnessProfile string
+}
+
+// WireEgress is the thread's `egress_visibility` as clients read it: `confined` for a hosted
+// thread whose agent was given a network the sandbox enforces, else the stored value.
+func (t Thread) WireEgress() string {
+	if t.EgressVisibility == EgressUnobserved && t.NetworkProfile == NetworkConfined {
+		return EgressConfined
+	}
+	if t.EgressVisibility == "" {
+		return EgressObserved
+	}
+	return t.EgressVisibility
 }
 
 // CreateParams is thread.create's input (API §5.19).
@@ -81,12 +173,32 @@ type CreateParams struct {
 	Ephemeral    bool
 	MaxSteps     int
 	BudgetTokens int64
+	// Workspace is the workspace the thread belongs to, "" for none (REQ-ORC-003).
+	Workspace string
+	// Worktree makes the thread's worktree with it (REQ-WT-001): a thread git refuses one to
+	// is not created.
+	Worktree bool
+	// Agent hosts the thread in an `[[acp.agents]]` entry instead of Umbral's own agent
+	// (REQ-ACP-001).
+	Agent string
+	// ParentThreadID links a child subagent or forked thread to its parent (REQ-HRN-007/008).
+	ParentThreadID string
+	// HarnessProfile names the active harness profile; empty defaults to "default".
+	HarnessProfile string
 }
 
 // Validate fills the defaults and checks the bounds.
 func (p CreateParams) Validate() (CreateParams, error) {
 	if p.Mode == "" {
 		p.Mode = secdomain.ModeNormal
+	}
+	if p.Mode == secdomain.ModeFullAuto {
+		// A new thread's worktree is not active until thread.create has made it; full-auto is
+		// entered afterwards with thread.update (delta `2026-10-full-auto`).
+		return p, fmt.Errorf("%w: a thread enters full-auto with thread.update once its worktree is active", ErrValidation)
+	}
+	if p.Agent != "" && (p.Model != "" || p.ModelClass != "") {
+		return p, fmt.Errorf("%w: an ACP thread's model is its agent's: model and model_class are not set with agent", ErrValidation)
 	}
 	if !validMode(p.Mode) {
 		return p, fmt.Errorf("%w: mode %q is not ask, normal or auto-edit", ErrValidation, p.Mode)
@@ -97,7 +209,7 @@ func (p CreateParams) Validate() (CreateParams, error) {
 	if !modelClasses[p.ModelClass] {
 		return p, fmt.Errorf("%w: model_class %q is not fast, code or plan", ErrValidation, p.ModelClass)
 	}
-	if p.Cwd == "" || !strings.HasPrefix(p.Cwd, "/") {
+	if !filepath.IsAbs(p.Cwd) {
 		return p, fmt.Errorf("%w: cwd must be an absolute path", ErrValidation)
 	}
 	if p.MaxSteps == 0 {
@@ -119,7 +231,18 @@ func validMode(m secdomain.Mode) bool {
 	return m == secdomain.ModeAsk || m == secdomain.ModeNormal || m == secdomain.ModeAutoEdit
 }
 
-// UpdateParams is thread.update's input (API §5.22); nil leaves a field as it is.
+// WireMode is the mode API §4 reports: `full-auto` while the flag is set, the thread's own mode
+// otherwise.
+func (t Thread) WireMode() secdomain.Mode {
+	if t.FullAuto {
+		return secdomain.ModeFullAuto
+	}
+	return t.Mode
+}
+
+// UpdateParams is thread.update's input (API §5.22); nil leaves a field as it is. A Mode of
+// full-auto sets the thread's flag and leaves its own mode; any other Mode sets the mode and
+// clears the flag.
 type UpdateParams struct {
 	Mode  *secdomain.Mode
 	Model *string
@@ -128,8 +251,8 @@ type UpdateParams struct {
 
 // Validate checks the fields present.
 func (p UpdateParams) Validate() error {
-	if p.Mode != nil && !validMode(*p.Mode) {
-		return fmt.Errorf("%w: mode %q is not ask, normal or auto-edit", ErrValidation, *p.Mode)
+	if p.Mode != nil && *p.Mode != secdomain.ModeFullAuto && !validMode(*p.Mode) {
+		return fmt.Errorf("%w: mode %q is not ask, normal, auto-edit or full-auto", ErrValidation, *p.Mode)
 	}
 	return nil
 }
@@ -138,6 +261,10 @@ func (p UpdateParams) Validate() error {
 var (
 	ErrNotFound   = errors.New("not found")
 	ErrValidation = errors.New("invalid parameters")
+	// ErrTurnRunning is a worktree change asked of a thread whose turn is running: its turn
+	// keeps the directory and write root it started with (delta `2026-10-worktree-engine`,
+	// decision 19). It is a conflict.
+	ErrTurnRunning = fmt.Errorf("%w: a worktree change waits for the turn to end", ErrConflict)
 	// ErrConflict is a thread.send while a turn runs, or a mode change during one.
 	ErrConflict = errors.New("a turn is running")
 	// ErrBudgetExceeded is a thread.send on a thread that has spent its token budget or its

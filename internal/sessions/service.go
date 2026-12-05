@@ -37,7 +37,10 @@ type Config struct {
 	NewPTY    ports.PTYFactory
 	NewEmu    ports.EmulatorFactory
 	Bootstrap ports.Bootstrapper
-	Logger    *slog.Logger
+	// Confiner confines a thread's own shell while the thread is in `full-auto`
+	// (REQ-SBX-006). Nil leaves every shell unconfined.
+	Confiner ports.ShellConfiner
+	Logger   *slog.Logger
 	// Blocks and NewScanner turn PTY output into blocks (T-F0-09). Leaving either nil
 	// runs the session without block recording, which is what the older tests and the
 	// spike binaries do.
@@ -58,6 +61,14 @@ type Config struct {
 	// while it holds the PTY in silence (stopAgent). Zero is agentInterruptEvery; tests shorten
 	// it to make the race between a late interrupt and the next command frequent.
 	AgentInterruptEvery time.Duration
+	// PromptSettle bounds each wait for the shell's next prompt: after an agent's command, and
+	// after the empty line typed for a pending interrupt. Zero means settleWait; a test whose
+	// prompt is slow on purpose gives a bound no loaded machine reaches.
+	PromptSettle time.Duration
+	// AdoptPTY and ResumeScanner rebuild the sessions a handoff carries (REQ-HND-001); a
+	// daemon without them cannot take sessions over.
+	AdoptPTY      ports.PTYAdopter
+	ResumeScanner ports.ScannerResumer
 }
 
 // Service implements ports.Sessions.
@@ -68,6 +79,48 @@ type Service struct {
 
 	mu   sync.RWMutex
 	live map[string]*liveSession
+	// frozen are the sessions a handoff paused, and adopted the ones it brought in that do
+	// not read yet (handoff.go). Guarded by mu.
+	frozen  []*liveSession
+	adopted []*liveSession
+}
+
+// recentChunk is one read of output and its sequence number.
+type recentChunk struct {
+	seq  uint64
+	data []byte
+}
+
+// maxRecentBytes is how much output a thread's terminal keeps for a Fresh wait: more than one
+// screen of a full-screen program's redraw.
+const maxRecentBytes = 256 << 10
+
+// keepRecent adds a chunk to recent and drops the oldest past maxRecentBytes. Only a thread's
+// own terminal keeps any: terminal_interact waits on no other session, and a user's pane would
+// hold 256 KiB for nothing. Called with mu held.
+func (l *liveSession) keepRecent(seq uint64, data []byte) {
+	if l.session.OwnerThreadID == "" {
+		return
+	}
+	l.recent = append(l.recent, recentChunk{seq: seq, data: data})
+	l.recentBytes += len(data)
+	for l.recentBytes > maxRecentBytes && len(l.recent) > 1 {
+		l.recentBytes -= len(l.recent[0].data)
+		l.recent = l.recent[1:]
+	}
+}
+
+// outputAfter is the output after sequence number after that recent still holds, as text.
+func (l *liveSession) outputAfter(after uint64) string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var p domain.PlainText
+	for _, c := range l.recent {
+		if c.seq > after {
+			p.Write(c.data)
+		}
+	}
+	return p.String()
 }
 
 // liveSession is one running PTY and everything attached to it.
@@ -80,8 +133,22 @@ type liveSession struct {
 	pty ports.PTY
 	emu ports.Emulator
 
+	// threadCwd is what a thread's PTY was started for (RunForThread) — its cwd and whether it
+	// is confined, as shellKey writes them — and "" for any other session. Guarded by mu.
+	threadCwd string
+	// terminal marks an ACP terminal's session (StartTerminal): the thread owns it, but it is
+	// not the thread's PTY, which RunForThread must neither reuse nor close.
+	terminal bool
+	// membersGone is set once an exited thread shell's POSIX session was seen holding no live
+	// process: nothing can join a session whose members are all gone, so it is not read again.
+	membersGone atomic.Bool
+
 	seq     uint64
 	cleanup func() error
+	// recent is the latest output, by sequence number, for a wait that reads what came after
+	// some keys (WaitFor's Fresh); at most recentBytes of it. Guarded by mu.
+	recent      []recentChunk
+	recentBytes int
 
 	// ctx is the session's own lifetime, used by every block write. A block outlives the
 	// request that started its command, so the request's context is the wrong one.
@@ -117,6 +184,37 @@ type liveSession struct {
 	// interrupted is set when stopAgent has interrupted the shell, and cleared by the next
 	// agent command, which then types an empty line first (RunForThread).
 	interrupted atomic.Bool
+
+	// inputMu is held across every write's lock check and the write itself, and by a change of
+	// the input's owner, so a take-over is never passed by a write that checked before it
+	// (REQ-FTU-002).
+	inputMu sync.Mutex
+	// blockOpen is a block open on this session, whoever started it; guarded by mu.
+	blockOpen bool
+	// promptReady is the shell's prompt drawn and waiting for input (OSC 133;B) since the last
+	// command started; guarded by mu.
+	promptReady bool
+	// prompts counts the prompts drawn, so a write can wait for the next one; guarded by mu.
+	prompts uint64
+	// interactLine is what terminal_interact typed at the prompt and has not entered yet
+	// (REQ-FTU-003); guarded by mu.
+	interactLine string
+	// programLine is what terminal_interact typed to the program in the foreground since its
+	// last enter or ctrl+c, as a program-input target; it is dropped when the block closes
+	// (REQ-FTU-003). Guarded by mu.
+	programLine string
+	// takenOver is a thread's PTY the user has taken over (REQ-FTU-002), and takenBy the
+	// connection that did, whose close hands it back; guarded by mu.
+	takenOver bool
+	takenBy   string
+	// discardLine is a hand-back: the agent's next write at the prompt drops whatever the
+	// user left on its line first (decision 6). Guarded by mu.
+	discardLine bool
+	// gate is a handoff's pause of this session's drain, nil when none is (handoff.go);
+	// pendingVerdict is an adopted session whose integration verdict was still waiting.
+	// Guarded by mu.
+	gate           *gate
+	pendingVerdict bool
 }
 
 // agentRun is one command the agent typed and is waiting for. claimed turns true once the
@@ -124,15 +222,25 @@ type liveSession struct {
 // once it opens; the closed block arrives on done.
 type agentRun struct {
 	threadID string
-	claimed  bool
-	blockID  string
-	done     chan domain.AgentRun
+	// via is what the command comes through, which its block records.
+	via domain.BlockVia
+	// out, when set, receives a copy of the block's raw output as it arrives.
+	out func([]byte)
+	// typed, when set, receives whether the command was handed to the shell: nil once its line
+	// is written, or why it was not.
+	typed   chan error
+	claimed bool
+	blockID string
+	done    chan domain.AgentRun
 	// unsaved is set when the block's row failed to be written or closed.
 	unsaved bool
 	// abandoned is a cancelled run whose block did not close in time. It keeps the PTY busy
 	// until that block closes or the shell shows its next prompt, so its late block cannot
 	// be taken for the next run's.
 	abandoned bool
+	// interactive is a line terminal_interact submitted: nobody waits for its block, and keys
+	// may be sent to the program it started while it runs (REQ-FTU-001).
+	interactive bool
 	// cancelled is a run whose caller gave up. Its command is signalled once the shell has
 	// started it (its block is open), never before: an interrupt that reaches a shell still
 	// reading the line is lost, and the command then runs unstopped.
@@ -153,6 +261,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.AgentInterruptEvery <= 0 {
 		cfg.AgentInterruptEvery = agentInterruptEvery
+	}
+	if cfg.PromptSettle <= 0 {
+		cfg.PromptSettle = settleWait
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -186,7 +297,7 @@ func (s *Service) Create(ctx context.Context, params domain.CreateParams) (domai
 
 	// The id is chosen before the launch because the child is told it (REQ-INT-001).
 	id := store.NewID(store.PrefixSession)
-	program, args, env, cleanup, err := s.launch(id, params)
+	program, args, env, cleanup, err := s.launch(ctx, id, params)
 	if err != nil {
 		return domain.Session{}, err
 	}
@@ -309,6 +420,115 @@ func (s *Service) List(ctx context.Context) ([]domain.Session, error) {
 	return out, nil
 }
 
+// ShellPID is the pid of a live session's shell, for third-party agent detection
+// (REQ-XAG-001). A session that is not running, or not this daemon's, reports false.
+func (s *Service) ShellPID(id string) (int, bool) {
+	live := s.lookup(id)
+	if live == nil || live.snapshotState().State == domain.StateExited {
+		return 0, false
+	}
+	pid := live.pty.Pid()
+	return pid, pid > 0
+}
+
+// AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API
+// refuses a client running inside one what an agent may not ask for its own work (REQ-ORC-004).
+//
+// An exited shell still counts while what it left behind can run. On Windows that is while its
+// Job Object is open, until the session is closed (delta `2026-10-windows-port`, decision 4). On
+// Linux it is while the shell's POSIX session holds a live process: a survivor that ignored the
+// hang-up and holds no descriptor on the PTY is still the agent's, found by its session id,
+// which the kernel keeps allocated to it (T-HRD-36). /proc is read only while such a session
+// has not yet been seen empty, or its pid live again under another process.
+func (s *Service) AgentShellPIDs() []int {
+	s.mu.RLock()
+	lives := make([]*liveSession, 0, len(s.live))
+	for _, live := range s.live {
+		lives = append(lives, live)
+	}
+	s.mu.RUnlock()
+	var out []int
+	// Up to two passes over /proc, each read once per call and only when needed.
+	var scans []procScan
+	scan := func(i int) procScan {
+		for len(scans) <= i {
+			sids, pids, ok := readSessions()
+			scans = append(scans, procScan{sids: sids, pids: pids, ok: ok})
+		}
+		return scans[i]
+	}
+	for _, live := range lives {
+		session := live.snapshotState()
+		if session.OwnerThreadID == "" {
+			continue
+		}
+		pid := live.pty.Pid()
+		if pid <= 0 {
+			continue
+		}
+		if session.State == domain.StateExited {
+			if tree, ok := live.pty.(interface{ TreeOpen() bool }); ok {
+				if !tree.TreeOpen() {
+					continue
+				}
+			} else {
+				if live.membersGone.Load() {
+					continue
+				}
+				// Over only when two passes agree: one pass is not atomic, and a survivor that
+				// forks and exits while it is read would be missed for good, since the verdict
+				// is kept. Unreadable, the shell stays listed: failing closed refuses a client
+				// the methods an agent may not call, never grants them.
+				if scan(0).over(pid) && scan(1).over(pid) {
+					live.membersGone.Store(true)
+					continue
+				}
+			}
+		}
+		out = append(out, pid)
+	}
+	return out
+}
+
+// procScan is one pass over the processes: the sessions holding a live member, the live pids,
+// and whether they could be read.
+type procScan struct {
+	sids, pids map[int]bool
+	ok         bool
+}
+
+// over says whether the session of an exited, reaped shell is over in this pass: no live process
+// is in it, or its pid is live again, which only an emptied session allows (the pid was reused).
+func (p procScan) over(pid int) bool { return p.ok && (!p.sids[pid] || p.pids[pid]) }
+
+// readSessions is liveSessionIDs; a test replaces it.
+var readSessions = liveSessionIDs
+
+// AgentTreeHolding is the pid of the agent-owned shell whose process tree holds pid, or 0.
+// It is the agent's-terminal check where the platform keeps a shell's tree in an object of its
+// own — a Job Object on Windows, which has no POSIX session — so a process the shell's children
+// left behind is still known as the agent's (REQ-ORC-004, delta `2026-10-windows-port`).
+func (s *Service) AgentTreeHolding(pid int) int {
+	s.mu.RLock()
+	lives := make([]*liveSession, 0, len(s.live))
+	for _, live := range s.live {
+		lives = append(lives, live)
+	}
+	s.mu.RUnlock()
+	for _, live := range lives {
+		// An exited shell's tree is asked too: its job outlives the shell until finish closes
+		// it, and a process the shell left behind is the agent's until then. Holds answers
+		// false once the job is closed, which also ended everything in it.
+		if live.snapshotState().OwnerThreadID == "" {
+			continue
+		}
+		if tree, ok := live.pty.(interface{ Holds(pid int) bool }); ok && tree.Holds(pid) {
+			return live.pty.Pid()
+		}
+	}
+	return 0
+}
+
 // Get reports one session. A live session is answered from memory, since its state is
 // fresher there than in the row.
 func (s *Service) Get(ctx context.Context, id string) (domain.Session, error) {
@@ -341,6 +561,13 @@ func (s *Service) Input(_ context.Context, id string, data []byte, writer domain
 		return fmt.Errorf("%w: %s", domain.ErrNotFound, id)
 	}
 
+	live.inputMu.Lock()
+	defer live.inputMu.Unlock()
+	return writeInput(live, data, writer)
+}
+
+// writeInput checks the lock and writes, with inputMu held.
+func writeInput(live *liveSession, data []byte, writer domain.InputOwner) error {
 	live.mu.RLock()
 	session := live.session
 	live.mu.RUnlock()
@@ -349,7 +576,7 @@ func (s *Service) Input(_ context.Context, id string, data []byte, writer domain
 		return err
 	}
 	if _, err := live.pty.Write(data); err != nil {
-		return fmt.Errorf("sessions: write to %s: %w", id, err)
+		return fmt.Errorf("sessions: write to %s: %w", session.ID, err)
 	}
 	return nil
 }
@@ -401,9 +628,16 @@ func (s *Service) SetInputOwner(ctx context.Context, id string, owner domain.Inp
 	if live == nil {
 		return fmt.Errorf("%w: %s", domain.ErrNotFound, id)
 	}
+	live.inputMu.Lock()
+	defer live.inputMu.Unlock()
+	return s.setInputOwner(ctx, live, owner)
+}
 
+// setInputOwner records and announces the input's new owner, with inputMu held.
+func (s *Service) setInputOwner(ctx context.Context, live *liveSession, owner domain.InputOwner) error {
 	live.mu.Lock()
 	live.session.InputOwner = owner
+	id := live.session.ID
 	live.mu.Unlock()
 
 	if _, err := s.cfg.Store.DB().ExecContext(ctx,
@@ -546,11 +780,4 @@ func runCleanup(cleanup func() error) {
 	if cleanup != nil {
 		_ = cleanup()
 	}
-}
-
-func defaultShell() string {
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh
-	}
-	return "/bin/sh"
 }

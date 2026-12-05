@@ -1,5 +1,5 @@
 // Package builtin holds the tools Umbral offers the model without an MCP server
-// (REQ-AGT-002): run_command, read_file, write_file, edit_file, grep, glob, list_dir,
+// (REQ-AGT-002): run_command, terminal_interact, read_file, write_file, edit_file, grep, glob, list_dir,
 // fetch_url and skill_load.
 package builtin
 
@@ -19,14 +19,22 @@ type Config struct {
 	Fetch FetchConfig
 	// Terminal runs run_command in a thread's PTY; without it run_command refuses to run.
 	Terminal sessionsports.AgentTerminal
+	// Keys drives the same PTY for terminal_interact; without it terminal_interact refuses to
+	// run.
+	Keys sessionsports.AgentKeys
 	// Skills reads the installed skills for skill_load; without it skill_load refuses to run.
 	Skills ports.SkillReader
+	// Plans persists a thread's structured checklist for plan_update (REQ-HRN-006).
+	Plans ports.PlanUpdater
+	// Subagents executes scoped child threads for delegate_subagent (REQ-HRN-007).
+	Subagents ports.SubagentRunner
 }
 
 // All returns every built-in tool.
 func All(cfg Config) []ports.Tool {
-	return []ports.Tool{
+	tools := []ports.Tool{
 		runCommand{term: cfg.Terminal},
+		terminalInteract{keys: cfg.Keys},
 		readFile{},
 		writeFile{},
 		editFile{},
@@ -36,6 +44,13 @@ func All(cfg Config) []ports.Tool {
 		newFetchURL(cfg.Fetch),
 		skillLoad{skills: cfg.Skills},
 	}
+	if cfg.Plans != nil {
+		tools = append(tools, planUpdate{plans: cfg.Plans})
+	}
+	if cfg.Subagents != nil {
+		tools = append(tools, delegateSubagent{runner: cfg.Subagents})
+	}
+	return tools
 }
 
 // resolve makes a path absolute against the call's working directory.
@@ -88,8 +103,18 @@ func decode(input json.RawMessage, into any) error {
 const (
 	kType        = "type"
 	kDescription = "description"
+	kRequired    = "required"
+	kProperties  = "properties"
+	kEnum        = "enum"
+	kMinimum     = "minimum"
+	kMaximum     = "maximum"
+	tObject      = "object"
+	tString      = "string"
+	tInteger     = "integer"
+	tBoolean     = "boolean"
 	fPath        = "path"
 	fPattern     = "pattern"
+	fTitle       = "title"
 )
 
 // object builds an input schema: an object with these properties, these required, and no
@@ -100,12 +125,12 @@ func object(required []string, properties map[string]any) map[string]any {
 		req[i] = r
 	}
 	return map[string]any{
-		kType: "object", "properties": properties, "required": req, "additionalProperties": false,
+		kType: tObject, kProperties: properties, kRequired: req, "additionalProperties": false,
 	}
 }
 
 func str(description string) map[string]any {
-	return map[string]any{kType: "string", kDescription: description}
+	return map[string]any{kType: tString, kDescription: description}
 }
 
 // nonEmpty is a string property that may not be empty.
@@ -116,5 +141,5 @@ func nonEmpty(description string) map[string]any {
 }
 
 func integer(description string, minimum int) map[string]any {
-	return map[string]any{kType: "integer", "minimum": minimum, kDescription: description}
+	return map[string]any{kType: tInteger, kMinimum: minimum, kDescription: description}
 }

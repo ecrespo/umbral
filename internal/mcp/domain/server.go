@@ -5,12 +5,15 @@ package domain
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -37,7 +40,8 @@ const (
 	TransportHTTP  Transport = "http"
 )
 
-// Trust says whether a server's results are trusted content (REQ-SEC-006).
+// Trust says whether a server is trusted: only a trusted server's tools are offered to the
+// model, and only while they are the ones the user trusted (REQ-SEC-006, T-HRD-31).
 type Trust string
 
 // Trust levels.
@@ -68,11 +72,17 @@ type Server struct {
 	URL       string
 	// EnvRefs maps an environment variable of a stdio server's process to a reference:
 	// `keyring:<path>` or `env:<VAR>`, never a value (REQ-SEC-004).
-	EnvRefs   map[string]string
-	Trust     Trust
-	State     State
-	LastError string
+	EnvRefs map[string]string
+	Trust   Trust
+	// TrustedDigest is ToolsDigest of the tools the user saw when trusting the server; a server
+	// whose tools no longer match it is untrusted again (T-HRD-31).
+	TrustedDigest string
+	State         State
+	LastError     string
+	// Tools are the tools offered to the model; Held are those the server offers that are not,
+	// until the user trusts it.
 	Tools     []string
+	Held      []string
 	CreatedAt int64
 	UpdatedAt int64
 }
@@ -238,6 +248,39 @@ type ToolInfo struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
+}
+
+// Listing is what a connected server offers, as the user is shown it before trusting it: every
+// tool with its description and schema, and their digest.
+type Listing struct {
+	Digest string
+	Tools  []ToolInfo
+}
+
+// ToolsDigest is the digest of every text of a server's tools the model would read — names,
+// descriptions and input schemas — whatever order the server lists them in. The trust a user
+// gives a server is pinned to it (T-HRD-31).
+func ToolsDigest(tools []ToolInfo) string {
+	type entry struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		InputSchema map[string]any `json:"input_schema"`
+	}
+	// Each tool is encoded alone — encoding/json writes map keys sorted, so the same schema always
+	// encodes the same — and the encodings are sorted as bytes: by name first, since every one
+	// starts with it, and two tools of the same name by the rest, so no listing order counts.
+	encoded := make([][]byte, 0, len(tools))
+	for _, t := range tools {
+		raw, err := json.Marshal(entry(t))
+		if err != nil {
+			// A schema that does not encode cannot be shown either: a digest nothing matches.
+			raw = []byte("unencodable:" + err.Error())
+		}
+		encoded = append(encoded, raw)
+	}
+	sort.Slice(encoded, func(i, j int) bool { return bytes.Compare(encoded[i], encoded[j]) < 0 })
+	sum := sha256.Sum256(append(append([]byte("["), bytes.Join(encoded, []byte(","))...), ']'))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // CallResult is what a call returned: its text, and whether the server reported the call as

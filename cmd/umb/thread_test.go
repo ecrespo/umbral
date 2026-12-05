@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,7 +68,12 @@ func TestThreadCommandsDriveAThread_REQ_CLI_009(t *testing.T) {
 		t.Fatalf("calls %v, want %v", got, want)
 	}
 	calls := d.callsExceptHello()
-	if p := calls[0].Params; p["cwd"] != "/work" || p["mode"] != "plan" || p["title"] != "nightly" {
+	// umb sends the directory made absolute, which on Windows gains the current drive.
+	work, err := filepath.Abs("/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := calls[0].Params; p["cwd"] != work || p["mode"] != "plan" || p["title"] != "nightly" {
 		t.Errorf("thread.create sent %v", p)
 	}
 	wantWait := map[string]any{"until": []any{"done", "blocked"}, "timeout_ms": float64(300000)}
@@ -153,5 +159,137 @@ func TestThreadGetPrintsEveryPage_REQ_CLI_009(t *testing.T) {
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || len(got.Messages) != 2 {
 		t.Errorf("thread get --json printed %q (%v), want both pages' messages", stdout.String(), err)
+	}
+}
+
+// TestThreadCreateSaysWhenItsWorktreeWasRefused_REQ_WT_008: when git refuses the worktree
+// `--worktree` asked for, the thread is still made and its id printed, and stderr says the
+// thread works without isolation and why.
+func TestThreadCreateSaysWhenItsWorktreeWasRefused_REQ_WT_008(t *testing.T) {
+	t.Parallel()
+	d := serveRecordingDaemon(t, map[string]fakeReply{
+		"thread.create": func(map[string]any) (any, string) {
+			return map[string]any{"id": "thr_1", "worktree_id": nil, "worktree_refused": map[string]any{
+				"reason": "not_git", "message": "worktree: not_git: /work\x1b[2J",
+			}}, ""
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	requireExit(t, run([]string{"thread", "create", "/work", "--worktree", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if stdout.String() != "thr_1\n" {
+		t.Errorf("stdout %q, want the id alone", stdout.String())
+	}
+	if errOut := stderr.String(); !strings.Contains(errOut, "not_git") || !strings.Contains(errOut, "without a worktree") || strings.Contains(errOut, "\x1b") {
+		t.Errorf("stderr %q, want the refusal, escaped", errOut)
+	}
+}
+
+// TestAnACPThreadDisclosesItsTrafficAtCreation_REQ_ACP_007: `umb thread create --agent` asks for
+// a hosted thread; the daemon's answer says `unobserved`, and stderr tells the user — where a
+// script's stdout, the id alone, is not read — that Umbral records neither the agent's own
+// network traffic nor its file reads, that the agent can read the repository's main copy and
+// every other thread's worktree, and when the agent did not start, why. A thread of
+// Umbral's own says nothing.
+func TestAnACPThreadDisclosesItsTrafficAtCreation_REQ_ACP_007(t *testing.T) {
+	t.Parallel()
+	var asked map[string]any
+	d := serveRecordingDaemon(t, map[string]fakeReply{
+		"thread.create": func(params map[string]any) (any, string) {
+			asked = params
+			if params["agent"] == nil {
+				return map[string]any{"id": "thr_own", "agent": nil, "egress_visibility": "observed"}, ""
+			}
+			return map[string]any{
+				"id": "thr_1", "agent": "opencode", "egress_visibility": "unobserved",
+				"agent_unavailable": map[string]any{"reason": "launch_failed", "message": "exit 1\x1b[2J"},
+			}, ""
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	requireExit(t, run([]string{"thread", "create", "/work", "--agent", "opencode", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if asked["agent"] != "opencode" {
+		t.Errorf("thread.create was sent %v, want agent opencode", asked)
+	}
+	if stdout.String() != "thr_1\n" {
+		t.Errorf("stdout %q, want the id alone", stdout.String())
+	}
+	errOut := stderr.String()
+	for _, want := range []string{"opencode", "unobserved", "network traffic", "file reads", "main copy", "every other thread's worktree", "launch_failed"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr %q lacks %q", errOut, want)
+		}
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Errorf("stderr %q carries the daemon's escape", errOut)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	requireExit(t, run([]string{"thread", "create", "/work", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if stderr.Len() != 0 || stdout.String() != "thr_own\n" {
+		t.Errorf("Umbral's own thread printed %q and said %q", stdout.String(), stderr.String())
+	}
+}
+
+// TestAHostedThreadSaysWhetherItIsConfined_REQ_SBX_003: `umb thread create --agent` says on
+// stderr whether the kernel confines the agent. Confined, it names what the sandbox keeps from
+// it and what it leaves open; unconfined, it says so and keeps the whole of REQ-ACP-007's
+// disclosure.
+func TestAHostedThreadSaysWhetherItIsConfined_REQ_SBX_003(t *testing.T) {
+	t.Parallel()
+	for state, c := range map[string]struct{ want, never []string }{
+		"confined": {
+			want:  []string{"opencode", "network traffic", "file reads", "confines", "cannot commit", "cannot read", "any other thread's worktree", "main copy", "network"},
+			never: []string{"unconfined", "every other thread's worktree"},
+		},
+		"unconfined": {
+			want:  []string{"opencode", "network traffic", "file reads", "main copy", "every other thread's worktree", "unconfined"},
+			never: []string{"confines"},
+		},
+	} {
+		d := serveRecordingDaemon(t, map[string]fakeReply{
+			"thread.create": func(map[string]any) (any, string) {
+				return map[string]any{"id": "thr_1", "agent": "opencode", "egress_visibility": "unobserved", "sandbox": state}, ""
+			},
+		})
+		var stdout, stderr bytes.Buffer
+		requireExit(t, run([]string{"thread", "create", "/work", "--agent", "opencode", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+		errOut := stderr.String()
+		for _, want := range c.want {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("%s: stderr %q lacks %q", state, errOut, want)
+			}
+		}
+		for _, never := range c.never {
+			if strings.Contains(errOut, never) {
+				t.Errorf("%s: stderr %q says %q", state, errOut, never)
+			}
+		}
+	}
+}
+
+// TestAHostedThreadBehindItsRelaySaysWhatItReaches_REQ_ACP_007: a thread whose agent is
+// confined behind its relay says its model calls go through Umbral and are recorded, that it
+// reaches nothing else but its own port — and that port's limit on each system — and that its
+// file reads are still not recorded; it no longer says its traffic goes unrecorded.
+func TestAHostedThreadBehindItsRelaySaysWhatItReaches_REQ_ACP_007(t *testing.T) {
+	t.Parallel()
+	d := serveRecordingDaemon(t, map[string]fakeReply{
+		"thread.create": func(map[string]any) (any, string) {
+			return map[string]any{"id": "thr_1", "agent": "opencode", "egress_visibility": "confined", "sandbox": "confined"}, ""
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	requireExit(t, run([]string{"thread", "create", "/work", "--agent", "opencode", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	errOut := stderr.String()
+	for _, want := range []string{"opencode", "model calls go through Umbral", "recorded", "its relay's port", "its own port", "any host", "outside the machine", "full-auto has no network", "file reads", "cannot commit", "main copy"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr %q lacks %q", errOut, want)
+		}
+	}
+	for _, never := range []string{"does not record its own network traffic", "reach the network", "unconfined"} {
+		if strings.Contains(errOut, never) {
+			t.Errorf("stderr %q says %q", errOut, never)
+		}
 	}
 }

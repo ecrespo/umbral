@@ -123,6 +123,13 @@ type Terminals interface {
 	Close(ctx context.Context, id string) error
 }
 
+// AgentLabels is what third-party agent detection last found in a session (REQ-XAG-001). The
+// tree reads it to fill `Pane.detected_agent` and nothing else; the composition root hands it
+// the integrations module's detector.
+type AgentLabels interface {
+	AgentLabel(sessionID string) (domain.DetectedAgent, bool)
+}
+
 // Screens is the narrow view of the sessions module that REQ-TERM-010's capture needs: the
 // current screen of one session, as a VT stream that replays into an empty emulator.
 //
@@ -171,6 +178,8 @@ type Tree interface {
 	// Restore reads what a restart has to rebuild and clears the previous run's sessions
 	// in the same transaction (REQ-TERM-009, Data Model §6 step 5).
 	Restore(ctx context.Context) (Restored, error)
+	// Focus is the focus Restore would read, read without changing anything (REQ-HND-001).
+	Focus(ctx context.Context) (domain.Focus, error)
 	// SetFocus persists which workspace is focused and which tab inside it, so the answer
 	// survives a restart instead of living only in the service.
 	SetFocus(ctx context.Context, workspaceID, tabID string, atMillis int64) error

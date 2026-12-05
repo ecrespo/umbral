@@ -14,13 +14,16 @@
 # A key written here in the clear refuses its entry, and only that entry.
 
 [router]
-policy = "local-first"          # local-first | cost | quality
+policy = "local-first"          # local-first: local first | cost: cheapest first | quality: as listed
 offline = false                 # true: only providers with a loopback base_url (see OmniRoute below)
 max_cost_usd_per_thread = 1.5   # a thread stops (stop_reason = budget) once it has spent this; omit for no cap
+breaker_failures = 3            # failed calls in a row before a provider is skipped
+breaker_cooldown = 60           # seconds it is skipped before one call probes it again
 
-# Task classes: candidates in order, each `<provider id>/<model>`. The router takes the first
-# that is up and can do what the call needs, and falls back on a retryable failure (429, 5xx,
-# a transport error, an empty stream) or a slow first token.
+# Task classes: candidates in order, each `<provider id>/<model>`. The router keeps those that are
+# up, can do what the call needs and are not behind an open breaker, orders them by `policy`
+# (`quality` keeps this order), and falls back on a retryable failure (429, 5xx, a transport
+# error, an empty stream) or a slow first token. API `model.route` shows the order it would take.
 # The model names are examples: use what your providers list (API `model.list`).
 [classes]
 fast = ["ollama/qwen2.5-coder:1.5b", "hf/Qwen/Qwen2.5-Coder-7B-Instruct"]
@@ -83,3 +86,45 @@ id = "openrouter"
 type = "openrouter"
 base_url = "https://openrouter.ai/api/v1"
 api_key = "keyring:umbral/openrouter"
+
+# --- Native remote providers (REQ-LLM-010, REQ-SEC-020) -----------------------------------
+# Store keys with `umb auth set-key <provider>` or sign in with `umb auth login <provider>`.
+#
+# [[providers]]
+# id = "anthropic"
+# type = "anthropic"                       # default base_url: https://api.anthropic.com
+# api_key = "keyring:umbral/anthropic"
+#
+# [[providers]]
+# id = "openai"
+# type = "openai"                          # default base_url: https://api.openai.com/v1
+# api_key = "keyring:umbral/openai"
+# [providers.options]
+# use_responses_api = false
+#
+# [[providers]]
+# id = "gemini"
+# type = "google"                          # default base_url: https://generativelanguage.googleapis.com
+# api_key = "keyring:umbral/google"        # or use [providers.oauth] below:
+# # [providers.oauth]
+# # preset = "google"
+# # client_id = "<your-google-oauth-client-id>"
+#
+# [[providers]]
+# id = "grok"
+# type = "xai"                             # default base_url: https://api.x.ai/v1
+# api_key = "keyring:umbral/xai"
+
+# --- Embedded model (REQ-LLM-009) ---------------------------------------------------------
+# A GGUF model loaded into the daemon itself: no server, no network. `task deps:llama` installs
+# llama.cpp's libraries; every <name>.gguf in models_dir is the model embedded/<name>. Text only,
+# no tools: name it in [classes] fast.
+#
+# [[providers]]
+# id = "embedded"
+# type = "yzma"
+# lib_path = "/home/me/.local/llama-cpp/b11899/llama-b11899"
+# models_dir = "/home/me/models"
+# [providers.options]
+# num_ctx = 4096
+# keep_alive = 300

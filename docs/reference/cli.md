@@ -1,0 +1,376 @@
+# CLI Reference (`umb`)
+
+`umb` is Umbral's scriptable command-line client. It connects to `umbrald` over the local JSON-RPC 2.0 socket (or Windows named pipe), autostarting `umbrald` when needed unless `--no-autostart` is set.
+
+## Common flags
+
+Every subcommand supports the connection flags below, and every command **except `umb ai`** supports `--json` to print the daemon's raw JSON response for scripting. Flags may be placed before or after positional arguments.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--socket PATH` | `$UMBRAL_SOCKET_PATH` or OS runtime path | Explicit path to the daemon socket / named pipe. |
+| `--daemon-path PATH` | `umbrald` on `PATH` (or `$UMBRAL_BIN_PATH`) | Path to the `umbrald` binary used for autostart. |
+| `--no-autostart` | `false` | Fail instead of launching `umbrald` if no daemon is running. |
+| `--json` | `false` | Print the daemon's response verbatim as JSON (all commands except `umb ai`). |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | Usage error, validation error, or daemon-reported command error. |
+| `69` (`EX_UNAVAILABLE`) | Daemon unavailable (not running with `--no-autostart`, unreachable socket, or failed autostart). |
+
+---
+
+## Status, blocks, and quick AI
+
+### `umb status`
+Print daemon health, uptime, active sessions, rules bundle status, degraded security posture, and connected remotes.
+
+```bash
+umb status
+umb status --json
+```
+
+### `umb block last`
+Print the last finished command block's metadata and output.
+
+```bash
+umb block last [--session SESSION_ID] [--json]
+```
+
+- `--session SESSION_ID` — Scope to one session (defaults to `$UMBRAL_SESSION_ID`, or the whole history if unset).
+
+### `umb ai`
+Run a one-shot prompt through the configured model gateway. Standard input (if piped, up to 1 MiB) is attached automatically.
+
+```bash
+umb ai PROMPT [--model PROVIDER/MODEL] [--timeout DURATION]
+```
+
+- `--model` — Override the default `code` class model (e.g. `ollama/gpt-oss:20b`).
+- `--timeout` — Wait deadline (`1s` to `1h`).
+
+```bash
+umb ai "Explain Go's io.Pipe backpressure"
+git diff | umb ai --model ollama/qwen2.5-coder:7b "Review this patch for race conditions"
+```
+
+---
+
+## Workspaces, tabs, panes, and layouts
+
+### `umb workspace`
+
+```bash
+umb workspace create [CWD] [--label LABEL] [--tab-label LABEL] [--no-focus]
+umb workspace list
+umb workspace focus WORKSPACE_ID
+umb workspace rename WORKSPACE_ID LABEL
+umb workspace close WORKSPACE_ID
+```
+
+### `umb tab`
+
+```bash
+umb tab create WORKSPACE_ID [--label LABEL] [--no-focus]
+umb tab list WORKSPACE_ID
+umb tab focus TAB_ID
+umb tab rename TAB_ID LABEL
+umb tab close TAB_ID
+```
+
+### `umb pane`
+
+```bash
+umb pane split PANE_ID [--direction right|down] [--ratio 0.1-0.9] [--cwd DIR] [--no-focus] [-- COMMAND [ARGS...]]
+umb pane list TAB_ID
+umb pane get PANE_ID
+umb pane focus PANE_ID
+umb pane rename PANE_ID LABEL
+umb pane close PANE_ID
+```
+
+**External agent state reporting:**
+
+```bash
+umb pane report_state STATE [PANE_ID] --source SOURCE [--agent AGENT] [--message TEXT] [--seq N]
+umb pane release_state [PANE_ID] --source SOURCE
+```
+
+- `PANE_ID` defaults to `$UMBRAL_PANE_ID`.
+- `--source` is required (`[A-Za-z0-9:._-]`, 1–80 chars).
+- `--seq` drops stale out-of-order reports per source.
+
+### `umb layout`
+
+```bash
+umb layout export [TAB_ID] [--json]
+umb layout apply WORKSPACE_ID --from FILE|- [--tab-label LABEL] [--no-focus] [--with-env]
+```
+
+- Pass `--json` on `layout export` to emit the machine-readable tree accepted by `layout apply --from`.
+- `--with-env` explicitly opts into applying pane environment variables from the layout (disabled by default for security).
+
+---
+
+## Threads, waits, worktrees, and agent detection
+
+### `umb thread`
+
+```bash
+umb thread create [CWD] [--mode MODE] [--title TITLE] [--model PROVIDER/MODEL] [--agent ACP_NAME] [--worktree] [--workspace WORKSPACE_ID]
+umb thread send THREAD_ID TEXT [--wait STATES] [--timeout DURATION]
+umb thread wait THREAD_ID --until STATES [--timeout DURATION]
+umb thread get THREAD_ID
+umb thread cancel THREAD_ID
+umb thread fork THREAD_ID [--step N] [--title TITLE]
+```
+
+- `--mode` — `ask`, `normal`, `auto-edit`, or `full-auto`.
+- `--agent` — Host a configured ACP agent from `config.toml` instead of Umbral's built-in agent.
+- `--worktree` — Provision an isolated git worktree for the thread.
+- `--wait` / `--until` — Comma-separated states: `idle`, `done`, `blocked`, `stopped`.
+- `--timeout` — Wait deadline (`1s` to `1h`).
+
+### `umb wait`
+
+```bash
+umb wait ls
+umb wait cancel WAIT_ID
+```
+
+### `umb worktree`
+
+```bash
+umb worktree list [--thread THREAD_ID | --workspace WORKSPACE_ID]
+umb worktree diff WORKTREE_ID
+umb worktree merge WORKTREE_ID [--message MESSAGE] [--yes]
+umb worktree discard WORKTREE_ID [--yes]
+```
+
+- `merge` and `discard` prompt for confirmation unless `--yes` is given.
+- If the diff adds or modifies files under git `core.hooksPath` or `core.fsmonitor`, `diff` and `merge` surface a prominent landing warning.
+
+### `umb agent explain`
+
+```bash
+umb agent explain PANE_ID
+```
+
+Shows which external agent (if any) Umbral detected inside `PANE_ID` and why.
+
+---
+
+## Extensions and remotes
+
+### `umb mcp`
+
+```bash
+umb mcp add NAME --stdio [--env NAME=REF]... -- COMMAND [ARGS...]
+umb mcp add NAME --http URL
+umb mcp list
+umb mcp trust NAME [--yes]
+umb mcp remove NAME
+```
+
+### `umb skill`
+
+```bash
+umb skill install PATH [--yes] [--replace]
+umb skill list
+umb skill show NAME [--body]
+umb skill enable NAME
+umb skill disable NAME
+umb skill remove NAME
+```
+
+### `umb plugin`
+
+```bash
+umb plugin inspect PATH
+umb plugin install PATH [--yes]
+umb plugin list
+umb plugin show NAME
+umb plugin remove NAME
+umb plugin run PLUGIN COMMAND [--pane PANE_ID]
+```
+
+### `umb remote`
+
+```bash
+umb remote add NAME ssh://[user@]host[:port]
+umb remote list
+umb remote remove NAME
+umb remote endpoint
+```
+
+- `umb remote endpoint` is run by a local `umbrald` on a remote host over SSH to retrieve the remote socket path and auth token.
+
+---
+
+## Providers, models, and authentication
+
+### `umb auth`
+Manage provider API keys and OAuth 2.0 sessions inside the OS keyring (`REQ-SEC-019`, `REQ-SEC-020`, `REQ-CLI-010`). Raw secrets are never accepted as positional CLI arguments and are never printed.
+
+```bash
+umb auth set-key PROVIDER [--stdin] [--json]
+umb auth delete-key PROVIDER [--json]
+umb auth login PROVIDER [--no-browser] [--timeout DURATION] [--json]
+umb auth status [--json]
+umb auth logout PROVIDER [--json]
+```
+
+- `set-key` prompts without echo on a TTY or reads one line from `--stdin`.
+- `login` drives a daemon-owned OAuth 2.0 PKCE loopback or RFC 8628 Device Code flow, opening the browser unless `--no-browser` is passed.
+
+### `umb provider`
+Inspect configured providers and probe live connectivity and model discovery:
+
+```bash
+umb provider list [--json]
+umb provider test PROVIDER_ID [--json]
+```
+
+### `umb model`
+Inspect the live model catalog or dry-run the router's ordered candidates for a task class:
+
+```bash
+umb model list [--refresh] [--json]
+umb model route CLASS [--json]
+```
+
+- `CLASS` is one of `fast`, `code`, `plan`, or `embed`.
+
+### `umb config reload`
+Validate `config.toml` and `models.toml` and apply provider, router, and credential changes live without restarting `umbrald`:
+
+```bash
+umb config reload [--json]
+```
+
+### `umb trace`
+Inspect, annotate, and export redacted local agent trajectories (`REQ-TRC-001`, `REQ-TRC-002`):
+
+```bash
+umb trace list [--thread ID] [--status S] [--stop-reason R] [--limit N] [--json]
+umb trace show TRACE_OR_TURN_ID [--json]
+umb trace annotate TRACE_OR_TURN_ID --label LABEL [--score F] [--comment TEXT] [--json]
+umb trace export TRACE_OR_TURN_ID [--format agentevals_json|jsonl] [--out FILE]
+```
+
+### `umb eval`
+Curate local evaluation datasets from real traces, run offline deterministic or opt-in LLM-as-a-judge evaluations, and gate regressions against baselines (`REQ-EVL-001`…`004`):
+
+```bash
+umb eval dataset create NAME [--description TEXT] [--json]
+umb eval dataset list [--json]
+umb eval dataset from-trace DATASET TRACE_ID [--name CASE] [--mode strict|unordered|subset|superset] [--tags a,b] [--json]
+umb eval run DATASET [--k N] [--model M] [--profile P] [--judge PROVIDER/MODEL] [--baseline RUN_ID] [--fail-under SCORE] [--json]
+umb eval results RUN_ID [--json]
+umb eval compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--json]
+```
+
+- `umb eval run` and `umb eval compare` exit non-zero when `--fail-under` is not met or any regression is detected against `--baseline`.
+
+### `umb trigger`
+Manage opt-in Loop 3 local event triggers (`block_failed`, `cron`, `git_hook`, `fs_watch`) with mandatory guardrails (`REQ-TRG-001`, `REQ-TRG-002`):
+
+```bash
+umb trigger add --name NAME --kind block_failed|git_hook|fs_watch|cron --prompt TEXT [--mode ask|normal|auto-edit] [--exit-code N] [--command-regex RE] [--path-glob GLOB] [--branch-regex RE] [--schedule CRON] [--cwd DIR] [--workspace W] [--rate-limit N] [--max-cost-micro-usd N] [--json]
+umb trigger list [--json]
+umb trigger enable ID_OR_NAME [--json]
+umb trigger disable ID_OR_NAME [--json]
+umb trigger remove ID_OR_NAME [--json]
+umb trigger runs [ID_OR_NAME] [--limit N] [--json]
+```
+
+- Every trigger is created **disabled** by default and refuses `full-auto` mode (`REQ-TRG-002`).
+- Every `trigger.*` RPC is `userOnly`: an agent running inside its own terminal cannot add, enable, or disable triggers (`REQ-ORC-004`).
+
+### `umb bg`
+Manage persistent, git-worktree-isolated background agent jobs (`REQ-BKG-001`…`003`):
+
+```bash
+umb bg submit [CWD] --prompt TEXT [--title TITLE] [--mode ask|normal|auto-edit|full-auto] [--max-steps N] [--budget-tokens N] [--max-cost-micro-usd N] [--timeout-s N] [--workspace W] [--json]
+umb bg list [--status queued|running|paused|completed|failed|cancelled] [--limit N] [--json]
+umb bg get JOB_ID [--json]
+umb bg pause JOB_ID [--json]
+umb bg resume JOB_ID [--json]
+umb bg cancel JOB_ID [--json]
+```
+
+- Every job requires a git repository for mandatory worktree isolation (`REQ-BKG-001`).
+- `full-auto` is permitted **only** when kernel OS sandbox confinement is actively enforcing (`REQ-BKG-003`).
+
+### `umb mcp serve` and `umb acp serve`
+Expose Umbral as an MCP server or ACP server over stdio (default, zero open TCP ports) or opt-in loopback-only (`127.0.0.1`) Streamable HTTP with Bearer authentication (`REQ-MCPS-001`…`003`, `REQ-ACPS-001`…`002`):
+
+```bash
+umb mcp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+umb acp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+```
+
+- Non-loopback `--http` addresses are strictly refused.
+- Every response is redacted through Umbral's secret redactor, and every mutating action routes through `umbrald` and `security.Decide()`.
+
+---
+
+## Security, policy, notifications, and API diagnostics
+
+### `umb policy explain`
+Dry-run the policy engine for a hypothetical tool call without executing anything:
+
+```bash
+umb policy explain --tool TOOL --risk RISK (--mode MODE | --thread THREAD_ID) [--tainted] [--] TARGET
+```
+
+- `--risk` — `ReadOnly`, `WriteFS`, `Exec`, or `Network`.
+- `--mode` — `ask`, `normal`, or `auto-edit` (overrides `--thread` if both are given).
+- `--tainted` — Simulate a turn holding untrusted content.
+
+### `umb rules`
+Inspect signed rule bundles, manage the Ed25519 trust store, or roll back/reset rules offline:
+
+```bash
+umb rules status
+umb rules key list
+umb rules key add PUBKEY --confirm FINGERPRINT
+umb rules key remove FINGERPRINT [--force]
+umb rules key rotate OLD_FINGERPRINT NEW_PUBKEY --confirm NEW_FINGERPRINT
+umb rules rollback
+umb rules reset
+```
+
+- Running `key add` or `key rotate` without `--confirm` prints the computed fingerprint and makes no change.
+
+### `umb notify`
+Post a notification to the foreground connected client:
+
+```bash
+umb notify TITLE --source SOURCE [--body TEXT] [--sound none|done|request]
+```
+
+### `umb limits`
+Inspect or live-update the JSON-RPC frame size limit (`1MiB` to `64MiB`):
+
+```bash
+umb limits
+umb limits set --max-message SIZE
+```
+
+### `umb api schema`
+Emit the live JSON Schema (draft 2020-12) describing every JSON-RPC method, parameter, result, and whether this daemon build serves it:
+
+```bash
+umb api schema --json
+```
+
+### `umb version` / `umb help`
+
+```bash
+umb version
+umb help
+```

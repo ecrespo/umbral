@@ -18,17 +18,23 @@ type McpServer struct {
 	Trust     string   `json:"trust"`
 	State     string   `json:"state"`
 	Tools     []string `json:"tools"`
+	// Held are the tools the server offers that are not offered to the model until the user
+	// trusts it (T-HRD-31).
+	Held      []string `json:"held"`
 	LastError *string  `json:"last_error"`
 }
 
 func toWireMcpServer(s mcpdomain.Server) McpServer {
-	tools := s.Tools
+	tools, held := s.Tools, s.Held
 	if tools == nil {
 		tools = []string{}
 	}
+	if held == nil {
+		held = []string{}
+	}
 	return McpServer{
 		ID: s.ID, Name: s.Name, Transport: string(s.Transport), Trust: string(s.Trust), State: string(s.State),
-		Tools: tools, LastError: emptyAsNull(s.LastError),
+		Tools: tools, Held: held, LastError: emptyAsNull(s.LastError),
 	}
 }
 
@@ -53,9 +59,81 @@ func hasMCP(cfg Config) bool { return cfg.MCP != nil }
 func mcpMethods() map[string]method {
 	return map[string]method{
 		"mcp.server.list":   {handle: handleMcpList, kinds: treeClients, params: emptyResult{}, result: mcpListResult{}},
-		"mcp.server.add":    {handle: handleMcpAdd, kinds: treeClients, params: mcpAddParams{}, result: McpServer{}},
-		"mcp.server.remove": {handle: handleMcpRemove, kinds: treeClients, params: mcpRemoveParams{}, result: emptyResult{}},
+		"mcp.server.add":    {handle: handleMcpAdd, userOnly: true, kinds: treeClients, params: mcpAddParams{}, result: McpServer{}},
+		"mcp.server.remove": {handle: handleMcpRemove, userOnly: true, kinds: treeClients, params: mcpRemoveParams{}, result: emptyResult{}},
+		// What a server offers is read before it is trusted; trusting it is the user's alone, so
+		// an agent's terminal is refused it (T-HRD-31).
+		"mcp.server.tools": {handle: handleMcpTools, kinds: treeClients, params: mcpRemoveParams{}, result: mcpToolsResult{}},
+		"mcp.server.trust": {handle: handleMcpTrust, userOnly: true, kinds: treeClients, params: mcpTrustParams{}, result: McpServer{}},
 	}
+}
+
+// McpTool is one tool as `mcp.server.tools` shows it: the server's own name, description and
+// input schema, as the model would read them.
+type McpTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"input_schema"`
+}
+
+type mcpToolsResult struct {
+	Name   string    `json:"name"`
+	Digest string    `json:"digest"`
+	Tools  []McpTool `json:"tools"`
+}
+
+func handleMcpTools(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := mcpServers(c)
+	if err != nil {
+		return nil, err
+	}
+	var p mcpRemoveParams
+	if err := decode(raw, &p, "mcp.server.tools"); err != nil {
+		return nil, err
+	}
+	if p.Name == "" {
+		return nil, ValidationError("name is required", ErrorField{Field: remoteNameField, Issue: requiredTag})
+	}
+	listing, err := svc.Tools(ctx, p.Name)
+	if err != nil {
+		return nil, err
+	}
+	out := mcpToolsResult{Name: p.Name, Digest: listing.Digest, Tools: make([]McpTool, 0, len(listing.Tools))}
+	for _, t := range listing.Tools {
+		schema := t.InputSchema
+		if schema == nil {
+			schema = map[string]any{}
+		}
+		out.Tools = append(out.Tools, McpTool{Name: t.Name, Description: t.Description, InputSchema: schema})
+	}
+	return out, nil
+}
+
+type mcpTrustParams struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+}
+
+func handleMcpTrust(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := mcpServers(c)
+	if err != nil {
+		return nil, err
+	}
+	var p mcpTrustParams
+	if err := decode(raw, &p, "mcp.server.trust"); err != nil {
+		return nil, err
+	}
+	switch {
+	case p.Name == "":
+		return nil, ValidationError("name is required", ErrorField{Field: remoteNameField, Issue: requiredTag})
+	case p.Digest == "":
+		return nil, ValidationError("digest is required: the one mcp.server.tools showed", ErrorField{Field: "digest", Issue: requiredTag})
+	}
+	s, err := svc.Trust(ctx, p.Name, p.Digest)
+	if err != nil {
+		return nil, err
+	}
+	return toWireMcpServer(s), nil
 }
 
 type mcpListResult struct {
@@ -148,6 +226,9 @@ func mcpDomainError(err error) (int, string, bool) {
 	case errors.Is(err, mcpdomain.ErrConfigInvalid):
 		return codeConfigInvalid, domainConfigInvalid, true
 	case errors.Is(err, mcpdomain.ErrConflict):
+		return codeConflict, domainConflict, true
+	case errors.Is(err, mcpdomain.ErrUnavailable):
+		// A server not connected has no tools to show or trust yet: the state conflicts.
 		return codeConflict, domainConflict, true
 	default:
 		return 0, "", false

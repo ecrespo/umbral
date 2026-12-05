@@ -1,3 +1,9 @@
+//go:build unix
+
+// The POSIX reading of command lines and paths. On Windows every command line asks and paths
+// carry a drive (delta `2026-10-windows-port`, decisions 14 and 15), as the domain's
+// policy_windows_test.go checks through the same engine.
+
 package security
 
 import (
@@ -64,6 +70,8 @@ func newExplainer(t *testing.T) *Explainer {
 			threads: map[string]ports.ThreadPolicy{
 				"thr_edit":   {Mode: domain.ModeAutoEdit, Cwd: "/work/repo/sub"},
 				"thr_normal": {Mode: domain.ModeNormal, Cwd: "/work/repo"},
+				"thr_wt":     {Mode: domain.ModeAutoEdit, Cwd: "/data/wt/thr_wt/sub", WriteRoot: "/data/wt/thr_wt"},
+				"thr_full":   {Mode: domain.ModeFullAuto, Cwd: "/data/wt/thr_full/sub", WriteRoot: "/data/wt/thr_full"},
 			},
 			rules: []domain.Rule{
 				{Tool: "run_command", Pattern: "curl *", Decision: domain.VerdictDeny, Source: domain.RuleSourceConfig},
@@ -205,6 +213,26 @@ func TestExplainUsesTheThreadUnlessAModeIsGiven(t *testing.T) {
 	}
 }
 
+// TestExplainShowsFullAuto_REQ_ORC_004: a thread in full-auto inside its worktree explains a
+// command there as allowed by the mode step, a fetch as asked; `mode: "full-auto"` asks the same
+// "what if" of any thread.
+func TestExplainShowsFullAuto_REQ_ORC_004(t *testing.T) {
+	t.Parallel()
+	e := newExplainer(t)
+	req := domain.ExplainRequest{ThreadID: "thr_full", Tool: "run_command", Risk: domain.RiskExec, Target: "make"}
+	if d, err := e.Explain(t.Context(), req); err != nil || d.Verdict != domain.VerdictAllow || d.Step != domain.StepMode {
+		t.Errorf("a command in full-auto: %+v, %v; want allow by the mode step", d, err)
+	}
+	req = domain.ExplainRequest{ThreadID: "thr_full", Tool: "fetch_url", Risk: domain.RiskNetwork, Target: "https://example.com"}
+	if d, _ := e.Explain(t.Context(), req); d.Verdict != domain.VerdictAsk {
+		t.Errorf("a fetch in full-auto: %s, want ask", d.Verdict)
+	}
+	req = domain.ExplainRequest{ThreadID: "thr_wt", Mode: domain.ModeFullAuto, Tool: "run_command", Risk: domain.RiskExec, Target: "make"}
+	if d, err := e.Explain(t.Context(), req); err != nil || d.Verdict != domain.VerdictAllow {
+		t.Errorf("mode full-auto over a worktree thread: %+v, %v; want allow", d, err)
+	}
+}
+
 // TestExplainRefusesWhatItCannotEvaluate: an unknown thread is NOT_FOUND; a request with no
 // mode and no thread, an unknown mode or risk, or no tool is a validation error.
 func TestExplainRefusesWhatItCannotEvaluate(t *testing.T) {
@@ -248,5 +276,27 @@ func TestExplainShapesTheActionAsTheToolDoes(t *testing.T) {
 		Mode: domain.ModeNormal, Tool: "mcp_gitlab_merge", Risk: domain.RiskNetwork, Target: "!42",
 	}); err != nil || d.Verdict != domain.VerdictAsk {
 		t.Errorf("an unregistered tool: %+v %v, want ask", d, err)
+	}
+}
+
+// TestExplainUsesTheThreadsWorktree_REQ_WT_002: a thread running in its worktree lends the
+// worktree's directory and write root, as its turn decides with them: a relative write lands
+// in the worktree and is allowed in auto-edit, and a write to the main copy is outside the
+// write root and asks.
+func TestExplainUsesTheThreadsWorktree_REQ_WT_002(t *testing.T) {
+	t.Parallel()
+	e := newExplainer(t)
+	for target, want := range map[string]domain.Verdict{
+		"main.go":            domain.VerdictAllow,
+		"../go.mod":          domain.VerdictAllow,
+		"/work/repo/main.go": domain.VerdictAsk,
+	} {
+		d, err := e.Explain(t.Context(), domain.ExplainRequest{ThreadID: "thr_wt", Tool: "write_file", Risk: domain.RiskWriteFS, Target: target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Verdict != want {
+			t.Errorf("write %s = %s, want %s", target, d.Verdict, want)
+		}
 	}
 }
