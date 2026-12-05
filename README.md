@@ -149,20 +149,21 @@ detailed status.
   - waits (`thread.wait`, `send --wait`) so another agent or a shell script can drive a thread.
 - **Open protocols:** MCP for tools, ACP for external agents (Claude Code, Codex, Gemini CLI, Grok, OpenCode…), OAuth 2.0 (PKCE & Device Code), OpenTelemetry traces, and native provider protocols (Anthropic, OpenAI, Google Gemini, xAI, Ollama).
 
-![Umbral architecture, components, harness and evals](docs/diagrams/umbral-architecture.png)
+![Umbral architecture, components, harness, evals and platform](docs/diagrams/umbral-architecture.png)
 
-<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (v2.0 — open at excalidraw.com).</sub>
+<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (v3.1 — open at excalidraw.com).</sub>
 
 ![Umbral Agent Harness, Four-Loop Stack and Agent Evals](docs/diagrams/umbral-agent-harness-loops.png)
 
-<sub>Editable source: [`docs/diagrams/umbral-agent-harness-loops.excalidraw`](docs/diagrams/umbral-agent-harness-loops.excalidraw) (v1.0 — open at excalidraw.com).</sub>
+<sub>Editable source: [`docs/diagrams/umbral-agent-harness-loops.excalidraw`](docs/diagrams/umbral-agent-harness-loops.excalidraw) (v2.0 — open at excalidraw.com).</sub>
 
 ```mermaid
 flowchart LR
   subgraph Clients
     TUI["umbral-tui (Bubble Tea v2)"]
-    CLI["umb CLI"]
+    CLI["umb CLI (mcp/acp serve)"]
     GUI["umbral-desktop (Fyne v2)"]
+    IDE["Zed / JetBrains / Neovim"]
   end
   subgraph D["umbrald"]
     API["api JSON-RPC"]
@@ -170,9 +171,10 @@ flowchart LR
     WSP["workspaces + worktrees"]
     SES["sessions: PTY + VT + blocks"]
     AGT["agents + harness (Loop 1/2)"]
+    TRG["waits + triggers (Loop 3) + bg jobs"]
     CTX["context + offload + skills"]
-    TOOLS["tools + plugins"]
-    MCPC["mcp + acp + relay"]
+    TOOLS["tools + plugins + wazero WASM"]
+    MCPC["mcp + acp + relay + servers"]
     GW["llmgw (10 providers + OAuth)"]
     SEC["security + OS sandbox"]
     TRC["traces + evals (Loop 4)"]
@@ -180,16 +182,19 @@ flowchart LR
   end
   LOC["Ollama / llama.cpp / LM Studio / yzma"]
   REM["Anthropic / OpenAI / Gemini / xAI / OpenRouter"]
-  EXT["MCP servers / ACP agents"]
+  EXT["MCP servers / ACP agents / WASM"]
   SKL["skill bundles (SKILL.md)"]
   TUI --> API
   CLI --> API
   GUI --> API
+  IDE --> CLI
   API --> BUS
   BUS --> WSP
   BUS --> SES
   BUS --> AGT
+  BUS --> TRG
   WSP --> SES
+  TRG --> AGT
   AGT --> CTX
   AGT --> TOOLS
   AGT --> SEC
@@ -203,6 +208,7 @@ flowchart LR
   SES --> STORE
   WSP --> STORE
   AGT --> STORE
+  TRG --> STORE
   TRC --> STORE
 ```
 
