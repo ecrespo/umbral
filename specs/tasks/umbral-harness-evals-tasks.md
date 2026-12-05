@@ -150,7 +150,7 @@
 - **Depends on:** T-SUB-02
 - **Done:** `TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006` passes under `-race`.
 
-### [ ] T-SUB-05 · Phase H2 E2E integration tests & docs
+### [x] 2026-12-05 T-SUB-05 · Phase H2 E2E integration tests & docs
 - **What:** Add real-daemon E2E test covering `plan_update`, `delegate_subagent` (confirming policy/budget/taint isolation and parent-child trace linkage), and `thread.fork`; update `docs/reference/cli.md`.
 - **REQ:** REQ-HRN-006, REQ-HRN-007, REQ-HRN-008
 - **Files:** `cmd/umbrald/planning_subagents_e2e_test.go`, `docs/reference/cli.md`
@@ -221,3 +221,4 @@
 | 2026-12-04 | T-EVL-01…08, T-HRN-01…07, T-SUB-01…05, T-TRG-01…04 | specified | Approved SDD package `2026-12-loop-harness-evals` created with PRD (`specs/prd/umbral-harness-evals.md`), DD-018/DD-019 in `specs/technical/umbral-architecture.md`, migrations `0013`–`0015` in `specs/data-model/umbral-schema.md`, updated Excalidraw v2.0 + Loops diagrams, and `README.md`. Ready to begin Phase H3 (`T-EVL-01`). |
 | 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |
 | 2026-12-04 | T-HRN-01…07 | done | Phase H1 closed: `internal/harness` pipeline + `[harness]` config, `DoomLoopMiddleware`, sliding-window `ToolRepairMiddleware`, parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-safe compaction + checkpoint reuse, Loop 2 `BeforeStop` `VerificationMiddleware` & `RubricMiddleware`, E2E test (`TestEndToEndHarnessSelfCorrectsBrokenBuildAndBreaksDoomLoop_REQ_HRN_005`), `docs/reference/configuration.md`, and `README.md` updated. |
+| 2026-12-05 | T-SUB-01…05 | done | Phase H2 closed: `plan_update` built-in tool + `threads.plan_json` + `thread.plan.get`/`thread.plan_updated`, `delegate_subagent` with depth cap (2), inherited-or-narrowed mode, deducted sub-budget, `subagent` trace spans & upward taint propagation (`REQ-SEC-006`), `thread.fork` RPC + `umb thread fork --step N`, live plan strip & subagent indicators in Fyne Desktop and Bubble Tea TUI, E2E test (`TestEndToEndPlanSubagentAndForkTraceLinkage_REQ_HRN_007`), `docs/reference/cli.md`, and `README.md` updated. |

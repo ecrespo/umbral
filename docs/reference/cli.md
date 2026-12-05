@@ -125,6 +125,7 @@ umb thread send THREAD_ID TEXT [--wait STATES] [--timeout DURATION]
 umb thread wait THREAD_ID --until STATES [--timeout DURATION]
 umb thread get THREAD_ID
 umb thread cancel THREAD_ID
+umb thread fork THREAD_ID [--step N] [--title TITLE]
 ```
 
 - `--mode` — `ask`, `normal`, `auto-edit`, or `full-auto`.

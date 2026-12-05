@@ -78,10 +78,17 @@ detailed status.
   deterministic parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-stable
   system prefix + multi-turn compaction checkpoint reuse, and Loop 2 `BeforeStop`
   `VerificationMiddleware` + opt-in `RubricMiddleware`.
-- **Next architecture milestones — Planning/Subagents & Event Triggers (H2, H4).**
+- **Phase H2 — Structured Planning, Scoped Subagents & Thread Fork (implemented 2026-12-05).**
+  Built-in `plan_update` tool persisting structured checklists in `threads.plan_json` (`thread.plan.get`
+  and `thread.plan_updated` live strips in Fyne Desktop and TUI); `delegate_subagent` spawning scoped
+  child threads (`threads.parent_thread_id`) with recursion depth cap (default 2), inherited-or-narrowed
+  permission mode (never `full-auto`), deducted parent token/cost budget, parent-child `subagent`
+  trace spans, and upward taint propagation (`REQ-SEC-006`); and `thread.fork` (`umb thread fork --step N`)
+  for immutable trajectory branching.
+- **Next architecture milestone — Opt-In Loop 3 Event Triggers (H4) & F3 Platform.**
   Specified in [`specs/prd/umbral-harness-evals.md`](specs/prd/umbral-harness-evals.md) and
   [`specs/tasks/umbral-harness-evals-tasks.md`](specs/tasks/umbral-harness-evals-tasks.md):
-  structured planning, scoped subagents, and `thread.fork` (H2); and opt-in Loop 3 event triggers (H4).
+  opt-in Loop 3 event triggers with strict guardrails (H4), followed by Phase F3 Platform (background agents, MCP/ACP server, WASM plugins).
 - **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
   shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
   and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
@@ -208,7 +215,8 @@ flowchart LR
 | Hardening → release 0.1 | signed releases, OS sandbox + Model Relay, multi-provider & OAuth 2.0, multi-platform packages (done); manual release gates (open) | ⏳ in progress |
 | H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ built (2026-12-04) |
 | H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ built (2026-12-04) |
-| H2 & H4 Subagents & Triggers | planning (`plan_update`), scoped subagents & `thread.fork` (H2); opt-in Loop 3 event triggers with guardrails (H4) | 📋 specified (next up) |
+| H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ built (2026-12-05) |
+| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | 📋 specified (next up) |
 | F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon, not specified yet |
 
 ## Documentation
