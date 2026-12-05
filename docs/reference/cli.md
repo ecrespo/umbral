@@ -125,6 +125,7 @@ umb thread send THREAD_ID TEXT [--wait STATES] [--timeout DURATION]
 umb thread wait THREAD_ID --until STATES [--timeout DURATION]
 umb thread get THREAD_ID
 umb thread cancel THREAD_ID
+umb thread fork THREAD_ID [--step N] [--title TITLE]
 ```
 
 - `--mode` — `ask`, `normal`, `auto-edit`, or `full-auto`.
@@ -273,6 +274,47 @@ umb eval compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--json]
 ```
 
 - `umb eval run` and `umb eval compare` exit non-zero when `--fail-under` is not met or any regression is detected against `--baseline`.
+
+### `umb trigger`
+Manage opt-in Loop 3 local event triggers (`block_failed`, `cron`, `git_hook`, `fs_watch`) with mandatory guardrails (`REQ-TRG-001`, `REQ-TRG-002`):
+
+```bash
+umb trigger add --name NAME --kind block_failed|git_hook|fs_watch|cron --prompt TEXT [--mode ask|normal|auto-edit] [--exit-code N] [--command-regex RE] [--path-glob GLOB] [--branch-regex RE] [--schedule CRON] [--cwd DIR] [--workspace W] [--rate-limit N] [--max-cost-micro-usd N] [--json]
+umb trigger list [--json]
+umb trigger enable ID_OR_NAME [--json]
+umb trigger disable ID_OR_NAME [--json]
+umb trigger remove ID_OR_NAME [--json]
+umb trigger runs [ID_OR_NAME] [--limit N] [--json]
+```
+
+- Every trigger is created **disabled** by default and refuses `full-auto` mode (`REQ-TRG-002`).
+- Every `trigger.*` RPC is `userOnly`: an agent running inside its own terminal cannot add, enable, or disable triggers (`REQ-ORC-004`).
+
+### `umb bg`
+Manage persistent, git-worktree-isolated background agent jobs (`REQ-BKG-001`…`003`):
+
+```bash
+umb bg submit [CWD] --prompt TEXT [--title TITLE] [--mode ask|normal|auto-edit|full-auto] [--max-steps N] [--budget-tokens N] [--max-cost-micro-usd N] [--timeout-s N] [--workspace W] [--json]
+umb bg list [--status queued|running|paused|completed|failed|cancelled] [--limit N] [--json]
+umb bg get JOB_ID [--json]
+umb bg pause JOB_ID [--json]
+umb bg resume JOB_ID [--json]
+umb bg cancel JOB_ID [--json]
+```
+
+- Every job requires a git repository for mandatory worktree isolation (`REQ-BKG-001`).
+- `full-auto` is permitted **only** when kernel OS sandbox confinement is actively enforcing (`REQ-BKG-003`).
+
+### `umb mcp serve` and `umb acp serve`
+Expose Umbral as an MCP server or ACP server over stdio (default, zero open TCP ports) or opt-in loopback-only (`127.0.0.1`) Streamable HTTP with Bearer authentication (`REQ-MCPS-001`…`003`, `REQ-ACPS-001`…`002`):
+
+```bash
+umb mcp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+umb acp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+```
+
+- Non-loopback `--http` addresses are strictly refused.
+- Every response is redacted through Umbral's secret redactor, and every mutating action routes through `umbrald` and `security.Decide()`.
 
 ---
 

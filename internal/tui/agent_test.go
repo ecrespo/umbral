@@ -1471,3 +1471,40 @@ func TestTheThreadPanelResumesOnTheNewDaemon_REQ_HND_001(t *testing.T) {
 		t.Fatal("a listing asked on the old connection replaced the new daemon's")
 	}
 }
+
+// TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006 verifies REQ-HRN-006 & REQ-HRN-007
+// in the Bubble Tea TUI: live thread.plan_updated updates render a checklist progress strip,
+// and parent/child subagent threads show hierarchy markers.
+func TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006(t *testing.T) {
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_parent", WorkspaceID: "w1", Attention: "working", State: "running", Title: "main task"},
+		{ID: "thr_sub", WorkspaceID: "w1", ParentThreadID: "thr_parent", Attention: "idle", State: "idle", Title: "subagent"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.step(keyPress(t, "down"))
+
+	// Send live thread.plan_updated notification for the selected thread.
+	h.event(ports.Event{
+		Kind:     ports.EventPlanUpdated,
+		ThreadID: "thr_parent",
+		PlanSteps: []ports.PlanStep{
+			{ID: "s1", Title: "Inspect code", Status: "done"},
+			{ID: "s2", Title: "Apply patch", Status: "in_progress"},
+		},
+	})
+
+	view := h.m.View().Content
+	if !strings.Contains(view, "plan 1/2:") || !strings.Contains(view, "[x] Inspect code") || !strings.Contains(view, "[~] Apply patch") {
+		t.Fatalf("expected live plan strip in TUI view:\n%s", view)
+	}
+	parentRow := threadRow(view, "thr_parent")
+	if !strings.Contains(parentRow, "subagents:1") {
+		t.Fatalf("expected parent row to show subagents:1, got %q\nview:\n%s", parentRow, view)
+	}
+	childRow := threadRow(view, "thr_sub")
+	if !strings.Contains(childRow, "↳") {
+		t.Fatalf("expected child subagent row to carry ↳ indicator, got %q", childRow)
+	}
+}

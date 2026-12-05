@@ -33,34 +33,93 @@ func New(st *store.Store) (*Store, error) {
 
 const threadColumns = `id, title, mode, COALESCE(model, ''), model_class, cwd, state, attention_state,
 	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at,
-	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile`
+	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile,
+	COALESCE(parent_thread_id, ''), plan_json, harness_profile`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanThread(row scanner) (domain.Thread, error) {
 	var t domain.Thread
-	var mode, state string
+	var mode, state, planRaw string
 	err := row.Scan(&t.ID, &t.Title, &mode, &t.Model, &t.ModelClass, &t.Cwd, &state, &t.AttentionState,
 		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt,
-		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile)
+		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile,
+		&t.ParentThreadID, &planRaw, &t.HarnessProfile)
 	t.Mode, t.State = secdomain.Mode(mode), domain.State(state)
+	if planRaw != "" {
+		_ = json.Unmarshal([]byte(planRaw), &t.Plan)
+	}
 	return t, err
 }
 
 // CreateThread inserts a thread.
 func (s *Store) CreateThread(ctx context.Context, t domain.Thread) error {
+	planBytes := []byte("[]")
+	if len(t.Plan) > 0 {
+		if b, err := json.Marshal(t.Plan); err == nil {
+			planBytes = b
+		}
+	}
+	profile := t.HarnessProfile
+	if profile == "" {
+		profile = "default"
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO threads(id, title, mode, model, model_class, cwd, state, attention_state, ephemeral,
 		                    max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at, workspace_id,
-		                    agent, egress_visibility)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.Title, string(t.Mode), nullable(t.Model), t.ModelClass, t.Cwd, string(t.State), t.AttentionState,
 		t.Ephemeral, t.MaxSteps, t.BudgetTokens, t.CreatedAt, t.UpdatedAt, nullable(t.WorkspaceID),
-		nullable(t.Agent), egressVisibility(t.EgressVisibility))
+		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile)
 	if err != nil {
 		return fmt.Errorf("threadstore: create thread: %w", err)
 	}
 	return nil
+}
+
+// SetPlan persists a thread's structured plan checklist in `threads.plan_json` (REQ-HRN-006).
+func (s *Store) SetPlan(ctx context.Context, threadID string, steps []domain.PlanStep, now int64) error {
+	if err := domain.ValidatePlan(steps); err != nil {
+		return err
+	}
+	if steps == nil {
+		steps = []domain.PlanStep{}
+	}
+	blob, err := json.Marshal(steps)
+	if err != nil {
+		return fmt.Errorf("threadstore: marshal plan: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE threads SET plan_json = ?, updated_at = ? WHERE id = ?`, string(blob), now, threadID)
+	if err != nil {
+		return fmt.Errorf("threadstore: set plan: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	return nil
+}
+
+// Plan returns a thread's persisted checklist.
+func (s *Store) Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT plan_json FROM threads WHERE id = ?`, threadID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: thread %s", domain.ErrNotFound, threadID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("threadstore: read plan: %w", err)
+	}
+	var out []domain.PlanStep
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return nil, fmt.Errorf("threadstore: decode plan: %w", err)
+		}
+	}
+	if out == nil {
+		out = []domain.PlanStep{}
+	}
+	return out, nil
 }
 
 // DeleteThread removes a thread nothing refers to yet.

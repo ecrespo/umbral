@@ -681,6 +681,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger.Error("cannot build the plugin store", slog.Any("error", err))
 		return exitCantCreate
 	}
+	if _, err := loadPluginWASMTools(ctx, filepath.Join(filepath.Dir(db.Path()), "plugins"), plugins, tools, nil, logger); err != nil {
+		logger.Warn("some plugin WASM tools were refused", slog.Any("error", err))
+	}
 	pluginDetection, err := plugins.DetectionFiles(ctx)
 	if err != nil {
 		logger.Error("cannot list the plugins' detection manifests", slog.Any("error", err))
@@ -701,6 +704,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	// The daemon's own lifetime from here: a handoff ends it without a signal.
 	ctx, stopDaemon := context.WithCancel(ctx)
 	defer stopDaemon()
+	// Loop 3 opt-in local triggers (T-TRG-03): disabled by default, scoped to ctx.
+	triggerService, _, _, err := newTriggersService(ctx, db, eventBus, runtime, models.router, providers.Offline)
+	if err != nil {
+		logger.Error("cannot build the triggers service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	// Phase F3a Background Agents queue & worker (T-F3-03): worktree-isolated, sandbox-gated.
+	sbStatus := sandboxStatus(sandbox)
+	bgService, err := newBackgroundService(ctx, db, eventBus, runtime, func() bool {
+		return sbStatus.State == api.SandboxEnforcing
+	})
+	if err != nil {
+		logger.Error("cannot build the background jobs service", slog.Any("error", err))
+		return exitCantCreate
+	}
 	// Remote daemons over ssh (T-F2-41), linked for this daemon's lifetime.
 	// On Windows the module is not wired in, so remote.* answer NOT_IMPLEMENTED (decision 11);
 	// the interface stays nil rather than holding a nil *Manager.
@@ -730,6 +748,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Auth:          newAuthBridge(providers, authSvc, models),
 		Traces:        traceService,
 		Evals:         evalService,
+		Triggers:      triggerService,
+		Background:    bgService,
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

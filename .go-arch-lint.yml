@@ -99,6 +99,14 @@ components:
   evals-service: { in: internal/evals }
   # Composable Agent Harness pipeline & middlewares (T-HRN-01, DD-018).
   harness-service: { in: internal/harness }
+  # Loop 3 opt-in local event triggers (T-TRG-01).
+  triggers-service: { in: internal/triggers }
+  # Phase F3a Background Agents queue & worker (T-F3-01, DD-020).
+  background-service: { in: internal/background }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-service: { in: internal/mcpserver }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-service: { in: internal/acpserver }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -220,6 +228,24 @@ components:
   # Composable Agent Harness (T-HRN-01, DD-018).
   harness-domain:        { in: internal/harness/domain }
   harness-ports:         { in: internal/harness/ports }
+  # Loop 3 opt-in local event triggers (T-TRG-01..03).
+  triggers-domain:       { in: internal/triggers/domain }
+  triggers-ports:        { in: internal/triggers/ports }
+  triggers-adapters:     { in: internal/triggers/adapters/** }
+  # Phase F3a Background Agents (T-F3-01..03, DD-020).
+  background-domain:     { in: internal/background/domain }
+  background-ports:      { in: internal/background/ports }
+  background-adapters:   { in: internal/background/adapters/** }
+  # Phase F3b MCP Server (T-F3-04, DD-021).
+  mcpserver-domain:      { in: internal/mcpserver/domain }
+  mcpserver-ports:       { in: internal/mcpserver/ports }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-domain:      { in: internal/acpserver/domain }
+  acpserver-ports:       { in: internal/acpserver/ports }
+  # Phase F3c Pure-Go wazero WASM Plugin Sandbox (T-F3-08, DD-022).
+  wasm-domain:           { in: internal/wasm/domain }
+  wasm-ports:            { in: internal/wasm/ports }
+  wasm-adapters:         { in: internal/wasm/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -425,6 +451,9 @@ deps:
       - hunks
       # mcptools offers an MCP server's tools in the mcp module's own types (T-F1-17).
       - mcp-domain
+      # wasmtools adapts pure-Go wazero WASM plugin tools (T-F3-09, DD-022).
+      - wasm-ports
+      - wasm-domain
       # the registry's tests assemble the built-ins (T-F1-09).
       - tools-adapters
       - tools-ports
@@ -583,6 +612,12 @@ deps:
       # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
       - evals-ports
       - evals-domain
+      # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
+      - triggers-ports
+      - triggers-domain
+      # background.* (T-F3-03): persistent worktree-isolated background jobs.
+      - background-ports
+      - background-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -804,6 +839,28 @@ deps:
       - harness-service
       - harness-ports
       - harness-domain
+      # Loop 3 opt-in local event triggers (T-TRG-01..03).
+      - triggers-service
+      - triggers-ports
+      - triggers-adapters
+      - triggers-domain
+      # Phase F3a Background Agents (T-F3-01..03).
+      - background-service
+      - background-ports
+      - background-adapters
+      - background-domain
+      # Phase F3b MCP Server (T-F3-04..05).
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain
+      # Phase F3b ACP Server (T-F3-06..07).
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain
+      # Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10).
+      - wasm-ports
+      - wasm-adapters
+      - wasm-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1166,3 +1223,110 @@ deps:
       - harness-ports
       - harness-domain
       - llmgw-domain
+
+  # --- Loop 3 opt-in local event triggers (T-TRG-01..03) ----------------------
+  triggers-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-domain
+      - security-domain
+  triggers-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - triggers-adapters
+      - triggers-ports
+      - triggers-domain
+      - triggers-service
+      - sessions-ports
+      - sessions-domain
+      - security-domain
+      - bus
+      - store
+  triggers-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - triggers-service
+      - triggers-ports
+      - triggers-domain
+      - security-domain
+
+  # --- Phase F3a Background Agents (T-F3-01..03, DD-020) ----------------------
+  background-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - background-adapters
+      - background-ports
+      - background-domain
+      - background-service
+      - security-domain
+      - store
+  background-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-service
+      - background-ports
+      - background-domain
+      - security-domain
+
+  # --- Phase F3b MCP Server (T-F3-04..05, DD-021) -----------------------------
+  mcpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-domain
+  mcpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - mcpserver-service
+      - mcpserver-ports
+      - mcpserver-domain
+
+  # --- Phase F3b ACP Server (T-F3-06..07, DD-021) -----------------------------
+  acpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain
+
+  # --- Phase F3c Pure-Go wazero WASM Plugins (T-F3-08..10, DD-022) ------------
+  wasm-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - wasm-domain
+  wasm-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - wasm-adapters
+      - wasm-ports
+      - wasm-domain

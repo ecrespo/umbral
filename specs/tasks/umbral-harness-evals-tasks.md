@@ -122,35 +122,35 @@
 
 ## Phase H2 · Structured Planning, Scoped Subagents & Thread Fork
 
-### [ ] T-SUB-01 · `plan_update` built-in tool, `threads.plan_json` persistence, and `thread.plan.get` RPC
+### [x] 2026-12-05 T-SUB-01 · `plan_update` built-in tool, `threads.plan_json` persistence, and `thread.plan.get` RPC
 - **What:** Implement `plan_update` built-in tool (`ReadOnly` thread-state update) persisting structured checklist items (`pending`/`in_progress`/`done`/`blocked`) into `threads.plan_json`, emitting `thread.plan_updated` bus events, and serving `thread.plan.get`.
 - **REQ:** REQ-HRN-006
 - **Files:** `internal/tools/adapters/builtin/plan.go`, `internal/agents/adapters/threadstore/threadstore.go`, `internal/api/threads.go`, `specs/api/umbral-daemon-api-v1.md`
 - **Depends on:** T-EVL-01, T-HRN-06
 - **Done:** `TestPlanUpdatePersistsChecklistAndPublishesEvent_REQ_HRN_006` passes under `-race`.
 
-### [ ] T-SUB-02 · `delegate_subagent` scoped child threads with narrowed policy, budget, and taint propagation
+### [x] 2026-12-05 T-SUB-02 · `delegate_subagent` scoped child threads with narrowed policy, budget, and taint propagation
 - **What:** Implement `delegate_subagent` tool & runtime orchestration creating child threads (`threads.parent_thread_id`) with isolated context, recursion depth cap (default 2), inherited-or-narrowed permission mode (never escalating above parent), deducted token/cost sub-budget, parent-child `trace_spans` (`subagent` kind), upward taint propagation (`REQ-SEC-006`), and distilled summary return.
 - **REQ:** REQ-HRN-007
 - **Files:** `internal/agents/subagent.go`, `internal/agents/subagent_test.go`, `internal/tools/adapters/builtin/subagent.go`, `internal/api/threads.go`
 - **Depends on:** T-SUB-01
 - **Done:** `TestSubagentEnforcesDepthNarrowedPolicyBudgetAndTaint_REQ_HRN_007` passes under `-race`.
 
-### [ ] T-SUB-03 · `thread.fork` checkpointing at step N
+### [x] 2026-12-05 T-SUB-03 · `thread.fork` checkpointing at step N
 - **What:** Implement `thread.fork` RPC and `umb thread fork <thread> --step N` creating a branched thread with history, plan state, and taint copied cleanly through step `N` without mutating the parent thread.
 - **REQ:** REQ-HRN-008
 - **Files:** `internal/agents/fork.go`, `internal/agents/fork_test.go`, `internal/api/threads.go`, `cmd/umb/thread.go`, `specs/api/umbral-daemon-api-v1.md`
 - **Depends on:** T-SUB-01
 - **Done:** `TestThreadForkCopiesHistoryPlanAndTaintAtStepN_REQ_HRN_008` passes under `-race`.
 
-### [ ] T-SUB-04 · Fyne Desktop and Bubble Tea TUI plan strip + subagent indicators
+### [x] 2026-12-05 T-SUB-04 · Fyne Desktop and Bubble Tea TUI plan strip + subagent indicators
 - **What:** Surface live `thread.plan_updated` checklist progress and child-thread subagent links in `cmd/umbral-desktop/fyneapp/threads.go` (headless `fyne/v2/test`) and `internal/tui/agent.go`.
 - **REQ:** REQ-HRN-006, REQ-HRN-007
 - **Files:** `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/threads_test.go`, `internal/tui/agent.go`, `internal/tui/agent_test.go`
 - **Depends on:** T-SUB-02
 - **Done:** `TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006` passes under `-race`.
 
-### [ ] T-SUB-05 · Phase H2 E2E integration tests & docs
+### [x] 2026-12-05 T-SUB-05 · Phase H2 E2E integration tests & docs
 - **What:** Add real-daemon E2E test covering `plan_update`, `delegate_subagent` (confirming policy/budget/taint isolation and parent-child trace linkage), and `thread.fork`; update `docs/reference/cli.md`.
 - **REQ:** REQ-HRN-006, REQ-HRN-007, REQ-HRN-008
 - **Files:** `cmd/umbrald/planning_subagents_e2e_test.go`, `docs/reference/cli.md`
@@ -161,28 +161,28 @@
 
 ## Phase H4 · Loop 3 Opt-In Event-Driven Automation
 
-### [ ] T-TRG-01 · Migration `0015_triggers.sql` and `internal/triggers` core service with guardrails
+### [x] 2026-12-05 T-TRG-01 · Migration `0015_triggers.sql` and `internal/triggers` core service with guardrails
 - **What:** Add migration `0015_triggers.sql` (`triggers`, `trigger_runs`) and implement `internal/triggers/{domain,ports,service}` with disabled-by-default creation, per-trigger hourly rate limiting, event deduplication, per-run cost/step caps, offline guards, and strict refusal of `full-auto`. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `internal/store/migrations/0015_triggers.sql`, `internal/triggers/domain/**`, `internal/triggers/ports/**`, `internal/triggers/service.go`, `internal/triggers/service_test.go`, `.go-arch-lint.yml`
 - **Depends on:** T-HRN-06
 - **Done:** `TestTriggersEnforceRateLimitsOfflineCostCapAndPolicyFloor_REQ_TRG_002` and `task arch` pass under `-race`.
 
-### [ ] T-TRG-02 · Trigger adapters (failed block bus subscriber, local cron, git/fs hook)
+### [x] 2026-12-05 T-TRG-02 · Trigger adapters (failed block bus subscriber, local cron, git/fs hook)
 - **What:** Implement `internal/triggers/adapters/` listening to `block.closed` (exit code / command regex filters), local cron schedules, and git/fs change triggers, launching bounded threads through `agents/ports` and recording every attempt in `trigger_runs`.
 - **REQ:** REQ-TRG-001
 - **Files:** `internal/triggers/adapters/triggerstore/**`, `internal/triggers/adapters/sources/**`, `internal/triggers/adapters/sources/sources_test.go`
 - **Depends on:** T-TRG-01
 - **Done:** `TestTriggerSourcesFireScopedThreadsAndRecordRuns_REQ_TRG_001` passes under `-race`.
 
-### [ ] T-TRG-03 · `trigger.*` RPCs (`userOnly`) and `umb trigger` CLI
+### [x] 2026-12-05 T-TRG-03 · `trigger.*` RPCs (`userOnly`) and `umb trigger` CLI
 - **What:** Expose `trigger.add`, `trigger.list`, `trigger.enable`, `trigger.disable`, `trigger.remove`, and `trigger.runs` (all `userOnly`), wire in `cmd/umbrald/`, and add `umb trigger add|list|enable|disable|remove|runs`. Update `specs/api/umbral-daemon-api-v1.md` and `docs/reference/cli.md`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `internal/api/triggers.go`, `cmd/umbrald/triggers.go`, `cmd/umb/trigger.go`, `specs/api/umbral-daemon-api-v1.md`, `docs/reference/cli.md`
 - **Depends on:** T-TRG-02
 - **Done:** `TestTriggerRPCsAreUserOnlyAndDriveCLILifecycle_REQ_TRG_001` and `task schema` pass under `-race`.
 
-### [ ] T-TRG-04 · Phase H4 E2E verification & spec closure
+### [x] 2026-12-05 T-TRG-04 · Phase H4 E2E verification & spec closure
 - **What:** Add real-daemon E2E test proving a triggered turn respects `ask` approvals on destructive commands, rate-limits bursts, and skips cleanly under `router.offline = true`; verify `task ci` and `lat check`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `cmd/umbrald/triggers_e2e_test.go`, `docs/user/triggers.md`
@@ -221,3 +221,5 @@
 | 2026-12-04 | T-EVL-01…08, T-HRN-01…07, T-SUB-01…05, T-TRG-01…04 | specified | Approved SDD package `2026-12-loop-harness-evals` created with PRD (`specs/prd/umbral-harness-evals.md`), DD-018/DD-019 in `specs/technical/umbral-architecture.md`, migrations `0013`–`0015` in `specs/data-model/umbral-schema.md`, updated Excalidraw v2.0 + Loops diagrams, and `README.md`. Ready to begin Phase H3 (`T-EVL-01`). |
 | 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |
 | 2026-12-04 | T-HRN-01…07 | done | Phase H1 closed: `internal/harness` pipeline + `[harness]` config, `DoomLoopMiddleware`, sliding-window `ToolRepairMiddleware`, parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-safe compaction + checkpoint reuse, Loop 2 `BeforeStop` `VerificationMiddleware` & `RubricMiddleware`, E2E test (`TestEndToEndHarnessSelfCorrectsBrokenBuildAndBreaksDoomLoop_REQ_HRN_005`), `docs/reference/configuration.md`, and `README.md` updated. |
+| 2026-12-05 | T-SUB-01…05 | done | Phase H2 closed: `plan_update` built-in tool + `threads.plan_json` + `thread.plan.get`/`thread.plan_updated`, `delegate_subagent` with depth cap (2), inherited-or-narrowed mode, deducted sub-budget, `subagent` trace spans & upward taint propagation (`REQ-SEC-006`), `thread.fork` RPC + `umb thread fork --step N`, live plan strip & subagent indicators in Fyne Desktop and Bubble Tea TUI, E2E test (`TestEndToEndPlanSubagentAndForkTraceLinkage_REQ_HRN_007`), `docs/reference/cli.md`, and `README.md` updated. |
+| 2026-12-05 | T-TRG-01…04 | done | Phase H4 closed (completing all Loop Engineering H1–H4 phases): migration `0015_triggers.sql`, `internal/triggers/{domain,ports,service}` with disabled-by-default/rate-limit/dedup/cost-cap/offline/policy-floor guardrails, SQLite `triggerstore` + `block.closed`/cron/git/fs source adapters, `userOnly` `trigger.*` RPCs, `umb trigger` CLI, E2E test (`TestEndToEndTriggerRespectsPolicyRateLimitAndOffline_REQ_TRG_002`), `docs/user/triggers.md`, `docs/reference/cli.md`, and `README.md` updated. |

@@ -146,6 +146,9 @@ type turn struct {
 	ended int64
 	// live is the turn's activity clock, guarded by Runtime.mu (REQ-AUT-008).
 	live liveness
+	// liveUsage and subUsage track in-flight usage and child subagent spend, guarded by Runtime.mu (REQ-HRN-007).
+	liveUsage domain.Usage
+	subUsage  domain.Usage
 }
 
 // ID prefixes (Art. 6; API §3).
@@ -234,6 +237,7 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		Cwd: filepath.Clean(p.Cwd), State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
 		MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: p.Workspace, EgressVisibility: domain.EgressObserved,
+		ParentThreadID: p.ParentThreadID, HarnessProfile: p.HarnessProfile,
 	}
 	if p.Worktree && r.cfg.Worktrees == nil {
 		return domain.Thread{}, fmt.Errorf("%w: worktrees are not available", domain.ErrValidation)

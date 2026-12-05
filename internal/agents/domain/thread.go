@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
@@ -72,6 +73,30 @@ const (
 	MaxMessageChars     = 100000
 )
 
+// PlanStep is one structured item in a thread's persisted checklist (`threads.plan_json`,
+// REQ-HRN-006).
+type PlanStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // pending | in_progress | done | blocked
+	Notes  string `json:"notes,omitempty"`
+}
+
+// ValidatePlan enforces REQ-HRN-006 invariants on a thread's structured plan checklist.
+func ValidatePlan(steps []PlanStep) error {
+	for i, s := range steps {
+		if strings.TrimSpace(s.Title) == "" {
+			return fmt.Errorf("%w: plan step %d title must not be empty", ErrValidation, i)
+		}
+		switch s.Status {
+		case "pending", "in_progress", "done", "blocked":
+		default:
+			return fmt.Errorf("%w: plan step %d invalid status %q", ErrValidation, i, s.Status)
+		}
+	}
+	return nil
+}
+
 // Thread is API §4's Thread.
 type Thread struct {
 	ID             string
@@ -118,6 +143,12 @@ type Thread struct {
 	// AgentUnavailable is why thread.create could not start the thread's agent once the
 	// thread was written; the next thread.send tries again. Set by Create only, never stored.
 	AgentUnavailable error
+	// ParentThreadID names the parent thread for subagents and forked threads (REQ-HRN-007/008).
+	ParentThreadID string
+	// Plan holds the structured checklist persisted in `threads.plan_json` (REQ-HRN-006).
+	Plan []PlanStep
+	// HarnessProfile names the active harness profile (REQ-HRN-001).
+	HarnessProfile string
 }
 
 // WireEgress is the thread's `egress_visibility` as clients read it: `confined` for a hosted
@@ -150,6 +181,10 @@ type CreateParams struct {
 	// Agent hosts the thread in an `[[acp.agents]]` entry instead of Umbral's own agent
 	// (REQ-ACP-001).
 	Agent string
+	// ParentThreadID links a child subagent or forked thread to its parent (REQ-HRN-007/008).
+	ParentThreadID string
+	// HarnessProfile names the active harness profile; empty defaults to "default".
+	HarnessProfile string
 }
 
 // Validate fills the defaults and checks the bounds.

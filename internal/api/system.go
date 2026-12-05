@@ -173,6 +173,16 @@ func (s *Server) registry() map[string]method {
 		m.capability = capabilityEvals
 		table[name] = m
 	}
+	for name, m := range triggerMethods() {
+		m.available = hasTriggers
+		m.capability = capabilityTriggers
+		table[name] = m
+	}
+	for name, m := range backgroundMethods() {
+		m.available = hasBackground
+		m.capability = capabilityBackground
+		table[name] = m
+	}
 	return table
 }
 

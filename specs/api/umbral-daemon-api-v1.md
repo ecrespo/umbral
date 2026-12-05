@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -166,6 +166,8 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
 `eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
 `eval.run`, `eval.runs`, `eval.results`, `eval.compare`,
+`trigger.add`, `trigger.list`, `trigger.enable`, `trigger.disable`, `trigger.remove`, `trigger.runs`,
+`background.submit`, `background.list`, `background.get`, `background.pause`, `background.resume`, `background.cancel`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
 `tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
@@ -1819,6 +1821,60 @@ through `llmgw.Router`.
 `eval.compare` params: `{baseline_run_id, candidate_run_id}`. **Result:**
 `{baseline_id, candidate_id, pass_rate_delta, pass_at_k_delta, pass_pow_k_delta, cost_delta_micro_usd, improved, regressed, unchanged, has_regression, case_diffs}`.
 
+### 5.49 `thread.plan.get` — REQ-HRN-006
+
+`thread.plan.get` params: `{thread_id}`. **Result:** `{thread_id, steps: PlanStep[]}`. Returns the
+structured checklist persisted in `threads.plan_json` by the `plan_update` tool (REQ-HRN-006).
+Every client kind (`tui`, `desktop`, `cli`) may call it (§2). An unknown thread is `NOT_FOUND`.
+
+### 5.50 `thread.fork` — REQ-HRN-008
+
+`thread.fork` params: `{thread_id, step?, title?}`. **Result:** `Thread`. Creates a branched child
+thread (`parent_thread_id = thread_id`) copying messages, tool calls, plan checklist, and taint
+flags through assistant step `step` (or the entire history when `step` is omitted or `0`) without
+mutating the source thread (REQ-HRN-008). Every client kind (`tui`, `desktop`, `cli`) may call it
+(§2). An unknown `thread_id` is `NOT_FOUND`; a negative `step` is `VALIDATION_ERROR`.
+
+### 5.51 `trigger.add` / `trigger.list` / `trigger.enable` / `trigger.disable` / `trigger.remove` / `trigger.runs` — REQ-TRG-001, REQ-TRG-002
+
+Opt-in local Loop 3 event-driven automation (capability `triggers`, delta `2026-12-loop-harness-evals`).
+Every client kind (`tui`, `desktop`, `cli`) may call them (§2), and every method is `userOnly`
+(`REQ-ORC-004`). Triggers are always created disabled, enforce hourly rate limits, deduplication
+windows, per-run cost/step caps, offline skips, and never permit `full-auto` (`REQ-TRG-002`).
+
+`trigger.add` params: `{name, kind, filter?, prompt_template, workspace_id?, mode?, max_cost_micro_usd?, rate_limit_per_hr?}`.
+**Result:** `{trigger}`.
+
+`trigger.list` params: `{}`. **Result:** `{triggers: [Trigger]}`.
+
+`trigger.enable` params: `{id}`. **Result:** `{trigger}`.
+
+`trigger.disable` params: `{id}`. **Result:** `{trigger}`.
+
+`trigger.remove` params: `{id}`. **Result:** `{removed: true}`.
+
+`trigger.runs` params: `{trigger_id?, limit?}`. **Result:** `{runs: [TriggerRun]}`.
+
+### 5.52 `background.submit` / `background.list` / `background.get` / `background.pause` / `background.resume` / `background.cancel` — REQ-BKG-001, REQ-BKG-002, REQ-BKG-003
+
+Persistent worktree-isolated background agent queue (capability `background`, delta `2026-12-f3-platform`).
+Every client kind (`tui`, `desktop`, `cli`) may call them (§2), and every method is `userOnly`
+(`REQ-ORC-004`). Non-git directories are refused, and `full-auto` is refused unless kernel OS sandbox
+confinement is actively enforcing (`REQ-BKG-003`).
+
+`background.submit` params: `{prompt, cwd, title?, workspace_id?, mode?, max_steps?, budget_tokens?, max_cost_micro_usd?, timeout_s?}`.
+**Result:** `{job}`.
+
+`background.list` params: `{status?, limit?}`. **Result:** `{jobs: [Job]}`.
+
+`background.get` params: `{id}`. **Result:** `{job}`.
+
+`background.pause` params: `{id}`. **Result:** `{job}`.
+
+`background.resume` params: `{id}`. **Result:** `{job}`.
+
+`background.cancel` params: `{id}`. **Result:** `{job}`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1850,6 +1906,7 @@ through `llmgw.Router`.
 | `layout.updated` | `Layout` | REQ-WS-004 |
 | `thread.attention_changed` | `{thread_id, attention_state}` — after every change written: a turn starts (`working`), asks for an approval (`blocked`), is answered (`working`), ends (`done`, or `idle` when viewed or cancelled), or a `done` thread is focused (`idle`). Not sent for the changes Data Model §6 makes at start, before any client connects | REQ-AGT-016 |
 | `thread.stalled` | `{thread_id, turn_id, idle_ms, last_event}` — once per stall of a running turn (§5.33); `last_event` is the last activity seen: `turn_started`, `text`, `reasoning`, `tool_call`, `tool_result`, `output` or `approval` | REQ-AUT-008 |
+| `thread.plan_updated` | `{thread_id, steps: PlanStep[]}` — emitted when the agent persists a structured plan checklist via `plan_update` | REQ-HRN-006 |
 | `skill.changed` | `{name, change}` — `change` one of `installed`, `replaced`, `enabled`, `disabled`, `removed` — once the change is stored (§5.42) | REQ-SKL-007 |
 | `plugin.changed` | `{name, change}` — `change` `installed` or `removed` — once the change is stored (§5.45) | REQ-PLG-001 |
 | `rules.update_rejected` | `{reason, version, source}` — `reason` as §5.34's `last_rejection`, `version` the bundle's own when its signature verified and 0 otherwise — unverified bytes are never parsed — `source` `"remote"`. Sent to every client once per bundle: a bundle already rejected is not announced again. The daemon also raises a user notification for it under its own source `umbral:rules` (§5.35) | REQ-SEC-013 |

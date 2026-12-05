@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/ecrespo/umbral/internal/client"
@@ -287,7 +288,7 @@ func TestTheThreadListReadsTheSnapshotsNames_REQ_ORC_003(t *testing.T) {
 		{ID: "thr_b", Attention: "idle", State: "idle"},
 	}}
 	if got.Seq != want.Seq || got.WorkspaceID != want.WorkspaceID || len(got.Threads) != 2 ||
-		got.Threads[0] != want.Threads[0] || got.Threads[1] != want.Threads[1] {
+		!reflect.DeepEqual(got.Threads[0], want.Threads[0]) || !reflect.DeepEqual(got.Threads[1], want.Threads[1]) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	var none wireSnapshot

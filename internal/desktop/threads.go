@@ -2,32 +2,44 @@ package desktop
 
 import "context"
 
+// PlanStep is one structured item in a thread's persisted checklist (REQ-HRN-006).
+type PlanStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Notes  string `json:"notes,omitempty"`
+}
+
 // ThreadRow is one thread of the threads view: what REQ-ORC-003 asks the desktop client to
 // show without opening it — its attention state, whether its turn is `queued`, its worktree
 // and how many approvals wait on it.
 type ThreadRow struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	State      string `json:"state"`
-	Attention  string `json:"attention_state"`
-	Mode       string `json:"mode"`
-	Agent      string `json:"agent,omitempty"`
-	WorktreeID string `json:"worktree_id,omitempty"`
-	Queued     bool   `json:"queued"`
-	Pending    int    `json:"pending_approvals"`
+	ID             string     `json:"id"`
+	Title          string     `json:"title"`
+	State          string     `json:"state"`
+	Attention      string     `json:"attention_state"`
+	Mode           string     `json:"mode"`
+	Agent          string     `json:"agent,omitempty"`
+	WorktreeID     string     `json:"worktree_id,omitempty"`
+	ParentThreadID string     `json:"parent_thread_id,omitempty"`
+	Plan           []PlanStep `json:"plan,omitempty"`
+	Queued         bool       `json:"queued"`
+	Pending        int        `json:"pending_approvals"`
 }
 
 // snapshotThread is the part of a `session.snapshot` thread the view reads (API §4 `Thread`).
 type snapshotThread struct {
-	ID          string  `json:"id"`
-	WorkspaceID *string `json:"workspace_id"`
-	Title       string  `json:"title"`
-	State       string  `json:"state"`
-	Attention   string  `json:"attention_state"`
-	Mode        string  `json:"mode"`
-	Agent       *string `json:"agent"`
-	WorktreeID  *string `json:"worktree_id"`
-	Queued      bool    `json:"queued"`
+	ID             string     `json:"id"`
+	WorkspaceID    *string    `json:"workspace_id"`
+	Title          string     `json:"title"`
+	State          string     `json:"state"`
+	Attention      string     `json:"attention_state"`
+	Mode           string     `json:"mode"`
+	Agent          *string    `json:"agent"`
+	WorktreeID     *string    `json:"worktree_id"`
+	ParentThreadID *string    `json:"parent_thread_id"`
+	Plan           []PlanStep `json:"plan"`
+	Queued         bool       `json:"queued"`
 }
 
 // pendingApproval is the part of an `approval.list` item the view counts.
@@ -50,7 +62,8 @@ func threadRows(threads []snapshotThread, approvals []pendingApproval, workspace
 		}
 		rows = append(rows, ThreadRow{
 			ID: t.ID, Title: t.Title, State: t.State, Attention: t.Attention, Mode: t.Mode,
-			Agent: deref(t.Agent), WorktreeID: deref(t.WorktreeID), Queued: t.Queued, Pending: pending[t.ID],
+			Agent: deref(t.Agent), WorktreeID: deref(t.WorktreeID), ParentThreadID: deref(t.ParentThreadID),
+			Plan: append([]PlanStep(nil), t.Plan...), Queued: t.Queued, Pending: pending[t.ID],
 		})
 	}
 	return rows

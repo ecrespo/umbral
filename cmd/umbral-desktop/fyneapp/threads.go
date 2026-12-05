@@ -21,19 +21,22 @@ const (
 	ulidAlphabet    = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	stateConfined   = "confined"
 	paramThreadID   = "thread_id"
+	planStatusDone  = "done"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
 type ThreadDetail struct {
-	ID               string `json:"id"`
-	Title            string `json:"title"`
-	State            string `json:"state"`
-	AttentionState   string `json:"attention_state"`
-	Mode             string `json:"mode"`
-	Model            string `json:"model"`
-	Agent            string `json:"agent"`
-	Sandbox          string `json:"sandbox"`
-	EgressVisibility string `json:"egress_visibility"`
+	ID               string             `json:"id"`
+	Title            string             `json:"title"`
+	State            string             `json:"state"`
+	AttentionState   string             `json:"attention_state"`
+	Mode             string             `json:"mode"`
+	Model            string             `json:"model"`
+	Agent            string             `json:"agent"`
+	Sandbox          string             `json:"sandbox"`
+	EgressVisibility string             `json:"egress_visibility"`
+	ParentThreadID   *string            `json:"parent_thread_id"`
+	Plan             []desktop.PlanStep `json:"plan"`
 }
 
 // ThreadMessage is one normalized transcript message displayed in the thread view.
@@ -60,6 +63,11 @@ type threadDeltaPayload struct {
 	Text     string `json:"text"`
 }
 
+type threadPlanUpdatedPayload struct {
+	ThreadID string             `json:"thread_id"`
+	Steps    []desktop.PlanStep `json:"steps"`
+}
+
 // ThreadsView renders workspace-scoped threads (REQ-ORC-003), thread transcripts, prompt input,
 // cancellation, and sandbox confinement disclosure (REQ-SBX-003, REQ-SBX-006).
 type ThreadsView struct {
@@ -71,6 +79,7 @@ type ThreadsView struct {
 	rows           []desktop.ThreadRow
 	activeThreadID string
 	activeDetail   ThreadDetail
+	activePlan     []desktop.PlanStep
 	messages       []ThreadMessage
 	confinement    string
 	cwdProvider    func() string
@@ -122,6 +131,15 @@ func (v *ThreadsView) Messages() []ThreadMessage {
 	defer v.mu.RUnlock()
 	out := make([]ThreadMessage, len(v.messages))
 	copy(out, v.messages)
+	return out
+}
+
+// Plan returns the live structured plan steps for the currently opened thread (REQ-HRN-006).
+func (v *ThreadsView) Plan() []desktop.PlanStep {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]desktop.PlanStep, len(v.activePlan))
+	copy(out, v.activePlan)
 	return out
 }
 
@@ -211,6 +229,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	prev := v.activeThreadID
 	v.activeThreadID = threadID
 	v.activeDetail = detail
+	v.activePlan = append([]desktop.PlanStep(nil), detail.Plan...)
 	v.messages = msgs
 	v.confinement = notice
 	v.mu.Unlock()
@@ -228,6 +247,7 @@ func (v *ThreadsView) LeaveThread() {
 	v.mu.Lock()
 	had := v.activeThreadID
 	v.activeThreadID = ""
+	v.activePlan = nil
 	v.messages = nil
 	v.confinement = ""
 	wsID := v.workspaceID
@@ -305,6 +325,30 @@ func (v *ThreadsView) HandleDelta(raw json.RawMessage) {
 	v.renderDetail()
 }
 
+// HandlePlanUpdated updates the live plan checklist for thread.plan_updated notifications (REQ-HRN-006).
+func (v *ThreadsView) HandlePlanUpdated(raw json.RawMessage) {
+	var p threadPlanUpdatedPayload
+	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
+		return
+	}
+	v.mu.Lock()
+	for i := range v.rows {
+		if v.rows[i].ID == p.ThreadID {
+			v.rows[i].Plan = append([]desktop.PlanStep(nil), p.Steps...)
+		}
+	}
+	activeMatch := p.ThreadID == v.activeThreadID
+	if activeMatch {
+		v.activePlan = append([]desktop.PlanStep(nil), p.Steps...)
+	}
+	v.mu.Unlock()
+	if activeMatch {
+		v.renderDetail()
+	} else {
+		v.renderList()
+	}
+}
+
 func (v *ThreadsView) renderList() {
 	v.mu.RLock()
 	wsID := v.workspaceID
@@ -355,6 +399,9 @@ func (v *ThreadsView) renderList() {
 		if title == "" {
 			title = r.ID
 		}
+		if r.ParentThreadID != "" {
+			title = "↳ " + title
+		}
 		tid := r.ID
 		btn := widget.NewButton(title, func() {
 			_ = v.OpenThread(tid)
@@ -372,12 +419,14 @@ func (v *ThreadsView) renderList() {
 func (v *ThreadsView) renderDetail() {
 	v.mu.RLock()
 	d := v.activeDetail
+	plan := append([]desktop.PlanStep(nil), v.activePlan...)
 	notice := v.confinement
 	msgs := make([]ThreadMessage, len(v.messages))
 	copy(msgs, v.messages)
+	rows := append([]desktop.ThreadRow(nil), v.rows...)
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(msgs)+8)
+	objs := make([]fyne.CanvasObject, 0, len(msgs)+len(plan)+10)
 	objs = append(objs, widget.NewButton("← threads", func() { v.LeaveThread() }))
 
 	title := SanitizeLine(d.Title, 100)
@@ -387,7 +436,48 @@ func (v *ThreadsView) renderDetail() {
 	objs = append(objs, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.Model)
-	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 160)))
+	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
+		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
+	}
+	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
+
+	// Subagent child links (REQ-HRN-007).
+	for _, r := range rows {
+		if r.ParentThreadID == d.ID {
+			cid := r.ID
+			label := SanitizeLine(r.Title, 64)
+			if label == "" {
+				label = cid
+			}
+			objs = append(objs, widget.NewButton("↳ Subagent: "+label, func() {
+				_ = v.OpenThread(cid)
+			}))
+		}
+	}
+
+	// Live structured plan checklist strip (REQ-HRN-006).
+	if len(plan) > 0 {
+		doneCount := 0
+		for _, st := range plan {
+			if st.Status == planStatusDone {
+				doneCount++
+			}
+		}
+		objs = append(objs, widget.NewLabelWithStyle(
+			fmt.Sprintf("Plan (%d/%d)", doneCount, len(plan)),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+		))
+		for _, st := range plan {
+			icon := planStepIcon(st.Status)
+			line := fmt.Sprintf("%s %s", icon, SanitizeLine(st.Title, 100))
+			if st.Notes != "" {
+				line += " — " + SanitizeLine(st.Notes, 80)
+			}
+			pl := widget.NewLabel(line)
+			pl.Wrapping = fyne.TextWrapWord
+			objs = append(objs, pl)
+		}
+	}
 
 	if notice != "" {
 		nl := widget.NewLabel(notice)
@@ -438,8 +528,33 @@ func FormatThreadMeta(r desktop.ThreadRow) string {
 	} else if r.Pending > 1 {
 		parts = append(parts, fmt.Sprintf("%d approvals", r.Pending))
 	}
+	if r.ParentThreadID != "" {
+		parts = append(parts, "subagent of "+SanitizeLine(r.ParentThreadID, 32))
+	}
+	if len(r.Plan) > 0 {
+		done := 0
+		for _, s := range r.Plan {
+			if s.Status == planStatusDone {
+				done++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("plan %d/%d", done, len(r.Plan)))
+	}
 	parts = append(parts, nonEmpty(r.State, r.Mode, r.Agent)...)
 	return SanitizeLine(strings.Join(parts, " · "), 200)
+}
+
+func planStepIcon(status string) string {
+	switch status {
+	case planStatusDone:
+		return "[x]"
+	case "in_progress":
+		return "[~]"
+	case "blocked":
+		return "[!]"
+	default:
+		return "[ ]"
+	}
 }
 
 // BuildConfinementNotice returns the exact sandbox and egress disclosure text required by

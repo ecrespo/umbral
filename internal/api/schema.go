@@ -229,6 +229,7 @@ var notificationShapes = map[string]any{
 	"context.compacted":        contextCompactedPayload{},
 	"thread.attention_changed": attentionChangedPayload{},
 	"thread.stalled":           threadStalledPayload{},
+	"thread.plan_updated":      threadPlanResult{},
 	"skill.changed":            skillChangedPayload{},
 	"plugin.changed":           pluginChangedPayload{},
 	"block.suggestion":         blockSuggestionPayload{},

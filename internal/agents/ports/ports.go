@@ -82,6 +82,10 @@ type Store interface {
 	// rule is set — and marks its thread running again, in one transaction. An approval that is
 	// not pending is domain.ErrConflict.
 	DecideApproval(ctx context.Context, id string, state domain.ApprovalState, scope domain.Scope, rule *secdomain.Rule, now int64) (domain.Approval, error)
+	// SetPlan persists a thread's structured plan checklist in `threads.plan_json` (REQ-HRN-006).
+	SetPlan(ctx context.Context, threadID string, steps []domain.PlanStep, now int64) error
+	// Plan reads a thread's structured plan checklist.
+	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)
 }
 
 // Worktree is a thread's worktree as the runtime uses it: where its turns run (REQ-WT-002).
@@ -146,6 +150,24 @@ type Models interface {
 	// Local reports whether any candidate of this class, or this model, is served on this
 	// machine: such a turn gets the longer stall window (REQ-AUT-008).
 	Local(ctx context.Context, class, model string) bool
+}
+
+// PlanThreads is optionally implemented by Threads to serve `thread.plan.get` (REQ-HRN-006).
+type PlanThreads interface {
+	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)
+}
+
+// ForkParams configures `thread.fork` (REQ-HRN-008).
+type ForkParams struct {
+	ThreadID string
+	// Step is the 1-based assistant step cutoff (0 copies the entire thread history).
+	Step  int
+	Title string
+}
+
+// ForkThreads is optionally implemented by Threads to serve `thread.fork` (REQ-HRN-008).
+type ForkThreads interface {
+	Fork(ctx context.Context, p ForkParams) (domain.Thread, error)
 }
 
 // Threads is the module's inbound port, which internal/api serves as thread.*.

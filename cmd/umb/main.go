@@ -121,6 +121,12 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdTrace(ctx, args[1:], out, errOut), out, stderr)
 	case "eval":
 		return finish(cmdEval(ctx, args[1:], out, errOut), out, stderr)
+	case "trigger":
+		return finish(cmdTrigger(ctx, args[1:], out, errOut), out, stderr)
+	case "bg":
+		return finish(cmdBackground(ctx, args[1:], out, errOut), out, stderr)
+	case "acp":
+		return finish(cmdACP(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -166,6 +172,10 @@ Usage:
                                  the installed skills for Umbral's agent (REQ-SKL-003)
   umb mcp add NAME (--stdio [--env NAME=keyring:PATH|env:VAR]… -- COMMAND [ARGS…] | --http URL)
   umb mcp list|remove NAME       MCP servers for the agent, always untrusted (REQ-CLI-008)
+  umb mcp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an MCP server (stdio or loopback HTTP, REQ-MCPS-001)
+  umb acp serve [--http 127.0.0.1:PORT]
+                                 expose Umbral as an ACP server for external editors (REQ-ACPS-001)
   umb plugin install PATH [--yes] | inspect PATH
                                  show a plugin's manifest and digest, confirm, install that
                                  digest; its MCP servers are untrusted (REQ-PLG-001)
@@ -193,6 +203,10 @@ Usage:
                                  drop the worktree and its branch (REQ-WT-005)
   umb trace list|show|annotate|export
                                  inspect, label and export redacted traces (REQ-TRC-002)
+  umb trigger add|list|enable|disable|remove|runs
+                                 manage opt-in Loop 3 local event triggers (REQ-TRG-001, REQ-TRG-002)
+  umb bg submit|list|get|pause|resume|cancel
+                                 manage worktree-isolated background agent jobs (REQ-BKG-001..003)
   umb eval dataset|run|results|compare
                                  curate datasets from traces and run offline evals (REQ-EVL-004)
   umb workspace create|list|focus|rename|close
