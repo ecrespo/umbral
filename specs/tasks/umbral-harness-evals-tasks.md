@@ -182,7 +182,7 @@
 - **Depends on:** T-TRG-02
 - **Done:** `TestTriggerRPCsAreUserOnlyAndDriveCLILifecycle_REQ_TRG_001` and `task schema` pass under `-race`.
 
-### [ ] T-TRG-04 · Phase H4 E2E verification & spec closure
+### [x] 2026-12-05 T-TRG-04 · Phase H4 E2E verification & spec closure
 - **What:** Add real-daemon E2E test proving a triggered turn respects `ask` approvals on destructive commands, rate-limits bursts, and skips cleanly under `router.offline = true`; verify `task ci` and `lat check`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `cmd/umbrald/triggers_e2e_test.go`, `docs/user/triggers.md`
@@ -222,3 +222,4 @@
 | 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |
 | 2026-12-04 | T-HRN-01…07 | done | Phase H1 closed: `internal/harness` pipeline + `[harness]` config, `DoomLoopMiddleware`, sliding-window `ToolRepairMiddleware`, parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-safe compaction + checkpoint reuse, Loop 2 `BeforeStop` `VerificationMiddleware` & `RubricMiddleware`, E2E test (`TestEndToEndHarnessSelfCorrectsBrokenBuildAndBreaksDoomLoop_REQ_HRN_005`), `docs/reference/configuration.md`, and `README.md` updated. |
 | 2026-12-05 | T-SUB-01…05 | done | Phase H2 closed: `plan_update` built-in tool + `threads.plan_json` + `thread.plan.get`/`thread.plan_updated`, `delegate_subagent` with depth cap (2), inherited-or-narrowed mode, deducted sub-budget, `subagent` trace spans & upward taint propagation (`REQ-SEC-006`), `thread.fork` RPC + `umb thread fork --step N`, live plan strip & subagent indicators in Fyne Desktop and Bubble Tea TUI, E2E test (`TestEndToEndPlanSubagentAndForkTraceLinkage_REQ_HRN_007`), `docs/reference/cli.md`, and `README.md` updated. |
+| 2026-12-05 | T-TRG-01…04 | done | Phase H4 closed (completing all Loop Engineering H1–H4 phases): migration `0015_triggers.sql`, `internal/triggers/{domain,ports,service}` with disabled-by-default/rate-limit/dedup/cost-cap/offline/policy-floor guardrails, SQLite `triggerstore` + `block.closed`/cron/git/fs source adapters, `userOnly` `trigger.*` RPCs, `umb trigger` CLI, E2E test (`TestEndToEndTriggerRespectsPolicyRateLimitAndOffline_REQ_TRG_002`), `docs/user/triggers.md`, `docs/reference/cli.md`, and `README.md` updated. |

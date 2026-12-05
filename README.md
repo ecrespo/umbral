@@ -85,10 +85,16 @@ detailed status.
   permission mode (never `full-auto`), deducted parent token/cost budget, parent-child `subagent`
   trace spans, and upward taint propagation (`REQ-SEC-006`); and `thread.fork` (`umb thread fork --step N`)
   for immutable trajectory branching.
-- **Next architecture milestone — Opt-In Loop 3 Event Triggers (H4) & F3 Platform.**
-  Specified in [`specs/prd/umbral-harness-evals.md`](specs/prd/umbral-harness-evals.md) and
-  [`specs/tasks/umbral-harness-evals-tasks.md`](specs/tasks/umbral-harness-evals-tasks.md):
-  opt-in Loop 3 event triggers with strict guardrails (H4), followed by Phase F3 Platform (background agents, MCP/ACP server, WASM plugins).
+- **Phase H4 — Loop 3 Opt-In Event Triggers (implemented 2026-12-05).**
+  SQLite migration `0015_triggers.sql` (`triggers`, `trigger_runs`), `internal/triggers` core
+  service + `block.closed` bus subscriber, local 5-field cron evaluator, and git/fs hook adapters,
+  `userOnly` `trigger.*` RPCs, and `umb trigger` CLI (`docs/user/triggers.md`). Enforces
+  disabled-by-default creation, hourly rate limits, deduplication windows, per-run cost/step caps,
+  `router.offline = true` skips, and strict refusal of `full-auto`.
+- **Next architecture milestone — Phase F3 Platform.**
+  Background Agents (persistent SQLite queue + mandatory git worktree isolation), MCP Server &
+  ACP Server (stdio + opt-in loopback Streamable HTTP with bearer token), and pure-Go `wazero`
+  WASM plugins.
 - **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
   shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
   and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
@@ -216,8 +222,8 @@ flowchart LR
 | H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ built (2026-12-04) |
 | H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ built (2026-12-04) |
 | H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ built (2026-12-05) |
-| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | 📋 specified (next up) |
-| F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon, not specified yet |
+| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | ✅ built (2026-12-05) |
+| F3 Platform | background agents (SQLite queue + worktrees), MCP Server & ACP Server, pure-Go `wazero` WASM plugins | ⏳ next up (specifying & building) |
 
 ## Documentation
 
