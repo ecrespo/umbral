@@ -309,8 +309,13 @@ func (t *turnRun) loadHistory(ctx context.Context) error {
 				t.history = append(t.history, toolMessage(c))
 			}
 		case domain.RoleSystemNote:
-			// A compaction's record; each turn starts from the whole history and compacts
-			// again if it must (delta `2026-09-agent-runtime`).
+			// Multi-turn checkpoint reuse (REQ-HRN-004): when a prior turn persisted a
+			// compaction checkpoint, adopt its summary and drop pre-checkpoint history so
+			// subsequent turns do not re-summarize already-compacted context.
+			if strings.TrimSpace(m.Content) != "" {
+				t.summary = m.Content
+				t.history = nil
+			}
 		}
 	}
 	return nil
@@ -436,7 +441,14 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 		budget.SummaryInputTokens = ctxdomain.NewBudget(fast, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
 	}
 	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact", t.stepIdx, nil)
-	out, compacted, err := ctxdomain.Compact(compactCtx, req, t.summary, budget, t.summarize)
+	var out llm.Request
+	var compacted *ctxdomain.Compacted
+	var err error
+	if t.r.cfg.Harness != nil || t.r.cfg.HarnessProfile.Name != "" {
+		out, compacted, err = ctxdomain.CompactCacheSafe(compactCtx, req, t.summary, budget, t.summarize)
+	} else {
+		out, compacted, err = ctxdomain.Compact(compactCtx, req, t.summary, budget, t.summarize)
+	}
 	if err != nil {
 		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
 		return out, err
@@ -445,15 +457,18 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 		return out, nil
 	}
 	endCompact("ok", map[string]any{"before_tokens": compacted.BeforeTokens, "after_tokens": compacted.AfterTokens})
-	note := domain.Message{
-		ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
-		Content: compacted.Summary, CreatedAt: t.r.now(),
+	if compacted.Summary != "" && compacted.Summary != t.summary {
+		note := domain.Message{
+			ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
+			Content: compacted.Summary, CreatedAt: t.r.now(),
+		}
+		if err := cfg.Store.AppendMessage(ctx, note); err != nil {
+			return llm.Request{}, storageErr(err)
+		}
+		t.summary = compacted.Summary
+		t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
 	}
-	if err := cfg.Store.AppendMessage(ctx, note); err != nil {
-		return llm.Request{}, storageErr(err)
-	}
-	t.summary, t.history = compacted.Summary, out.Messages
-	t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
+	t.history = out.Messages
 	return out, nil
 }
 

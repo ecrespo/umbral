@@ -90,7 +90,7 @@
 - **Depends on:** T-HRN-01
 - **Done:** `TestParallelReadOnlyToolsPreserveOrderTaintAndPolicy_REQ_HRN_003` passes under `-race`.
 
-### [ ] T-HRN-04 · Context engineering: `OffloadMiddleware`, micro-pruning, cache-stable prefix, and checkpoint reuse
+### [x] 2026-12-04 T-HRN-04 · Context engineering: `OffloadMiddleware`, micro-pruning, cache-stable prefix, and checkpoint reuse
 - **What:** Implement `OffloadMiddleware` (persists tool outputs exceeding byte threshold under thread artifacts and stores compact pointer + head/tail preview with `messages.offload_ref`), micro-pruning of stale large tool outputs before LLM summarization, immutable `req.System` prefix (moving compaction summaries into a dedicated user/context checkpoint message instead of mutating `req.System` in `budget.go:206`), and multi-turn reuse of persisted `system_note` checkpoints in `turn.go:297`.
 - **REQ:** REQ-HRN-004
 - **Files:** `internal/harness/offload.go`, `internal/context/domain/budget.go`, `internal/context/domain/budget_test.go`, `internal/agents/turn.go`, `internal/agents/compaction_reuse_test.go`
