@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -1824,6 +1824,14 @@ through `llmgw.Router`.
 `thread.plan.get` params: `{thread_id}`. **Result:** `{thread_id, steps: PlanStep[]}`. Returns the
 structured checklist persisted in `threads.plan_json` by the `plan_update` tool (REQ-HRN-006).
 Every client kind (`tui`, `desktop`, `cli`) may call it (§2). An unknown thread is `NOT_FOUND`.
+
+### 5.50 `thread.fork` — REQ-HRN-008
+
+`thread.fork` params: `{thread_id, step?, title?}`. **Result:** `Thread`. Creates a branched child
+thread (`parent_thread_id = thread_id`) copying messages, tool calls, plan checklist, and taint
+flags through assistant step `step` (or the entire history when `step` is omitted or `0`) without
+mutating the source thread (REQ-HRN-008). Every client kind (`tui`, `desktop`, `cli`) may call it
+(§2). An unknown `thread_id` is `NOT_FOUND`; a negative `step` is `VALIDATION_ERROR`.
 
 ## 6. Notifications (daemon → client)
 

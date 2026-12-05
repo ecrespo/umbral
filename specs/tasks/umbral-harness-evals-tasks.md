@@ -136,7 +136,7 @@
 - **Depends on:** T-SUB-01
 - **Done:** `TestSubagentEnforcesDepthNarrowedPolicyBudgetAndTaint_REQ_HRN_007` passes under `-race`.
 
-### [ ] T-SUB-03 · `thread.fork` checkpointing at step N
+### [x] 2026-12-05 T-SUB-03 · `thread.fork` checkpointing at step N
 - **What:** Implement `thread.fork` RPC and `umb thread fork <thread> --step N` creating a branched thread with history, plan state, and taint copied cleanly through step `N` without mutating the parent thread.
 - **REQ:** REQ-HRN-008
 - **Files:** `internal/agents/fork.go`, `internal/agents/fork_test.go`, `internal/api/threads.go`, `cmd/umb/thread.go`, `specs/api/umbral-daemon-api-v1.md`

@@ -20,11 +20,12 @@ const (
 	threadWait   = "wait"
 	threadGet    = "get"
 	threadCancel = "cancel"
+	threadFork   = "fork"
 )
 
 const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] | " +
 	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
-	"get THREAD | cancel THREAD"
+	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T]"
 
 // defaultThreadWait is how long `send --wait` and `wait` wait when --timeout is not given. API
 // §8 allows 1 s to 1 h; a turn of a local model on a real task takes minutes.
@@ -53,6 +54,7 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 	wait := fs.String("wait", "", "send: wait for one of these states, comma-separated: idle,done,blocked,stopped")
 	until := fs.String("until", "", "wait: the states that end it, comma-separated: idle,done,blocked,stopped")
 	timeout := fs.Duration("timeout", defaultThreadWait, "send --wait and wait: how long to wait, 1s to 1h")
+	step := fs.Int("step", 0, "fork: 1-based assistant step cutoff (0 copies full history)")
 	pos, rest, err := parseInterleaved(fs, args[1:])
 	if err != nil {
 		return exitFailure
@@ -114,6 +116,18 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		if sub == threadGet {
 			params["include_messages"], params["limit"] = true, threadGetPage
 		}
+	case threadFork:
+		if len(pos) != 1 {
+			stderr.println("umb thread fork: expected one THREAD, e.g. umb thread fork thr_01K5… --step 2")
+			return exitFailure
+		}
+		method, params["thread_id"] = "thread.fork", pos[0]
+		if *step > 0 {
+			params["step"] = *step
+		}
+		if *title != "" {
+			params[keyTitle] = *title
+		}
 	default:
 		stderr.println(threadUsage)
 		return exitFailure
@@ -171,7 +185,7 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		return printJSON(stdout, stderr, result)
 	}
 	switch sub {
-	case threadCreate:
+	case threadCreate, threadFork:
 		stdout.printf("%v\n", result["id"])
 	case threadSend:
 		if state, ok := result["final_state"]; ok {

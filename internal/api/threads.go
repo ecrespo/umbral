@@ -217,7 +217,39 @@ func threadMethods() map[string]method {
 		"thread.take_over": {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
 		"thread.hand_back": {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
 		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
+		"thread.fork":      {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
 	}
+}
+
+type forkThreadParams struct {
+	ThreadID string `json:"thread_id"`
+	Step     int    `json:"step,omitempty"`
+	Title    string `json:"title,omitempty"`
+}
+
+func handleThreadFork(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.fork", ErrNotImplemented)
+	}
+	ft, ok := c.server.cfg.Threads.(agentsports.ForkThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.fork", ErrNotImplemented)
+	}
+	var p forkThreadParams
+	if err := decode(raw, &p, "thread.fork"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	if p.Step < 0 {
+		return nil, ValidationError("step must be >= 0", ErrorField{Field: "step", Issue: "range"})
+	}
+	th, err := ft.Fork(ctx, agentsports.ForkParams{ThreadID: p.ThreadID, Step: p.Step, Title: p.Title})
+	if err != nil {
+		return nil, err
+	}
+	return c.server.wireThread(th), nil
 }
 
 type threadPlanResult struct {

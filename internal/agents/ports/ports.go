@@ -157,6 +157,19 @@ type PlanThreads interface {
 	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)
 }
 
+// ForkParams configures `thread.fork` (REQ-HRN-008).
+type ForkParams struct {
+	ThreadID string
+	// Step is the 1-based assistant step cutoff (0 copies the entire thread history).
+	Step  int
+	Title string
+}
+
+// ForkThreads is optionally implemented by Threads to serve `thread.fork` (REQ-HRN-008).
+type ForkThreads interface {
+	Fork(ctx context.Context, p ForkParams) (domain.Thread, error)
+}
+
 // Threads is the module's inbound port, which internal/api serves as thread.*.
 type Threads interface {
 	Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error)
