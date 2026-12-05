@@ -247,24 +247,39 @@ type wireSnapshot struct {
 		WorkspaceID *string `json:"workspace_id"`
 	} `json:"focused"`
 	Threads []struct {
-		ID          string  `json:"id"`
-		Title       string  `json:"title"`
-		WorkspaceID *string `json:"workspace_id"`
-		WorktreeID  *string `json:"worktree_id"`
-		Attention   string  `json:"attention_state"`
-		State       string  `json:"state"`
-		Queued      bool    `json:"queued"`
-		Agent       *string `json:"agent"`
-		Egress      string  `json:"egress_visibility"`
-		Sandbox     *string `json:"sandbox"`
+		ID             string  `json:"id"`
+		Title          string  `json:"title"`
+		WorkspaceID    *string `json:"workspace_id"`
+		WorktreeID     *string `json:"worktree_id"`
+		ParentThreadID *string `json:"parent_thread_id"`
+		Plan           []struct {
+			ID     string `json:"id"`
+			Title  string `json:"title"`
+			Status string `json:"status"`
+			Notes  string `json:"notes"`
+		} `json:"plan"`
+		Attention string  `json:"attention_state"`
+		State     string  `json:"state"`
+		Queued    bool    `json:"queued"`
+		Agent     *string `json:"agent"`
+		Egress    string  `json:"egress_visibility"`
+		Sandbox   *string `json:"sandbox"`
 	} `json:"threads"`
 }
 
 func (w wireSnapshot) list() ports.ThreadList {
 	list := ports.ThreadList{Seq: w.Seq, WorkspaceID: deref(w.Focused.WorkspaceID)}
 	for _, t := range w.Threads {
+		var plan []ports.PlanStep
+		if len(t.Plan) > 0 {
+			plan = make([]ports.PlanStep, 0, len(t.Plan))
+			for _, s := range t.Plan {
+				plan = append(plan, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
+			}
+		}
 		list.Threads = append(list.Threads, ports.Thread{
 			ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
+			ParentThreadID: deref(t.ParentThreadID), Plan: plan,
 			Attention: t.Attention, State: t.State, Queued: t.Queued,
 			Agent: deref(t.Agent), EgressVisibility: t.Egress, Sandbox: deref(t.Sandbox),
 		})
@@ -917,6 +932,25 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 			return ports.Event{}, false
 		}
 		return ports.Event{Kind: ports.EventTurnFinished, ThreadID: p.ThreadID, StopReason: p.StopReason}, true
+
+	case "thread.plan_updated":
+		var p struct {
+			ThreadID string `json:"thread_id"`
+			Steps    []struct {
+				ID     string `json:"id"`
+				Title  string `json:"title"`
+				Status string `json:"status"`
+				Notes  string `json:"notes"`
+			} `json:"steps"`
+		}
+		if err := n.Decode(&p); err != nil {
+			return ports.Event{}, false
+		}
+		steps := make([]ports.PlanStep, 0, len(p.Steps))
+		for _, s := range p.Steps {
+			steps = append(steps, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
+		}
+		return ports.Event{Kind: ports.EventPlanUpdated, ThreadID: p.ThreadID, PlanSteps: steps}, true
 
 	case "mcp.server_state":
 		return ports.Event{Kind: ports.EventMcpServerState}, true

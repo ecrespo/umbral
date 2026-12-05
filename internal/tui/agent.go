@@ -62,6 +62,8 @@ type threadView struct {
 	// loaded, each once, in the order first used.
 	turnTools  []string
 	turnSkills []string
+	// plan is the thread's live structured checklist (REQ-HRN-006).
+	plan []ports.PlanStep
 }
 
 // agentPanel is the panel's state. The model owns one. Its thread is the selected one: the
@@ -636,6 +638,12 @@ func (m *Model) threadLines(width int) []string {
 	for _, apr := range m.agent.approvals {
 		pending[apr.ThreadID]++
 	}
+	children := map[string]int{}
+	for _, t := range shown {
+		if t.ParentThreadID != "" {
+			children[t.ParentThreadID]++
+		}
+	}
 	var rows []string
 	for i, t := range shown {
 		if i == maxThreadRows {
@@ -646,11 +654,17 @@ func (m *Model) threadLines(width int) []string {
 		if t.ID == m.agent.threadID {
 			mark = "> "
 		}
+		if t.ParentThreadID != "" {
+			mark += "↳ "
+		}
 		attention := t.Attention
 		if attention == "" {
 			attention = "unknown"
 		}
 		parts := []string{t.ID, attention}
+		if n := children[t.ID]; n > 0 {
+			parts = append(parts, fmt.Sprintf("subagents:%d", n))
+		}
 		if t.Agent != "" {
 			parts = append(parts, oneLine(t.Agent)+" "+oneLine(t.EgressVisibility))
 		} else if t.Sandbox != "" {
@@ -685,6 +699,35 @@ func (m *Model) threadLines(width int) []string {
 		}
 	}
 	return rows
+}
+
+// planLines renders the active thread's live structured checklist strip (REQ-HRN-006).
+func (m *Model) planLines(width int) []string {
+	steps := m.agent.plan
+	if len(steps) == 0 && m.agent.threadID != "" {
+		if t, ok := m.listed(m.agent.threadID); ok {
+			steps = t.Plan
+		}
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	done := 0
+	items := make([]string, 0, len(steps))
+	for _, s := range steps {
+		icon := "[ ]"
+		switch s.Status {
+		case "done":
+			icon = "[x]"
+			done++
+		case "in_progress":
+			icon = "[~]"
+		case "blocked":
+			icon = "[!]"
+		}
+		items = append(items, icon+" "+oneLine(s.Title))
+	}
+	return wrapItems(fmt.Sprintf("plan %d/%d: ", done, len(steps)), items, width)
 }
 
 // maxThreadRows bounds the thread list, so the transcript keeps the panel's height.
@@ -797,6 +840,8 @@ func (a *threadView) apply(ev ports.Event) {
 		}
 		a.entries = append(a.entries, entry{kind: entryAgent, text: ev.Text})
 
+	case ports.EventPlanUpdated:
+		a.plan = append([]ports.PlanStep(nil), ev.PlanSteps...)
 	case ports.EventToolCall:
 		a.running, a.thinking = true, false
 		// An MCP tool was called when its call reached the server, whatever it answered; a
@@ -1052,6 +1097,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 		}
 	}
 	top := append(append([]string{truncate(header, width)}, m.extensionLines(width)...), m.threadLines(width)...)
+	top = append(top, m.planLines(width)...)
 	room = max(height-len(top)-len(bottom), 0)
 	switch {
 	case a.trust != nil:

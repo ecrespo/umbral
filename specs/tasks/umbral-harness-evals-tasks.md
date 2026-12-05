@@ -143,7 +143,7 @@
 - **Depends on:** T-SUB-01
 - **Done:** `TestThreadForkCopiesHistoryPlanAndTaintAtStepN_REQ_HRN_008` passes under `-race`.
 
-### [ ] T-SUB-04 · Fyne Desktop and Bubble Tea TUI plan strip + subagent indicators
+### [x] 2026-12-05 T-SUB-04 · Fyne Desktop and Bubble Tea TUI plan strip + subagent indicators
 - **What:** Surface live `thread.plan_updated` checklist progress and child-thread subagent links in `cmd/umbral-desktop/fyneapp/threads.go` (headless `fyne/v2/test`) and `internal/tui/agent.go`.
 - **REQ:** REQ-HRN-006, REQ-HRN-007
 - **Files:** `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/threads_test.go`, `internal/tui/agent.go`, `internal/tui/agent_test.go`

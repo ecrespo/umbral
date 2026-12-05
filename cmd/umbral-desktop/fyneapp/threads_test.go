@@ -251,3 +251,73 @@ func TestApprovalHunkSelection_REQ_DSK_002(t *testing.T) {
 		t.Fatalf("deny payload = %#v", responses)
 	}
 }
+
+func TestFyneRendersLivePlanStripAndSubagentChildren_REQ_HRN_006(t *testing.T) {
+	testApp := test.NewApp()
+	defer testApp.Quit()
+
+	rows := []desktop.ThreadRow{
+		{
+			ID: "thr_parent", Title: "Main task", State: "running", Attention: "working", Mode: "normal",
+			Plan: []desktop.PlanStep{
+				{ID: "s1", Title: "Read files", Status: "done"},
+				{ID: "s2", Title: "Patch bug", Status: "in_progress"},
+			},
+		},
+		{
+			ID: "thr_child", Title: "subagent: audit", State: "idle", Attention: "done", Mode: "ask",
+			ParentThreadID: "thr_parent",
+		},
+	}
+	fb := newFakeBridge()
+	fb.threadsFn = func(_ string) ([]desktop.ThreadRow, error) { return rows, nil }
+	fb.handlers["thread.get"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"id":"thr_parent","title":"Main task","state":"running","attention_state":"working",
+			"mode":"normal","model":"ollama/qwen3","plan":[
+				{"id":"s1","title":"Read files","status":"done"},
+				{"id":"s2","title":"Patch bug","status":"in_progress"}
+			],
+			"messages":[{"role":"user","content":"fix it"}]
+		}`), nil
+	}
+	fb.handlers["thread.focus"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(fb, sb)
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	// Verify child thread metadata includes subagent parent and parent metadata includes plan progress.
+	parentMeta := fyneapp.FormatThreadMeta(rows[0])
+	if !strings.Contains(parentMeta, "plan 1/2") {
+		t.Fatalf("expected parent meta to show plan 1/2, got %q", parentMeta)
+	}
+	childMeta := fyneapp.FormatThreadMeta(rows[1])
+	if !strings.Contains(childMeta, "subagent of thr_parent") {
+		t.Fatalf("expected child meta to show subagent link, got %q", childMeta)
+	}
+
+	if err := tv.OpenThread("thr_parent"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	if len(tv.Plan()) != 2 || tv.Plan()[1].Status != "in_progress" {
+		t.Fatalf("expected initial plan hydrated, got %+v", tv.Plan())
+	}
+
+	// Simulate live thread.plan_updated notification.
+	tv.HandlePlanUpdated(json.RawMessage(`{
+		"thread_id":"thr_parent",
+		"steps":[
+			{"id":"s1","title":"Read files","status":"done"},
+			{"id":"s2","title":"Patch bug","status":"done"},
+			{"id":"s3","title":"Run tests","status":"in_progress"}
+		]
+	}`))
+	gotPlan := tv.Plan()
+	if len(gotPlan) != 3 || gotPlan[1].Status != "done" || gotPlan[2].Status != "in_progress" {
+		t.Fatalf("expected live plan update applied, got %+v", gotPlan)
+	}
+}

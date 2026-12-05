@@ -348,7 +348,7 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 
 	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished,
-		ports.EventAttentionChanged, ports.EventWorkspaceFocused:
+		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventPlanUpdated:
 		wasOpen := m.agent.open
 		relist := m.applyAgentEvent(ev)
 		if m.agent.open && !wasOpen {

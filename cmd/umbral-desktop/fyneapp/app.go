@@ -124,6 +124,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		switch method {
 		case "thread.delta":
 			tv.HandleDelta(params)
+		case "thread.plan_updated":
+			tv.HandlePlanUpdated(params)
 		case "thread.attention_changed", "thread.turn_finished":
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())

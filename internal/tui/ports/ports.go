@@ -197,6 +197,14 @@ type ProviderTestResult struct {
 	Error       string
 }
 
+// PlanStep is one structured item in a thread's persisted plan checklist (REQ-HRN-006).
+type PlanStep struct {
+	ID     string
+	Title  string
+	Status string
+	Notes  string
+}
+
 // Thread is a thread as the panel lists it (API §4's Thread): WorkspaceID and WorktreeID are
 // "" for none. Agent is the hosted ACP agent's name, "" for Umbral's own (REQ-ACP-001), and
 // EgressVisibility `observed`, `unobserved` or `confined` (REQ-ACP-007).
@@ -205,6 +213,10 @@ type Thread struct {
 	Title       string
 	WorkspaceID string
 	WorktreeID  string
+	// ParentThreadID links a subagent or forked child thread to its parent (REQ-HRN-007/008).
+	ParentThreadID string
+	// Plan holds the thread's persisted checklist steps (REQ-HRN-006).
+	Plan []PlanStep
 	// Attention is `attention_state`; State is the thread's `state`.
 	Attention        string
 	State            string
@@ -316,6 +328,9 @@ const (
 	// REQ-RMT-002): Host and Status, its state. Panes of a host that comes back are attached
 	// again.
 	EventRemoteState
+	// EventPlanUpdated is a thread's structured plan checklist updating (`thread.plan_updated`,
+	// REQ-HRN-006).
+	EventPlanUpdated
 )
 
 // Event is one thing that happened, flattened so the model does not decode JSON.
@@ -359,6 +374,8 @@ type Event struct {
 	// Title and Sound are a notification's, for EventNotification; its body is in Text.
 	Title string
 	Sound string
+	// PlanSteps is the updated structured checklist for EventPlanUpdated (REQ-HRN-006).
+	PlanSteps []PlanStep
 }
 
 // TraceTurn is a compact local trace summary displayed in the TUI alt+t overlay (REQ-TRC-002).
