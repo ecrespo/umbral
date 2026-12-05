@@ -30,16 +30,21 @@ type modelItem struct {
 }
 
 type modelListResp struct {
-	Models []modelItem `json:"models"`
+	Items []modelItem `json:"items"`
+}
+
+type modelRouteCandidate struct {
+	ModelID string `json:"model_id"`
+	Rank    *int   `json:"rank"`
+	Kept    bool   `json:"kept"`
+	Reason  string `json:"reason"`
 }
 
 type modelRouteResp struct {
-	Policy     string   `json:"policy"`
-	Candidates []string `json:"candidates"`
-	Skipped    []struct {
-		Model  string `json:"model"`
-		Reason string `json:"reason"`
-	} `json:"skipped"`
+	Class      string                `json:"class,omitempty"`
+	Model      string                `json:"model,omitempty"`
+	Policy     string                `json:"policy"`
+	Candidates []modelRouteCandidate `json:"candidates"`
 }
 
 type configReloadResp struct {
@@ -152,16 +157,16 @@ func cmdModelList(ctx context.Context, args []string, stdout, stderr *printer) i
 	defer cancel()
 	var resp modelListResp
 	if err := c.Call(callCtx, "model.list", map[string]any{"refresh": *refresh}, &resp); err != nil {
-		return callFailed(stderr, "model.list", err)
+		return callFailed(stderr, "model.list: ", err)
 	}
 	if f.asJSON {
 		return printJSON(stdout, stderr, resp)
 	}
-	if len(resp.Models) == 0 {
+	if len(resp.Items) == 0 {
 		stdout.println("no models discovered")
 		return exitOK
 	}
-	for _, m := range resp.Models {
+	for _, m := range resp.Items {
 		loc := "remote"
 		if m.Local {
 			loc = "local"
@@ -220,19 +225,28 @@ func cmdModelRoute(ctx context.Context, args []string, stdout, stderr *printer) 
 		JSONSchema: *jsonSchema,
 		Reasoning:  *reasoning,
 	}, &resp); err != nil {
-		return callFailed(stderr, "model.route", err)
+		return callFailed(stderr, "model.route: ", err)
 	}
 	if f.asJSON {
 		return printJSON(stdout, stderr, resp)
 	}
 	stdout.printf("policy: %s\n", printable(resp.Policy))
-	if len(resp.Candidates) == 0 {
+	var kept []string
+	var skipped []modelRouteCandidate
+	for _, cand := range resp.Candidates {
+		if cand.Kept {
+			kept = append(kept, cand.ModelID)
+		} else {
+			skipped = append(skipped, cand)
+		}
+	}
+	if len(kept) == 0 {
 		stdout.println("candidates: (none)")
 	} else {
-		stdout.printf("candidates: %s\n", strings.Join(resp.Candidates, " -> "))
+		stdout.printf("candidates: %s\n", strings.Join(kept, " -> "))
 	}
-	for _, s := range resp.Skipped {
-		stdout.printf("skipped: %s (%s)\n", printable(s.Model), printable(s.Reason))
+	for _, s := range skipped {
+		stdout.printf("skipped: %s (%s)\n", printable(s.ModelID), printable(s.Reason))
 	}
 	return exitOK
 }

@@ -2,8 +2,10 @@ package google
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,5 +97,111 @@ func TestGoogleGeminiAdapterSupportsAPIKeyAndOAuth_REQ_LLM_010(t *testing.T) {
 	}
 	if gotAuth != "Bearer ya29.google-oauth-tok" || gotAPIKey != "" {
 		t.Fatalf("OAuth headers: Authorization=%q x-goog-api-key=%q", gotAuth, gotAPIKey)
+	}
+}
+
+func TestGoogleGeminiEchoesThoughtSignatureOnToolCalls_REQ_LLM_010(t *testing.T) {
+	t.Parallel()
+
+	realSig := "sig-real-123"
+	realSigB64 := base64.StdEncoding.EncodeToString([]byte(realSig))
+	skipSigB64 := base64.StdEncoding.EncodeToString([]byte("skip_thought_signature_validator"))
+
+	var reqBodies []string
+	callNum := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, ":streamGenerateContent") {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		reqBodies = append(reqBodies, string(body))
+		callNum++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if callNum == 1 {
+			_, _ = fmt.Fprintf(w,
+				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"fc_1\",\"name\":\"list_dir\",\"args\":{\"path\":\".\"}},\"thoughtSignature\":%q}]},\"finishReason\":\"STOP\"}]}\n\n",
+				realSigB64,
+			)
+			return
+		}
+		_, _ = fmt.Fprint(w,
+			"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"empty dir\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+		)
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		ID:         "gemini",
+		BaseURL:    srv.URL,
+		APIKey:     domain.NewAPIKey("AIzaSyTestKey1234567890123456789012345"),
+		HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Step 1: capture thought_signature emitted with Gemini 3.x functionCall.
+	seq, err := p.Stream(t.Context(), domain.Request{
+		Model:    "gemini-3.5-flash-lite",
+		Messages: []domain.Message{{Role: domain.RoleUser, Text: "what files are here?"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream step 1: %v", err)
+	}
+	var gotCall domain.ToolCall
+	for ev, err := range seq {
+		if err != nil {
+			t.Fatalf("step 1 err: %v", err)
+		}
+		if ev.Kind == domain.EventToolCall {
+			gotCall = ev.ToolCall
+		}
+	}
+	if gotCall.Name != "list_dir" || gotCall.ThoughtSignature != realSig {
+		t.Fatalf("got tool call = %+v, want ThoughtSignature=%q", gotCall, realSig)
+	}
+
+	// Step 2: echo captured thought_signature on the follow-up request.
+	seq2, err := p.Stream(t.Context(), domain.Request{
+		Model: "gemini-3.5-flash-lite",
+		Messages: []domain.Message{
+			{Role: domain.RoleUser, Text: "what files are here?"},
+			{Role: domain.RoleAssistant, ToolCalls: []domain.ToolCall{gotCall}},
+			{Role: domain.RoleTool, ToolCallID: gotCall.ID, ToolName: gotCall.Name, Text: "[]"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Stream step 2: %v", err)
+	}
+	for _, err := range seq2 {
+		if err != nil {
+			t.Fatalf("step 2 err: %v", err)
+		}
+	}
+	if len(reqBodies) < 2 || !strings.Contains(reqBodies[1], realSigB64) {
+		t.Fatalf("step 2 request body missing echoed thoughtSignature %q:\n%s", realSigB64, reqBodies[1])
+	}
+
+	// Step 3: replayed assistant tool call without a stored signature gets Google's sentinel.
+	seq3, err := p.Stream(t.Context(), domain.Request{
+		Model: "gemini-3.5-flash-lite",
+		Messages: []domain.Message{
+			{Role: domain.RoleUser, Text: "earlier turn"},
+			{Role: domain.RoleAssistant, ToolCalls: []domain.ToolCall{{ID: "old_1", Name: "list_dir", Input: "{}"}}},
+			{Role: domain.RoleTool, ToolCallID: "old_1", ToolName: "list_dir", Text: "[]"},
+			{Role: domain.RoleUser, Text: "now summarize"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Stream step 3: %v", err)
+	}
+	for _, err := range seq3 {
+		if err != nil {
+			t.Fatalf("step 3 err: %v", err)
+		}
+	}
+	if len(reqBodies) < 3 || !strings.Contains(reqBodies[2], skipSigB64) {
+		t.Fatalf("step 3 request body missing fallback thoughtSignature %q:\n%s", skipSigB64, reqBodies[2])
 	}
 }

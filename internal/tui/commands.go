@@ -144,14 +144,27 @@ func (m *Model) resizeSessionCmd(sessionID string, size sessdomain.Size) tea.Cmd
 }
 
 // createThreadCmd starts the panel's thread in the focused pane's directory, in the focused
-// workspace (REQ-ORC-003).
+// workspace (REQ-ORC-003), passing the user's selected provider/model when set (REQ-AGT-010).
 func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 	daemon := m.daemon
+	model := m.selectedModel
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
 
-		id, err := daemon.CreateThread(ctx, cwd, workspaceID)
+		var (
+			id  string
+			err error
+		)
+		if model != "" {
+			if sel, ok := daemon.(ports.ModelSelector); ok {
+				id, err = sel.CreateThreadWithModel(ctx, cwd, workspaceID, model)
+			} else {
+				id, err = daemon.CreateThread(ctx, cwd, workspaceID)
+			}
+		} else {
+			id, err = daemon.CreateThread(ctx, cwd, workspaceID)
+		}
 		if err != nil {
 			return threadFailedMsg{err: err}
 		}

@@ -112,16 +112,23 @@ detailed status.
   agent panel or the desktop's MCP tab (`T-HRD-31`, `39`, `40`); `layout.apply` applies a
   layout's environment only when asked to (`T-HRD-34`); and a hosted agent's permission
   covers only what it was shown (`T-HRD-26`).
+- **Rule-signing key verified end-to-end (`T-HRD-01`, closed 2026-12-05).** The embedded trust seed
+  (`key_01M7NYMYDJTK4FGC17YAJ1G6XG`, `umbral-rules-2026a`) was verified live against an isolated
+  `umbrald`: a `rules.json` v1 bundle signed offline with the USB key is accepted over HTTPS
+  (`source: "remote"`, `verified_with: key_01M7NYMYDJTK4FGC17YAJ1G6XG`), and a bundle signed by
+  another key is refused (`unknown_key`) with all fetches recorded in `egress_log`.
+- **F1 TUI agent panel QA walk passed (`T-REL-02`, closed 2026-12-05).** All 14 manual QA steps in
+  [docs/qa/f1-tui.md](docs/qa/f1-tui.md) passed against a real `umbrald` with both Ollama
+  (`ollama/gpt-oss:20b`) and Google Gemini (`gemini/gemini-2.5-flash-lite`), including TrueColor VT
+  rendering, `alt+m` Provider/Model switching, `alt+e` MCP/Skills management, `ctrl+e` approval
+  diffs, `ctrl+c` turn cancellation, notification rate limiting, and `T-HRD-39` digest-pinned MCP
+  trust.
 - **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
   on Linux, macOS and Windows.
 
 **What is open** — the [hardening tasks](specs/tasks/umbral-hardening-tasks.md):
 
-- **Release 0.1 gates, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`),
-  and the F1 manual QA walk (`T-REL-02`).
-- **The rule-signing key's last check** (`T-HRD-01`): the trust seed carries the project's key
-  and a bundle signed by another key is verified refused; what is left is signing a test bundle
-  with the offline release key and confirming a daemon accepts it.
+- **Release 0.1 gate, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`).
 - **Smaller items:** the macOS app icon (`T-PKG-05`), and the fourteen areas the audit left
   for a second run (Windows IPC, `internal/integrations`, the OpenRouter adapter, among others).
 - **Verdicts still to give:** the F2b … F2f slices are built and not yet closed, and the F2b
