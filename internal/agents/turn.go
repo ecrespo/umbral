@@ -9,6 +9,7 @@ import (
 	"iter"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
@@ -154,11 +155,9 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			return domain.StopEndTurn
 		}
 		t.invalid = false
-		for _, c := range calls {
-			if err := t.runTool(stepCtx, c); err != nil {
-				endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
-				return t.stopFor(ctx, err)
-			}
+		if err := t.runToolBatch(stepCtx, calls); err != nil {
+			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
+			return t.stopFor(ctx, err)
 		}
 		endStep("ok", map[string]any{"tool_calls": len(calls)})
 		t.repairing = t.invalid
@@ -529,6 +528,156 @@ func (t *turnRun) stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[l
 			}
 		}
 	}, nil
+}
+
+// runToolBatch executes calls preserving deterministic message/result order while fanning
+// out contiguous ReadOnly + VerdictAllow calls concurrently up to ReadOnlyParallelLimit
+// (REQ-HRN-003). WriteFS, Exec, Network, Ask, Deny, and invalid calls remain strictly sequential.
+func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) error {
+	if len(calls) <= 1 {
+		for _, c := range calls {
+			if err := t.runTool(ctx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	limit := t.r.cfg.HarnessProfile.ReadOnlyParallelLimit
+	if limit <= 0 {
+		limit = 4
+	}
+	if limit == 1 {
+		for _, c := range calls {
+			if err := t.runTool(ctx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	cfg := t.r.cfg
+	policy := cfg.Policy()
+
+	type readyReadOnly struct {
+		call   domain.ToolCall
+		input  toolsdomain.Call
+		action secdomain.Action
+		grant  toolsdomain.Grant
+	}
+	isParallelReadOnly := func(c domain.ToolCall) (readyReadOnly, bool) {
+		if t.notJSON[c.ID] {
+			return readyReadOnly{}, false
+		}
+		in := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
+		act, err := cfg.Tools.Action(env, in)
+		if err != nil || act.Risk != secdomain.RiskReadOnly {
+			return readyReadOnly{}, false
+		}
+		dec := policy.Decide(act, t.mode, t.rules, t.tainted)
+		if dec.Verdict != secdomain.VerdictAllow {
+			return readyReadOnly{}, false
+		}
+		return readyReadOnly{
+			call:   c,
+			input:  in,
+			action: act,
+			grant:  toolsdomain.Grant{Action: act, Decision: dec},
+		}, true
+	}
+
+	for i := 0; i < len(calls); {
+		first, ok := isParallelReadOnly(calls[i])
+		if !ok {
+			if err := t.runTool(ctx, calls[i]); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+		batch := []readyReadOnly{first}
+		j := i + 1
+		for j < len(calls) {
+			next, okNext := isParallelReadOnly(calls[j])
+			if !okNext {
+				break
+			}
+			batch = append(batch, next)
+			j++
+		}
+		if len(batch) == 1 {
+			if err := t.runTool(ctx, calls[i]); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+
+		// Persist pending rows and start spans in deterministic order before launching goroutines.
+		type outcome struct {
+			res     toolsdomain.Result
+			err     error
+			endSpan func(ports.ToolTrace)
+		}
+		outcomes := make([]outcome, len(batch))
+		for k := range batch {
+			b := &batch[k]
+			b.call.Risk = string(b.action.Risk)
+			b.call.Decision = domain.DecisionAllow
+			if err := cfg.Store.SaveToolCall(ctx, b.call); err != nil {
+				return storageErr(err)
+			}
+			t.r.publish(ports.ThreadToolCall{Call: b.call})
+		}
+
+		sem := make(chan struct{}, limit)
+		var wg sync.WaitGroup
+		for k := range batch {
+			k := k
+			b := batch[k]
+			name := b.call.Tool
+			if !t.known[name] {
+				name = unknown
+			}
+			callCtx, endSpan := cfg.Tracer.Tool(ctx, b.call.ID, name)
+			outcomes[k].endSpan = endSpan
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				res, err := cfg.Tools.Invoke(callCtx, env, b.input, b.grant)
+				outcomes[k].res = res
+				outcomes[k].err = err
+			}()
+		}
+		wg.Wait()
+
+		// Commit results, taint, spans, and history strictly in original call order.
+		for k, b := range batch {
+			out := outcomes[k]
+			if out.err != nil {
+				if ctx.Err() != nil {
+					_ = t.finishTool(context.WithoutCancel(ctx), b.call, domain.ToolError, "cancelled", "", false)
+					out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+					return ctx.Err()
+				}
+				if err := t.finishTool(ctx, b.call, domain.ToolError, "error: "+out.err.Error(), "", toolsdomain.IsTainted(out.err)); err != nil {
+					out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+					return err
+				}
+				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+				continue
+			}
+			if err := t.finishTool(ctx, b.call, domain.ToolOK, out.res.Text, out.res.Summary, out.res.Tainted); err != nil {
+				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
+				return err
+			}
+			out.endSpan(ports.ToolTrace{Status: domain.ToolOK, Risk: b.call.Risk})
+		}
+		i = j
+	}
+	return nil
 }
 
 // runTool takes one tool call through the policy and, when a decision allows it, the tool.

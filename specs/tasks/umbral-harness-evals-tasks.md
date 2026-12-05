@@ -83,7 +83,7 @@
 - **Depends on:** T-HRN-01
 - **Done:** `TestDoomLoopMiddlewareNudgesThenBreaksOscillation_REQ_HRN_002` and `TestToolRepairSlidingWindowRecoversWithoutPrematureAbort_REQ_HRN_003` pass under `-race`.
 
-### [ ] T-HRN-03 · Parallel `ReadOnly` tool fan-out with deterministic ordering
+### [x] 2026-12-04 T-HRN-03 · Parallel `ReadOnly` tool fan-out with deterministic ordering
 - **What:** Update `internal/agents/turn.go` to batch contiguous `ReadOnly` tool calls within an assistant step and run them concurrently (bounded by configurable concurrency), preserving deterministic message/result order, taint propagation, span attribution, and `security.Decide()` grants while keeping `WriteFS`/`Exec`/`Network` strictly sequential.
 - **REQ:** REQ-HRN-003
 - **Files:** `internal/agents/turn.go`, `internal/agents/parallel_tools_test.go`
