@@ -305,6 +305,17 @@ umb bg cancel JOB_ID [--json]
 - Every job requires a git repository for mandatory worktree isolation (`REQ-BKG-001`).
 - `full-auto` is permitted **only** when kernel OS sandbox confinement is actively enforcing (`REQ-BKG-003`).
 
+### `umb mcp serve` and `umb acp serve`
+Expose Umbral as an MCP server or ACP server over stdio (default, zero open TCP ports) or opt-in loopback-only (`127.0.0.1`) Streamable HTTP with Bearer authentication (`REQ-MCPS-001`…`003`, `REQ-ACPS-001`…`002`):
+
+```bash
+umb mcp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+umb acp serve [--http 127.0.0.1:PORT] [--token-env ENV_VAR]
+```
+
+- Non-loopback `--http` addresses are strictly refused.
+- Every response is redacted through Umbral's secret redactor, and every mutating action routes through `umbrald` and `security.Decide()`.
+
 ---
 
 ## Security, policy, notifications, and API diagnostics

@@ -88,7 +88,7 @@
 - **Depends on:** T-F3-09
 - **Done:** `TestWASMPluginLoadsPinnedModuleAndEnforcesConfinement_REQ_WSM_002` passes under `-race`.
 
-### [ ] T-F3-11 · Phase F3 Platform E2E integration tests, documentation & `README.md` closure
+### [x] 2026-12-05 T-F3-11 · Phase F3 Platform E2E integration tests, documentation & `README.md` closure
 - **What:** Add real-daemon E2E test covering Background Agents (`background_jobs` + worktree + policy ceiling), MCP Server & ACP Server (stdio + loopback bearer HTTP + redaction + policy mediation), and `wazero` WASM plugin tool execution (digest + timeout + taint); write `docs/user/platform-f3.md`, update `docs/reference/cli.md`, and close Phase F3 in `README.md`.
 - **REQ:** REQ-BKG-001, REQ-BKG-002, REQ-BKG-003, REQ-MCPS-001, REQ-MCPS-002, REQ-MCPS-003, REQ-ACPS-001, REQ-ACPS-002, REQ-WSM-001, REQ-WSM-002, REQ-WSM-003
 - **Files:** `cmd/umbrald/platform_f3_e2e_test.go`, `docs/user/platform-f3.md`, `docs/reference/cli.md`, `README.md`
@@ -120,3 +120,4 @@
 | Date | Tasks | Status | Summary |
 |---|---|---|---|
 | 2026-12-05 | T-F3-01…11 | specified | Approved SDD package `2026-12-f3-platform` created: PRD (`specs/prd/umbral-f3.md`), DD-020/021/022 in `specs/technical/umbral-architecture.md`, migration `0016_background_jobs.sql` in `specs/data-model/umbral-schema.md`, and tasks `T-F3-01`…`T-F3-11`. Ready to start Slice F3a (`T-F3-01`). |
+| 2026-12-05 | T-F3-01…11 | done | Phase F3 Platform closed: F3a Background Agents (migration `0016_background_jobs.sql`, `internal/background` + SQLite `bgstore` + worktree worker + `userOnly` `background.*` RPCs + `umb bg` CLI + sandbox-gated `full-auto` ceiling), F3b MCP Server & ACP Server (`internal/mcpserver`, `internal/acpserver`, `umb mcp serve`, `umb acp serve`, stdio + loopback Bearer HTTP + redaction + policy mediation), F3c pure-Go `wazero` WASM Plugins (`internal/wasm`, `internal/tools/adapters/wasmtools`, `pluginstore` `[[wasm_tools]]`, `cmd/umbrald` loader, SHA-256 pinning, memory/timeout/WASI confinement & mandatory taint propagation), E2E test (`TestEndToEndF3PlatformBackgroundMCPACPWASM_REQ_MCPS_002`), `docs/user/platform-f3.md`, `docs/reference/cli.md`, and `README.md` updated. |

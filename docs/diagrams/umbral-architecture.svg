@@ -48,7 +48,7 @@
 <tspan x="172.0" dy="17.5">auth · provider · model · mcp · skill</tspan>
 <tspan x="172.0" dy="17.5">trace · eval · trigger (H3/H4)</tspan>
 </text>
-<rect x="22" y="598" width="300" height="95" rx="12" ry="12" style="fill:#a5d8ff;stroke:#4a9eed;stroke-width:2.4;stroke-dasharray:10,7"/>
+<rect x="22" y="598" width="300" height="95" rx="12" ry="12" style="fill:#a5d8ff;stroke:#4a9eed;stroke-width:2.4"/>
 <text x="172.0" y="640.5" fill="#1e1e1e" font-family="Virgil, sans-serif" font-size="15" font-weight="400" text-anchor="middle">
 <tspan x="172.0" dy="0.0">Zed / JetBrains / Neovim</tspan>
 <tspan x="172.0" dy="18.8">via ACP server · F3</tspan>
@@ -264,7 +264,7 @@
 <tspan x="0.0" dy="0.0">Capabilities by phase</tspan>
 </text>
 <text x="420.0" y="901.8" fill="#6d28d9" font-family="Virgil, sans-serif" font-size="15" font-weight="400" text-anchor="start">
-<tspan x="420.0" dy="0.0">solid = built &amp; tested (F0–F2, H1–H4)   ·   dashed = Phase F3 Platform (DD-020..022)</tspan>
+<tspan x="420.0" dy="0.0">solid = built &amp; tested in Go (F0–F2, H1–H4, F3 Platform)</tspan>
 </text>
 <rect x="0" y="925" width="385" height="225" rx="12" ry="12" style="fill:#a5d8ff;stroke:#4a9eed;stroke-width:2.4"/>
 <text x="192.5" y="1000.7" fill="#1e1e1e" font-family="Virgil, sans-serif" font-size="13" font-weight="400" text-anchor="middle">
@@ -293,9 +293,9 @@
 <tspan x="1012.5" dy="16.2">H2: plan_update · delegate_subagent · thread.fork</tspan>
 <tspan x="1012.5" dy="16.2">H4: Loop 3 opt-in triggers (rate/offline/policy)</tspan>
 </text>
-<rect x="1230" y="925" width="385" height="225" rx="12" ry="12" style="fill:#ffd8a8;stroke:#f59e0b;stroke-width:2.4;stroke-dasharray:10,7"/>
+<rect x="1230" y="925" width="385" height="225" rx="12" ry="12" style="fill:#ffd8a8;stroke:#f59e0b;stroke-width:2.4"/>
 <text x="1422.5" y="1000.7" fill="#1e1e1e" font-family="Virgil, sans-serif" font-size="13" font-weight="400" text-anchor="middle">
-<tspan x="1422.5" dy="0.0">F3 · Platform · SDD approved</tspan>
+<tspan x="1422.5" dy="0.0">F3 · Platform · built</tspan>
 <tspan x="1422.5" dy="16.2"></tspan>
 <tspan x="1422.5" dy="16.2">F3a: background_jobs queue + git worktrees (bgj_)</tspan>
 <tspan x="1422.5" dy="16.2">F3b: MCP &amp; ACP Server (stdio + 127.0.0.1 HTTP)</tspan>
