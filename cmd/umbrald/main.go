@@ -701,6 +701,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	// The daemon's own lifetime from here: a handoff ends it without a signal.
 	ctx, stopDaemon := context.WithCancel(ctx)
 	defer stopDaemon()
+	// Loop 3 opt-in local triggers (T-TRG-03): disabled by default, scoped to ctx.
+	triggerService, _, _, err := newTriggersService(ctx, db, eventBus, runtime, models.router, providers.Offline)
+	if err != nil {
+		logger.Error("cannot build the triggers service", slog.Any("error", err))
+		return exitCantCreate
+	}
 	// Remote daemons over ssh (T-F2-41), linked for this daemon's lifetime.
 	// On Windows the module is not wired in, so remote.* answer NOT_IMPLEMENTED (decision 11);
 	// the interface stays nil rather than holding a nil *Manager.
@@ -730,6 +736,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Auth:          newAuthBridge(providers, authSvc, models),
 		Traces:        traceService,
 		Evals:         evalService,
+		Triggers:      triggerService,
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -166,6 +166,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
 `eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
 `eval.run`, `eval.runs`, `eval.results`, `eval.compare`,
+`trigger.add`, `trigger.list`, `trigger.enable`, `trigger.disable`, `trigger.remove`, `trigger.runs`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
 `tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
@@ -1832,6 +1833,26 @@ thread (`parent_thread_id = thread_id`) copying messages, tool calls, plan check
 flags through assistant step `step` (or the entire history when `step` is omitted or `0`) without
 mutating the source thread (REQ-HRN-008). Every client kind (`tui`, `desktop`, `cli`) may call it
 (§2). An unknown `thread_id` is `NOT_FOUND`; a negative `step` is `VALIDATION_ERROR`.
+
+### 5.51 `trigger.add` / `trigger.list` / `trigger.enable` / `trigger.disable` / `trigger.remove` / `trigger.runs` — REQ-TRG-001, REQ-TRG-002
+
+Opt-in local Loop 3 event-driven automation (capability `triggers`, delta `2026-12-loop-harness-evals`).
+Every client kind (`tui`, `desktop`, `cli`) may call them (§2), and every method is `userOnly`
+(`REQ-ORC-004`). Triggers are always created disabled, enforce hourly rate limits, deduplication
+windows, per-run cost/step caps, offline skips, and never permit `full-auto` (`REQ-TRG-002`).
+
+`trigger.add` params: `{name, kind, filter?, prompt_template, workspace_id?, mode?, max_cost_micro_usd?, rate_limit_per_hr?}`.
+**Result:** `{trigger}`.
+
+`trigger.list` params: `{}`. **Result:** `{triggers: [Trigger]}`.
+
+`trigger.enable` params: `{id}`. **Result:** `{trigger}`.
+
+`trigger.disable` params: `{id}`. **Result:** `{trigger}`.
+
+`trigger.remove` params: `{id}`. **Result:** `{removed: true}`.
+
+`trigger.runs` params: `{trigger_id?, limit?}`. **Result:** `{runs: [TriggerRun]}`.
 
 ## 6. Notifications (daemon → client)
 

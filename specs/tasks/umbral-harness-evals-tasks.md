@@ -175,7 +175,7 @@
 - **Depends on:** T-TRG-01
 - **Done:** `TestTriggerSourcesFireScopedThreadsAndRecordRuns_REQ_TRG_001` passes under `-race`.
 
-### [ ] T-TRG-03 · `trigger.*` RPCs (`userOnly`) and `umb trigger` CLI
+### [x] 2026-12-05 T-TRG-03 · `trigger.*` RPCs (`userOnly`) and `umb trigger` CLI
 - **What:** Expose `trigger.add`, `trigger.list`, `trigger.enable`, `trigger.disable`, `trigger.remove`, and `trigger.runs` (all `userOnly`), wire in `cmd/umbrald/`, and add `umb trigger add|list|enable|disable|remove|runs`. Update `specs/api/umbral-daemon-api-v1.md` and `docs/reference/cli.md`.
 - **REQ:** REQ-TRG-001, REQ-TRG-002
 - **Files:** `internal/api/triggers.go`, `cmd/umbrald/triggers.go`, `cmd/umb/trigger.go`, `specs/api/umbral-daemon-api-v1.md`, `docs/reference/cli.md`

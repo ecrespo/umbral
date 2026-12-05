@@ -275,6 +275,21 @@ umb eval compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--json]
 
 - `umb eval run` and `umb eval compare` exit non-zero when `--fail-under` is not met or any regression is detected against `--baseline`.
 
+### `umb trigger`
+Manage opt-in Loop 3 local event triggers (`block_failed`, `cron`, `git_hook`, `fs_watch`) with mandatory guardrails (`REQ-TRG-001`, `REQ-TRG-002`):
+
+```bash
+umb trigger add --name NAME --kind block_failed|git_hook|fs_watch|cron --prompt TEXT [--mode ask|normal|auto-edit] [--exit-code N] [--command-regex RE] [--path-glob GLOB] [--branch-regex RE] [--schedule CRON] [--cwd DIR] [--workspace W] [--rate-limit N] [--max-cost-micro-usd N] [--json]
+umb trigger list [--json]
+umb trigger enable ID_OR_NAME [--json]
+umb trigger disable ID_OR_NAME [--json]
+umb trigger remove ID_OR_NAME [--json]
+umb trigger runs [ID_OR_NAME] [--limit N] [--json]
+```
+
+- Every trigger is created **disabled** by default and refuses `full-auto` mode (`REQ-TRG-002`).
+- Every `trigger.*` RPC is `userOnly`: an agent running inside its own terminal cannot add, enable, or disable triggers (`REQ-ORC-004`).
+
 ---
 
 ## Security, policy, notifications, and API diagnostics

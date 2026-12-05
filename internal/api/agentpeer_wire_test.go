@@ -20,7 +20,9 @@ var agentRefused = []string{
 	"remote.add", "remote.remove", "rules.key.add",
 	"rules.key.remove", "rules.key.rotate", "rules.reset", "rules.rollback", "session.create", "session.input",
 	"skill.install", "skill.remove", "skill.set_enabled", "tab.create", "thread.hand_back", "thread.take_over",
-	"thread.update", "trace.annotate", "trace.export", "trace.get", "trace.list", "workspace.create",
+	"thread.update", "trace.annotate", "trace.export", "trace.get", "trace.list",
+	"trigger.add", "trigger.disable", "trigger.enable", "trigger.list", "trigger.remove", "trigger.runs",
+	"workspace.create",
 	"worktree.close_group", "worktree.discard", "worktree.merge", "worktree.reject_hunks", "worktree.write_file",
 }
 

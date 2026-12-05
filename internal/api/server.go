@@ -30,6 +30,7 @@ import (
 	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
 	trcports "github.com/ecrespo/umbral/internal/traces/ports"
+	trgports "github.com/ecrespo/umbral/internal/triggers/ports"
 	wsports "github.com/ecrespo/umbral/internal/workspaces/ports"
 )
 
@@ -181,6 +182,8 @@ type Config struct {
 	Traces trcports.Service
 	// Evals serves eval.* (REQ-EVL-001…004). A nil value leaves them answering NOT_IMPLEMENTED.
 	Evals evalports.Service
+	// Triggers serves trigger.* (REQ-TRG-001, REQ-TRG-002). A nil value leaves them answering NOT_IMPLEMENTED.
+	Triggers trgports.Service
 	// Models serves model.list. A nil value leaves it answering NOT_IMPLEMENTED.
 	Models ModelService
 	// ModelRoutes is model.route (REQ-RTR-003). A nil value leaves it answering NOT_IMPLEMENTED.

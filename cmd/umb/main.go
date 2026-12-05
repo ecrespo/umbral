@@ -121,6 +121,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdTrace(ctx, args[1:], out, errOut), out, stderr)
 	case "eval":
 		return finish(cmdEval(ctx, args[1:], out, errOut), out, stderr)
+	case "trigger":
+		return finish(cmdTrigger(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -193,6 +195,8 @@ Usage:
                                  drop the worktree and its branch (REQ-WT-005)
   umb trace list|show|annotate|export
                                  inspect, label and export redacted traces (REQ-TRC-002)
+  umb trigger add|list|enable|disable|remove|runs
+                                 manage opt-in Loop 3 local event triggers (REQ-TRG-001, REQ-TRG-002)
   umb eval dataset|run|results|compare
                                  curate datasets from traces and run offline evals (REQ-EVL-004)
   umb workspace create|list|focus|rename|close
