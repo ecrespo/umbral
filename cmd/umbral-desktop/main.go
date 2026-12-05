@@ -75,8 +75,11 @@ func run(ver string) error {
 		shell.MountWorkspace(w, bridge, homeDir)
 		shell.SetStatus("connected")
 		_ = shell.WorkspaceView().EnsureInitialWorkspace()
+		_ = shell.ThreadsView().Refresh(shell.WorkspaceView().FocusedWorkspaceID())
+		_ = shell.ThreadsView().RefreshModels(false)
 		_ = shell.ApprovalsView().Refresh()
 		_ = shell.MCPView().Refresh()
+		_ = shell.SkillsView().Refresh()
 		defer func() {
 			dispatcher.Close()
 			_ = bridge.Close()

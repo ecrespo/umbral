@@ -111,6 +111,7 @@ type WorkspaceView struct {
 	attached           map[string]bool
 	workspaceSummaries []string
 	panesRoot          fyne.CanvasObject
+	onWorkspaceFocus   func(workspaceID string)
 	onPaneFocus        func(paneID, sessionID string)
 	onDaemonNotify     func(method string, params []byte)
 
@@ -133,6 +134,13 @@ func NewWorkspaceView(bridge BridgeClient, status *StatusBar, homeDir string) *W
 		treeScroll: container.NewVScroll(treeBox),
 		panesHost:  panesHost,
 	}
+}
+
+// SetOnWorkspaceFocus registers a callback invoked whenever the focused workspace changes.
+func (v *WorkspaceView) SetOnWorkspaceFocus(fn func(workspaceID string)) {
+	v.mu.Lock()
+	v.onWorkspaceFocus = fn
+	v.mu.Unlock()
 }
 
 // SetOnPaneFocus registers a callback invoked whenever the focused pane changes.
@@ -257,6 +265,7 @@ func (v *WorkspaceView) EnsureInitialWorkspace() error {
 // ApplySnapshot updates the sidebar and active tab split tree from snap.
 func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 	v.mu.Lock()
+	prevWS := v.focusedWorkspaceID
 	v.snap = snap
 	openTabs := make([]TabInfo, 0, len(snap.Tabs))
 	for _, t := range snap.Tabs {
@@ -282,15 +291,21 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 			break
 		}
 	}
+	curWS := v.focusedWorkspaceID
+	wsCB := v.onWorkspaceFocus
 	v.mu.Unlock()
 
 	v.rebuildTree()
 	v.rebuildPanes(false)
+	if wsCB != nil && curWS != "" && curWS != prevWS {
+		wsCB(curWS)
+	}
 }
 
 // FocusTab switches the visible tab, notifies the daemon, and detaches sessions left behind.
 func (v *WorkspaceView) FocusTab(tabID string) {
 	v.mu.Lock()
+	prevWS := v.focusedWorkspaceID
 	v.focusedTabID = tabID
 	for _, t := range v.snap.Tabs {
 		if t.ID == tabID {
@@ -298,6 +313,8 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 			break
 		}
 	}
+	curWS := v.focusedWorkspaceID
+	wsCB := v.onWorkspaceFocus
 	v.mu.Unlock()
 
 	v.rebuildTree()
@@ -306,6 +323,9 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 		if err := callJSON(v.bridge, "tab.focus", map[string]string{"tab_id": tabID}, nil); err != nil && v.status != nil {
 			v.status.ShowError(err)
 		}
+	}
+	if wsCB != nil && curWS != "" && curWS != prevWS {
+		wsCB(curWS)
 	}
 }
 

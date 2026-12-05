@@ -249,7 +249,23 @@ func TestSkillsViewInspectInstallToggleAndRemove_REQ_SKL_001(t *testing.T) {
 	}
 
 	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	if logo := shell.StatusBar().Logo(); logo == nil || logo.Resource == nil || logo.Resource.Name() != "io.github.ecrespo.Umbral.png" {
+		t.Fatalf("StatusBar.Logo() = %+v, want embedded io.github.ecrespo.Umbral.png", logo)
+	}
+	var threadsRefreshedWS string
+	fb.threadsFn = func(wsID string) ([]desktop.ThreadRow, error) {
+		threadsRefreshedWS = wsID
+		return nil, nil
+	}
 	shell.MountWorkspace(w, fb, "/home/tester")
+	shell.WorkspaceView().ApplySnapshot(fyneapp.Snapshot{
+		Focused:    fyneapp.FocusState{WorkspaceID: "w1", TabID: "w1:t1"},
+		Workspaces: []fyneapp.WorkspaceInfo{{ID: "w1", Label: "qa"}},
+		Tabs:       []fyneapp.TabInfo{{ID: "w1:t1", WorkspaceID: "w1", Label: "main"}},
+	})
+	if threadsRefreshedWS != "w1" {
+		t.Fatalf("ThreadsView not auto-refreshed on workspace focus; got %q, want w1", threadsRefreshedWS)
+	}
 
 	sv := shell.SkillsView()
 	if sv == nil {
