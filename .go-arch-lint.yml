@@ -97,6 +97,8 @@ components:
   traces-service: { in: internal/traces }
   # Local-first agentevals engine (T-EVL-03, DD-019).
   evals-service: { in: internal/evals }
+  # Composable Agent Harness pipeline & middlewares (T-HRN-01, DD-018).
+  harness-service: { in: internal/harness }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -215,6 +217,9 @@ components:
   evals-domain:          { in: internal/evals/domain }
   evals-ports:           { in: internal/evals/ports }
   evals-adapters:        { in: internal/evals/adapters/** }
+  # Composable Agent Harness (T-HRN-01, DD-018).
+  harness-domain:        { in: internal/harness/domain }
+  harness-ports:         { in: internal/harness/ports }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -517,6 +522,7 @@ deps:
       - context-domain
       - llmgw-domain
       - security-domain
+      - harness-domain
   store:
     anyVendorDeps: true
     mayDependOn:
@@ -637,6 +643,8 @@ deps:
       - context-domain
       - llmgw-domain
       - security-domain
+      - harness-ports
+      - harness-domain
       - bus
       # max_concurrent_turns (T-F2-04).
       - slots
@@ -792,6 +800,10 @@ deps:
       - evals-ports
       - evals-adapters
       - evals-domain
+      # Composable Agent Harness (T-HRN-01..06).
+      - harness-service
+      - harness-ports
+      - harness-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1135,4 +1147,22 @@ deps:
       - evals-domain
       - traces-ports
       - traces-domain
+      - llmgw-domain
+
+  # --- composable Agent Harness (DD-018, T-HRN-01..05) ------------------------
+  harness-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-domain
+      - llmgw-domain
+  harness-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-domain
+  harness-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - harness-service
+      - harness-ports
+      - harness-domain
       - llmgw-domain

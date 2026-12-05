@@ -543,6 +543,8 @@ type fakeTool struct {
 	tainted bool
 	// runErr, when set, is what every run returns, as a tool that fails does.
 	runErr error
+	// runFn, when set, replaces the default Invoke reply.
+	runFn func(ctx context.Context, env toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error)
 	// diff is what Preview shows for the tool's calls.
 	diff string
 
@@ -608,7 +610,7 @@ func (f *fakeTools) Preview(_ context.Context, _ toolsdomain.Env, call toolsdoma
 	return "", nil
 }
 
-func (f *fakeTools) Invoke(_ context.Context, env toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error) {
+func (f *fakeTools) Invoke(ctx context.Context, env toolsdomain.Env, call toolsdomain.Call, grant toolsdomain.Grant) (toolsdomain.Result, error) {
 	if !grant.Allows() {
 		return toolsdomain.Result{}, toolsdomain.ErrNotAuthorized
 	}
@@ -620,6 +622,9 @@ func (f *fakeTools) Invoke(_ context.Context, env toolsdomain.Env, call toolsdom
 	t.envMu.Lock()
 	t.env = env
 	t.envMu.Unlock()
+	if t.runFn != nil {
+		return t.runFn(ctx, env, call, grant)
+	}
 	if t.runErr != nil {
 		return toolsdomain.Result{}, t.runErr
 	}

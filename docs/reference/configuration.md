@@ -159,3 +159,24 @@ Validate any configuration edit before restarting `umbrald`:
 ```bash
 umbrald --check
 ```
+
+---
+
+### `[harness]` (Loop 1 & Loop 2 Agent Harness, Phase H1)
+
+Configures Umbral's composable Agent Harness middleware pipeline in `config.toml` (`REQ-HRN-001`…`005`):
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `profile` | string | `"default"` | Named harness profile recorded on persisted turns. |
+| `doom_loop_threshold` | int | `3` | Identical or oscillating tool calls in the window before nudging / breaking (`0` disables). |
+| `doom_loop_window` | int | `8` | Sliding window size for doom-loop detection. |
+| `tool_repair_consecutive` | int | `2` | Maximum consecutive invalid tool calls before stopping with `tool_error`. |
+| `tool_repair_per_turn` | int | `6` | Maximum total invalid tool calls allowed per turn. |
+| `readonly_parallel_limit` | int | `4` | Maximum concurrent `ReadOnly` tool calls fanned out per step (`1` disables fan-out). |
+| `offload_threshold_bytes` | int | `16384` | Tool outputs larger than this are offloaded to local artifact files with a compact pointer (`0` disables). |
+| `verify_command` | string | `""` | Deterministic Loop 2 `BeforeStop` verifier command (e.g. `"go test ./..."`); skipped in read-only `ask` mode. |
+| `verify_timeout_s` | int | `60` | Per-command timeout in seconds (`5`–`600`). |
+| `max_verify_retries` | int | `2` | Maximum Loop 2 self-correction retries before allowing stop (`0`–`10`). |
+| `rubric_model` | string | `""` | Optional opt-in Loop 2 judge model (`provider/model`) routed through `llmgw.Router`. |
+| `rubric_prompt` | string | `""` | Custom rubric evaluated when `rubric_model` is set. |

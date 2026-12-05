@@ -69,49 +69,49 @@
 
 ## Phase H1 · Loop 1 & Loop 2 Composable Agent Harness & Context Engineering
 
-### [ ] T-HRN-01 · `internal/harness` middleware contracts, pipeline engine, and `.go-arch-lint.yml`
+### [x] 2026-12-04 T-HRN-01 · `internal/harness` middleware contracts, pipeline engine, and `.go-arch-lint.yml`
 - **What:** Define pure-Go `internal/harness/{domain,ports}` contracts (`Middleware`, `TurnContext`, `StepContext`, `ToolEvent`, `StopVerdict`, `Profile`), implement ordered pipeline execution (`BeforeTurn`, `BeforeModel`, `AfterModel`, `BeforeTool`, `AfterTool`, `BeforeStop`, `OnError`), and add `[harness]` strict schema validation in `internal/config/`. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-HRN-001
 - **Files:** `internal/harness/domain/**`, `internal/harness/ports/**`, `internal/harness/pipeline.go`, `internal/harness/pipeline_test.go`, `internal/config/settings.go`, `.go-arch-lint.yml`
 - **Depends on:** T-EVL-08 (or independent after SDD approval)
 - **Done:** `TestHarnessPipelineHookOrderAndPolicySubordination_REQ_HRN_001` and `task arch` pass under `-race`.
 
-### [ ] T-HRN-02 · `DoomLoopMiddleware` and sliding-window `ToolRepairMiddleware`
+### [x] 2026-12-04 T-HRN-02 · `DoomLoopMiddleware` and sliding-window `ToolRepairMiddleware`
 - **What:** Implement `DoomLoopMiddleware` (normalizes tool/target/error fingerprints over a sliding window, injects one structured corrective directive on cycle detection, and stops with `stop_reason = doom_loop` if oscillation persists) and sliding-window `ToolRepairMiddleware` (targeted schema-diff repair feedback with configurable consecutive and per-turn budgets, replacing single-shot `t.repairing` abort in `internal/agents/repair.go`).
 - **REQ:** REQ-HRN-002, REQ-HRN-003
 - **Files:** `internal/harness/doomloop.go`, `internal/harness/doomloop_test.go`, `internal/harness/repair.go`, `internal/harness/repair_test.go`, `internal/agents/repair.go`
 - **Depends on:** T-HRN-01
 - **Done:** `TestDoomLoopMiddlewareNudgesThenBreaksOscillation_REQ_HRN_002` and `TestToolRepairSlidingWindowRecoversWithoutPrematureAbort_REQ_HRN_003` pass under `-race`.
 
-### [ ] T-HRN-03 · Parallel `ReadOnly` tool fan-out with deterministic ordering
+### [x] 2026-12-04 T-HRN-03 · Parallel `ReadOnly` tool fan-out with deterministic ordering
 - **What:** Update `internal/agents/turn.go` to batch contiguous `ReadOnly` tool calls within an assistant step and run them concurrently (bounded by configurable concurrency), preserving deterministic message/result order, taint propagation, span attribution, and `security.Decide()` grants while keeping `WriteFS`/`Exec`/`Network` strictly sequential.
 - **REQ:** REQ-HRN-003
 - **Files:** `internal/agents/turn.go`, `internal/agents/parallel_tools_test.go`
 - **Depends on:** T-HRN-01
 - **Done:** `TestParallelReadOnlyToolsPreserveOrderTaintAndPolicy_REQ_HRN_003` passes under `-race`.
 
-### [ ] T-HRN-04 · Context engineering: `OffloadMiddleware`, micro-pruning, cache-stable prefix, and checkpoint reuse
+### [x] 2026-12-04 T-HRN-04 · Context engineering: `OffloadMiddleware`, micro-pruning, cache-stable prefix, and checkpoint reuse
 - **What:** Implement `OffloadMiddleware` (persists tool outputs exceeding byte threshold under thread artifacts and stores compact pointer + head/tail preview with `messages.offload_ref`), micro-pruning of stale large tool outputs before LLM summarization, immutable `req.System` prefix (moving compaction summaries into a dedicated user/context checkpoint message instead of mutating `req.System` in `budget.go:206`), and multi-turn reuse of persisted `system_note` checkpoints in `turn.go:297`.
 - **REQ:** REQ-HRN-004
 - **Files:** `internal/harness/offload.go`, `internal/context/domain/budget.go`, `internal/context/domain/budget_test.go`, `internal/agents/turn.go`, `internal/agents/compaction_reuse_test.go`
 - **Depends on:** T-HRN-01
 - **Done:** `TestOffloadAndCacheSafeCompactionReuseCheckpoints_REQ_HRN_004` passes under `-race`.
 
-### [ ] T-HRN-05 · Loop 2 `BeforeStop` verification gate (`VerificationMiddleware` + opt-in `RubricMiddleware`)
+### [x] 2026-12-04 T-HRN-05 · Loop 2 `BeforeStop` verification gate (`VerificationMiddleware` + opt-in `RubricMiddleware`)
 - **What:** Implement `VerificationMiddleware` running configured deterministic project verifiers (e.g., build/test/lint commands bounded by timeout and policy) before accepting `end_turn`, feeding structured stderr/exit diagnostics back into Loop 1 for up to `max_verify_retries` attempts, plus optional opt-in `RubricMiddleware` using `llmgw.Router`.
 - **REQ:** REQ-HRN-005
 - **Files:** `internal/harness/verify.go`, `internal/harness/rubric.go`, `internal/harness/verify_test.go`
 - **Depends on:** T-HRN-01
 - **Done:** `TestBeforeStopVerificationFeedsFailuresBackAndCapsRetries_REQ_HRN_005` passes under `-race`.
 
-### [ ] T-HRN-06 · Wire harness profiles into `internal/agents` and `cmd/umbrald`
+### [x] 2026-12-04 T-HRN-06 · Wire harness profiles into `internal/agents` and `cmd/umbrald`
 - **What:** Integrate `HarnessPipeline` into `internal/agents/runtime.go` and `turn.go`, emit `verify` / `compact` spans into `internal/traces`, and wire `[harness]` profiles in `cmd/umbrald/main.go`.
 - **REQ:** REQ-HRN-001, REQ-HRN-002, REQ-HRN-004, REQ-HRN-005
 - **Files:** `internal/agents/runtime.go`, `internal/agents/turn.go`, `cmd/umbrald/harness.go`, `cmd/umbrald/main.go`
 - **Depends on:** T-HRN-02, T-HRN-03, T-HRN-04, T-HRN-05
 - **Done:** `TestDaemonHarnessProfileConfiguresAllMiddlewares_REQ_HRN_001` passes under `-race`.
 
-### [ ] T-HRN-07 · Phase H1 E2E verification, baseline comparison against H3, and docs
+### [x] 2026-12-04 T-HRN-07 · Phase H1 E2E verification, baseline comparison against H3, and docs
 - **What:** Add real-daemon E2E test verifying doom-loop recovery, tool-repair recovery, offloading, cache-stable compaction, and Loop 2 pre-stop verification catching a broken build and self-correcting; document `[harness]` profiles in `docs/reference/configuration.md`.
 - **REQ:** REQ-HRN-001, REQ-HRN-002, REQ-HRN-003, REQ-HRN-004, REQ-HRN-005
 - **Files:** `cmd/umbrald/harness_e2e_test.go`, `docs/reference/configuration.md`
@@ -220,3 +220,4 @@
 |---|---|---|---|
 | 2026-12-04 | T-EVL-01…08, T-HRN-01…07, T-SUB-01…05, T-TRG-01…04 | specified | Approved SDD package `2026-12-loop-harness-evals` created with PRD (`specs/prd/umbral-harness-evals.md`), DD-018/DD-019 in `specs/technical/umbral-architecture.md`, migrations `0013`–`0015` in `specs/data-model/umbral-schema.md`, updated Excalidraw v2.0 + Loops diagrams, and `README.md`. Ready to begin Phase H3 (`T-EVL-01`). |
 | 2026-12-04 | T-EVL-01…08 | done | Phase H3 closed: migrations `0013`–`0014`, `internal/traces` + `internal/evals`, `trace.*`/`eval.*` `userOnly` RPCs, `umb trace`/`umb eval` CLI, declarative `US-003`/`US-F2-001`/`US-F2-002` datasets, Fyne Desktop `Traces & Evals` tab, TUI `alt+t` Trace Inspector, full E2E flywheel test, `docs/user/evals.md`, `docs/reference/cli.md`, and `README.md` updated. |
+| 2026-12-04 | T-HRN-01…07 | done | Phase H1 closed: `internal/harness` pipeline + `[harness]` config, `DoomLoopMiddleware`, sliding-window `ToolRepairMiddleware`, parallel `ReadOnly` tool fan-out, `OffloadMiddleware` + micro-pruning + cache-safe compaction + checkpoint reuse, Loop 2 `BeforeStop` `VerificationMiddleware` & `RubricMiddleware`, E2E test (`TestEndToEndHarnessSelfCorrectsBrokenBuildAndBreaksDoomLoop_REQ_HRN_005`), `docs/reference/configuration.md`, and `README.md` updated. |
