@@ -10,7 +10,7 @@
 
 ## Slice F3a · Background Agents (Persistent Queue + Mandatory Worktree Isolation)
 
-### [ ] T-F3-01 · Migration `0016_background_jobs.sql` and `internal/background` core service with guardrails
+### [x] 2026-12-05 T-F3-01 · Migration `0016_background_jobs.sql` and `internal/background` core service with guardrails
 - **What:** Add migration `0016_background_jobs.sql` (`background_jobs`), prefix `bgj` in `internal/store/ids.go`, and implement `internal/background/{domain,ports,service}` enforcing mandatory worktree isolation, per-job step/token/cost/timeout budgets, state machine (`queued|running|paused|completed|failed|cancelled`), restart recovery, and strict policy ceiling (`auto-edit` max; `full-auto` strictly when OS sandbox is enforcing). Update `.go-arch-lint.yml`.
 - **REQ:** REQ-BKG-001, REQ-BKG-003
 - **Files:** `internal/store/migrations/0016_background_jobs.sql`, `internal/store/ids.go`, `internal/background/domain/**`, `internal/background/ports/**`, `internal/background/service.go`, `internal/background/service_test.go`, `.go-arch-lint.yml`

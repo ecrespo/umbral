@@ -101,6 +101,8 @@ components:
   harness-service: { in: internal/harness }
   # Loop 3 opt-in local event triggers (T-TRG-01).
   triggers-service: { in: internal/triggers }
+  # Phase F3a Background Agents queue & worker (T-F3-01, DD-020).
+  background-service: { in: internal/background }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -226,6 +228,9 @@ components:
   triggers-domain:       { in: internal/triggers/domain }
   triggers-ports:        { in: internal/triggers/ports }
   triggers-adapters:     { in: internal/triggers/adapters/** }
+  # Phase F3a Background Agents (T-F3-01..03, DD-020).
+  background-domain:     { in: internal/background/domain }
+  background-ports:      { in: internal/background/ports }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -592,6 +597,9 @@ deps:
       # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
       - triggers-ports
       - triggers-domain
+      # background.* (T-F3-03): persistent worktree-isolated background jobs.
+      - background-ports
+      - background-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -818,6 +826,10 @@ deps:
       - triggers-ports
       - triggers-adapters
       - triggers-domain
+      # Phase F3a Background Agents (T-F3-01..03).
+      - background-service
+      - background-ports
+      - background-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1210,4 +1222,23 @@ deps:
       - triggers-service
       - triggers-ports
       - triggers-domain
+      - security-domain
+
+  # --- Phase F3a Background Agents (T-F3-01..03, DD-020) ----------------------
+  background-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-domain
+      - security-domain
+  background-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - background-service
+      - background-ports
+      - background-domain
       - security-domain
