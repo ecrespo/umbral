@@ -105,6 +105,8 @@ components:
   background-service: { in: internal/background }
   # Phase F3b MCP Server (T-F3-04, DD-021).
   mcpserver-service: { in: internal/mcpserver }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-service: { in: internal/acpserver }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -237,6 +239,9 @@ components:
   # Phase F3b MCP Server (T-F3-04, DD-021).
   mcpserver-domain:      { in: internal/mcpserver/domain }
   mcpserver-ports:       { in: internal/mcpserver/ports }
+  # Phase F3b ACP Server (T-F3-06, DD-021).
+  acpserver-domain:      { in: internal/acpserver/domain }
+  acpserver-ports:       { in: internal/acpserver/ports }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -841,6 +846,10 @@ deps:
       - mcpserver-service
       - mcpserver-ports
       - mcpserver-domain
+      # Phase F3b ACP Server (T-F3-06..07).
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1278,3 +1287,19 @@ deps:
       - mcpserver-service
       - mcpserver-ports
       - mcpserver-domain
+
+  # --- Phase F3b ACP Server (T-F3-06..07, DD-021) -----------------------------
+  acpserver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-domain
+  acpserver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - acpserver-service
+      - acpserver-ports
+      - acpserver-domain

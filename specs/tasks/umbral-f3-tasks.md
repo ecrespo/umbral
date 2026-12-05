@@ -49,7 +49,7 @@
 - **Depends on:** T-F3-04
 - **Done:** `TestUmbMCPServeEnforcesLoopbackAndRedactsDaemonResponses_REQ_MCPS_003` passes under `-race`.
 
-### [ ] T-F3-06 · `internal/acpserver` ACP JSON-RPC server core and transports
+### [x] 2026-12-05 T-F3-06 · `internal/acpserver` ACP JSON-RPC server core and transports
 - **What:** Implement `internal/acpserver/{domain,ports,server.go,http.go}` exposing Umbral's own agent runtime as an ACP server (`initialize`, `session/new`, `session/prompt`, `session/cancel`) over stdio and opt-in loopback (`127.0.0.1`) Streamable HTTP with bearer auth, streaming deltas, tool-call updates, and structured plan progress while preventing mode escalation or approval bypass. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-ACPS-001, REQ-ACPS-002
 - **Files:** `internal/acpserver/**`, `.go-arch-lint.yml`
