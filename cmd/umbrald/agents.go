@@ -14,6 +14,8 @@ import (
 	"github.com/ecrespo/umbral/internal/context/adapters/skills"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
+	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
 	"github.com/ecrespo/umbral/internal/llmgw"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
@@ -56,6 +58,9 @@ type agentDeps struct {
 	worktrees agentsports.Worktrees
 	// agents hosts the threads created with an `agent` (T-F2-07).
 	agents agentsports.ExternalAgents
+	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
+	harness        harnessports.Runner
+	harnessProfile harnessdomain.Profile
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -102,6 +107,8 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		StallRemote:     d.stallRemote,
 
 		MaxConcurrentTurns: d.maxTurns,
+		Harness:            d.harness,
+		HarnessProfile:     d.harnessProfile,
 	})
 	return rt, tools, err
 }

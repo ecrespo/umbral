@@ -14,6 +14,7 @@ import (
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/slots"
@@ -72,9 +73,12 @@ type turnRun struct {
 
 	// system is the base prompt; summary is the one compaction left (delta
 	// `2026-09-context-budget`, decision 5); history is what the model reads after them.
-	system  string
-	summary string
-	history []llm.Message
+	system      string
+	summary     string
+	history     []llm.Message
+	lastAnswer  string
+	htc         *harnessdomain.TurnContext
+	abortReason domain.StopReason
 }
 
 // runTurn is the turn's loop: a model call, then the tools it asked for, until the model
@@ -128,6 +132,20 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 	if err := t.prepare(ctx); err != nil {
 		return t.stopFor(ctx, err)
 	}
+	if t.r.cfg.Harness != nil {
+		t.htc = &harnessdomain.TurnContext{
+			ThreadID:     t.thread.ID,
+			TurnID:       t.turnID,
+			CWD:          t.cwd,
+			WriteRoot:    t.writeRoot,
+			Mode:         string(t.mode),
+			Profile:      t.r.cfg.HarnessProfile,
+			SystemPrompt: t.system,
+		}
+		if err := t.r.cfg.Harness.BeforeTurn(ctx, t.htc); err != nil {
+			return t.stopFor(ctx, err)
+		}
+	}
 	for step := 0; ; step++ {
 		if step >= t.thread.MaxSteps {
 			return domain.StopMaxSteps
@@ -140,6 +158,9 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		}
 		t.stepIdx = step + 1
 		t.steps = t.stepIdx
+		if t.htc != nil {
+			t.htc.StepIndex = t.stepIdx
+		}
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
 		calls, err := t.step(stepCtx)
 		if err != nil && t.unreadableCall(stepCtx, err) {
@@ -151,13 +172,36 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			return t.stopFor(ctx, err)
 		}
 		if len(calls) == 0 {
+			if t.r.cfg.Harness != nil && t.htc != nil {
+				vCtx, endVerify := t.startSpan(stepCtx, "verify", "harness.before_stop", t.stepIdx, nil)
+				verdict, vErr := t.r.cfg.Harness.BeforeStop(vCtx, t.htc, t.lastAnswer)
+				if vErr != nil {
+					endVerify(spanStatusError, map[string]any{spanStatusError: vErr.Error()})
+					endStep(spanStatusError, map[string]any{spanStatusError: vErr.Error()})
+					return t.stopFor(ctx, vErr)
+				}
+				if !verdict.Allow {
+					endVerify(spanStatusError, verdict.SpanAttrs)
+					endStep("ok", map[string]any{"tool_calls": 0, "verify_retry": true})
+					if verdict.Feedback != "" {
+						t.history = append(t.history, llm.Message{Role: llm.RoleUser, Text: verdict.Feedback})
+					}
+					continue
+				}
+				endVerify("ok", verdict.SpanAttrs)
+			}
 			endStep("ok", map[string]any{"tool_calls": 0})
 			return domain.StopEndTurn
 		}
 		t.invalid = false
+		t.abortReason = ""
 		if err := t.runToolBatch(stepCtx, calls); err != nil {
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
+		}
+		if t.abortReason != "" {
+			endStep(spanStatusError, map[string]any{"stop_reason": string(t.abortReason)})
+			return t.abortReason
 		}
 		endStep("ok", map[string]any{"tool_calls": len(calls)})
 		t.repairing = t.invalid
@@ -406,7 +450,8 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		}
 	}
 
-	am := llm.Message{Role: llm.RoleAssistant, Text: answer.String()}
+	t.lastAnswer = answer.String()
+	am := llm.Message{Role: llm.RoleAssistant, Text: t.lastAnswer}
 	calls := make([]domain.ToolCall, 0, len(asked))
 	t.notJSON = map[string]bool{}
 	for _, a := range asked {
@@ -785,6 +830,33 @@ func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status doma
 	if status == domain.ToolOK {
 		t.repairConsec = 0
 	}
+	var injectedDirective string
+	if t.r.cfg.Harness != nil && t.htc != nil {
+		ev := &harnessdomain.ToolEvent{
+			Turn:           t.htc,
+			StepIndex:      t.stepIdx,
+			CallID:         c.ID,
+			Tool:           c.Tool,
+			Risk:           c.Risk,
+			ArgsJSON:       string(c.Args),
+			PolicyDecision: c.Decision,
+			Status:         string(status),
+			ResultText:     result,
+			ResultSummary:  summary,
+			Tainted:        tainted,
+			InvalidArgs:    status == domain.ToolInvalidArgs,
+		}
+		if status != domain.ToolOK {
+			ev.Error = firstLine(result)
+		}
+		if err := t.r.cfg.Harness.AfterTool(ctx, ev); err == nil {
+			result = ev.ResultText
+			injectedDirective = ev.InjectedDirective
+			if ev.AbortStopReason != "" && t.abortReason == "" {
+				t.abortReason = domain.StopReason(ev.AbortStopReason)
+			}
+		}
+	}
 	t.ended = ports.ToolTrace{Status: status, Risk: c.Risk}
 	ended := t.r.now()
 	c.Status, c.Result, c.ResultSummary, c.Tainted, c.EndedAt = status, result, summary, tainted, &ended
@@ -797,6 +869,9 @@ func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status doma
 	t.r.publish(ports.ThreadToolCall{Call: c})
 	t.tainted = t.tainted || tainted
 	t.history = append(t.history, toolMessage(c))
+	if injectedDirective != "" {
+		t.history = append(t.history, llm.Message{Role: llm.RoleUser, Text: injectedDirective})
+	}
 	return nil
 }
 

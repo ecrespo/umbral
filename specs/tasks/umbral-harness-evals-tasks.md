@@ -104,7 +104,7 @@
 - **Depends on:** T-HRN-01
 - **Done:** `TestBeforeStopVerificationFeedsFailuresBackAndCapsRetries_REQ_HRN_005` passes under `-race`.
 
-### [ ] T-HRN-06 · Wire harness profiles into `internal/agents` and `cmd/umbrald`
+### [x] 2026-12-04 T-HRN-06 · Wire harness profiles into `internal/agents` and `cmd/umbrald`
 - **What:** Integrate `HarnessPipeline` into `internal/agents/runtime.go` and `turn.go`, emit `verify` / `compact` spans into `internal/traces`, and wire `[harness]` profiles in `cmd/umbrald/main.go`.
 - **REQ:** REQ-HRN-001, REQ-HRN-002, REQ-HRN-004, REQ-HRN-005
 - **Files:** `internal/agents/runtime.go`, `internal/agents/turn.go`, `cmd/umbrald/harness.go`, `cmd/umbrald/main.go`

@@ -589,10 +589,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// The agent runtime (T-F1-13). Its turns run on the daemon's context; closing it waits
 	// for each to record how it ended.
+	harnessPipe := newHarnessPipeline(settings.Harness, filepath.Dir(db.Path()), models.router)
 	runtime, tools, err := newRuntime(ctx, agentDeps{
-		agents:    runtimeAgents{host: acpHost},
-		worktrees: runtimeWorktrees{svc: worktreeEngine},
-		logger:    logger, db: db, bus: eventBus, gateway: models, egress: egress,
+		agents:         runtimeAgents{host: acpHost},
+		worktrees:      runtimeWorktrees{svc: worktreeEngine},
+		harness:        harnessPipe,
+		harnessProfile: settings.Harness,
+		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
 		stallLocal:  time.Duration(settings.Stall.LocalS) * time.Second,
