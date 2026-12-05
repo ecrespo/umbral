@@ -146,6 +146,9 @@ type turn struct {
 	ended int64
 	// live is the turn's activity clock, guarded by Runtime.mu (REQ-AUT-008).
 	live liveness
+	// liveUsage and subUsage track in-flight usage and child subagent spend, guarded by Runtime.mu (REQ-HRN-007).
+	liveUsage domain.Usage
+	subUsage  domain.Usage
 }
 
 // ID prefixes (Art. 6; API §3).

@@ -1,0 +1,299 @@
+package agents
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/ecrespo/umbral/internal/agents/domain"
+	"github.com/ecrespo/umbral/internal/agents/ports"
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
+	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
+)
+
+// DefaultMaxSubagentDepth bounds recursive delegate_subagent nesting (REQ-HRN-007).
+const DefaultMaxSubagentDepth = 2
+
+const maxDistilledSummaryChars = 4000
+
+// DelegateSubagent spawns a scoped child thread (threads.parent_thread_id) with isolated context,
+// strict recursion depth cap, inherited-or-narrowed permission mode (never escalating above the
+// parent), deducted token/cost sub-budget, parent-child subagent trace span, upward taint
+// propagation (REQ-SEC-006), and a distilled summary return (REQ-HRN-007).
+func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentRequest) (toolsports.SubagentResult, error) {
+	if strings.TrimSpace(req.ParentThreadID) == "" {
+		return toolsports.SubagentResult{}, fmt.Errorf("%w: parent_thread_id is required", domain.ErrValidation)
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return toolsports.SubagentResult{}, fmt.Errorf("%w: subagent prompt must not be empty", domain.ErrValidation)
+	}
+
+	parent, err := r.cfg.Store.Thread(ctx, req.ParentThreadID)
+	if err != nil {
+		return toolsports.SubagentResult{}, err
+	}
+
+	// Enforce recursion depth cap (REQ-HRN-007).
+	maxDepth := r.cfg.HarnessProfile.MaxSubagentDepth
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxSubagentDepth
+	}
+	parentDepth, err := r.subagentDepth(ctx, parent, maxDepth+1)
+	if err != nil {
+		return toolsports.SubagentResult{}, err
+	}
+	childDepth := parentDepth + 1
+	if childDepth > maxDepth {
+		return toolsports.SubagentResult{}, fmt.Errorf("%w: subagent recursion depth limit (%d) reached", domain.ErrValidation, maxDepth)
+	}
+
+	// Enforce inherited-or-narrowed permission mode (never wider than parent, never full-auto).
+	childMode, err := narrowSubagentMode(parent, req.Mode)
+	if err != nil {
+		return toolsports.SubagentResult{}, err
+	}
+
+	// Enforce bounded sub-budget deducted from the parent's remaining token budget.
+	activeParentUsage := r.activeTurnUsage(parent.ID)
+	remaining := parent.BudgetTokens - parent.TokensUsed - activeParentUsage.InTokens - activeParentUsage.OutTokens
+	if remaining <= 0 {
+		return toolsports.SubagentResult{}, fmt.Errorf("%w: parent thread %s has no remaining token budget", domain.ErrValidation, parent.ID)
+	}
+	budget := req.BudgetTokens
+	if budget <= 0 {
+		budget = remaining / 2
+		if budget <= 0 {
+			budget = remaining
+		}
+	}
+	if budget > remaining {
+		budget = remaining
+	}
+
+	maxSteps := req.MaxSteps
+	if maxSteps <= 0 || maxSteps > parent.MaxSteps {
+		maxSteps = min(parent.MaxSteps, 15)
+		if maxSteps <= 0 {
+			maxSteps = 10
+		}
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = "subagent: " + firstLine(prompt)
+	}
+
+	child, err := r.Create(ctx, domain.CreateParams{
+		Title:          title,
+		Mode:           childMode,
+		Model:          parent.Model,
+		ModelClass:     parent.ModelClass,
+		Cwd:            parent.Cwd,
+		Workspace:      parent.WorkspaceID,
+		ParentThreadID: parent.ID,
+		HarnessProfile: parent.HarnessProfile,
+		MaxSteps:       maxSteps,
+		BudgetTokens:   budget,
+	})
+	if err != nil {
+		return toolsports.SubagentResult{}, err
+	}
+
+	spanCtx := ctx
+	endSpan := func(string, map[string]any) {}
+	if st, ok := r.cfg.Tracer.(ports.SpanTracer); ok {
+		spanCtx, endSpan = st.Span(ctx, "subagent", "delegate_subagent", 0, map[string]any{
+			"parent_thread_id": parent.ID,
+			"child_thread_id":  child.ID,
+			"depth":            childDepth,
+			"mode":             string(childMode),
+			"budget_tokens":    budget,
+		})
+	}
+
+	// Persist the child's initial prompt and begin its turn synchronously inside the parent's
+	// active concurrency slot (avoids deadlock when max_concurrent_turns == 1).
+	turnID := r.cfg.NewID(prefixTurn)
+	msg := domain.Message{
+		ID:        r.cfg.NewID(prefixMessage),
+		ThreadID:  child.ID,
+		TurnID:    turnID,
+		Role:      domain.RoleUser,
+		Content:   prompt,
+		CreatedAt: r.now(),
+	}
+	if _, _, err := r.cfg.Store.BeginTurn(spanCtx, msg, false, r.maxCost(), r.now()); err != nil {
+		endSpan(spanStatusError, map[string]any{"error": err.Error()})
+		return toolsports.SubagentResult{}, err
+	}
+	child.State = domain.StateRunning
+	child.Queued = false
+
+	// Track child turn so nested subagents and cancellation propagate properly.
+	childCtx, cancel := context.WithCancel(spanCtx)
+	ct := &turn{
+		id:     turnID,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		live:   liveness{window: r.stallWindow(childCtx, child), lastAt: r.cfg.Now(), lastEvent: activityTurnStarted},
+	}
+	r.mu.Lock()
+	r.turns[child.ID] = ct
+	r.mu.Unlock()
+
+	var stop domain.StopReason
+	var childUsage domain.Usage
+	var childTainted bool
+	func() {
+		defer close(ct.done)
+		defer cancel()
+		defer func() {
+			r.mu.Lock()
+			if r.turns[child.ID] == ct {
+				delete(r.turns, child.ID)
+			}
+			r.mu.Unlock()
+		}()
+		stop, _, childUsage, childTainted = r.runTurnDetailed(childCtx, child, msg, nil)
+		ct.stop = stop
+	}()
+
+	// Deduct child's spent tokens and cost from the parent thread (REQ-HRN-007).
+	if !r.addSubagentUsage(parent.ID, childUsage) {
+		// Parent has no active running turn (e.g. direct call): persist deduction directly.
+		_ = r.cfg.Store.FinishTurn(context.WithoutCancel(ctx), parent.ID, parent.State, false, childUsage, r.now())
+	}
+
+	summary := r.distillChildSummary(context.WithoutCancel(ctx), child.ID, stop)
+	status := "ok"
+	if stop != domain.StopEndTurn {
+		status = spanStatusError
+	}
+	endSpan(status, map[string]any{
+		"child_thread_id": child.ID,
+		"stop_reason":     string(stop),
+		"tainted":         childTainted,
+		"tokens_used":     childUsage.InTokens + childUsage.OutTokens,
+		"cost_micro_usd":  childUsage.CostMicroUSD,
+	})
+
+	return toolsports.SubagentResult{
+		ChildThreadID: child.ID,
+		StopReason:    string(stop),
+		Summary:       summary,
+		Tainted:       childTainted,
+	}, nil
+}
+
+func (r *Runtime) subagentDepth(ctx context.Context, th domain.Thread, maxWalk int) (int, error) {
+	depth := 0
+	curr := th
+	for curr.ParentThreadID != "" {
+		depth++
+		if depth >= maxWalk {
+			return depth, nil
+		}
+		parent, err := r.cfg.Store.Thread(ctx, curr.ParentThreadID)
+		if err != nil {
+			return depth, err
+		}
+		curr = parent
+	}
+	return depth, nil
+}
+
+func modeRank(m secdomain.Mode) (int, bool) {
+	switch m {
+	case secdomain.ModeAsk:
+		return 0, true
+	case secdomain.ModeNormal:
+		return 1, true
+	case secdomain.ModeAutoEdit:
+		return 2, true
+	default:
+		return -1, false
+	}
+}
+
+func narrowSubagentMode(parent domain.Thread, requested string) (secdomain.Mode, error) {
+	// Even if a parent thread has FullAuto set, subagents never inherit full-auto directly;
+	// their ceiling is parent.Mode (at most auto-edit).
+	parentCeiling := parent.Mode
+	if parentCeiling == "" || parentCeiling == secdomain.ModeFullAuto {
+		parentCeiling = secdomain.ModeAutoEdit
+	}
+	pRank, ok := modeRank(parentCeiling)
+	if !ok {
+		parentCeiling = secdomain.ModeNormal
+		pRank = 1
+	}
+	req := strings.TrimSpace(requested)
+	if req == "" {
+		return parentCeiling, nil
+	}
+	if secdomain.Mode(req) == secdomain.ModeFullAuto {
+		return "", fmt.Errorf("%w: subagent cannot run in full-auto mode", domain.ErrValidation)
+	}
+	rRank, ok := modeRank(secdomain.Mode(req))
+	if !ok {
+		return "", fmt.Errorf("%w: invalid subagent mode %q", domain.ErrValidation, req)
+	}
+	if rRank > pRank {
+		return "", fmt.Errorf("%w: subagent mode %q cannot widen parent mode %q", domain.ErrValidation, req, parentCeiling)
+	}
+	return secdomain.Mode(req), nil
+}
+
+func (r *Runtime) distillChildSummary(ctx context.Context, childID string, stop domain.StopReason) string {
+	msgs, err := r.cfg.Store.Messages(ctx, childID)
+	if err == nil {
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == domain.RoleAssistant && strings.TrimSpace(msgs[i].Content) != "" {
+				text := strings.TrimSpace(msgs[i].Content)
+				if len(text) > maxDistilledSummaryChars {
+					text = string([]rune(text)[:min(len([]rune(text)), maxDistilledSummaryChars)]) + "\n...[truncated]"
+				}
+				return text
+			}
+		}
+	}
+	return fmt.Sprintf("subagent %s finished with stop_reason=%s (no assistant text)", childID, stop)
+}
+
+func (r *Runtime) addSubagentUsage(parentThreadID string, u domain.Usage) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tr := r.turns[parentThreadID]
+	if tr == nil {
+		return false
+	}
+	tr.subUsage.InTokens += u.InTokens
+	tr.subUsage.OutTokens += u.OutTokens
+	tr.subUsage.CostMicroUSD += u.CostMicroUSD
+	return true
+}
+
+func (r *Runtime) subagentUsage(threadID string) domain.Usage {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tr := r.turns[threadID]
+	if tr == nil {
+		return domain.Usage{}
+	}
+	return tr.subUsage
+}
+
+func (r *Runtime) activeTurnUsage(threadID string) domain.Usage {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tr := r.turns[threadID]
+	if tr == nil {
+		return domain.Usage{}
+	}
+	return domain.Usage{
+		InTokens:     tr.liveUsage.InTokens + tr.subUsage.InTokens,
+		OutTokens:    tr.liveUsage.OutTokens + tr.subUsage.OutTokens,
+		CostMicroUSD: tr.liveUsage.CostMicroUSD + tr.subUsage.CostMicroUSD,
+	}
+}

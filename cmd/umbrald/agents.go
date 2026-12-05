@@ -30,6 +30,7 @@ import (
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/tools/adapters/builtin"
 	"github.com/ecrespo/umbral/internal/tools/adapters/registry"
+	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
 
 // agentDeps is what the agent runtime is built from.
@@ -76,10 +77,11 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	}
 	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
-		Fetch:    builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
-		Terminal: d.terminal,
-		Keys:     d.keys,
-		Plans:    runtimePlanUpdater{rt: &rtRef},
+		Fetch:     builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
+		Terminal:  d.terminal,
+		Keys:      d.keys,
+		Plans:     runtimePlanUpdater{rt: &rtRef},
+		Subagents: runtimeSubagentRunner{rt: &rtRef},
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog
@@ -131,6 +133,18 @@ func (u runtimePlanUpdater) UpdatePlanJSON(ctx context.Context, threadID string,
 		return errors.New("agents runtime not initialized")
 	}
 	return rt.UpdatePlanJSON(ctx, threadID, stepsJSON)
+}
+
+type runtimeSubagentRunner struct {
+	rt *atomic.Pointer[agents.Runtime]
+}
+
+func (s runtimeSubagentRunner) DelegateSubagent(ctx context.Context, req toolsports.SubagentRequest) (toolsports.SubagentResult, error) {
+	rt := s.rt.Load()
+	if rt == nil {
+		return toolsports.SubagentResult{}, errors.New("agents runtime not initialized")
+	}
+	return rt.DelegateSubagent(ctx, req)
 }
 
 // routerModels is the runtime's model gateway: the router, a thread's model or class.

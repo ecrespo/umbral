@@ -30,6 +30,7 @@ const (
 	DefaultOffloadThresholdBytes = 16 * 1024 // 16 KiB
 	DefaultVerifyTimeoutS        = 60
 	DefaultMaxVerifyRetries      = 2
+	DefaultMaxSubagentDepth      = 2
 )
 
 // Profile configures the Loop 1 and Loop 2 harness middlewares for a thread or daemon
@@ -47,6 +48,7 @@ type Profile struct {
 	MaxVerifyRetries      int
 	RubricModel           string
 	RubricPrompt          string
+	MaxSubagentDepth      int
 }
 
 // DefaultProfile returns safe, offline-first Loop 1/2 defaults.
@@ -61,6 +63,7 @@ func DefaultProfile() Profile {
 		OffloadThresholdBytes: DefaultOffloadThresholdBytes,
 		VerifyTimeoutS:        DefaultVerifyTimeoutS,
 		MaxVerifyRetries:      DefaultMaxVerifyRetries,
+		MaxSubagentDepth:      DefaultMaxSubagentDepth,
 	}
 }
 

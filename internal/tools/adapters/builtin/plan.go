@@ -32,11 +32,11 @@ func (planUpdate) Spec() domain.Spec {
 					kType: tObject,
 					kProperties: map[string]any{
 						"id":     map[string]any{kType: tString},
-						"title":  map[string]any{kType: tString},
+						fTitle:   map[string]any{kType: tString},
 						"status": map[string]any{kType: tString, kEnum: []string{"pending", "in_progress", "done", "blocked"}},
 						"notes":  map[string]any{kType: tString},
 					},
-					kRequired: []string{"title", "status"},
+					kRequired: []string{fTitle, "status"},
 				},
 			},
 		}),

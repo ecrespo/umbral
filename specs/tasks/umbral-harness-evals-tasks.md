@@ -129,7 +129,7 @@
 - **Depends on:** T-EVL-01, T-HRN-06
 - **Done:** `TestPlanUpdatePersistsChecklistAndPublishesEvent_REQ_HRN_006` passes under `-race`.
 
-### [ ] T-SUB-02 · `delegate_subagent` scoped child threads with narrowed policy, budget, and taint propagation
+### [x] 2026-12-05 T-SUB-02 · `delegate_subagent` scoped child threads with narrowed policy, budget, and taint propagation
 - **What:** Implement `delegate_subagent` tool & runtime orchestration creating child threads (`threads.parent_thread_id`) with isolated context, recursion depth cap (default 2), inherited-or-narrowed permission mode (never escalating above parent), deducted token/cost sub-budget, parent-child `trace_spans` (`subagent` kind), upward taint propagation (`REQ-SEC-006`), and distilled summary return.
 - **REQ:** REQ-HRN-007
 - **Files:** `internal/agents/subagent.go`, `internal/agents/subagent_test.go`, `internal/tools/adapters/builtin/subagent.go`, `internal/api/threads.go`

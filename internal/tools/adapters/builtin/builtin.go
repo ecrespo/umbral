@@ -47,6 +47,9 @@ func All(cfg Config) []ports.Tool {
 	if cfg.Plans != nil {
 		tools = append(tools, planUpdate{plans: cfg.Plans})
 	}
+	if cfg.Subagents != nil {
+		tools = append(tools, delegateSubagent{runner: cfg.Subagents})
+	}
 	return tools
 }
 
@@ -111,6 +114,7 @@ const (
 	tBoolean     = "boolean"
 	fPath        = "path"
 	fPattern     = "pattern"
+	fTitle       = "title"
 )
 
 // object builds an input schema: an object with these properties, these required, and no

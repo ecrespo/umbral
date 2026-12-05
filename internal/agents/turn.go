@@ -87,11 +87,24 @@ type turnRun struct {
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
 func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, slot)
+	return stop, ended
+}
+
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
 	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content}
 	stop := t.run(ctx)
+
+	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
+	sub := r.subagentUsage(thread.ID)
+	totalUsage := domain.Usage{
+		InTokens:     t.usage.InTokens + sub.InTokens,
+		OutTokens:    t.usage.OutTokens + sub.OutTokens,
+		CostMicroUSD: t.usage.CostMicroUSD + sub.CostMicroUSD,
+	}
 
 	// A cancelled turn — thread.cancel, or the daemon closing — leaves the thread stopped
 	// (API §7); every other end leaves it idle.
@@ -101,7 +114,7 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.
 	}
 	// The end is written even when the turn was cancelled: that is what lets the thread take
 	// the next message.
-	ended, viewed, err := r.finishTurn(context.WithoutCancel(ctx), thread.ID, state, t.usage)
+	ended, viewed, err := r.finishTurn(context.WithoutCancel(ctx), thread.ID, state, totalUsage)
 	if err != nil {
 		r.cfg.Logger.ErrorContext(ctx, "a turn's end could not be written", slog.String("thread", thread.ID),
 			slog.String("turn", turnID), slog.Any("error", err))
@@ -115,12 +128,12 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.
 	case state == domain.StateStopped:
 		endState = string(domain.StateStopped)
 	}
-	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Steps: t.steps, Usage: t.usage})
+	endSpan(ports.TurnTrace{StopReason: stop, Model: t.model, Steps: t.steps, Usage: totalUsage})
 	r.mu.Lock()
 	r.ends.add(thread.ID, turnID, endState)
 	r.mu.Unlock()
-	r.publish(ports.TurnFinished{ThreadID: thread.ID, TurnID: turnID, StopReason: stop, Usage: t.usage, EndState: endState})
-	return stop, ended
+	r.publish(ports.TurnFinished{ThreadID: thread.ID, TurnID: turnID, StopReason: stop, Usage: totalUsage, EndState: endState})
+	return stop, ended, totalUsage, t.tainted
 }
 
 func (t *turnRun) run(ctx context.Context) domain.StopReason {
@@ -151,7 +164,8 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if step >= t.thread.MaxSteps {
 			return domain.StopMaxSteps
 		}
-		if t.thread.TokensUsed+t.usage.InTokens+t.usage.OutTokens >= t.thread.BudgetTokens {
+		sub := t.r.subagentUsage(t.thread.ID)
+		if t.thread.TokensUsed+t.usage.InTokens+t.usage.OutTokens+sub.InTokens+sub.OutTokens >= t.thread.BudgetTokens {
 			return domain.StopBudget
 		}
 		if t.overCostCap() {
@@ -246,7 +260,8 @@ var errBudget = errors.New("agents: the thread's cost cap is reached")
 // by one call at most: a stream cannot be priced until it ends.
 func (t *turnRun) overCostCap() bool {
 	limit := t.r.maxCost()
-	return limit > 0 && t.thread.CostMicroUSD+t.usage.CostMicroUSD >= limit
+	sub := t.r.subagentUsage(t.thread.ID)
+	return limit > 0 && t.thread.CostMicroUSD+t.usage.CostMicroUSD+sub.CostMicroUSD >= limit
 }
 
 // stopFor maps what ended a turn early to its stop reason.
