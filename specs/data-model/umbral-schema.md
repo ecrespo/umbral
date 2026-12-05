@@ -975,6 +975,35 @@ CREATE TABLE trigger_runs (
 CREATE INDEX idx_trigger_runs_trigger ON trigger_runs(trigger_id, created_at DESC);
 ```
 
+### 2.19 `background_jobs` (Migration `0016_background_jobs.sql`, Phase F3a)
+
+Persistent queue of worktree-isolated background agent jobs (`REQ-BKG-001`, `REQ-BKG-002`, `REQ-BKG-003`).
+
+```sql
+-- migration 0016 (T-F3-01)
+CREATE TABLE background_jobs (
+  id                 TEXT PRIMARY KEY CHECK (id LIKE 'bgj\_%' ESCAPE '\'),
+  title              TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  prompt             TEXT NOT NULL,
+  cwd                TEXT NOT NULL,
+  workspace_id       TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  thread_id          TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  worktree_id        TEXT REFERENCES worktrees(id) ON DELETE SET NULL,
+  mode               TEXT NOT NULL DEFAULT 'auto-edit' CHECK (mode IN ('ask','normal','auto-edit','full-auto')),
+  status             TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','paused','completed','failed','cancelled')),
+  max_steps          INTEGER NOT NULL DEFAULT 30 CHECK (max_steps BETWEEN 1 AND 200),
+  budget_tokens      INTEGER NOT NULL DEFAULT 200000 CHECK (budget_tokens > 0),
+  max_cost_micro_usd INTEGER NOT NULL DEFAULT 500000 CHECK (max_cost_micro_usd >= 0),
+  timeout_s          INTEGER NOT NULL DEFAULT 600 CHECK (timeout_s BETWEEN 10 AND 86400),
+  error              TEXT NOT NULL DEFAULT '',
+  created_at         INTEGER NOT NULL,
+  started_at         INTEGER,
+  ended_at           INTEGER,
+  updated_at         INTEGER NOT NULL
+);
+CREATE INDEX idx_background_jobs_status ON background_jobs(status, created_at ASC);
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1065,6 +1094,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0013_turns_traces.sql` | H3 / H2 | `turns`, `trace_spans`, `trace_annotations` (§2.16) + `threads` (`parent_thread_id`, `plan_json`, `harness_profile`), `messages` (`step_index`, `offload_ref`), and `usage` (`cache_read_tokens`, `reasoning_tokens`, `duration_ms`, `step_index`, `trace_id`) |
 | `0014_evals.sql` | H3 | `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results` (§2.17): offline datasets, reference trajectories, and regression runs |
 | `0015_triggers.sql` | H4 | `triggers` and `trigger_runs` (§2.18): opt-in local Loop 3 event triggers and audit trail |
+| `0016_background_jobs.sql` | F3a | `background_jobs` (§2.19): persistent queue of worktree-isolated background agent jobs |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -1163,3 +1193,4 @@ earlier drafts named.
 | 1.30 | 2026-12-01 | T-HRD-33 (delta `2026-11-security-audit` addendum E): §6 step 5 — a pending command's argument holding a control, format or line-separator character is typed ANSI-C quoted |
 | 1.31 | 2026-12-01 | delta `2026-12-mcp-trust-pin` (T-HRD-31): migration `0012_mcp_trust_digest` — §2.13 `mcp_servers.trusted_digest`, §5's 0012 row |
 | 1.32 | 2026-12-04 | SDD package `2026-12-loop-harness-evals` (H1–H4): migrations `0013_turns_traces`, `0014_evals`, and `0015_triggers` (§2.16–§2.18, §5) for durable local traces, planning/subagents, `agentevals` datasets/runs, and opt-in Loop 3 event triggers |
+| 1.33 | 2026-12-05 | SDD package `2026-12-f3-platform` (Phase F3a): migration `0016_background_jobs.sql` (§2.19, §5) for persistent worktree-isolated background agent jobs |
