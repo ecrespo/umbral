@@ -22,8 +22,16 @@ import (
 // Key names routed across the panel, shell, and providers view.
 const (
 	keyEsc       = "esc"
+	keyAltE      = "alt+e"
+	keyAltM      = "alt+m"
+	keyAltP      = "alt+p"
+	keyAltT      = "alt+t"
 	keyUp        = "up"
 	keyDown      = "down"
+	keyLeft      = "left"
+	keyRight     = "right"
+	keyTab       = "tab"
+	keySpace     = "space"
 	keyEnter     = "enter"
 	keyBackspace = "backspace"
 )
@@ -95,7 +103,13 @@ type agentPanel struct {
 	// queued is a message typed before the thread existed, sent once it does.
 	queued *outgoing
 
-	input []rune
+	input  []rune
+	cursor int
+	// promptHistory stores sent user prompts for readline-style up/down recall.
+	promptHistory []string
+	histActive    bool
+	histIdx       int
+	histDraft     []rune
 
 	// approvals are every thread's, answered oldest first, one chord each. answered keeps
 	// what was answered here, so a late approval.list cannot bring one back.
@@ -113,6 +127,10 @@ type agentPanel struct {
 	providers *providersView
 	// traces is the open Trace Inspector overlay (alt+t), nil when closed (traces.go).
 	traces *tracesView
+	// models is the open Provider & Model picker overlay (alt+m), nil when closed (models.go).
+	models *modelsView
+	// extensions is the open MCPs & Skills manager overlay (alt+e), nil when closed (extensions.go).
+	extensions *extensionsView
 }
 
 type outgoing struct {
@@ -190,6 +208,22 @@ func (m *Model) toggleMode() tea.Cmd {
 	return nil
 }
 
+// openAgentOverlay opens the agent panel directly onto an overlay (models, providers, traces)
+// from shell mode, dismissing the welcome banner and resizing panes cleanly.
+func (m *Model) openAgentOverlay(openFn func() tea.Cmd) tea.Cmd {
+	m.showWelcome = false
+	m.agent.mode = true
+	wasOpen := m.agent.open
+	m.agent.open = true
+	cmds := []tea.Cmd{openFn()}
+	if !wasOpen {
+		cmds = append(cmds, m.resize(m.width, m.height), m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
+	} else {
+		cmds = append(cmds, m.resize(m.width, m.height))
+	}
+	return tea.Batch(cmds...)
+}
+
 // closePanel hides the panel and gives the keyboard back to the shell.
 func (m *Model) closePanel() tea.Cmd {
 	m.agent.open, m.agent.mode = false, false
@@ -219,7 +253,7 @@ func (m *Model) attachBlock() tea.Cmd {
 		m.status = "no block selected: ctrl+b opens the block list"
 		return nil
 	}
-	m.agent.input = []rune("@block:" + blk.ID + " ")
+	m.agent.setInput("@block:" + blk.ID + " ")
 	m.agent.mode = true
 	if !m.agent.open {
 		m.agent.open = true
@@ -247,7 +281,7 @@ func (m *Model) acceptSuggestion(p *pane) tea.Cmd {
 		a.views[a.threadID] = &kept
 	}
 	a.threadView, a.threadID, a.queued = threadView{}, "", nil
-	a.input = []rune("@block:" + sg.blockID + " " + inert(oneLine(sg.text)))
+	a.setInput("@block:" + sg.blockID + " " + inert(oneLine(sg.text)))
 	a.mode, a.creating = true, true
 	cmds := []tea.Cmd{m.createThreadCmd(p.cwd, a.workspace), m.syncView()}
 	if !a.open {
@@ -288,11 +322,21 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.traces != nil {
 		return m.handleTracesKey(msg)
 	}
+	if a.models != nil {
+		return m.handleModelsKey(msg)
+	}
+	if a.extensions != nil {
+		return m.handleExtensionsKey(msg)
+	}
 
 	switch key {
-	case "alt+p":
+	case keyAltE:
+		return m.openExtensionsView()
+	case keyAltM:
+		return m.openModelsView("")
+	case keyAltP:
 		return m.openProvidersView()
-	case "alt+t":
+	case keyAltT:
 		return m.openTracesView()
 	case "ctrl+w":
 		return m.nextHeldServer()
@@ -303,21 +347,55 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case keyUp:
+		if len(a.promptHistory) > 0 {
+			m.historyStep(-1)
+			return nil
+		}
 		return m.selectThread(-1)
 	case keyDown:
+		if a.histActive {
+			m.historyStep(+1)
+			return nil
+		}
 		return m.selectThread(+1)
+	case "alt+up":
+		return m.selectThread(-1)
+	case "alt+down":
+		return m.selectThread(+1)
+	case keyLeft:
+		a.clampCursor()
+		if a.cursor > 0 {
+			a.cursor--
+		}
+		return nil
+	case keyRight:
+		a.clampCursor()
+		if a.cursor < len(a.input) {
+			a.cursor++
+		}
+		return nil
+	case "home", "ctrl+a":
+		a.cursor = 0
+		return nil
+	case "end", "ctrl+e":
+		a.cursor = len(a.input)
+		return nil
 	case keyEnter:
 		return m.sendInput()
 	case keyBackspace:
-		if n := len(a.input); n > 0 {
-			a.input = a.input[:n-1]
-		}
+		a.histActive, a.histDraft = false, nil
+		a.backspace()
+		return nil
+	case "delete":
+		a.histActive, a.histDraft = false, nil
+		a.deleteForward()
 		return nil
 	case "ctrl+c":
 		if a.running || len(a.approvals) > 0 {
 			return m.cancelTurn()
 		}
-		a.input = nil
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
 		return nil
 	case keyEsc:
 		if a.trust != nil {
@@ -325,25 +403,109 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		if len(a.input) > 0 {
-			a.input = nil
+			a.clearInput()
+			a.histActive, a.histDraft = false, nil
 			return nil
 		}
 		return m.closePanel()
-	case "space":
-		a.input = append(a.input, ' ')
+	case keySpace:
+		a.histActive, a.histDraft = false, nil
+		a.insertRunes([]rune{' '})
 		return nil
 	}
 	if text := tea.Key(msg).Text; text != "" {
-		a.input = append(a.input, []rune(text)...)
+		a.histActive, a.histDraft = false, nil
+		a.insertRunes([]rune(text))
 	}
 	return nil
+}
+
+func (a *agentPanel) clampCursor() {
+	if a.cursor < 0 {
+		a.cursor = 0
+	}
+	if a.cursor > len(a.input) {
+		a.cursor = len(a.input)
+	}
+}
+
+func (a *agentPanel) setInput(s string) {
+	a.input = []rune(s)
+	a.cursor = len(a.input)
+}
+
+func (a *agentPanel) clearInput() {
+	a.input = nil
+	a.cursor = 0
+}
+
+func (a *agentPanel) insertRunes(rs []rune) {
+	if len(rs) == 0 {
+		return
+	}
+	a.clampCursor()
+	out := make([]rune, 0, len(a.input)+len(rs))
+	out = append(out, a.input[:a.cursor]...)
+	out = append(out, rs...)
+	out = append(out, a.input[a.cursor:]...)
+	a.input = out
+	a.cursor += len(rs)
+}
+
+func (a *agentPanel) backspace() {
+	a.clampCursor()
+	if a.cursor == 0 {
+		return
+	}
+	a.input = append(a.input[:a.cursor-1], a.input[a.cursor:]...)
+	a.cursor--
+}
+
+func (a *agentPanel) deleteForward() {
+	a.clampCursor()
+	if a.cursor >= len(a.input) {
+		return
+	}
+	a.input = append(a.input[:a.cursor], a.input[a.cursor+1:]...)
+}
+
+// historyStep walks backward (delta < 0) or forward (delta > 0) through sent prompts,
+// preserving any unsent draft so pressing down past the newest prompt restores it.
+func (m *Model) historyStep(delta int) {
+	a := &m.agent
+	if len(a.promptHistory) == 0 {
+		return
+	}
+	if delta < 0 {
+		if !a.histActive {
+			a.histDraft = append([]rune(nil), a.input...)
+			a.histActive = true
+			a.histIdx = len(a.promptHistory) - 1
+		} else if a.histIdx > 0 {
+			a.histIdx--
+		}
+		a.setInput(a.promptHistory[a.histIdx])
+		return
+	}
+	if !a.histActive {
+		return
+	}
+	if a.histIdx < len(a.promptHistory)-1 {
+		a.histIdx++
+		a.setInput(a.promptHistory[a.histIdx])
+		return
+	}
+	a.histActive = false
+	a.setInput(string(a.histDraft))
+	a.histDraft = nil
 }
 
 // paste is text pasted in agent mode: one line of the input, without the control
 // characters a clipboard can carry.
 func (m *Model) paste(text string) {
 	text = strings.ReplaceAll(sanitize(text), "\n", " ")
-	m.agent.input = append(m.agent.input, []rune(text)...)
+	m.agent.histActive, m.agent.histDraft = false, nil
+	m.agent.insertRunes([]rune(text))
 }
 
 // sendInput sends the typed line, creating the thread on the first message.
@@ -358,7 +520,11 @@ func (m *Model) sendInput() tea.Cmd {
 		return nil
 	}
 	out := outgoing{text: text, attachments: parseAttachments(text)}
-	a.input = nil
+	if len(a.promptHistory) == 0 || a.promptHistory[len(a.promptHistory)-1] != text {
+		a.promptHistory = append(a.promptHistory, text)
+	}
+	a.histActive, a.histDraft = false, nil
+	a.clearInput()
 	a.entries = append(a.entries, entry{kind: entryUser, text: text})
 	a.running = true
 
@@ -1040,6 +1206,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 	header := "agent · " + state
 	if a.threadID != "" {
 		header += " · " + a.threadID
+	} else if m.selectedModel != "" {
+		header += " · " + oneLine(m.selectedModel)
 	}
 
 	var approval, diff, keys []string
@@ -1066,9 +1234,14 @@ func (m *Model) renderAgentPanel(height int) []string {
 	}
 	input := []string{strings.Repeat("─", width)}
 	if a.mode {
-		input = append(input, wrap("> "+string(a.input)+"█", width)...)
+		a.clampCursor()
+		line := "> " + string(a.input)
+		if a.cursor == len(a.input) {
+			line += "█"
+		}
+		input = append(input, wrap(line, width)...)
 	} else {
-		input = append(input, "ctrl+space to type here")
+		input = append(input, "f2 / ctrl+space to type here")
 	}
 
 	// The approval takes what the header, its keys and the input leave, keeping its head:
@@ -1108,6 +1281,12 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderProvidersLines(width, room)
 	case a.traces != nil:
 		body = m.renderTracesLines(width, room)
+	case a.models != nil:
+		body = m.renderModelsLines(width, room)
+	case a.extensions != nil:
+		body = m.renderExtensionsLines(width, room)
+	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
+		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:
 		body = body[len(body)-room:]
 	}

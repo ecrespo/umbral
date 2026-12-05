@@ -32,7 +32,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 
 	case "ctrl+t":
-		return m, m.openTabCmd()
+		return m, tea.Batch(m.dismissWelcome(), m.openTabCmd())
 
 	case "ctrl+n":
 		if len(m.tabs) > 0 {
@@ -42,7 +42,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "ctrl+s":
-		return m, m.split()
+		return m, tea.Batch(m.dismissWelcome(), m.split())
 
 	case "ctrl+o":
 		if t := m.focusedTab(); t != nil && len(t.panes) > 0 {
@@ -53,7 +53,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "ctrl+b":
 		m.showBlocks = !m.showBlocks
-		cmds := []tea.Cmd{m.resize(m.width, m.height)}
+		cmds := []tea.Cmd{m.dismissWelcome(), m.resize(m.width, m.height)}
 		if m.showBlocks {
 			cmds = append(cmds, m.loadBlocksForFocus())
 		}
@@ -65,9 +65,32 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+g":
 		return m, m.jumpBlock(+1)
 
-	case "ctrl+space":
+	case "ctrl+space", "ctrl+@", "f2":
 		// REQ-TUI-002. A terminal sends ctrl+space as NUL, which Bubble Tea names this way.
+		// ctrl+@ covers emulators that decode NUL as ctrl+@, and f2 is an always-reachable
+		// fallback when desktop or input-method hotkeys (e.g. IBus/Wayland) swallow ctrl+space.
+		m.showWelcome = false
 		return m, m.toggleMode()
+
+	case keyAltE:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openExtensionsView)
+		}
+
+	case keyAltM:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(func() tea.Cmd { return m.openModelsView("") })
+		}
+
+	case keyAltP:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openProvidersView)
+		}
+
+	case keyAltT:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openTracesView)
+		}
 
 	case "alt+a":
 		// Only where there is a block to attach: elsewhere it is the shell's ESC a.
@@ -95,6 +118,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if data := keyBytes(msg); len(data) > 0 {
+		if msg.String() == keyEnter && m.showWelcome {
+			return m, tea.Batch(m.dismissWelcome(), m.inputCmd(p.sessionID, data))
+		}
 		return m, m.inputCmd(p.sessionID, data)
 	}
 	return m, nil
@@ -111,7 +137,7 @@ func keyBytes(msg tea.KeyPressMsg) []byte {
 	switch msg.String() {
 	case keyEnter:
 		return []byte("\r")
-	case "tab":
+	case keyTab:
 		return []byte("\t")
 	case keyBackspace:
 		return []byte{0x7f}
@@ -123,15 +149,15 @@ func keyBytes(msg tea.KeyPressMsg) []byte {
 		return []byte("\x1b[A")
 	case keyDown:
 		return []byte("\x1b[B")
-	case "right":
+	case keyRight:
 		return []byte("\x1b[C")
-	case "left":
+	case keyLeft:
 		return []byte("\x1b[D")
 	case "home":
 		return []byte("\x1b[H")
 	case "end":
 		return []byte("\x1b[F")
-	case "space":
+	case keySpace:
 		return []byte(" ")
 	}
 

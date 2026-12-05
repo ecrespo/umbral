@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"charm.land/fantasy"
+	fgoogle "charm.land/fantasy/providers/google"
 
 	"github.com/ecrespo/umbral/internal/llmgw/domain"
 )
@@ -49,6 +50,16 @@ func message(m domain.Message) fantasy.Message {
 			out.Content = append(out.Content, fantasy.TextPart{Text: m.Text})
 		}
 		for _, c := range m.ToolCalls {
+			if c.ThoughtSignature != "" {
+				out.Content = append(out.Content, fantasy.ReasoningPart{
+					ProviderOptions: fantasy.ProviderOptions{
+						fgoogle.Name: &fgoogle.ReasoningMetadata{
+							Signature: c.ThoughtSignature,
+							ToolID:    c.ID,
+						},
+					},
+				})
+			}
 			out.Content = append(out.Content, fantasy.ToolCallPart{ToolCallID: c.ID, ToolName: c.Name, Input: c.Input})
 		}
 		return out
@@ -82,7 +93,21 @@ func Stream(ctx context.Context, provider string, lm fantasy.LanguageModel, req 
 		return nil, Error(provider, err)
 	}
 	return func(yield func(domain.Event, error) bool) {
+		thoughtSigs := make(map[string]string)
+		var pendingSig string
 		for part := range parts {
+			if part.Type == fantasy.StreamPartTypeReasoningEnd {
+				if meta, ok := part.ProviderMetadata[fgoogle.Name]; ok {
+					if rm, ok := meta.(*fgoogle.ReasoningMetadata); ok && rm != nil && rm.Signature != "" {
+						if rm.ToolID != "" {
+							thoughtSigs[rm.ToolID] = rm.Signature
+						} else {
+							pendingSig = rm.Signature
+						}
+					}
+				}
+				continue
+			}
 			ev, ok, err := event(part)
 			if err != nil {
 				yield(domain.Event{}, Error(provider, err))
@@ -90,6 +115,15 @@ func Stream(ctx context.Context, provider string, lm fantasy.LanguageModel, req 
 			}
 			if !ok {
 				continue
+			}
+			if ev.Kind == domain.EventToolCall {
+				if sig, found := thoughtSigs[ev.ToolCall.ID]; found {
+					ev.ToolCall.ThoughtSignature = sig
+					delete(thoughtSigs, ev.ToolCall.ID)
+				} else if pendingSig != "" {
+					ev.ToolCall.ThoughtSignature = pendingSig
+					pendingSig = ""
+				}
 			}
 			if part.Type == fantasy.StreamPartTypeFinish {
 				if !yield(domain.Event{Kind: domain.EventUsage, Usage: usage(part.Usage)}, nil) {

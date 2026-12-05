@@ -175,6 +175,26 @@ type ProviderAuth struct {
 	Reason        string
 }
 
+// ModelInfo is one discovered model entry returned by `model.list` (API Spec §5.26).
+type ModelInfo struct {
+	ID            string
+	Provider      string
+	Local         bool
+	Health        string
+	Reason        string
+	ContextWindow int64
+}
+
+// ModelSelector is an optional Daemon capability for listing discovered models, inspecting
+// the default routed model, and selecting a provider/model for the active or next thread
+// (`model.list`, `model.route`, `thread.create`, `thread.update`, REQ-AGT-010, REQ-LLM-002).
+type ModelSelector interface {
+	Models(ctx context.Context, refresh bool) ([]ModelInfo, error)
+	DefaultModel(ctx context.Context) (string, error)
+	CreateThreadWithModel(ctx context.Context, cwd, workspaceID, model string) (string, error)
+	SetThreadModel(ctx context.Context, threadID, model string) error
+}
+
 // OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
 type OAuthFlow struct {
 	FlowID          string
@@ -232,11 +252,23 @@ type Thread struct {
 // when there is none.
 type McpServer struct {
 	Name      string
+	Transport string
+	Trust     string
 	State     string
 	LastError string
+	Tools     []string
 	// Held are the tools listed and not offered until the user trusts the server
 	// (`held`, REQ-SEC-006).
 	Held []string
+}
+
+// McpAddParams configures a new MCP server registered via `mcp.server.add` (API §5.27).
+type McpAddParams struct {
+	Name      string
+	Transport string // "stdio" or "streamable-http"
+	Command   string
+	Args      []string
+	URL       string
 }
 
 // McpListing is what `mcp.server.tools` answers: the digest a trust is pinned to and every
@@ -256,8 +288,32 @@ type McpTool struct {
 
 // Skill is an installed skill as the panel shows it (API §4's Skill).
 type Skill struct {
-	Name    string
-	Enabled bool
+	Name        string
+	Description string
+	Version     string
+	SHA256      string
+	Enabled     bool
+}
+
+// SkillManifest is what `skill.inspect` returns before `skill.install` (API §5.42).
+type SkillManifest struct {
+	Name        string
+	Description string
+	Version     string
+	Files       []string
+	SizeBytes   int64
+	SHA256      string
+}
+
+// ExtensionsManager is an optional Daemon capability for managing MCP servers and skills
+// directly from the TUI (`alt+e`, REQ-MCP-001, REQ-SKL-001, REQ-TUI-004).
+type ExtensionsManager interface {
+	AddMcpServer(ctx context.Context, p McpAddParams) error
+	RemoveMcpServer(ctx context.Context, name string) error
+	InspectSkill(ctx context.Context, path string) (SkillManifest, error)
+	InstallSkill(ctx context.Context, path, expectedSHA256 string, replace bool) error
+	SetSkillEnabled(ctx context.Context, name string, enabled bool) error
+	RemoveSkill(ctx context.Context, name string) error
 }
 
 // PluginKey is a plugin's key binding: Key, as Bubble Tea names it, types Argv at the focused

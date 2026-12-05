@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ecrespo/umbral/internal/api"
 )
 
 func TestUmbAuthSetKeyReadsStdinAndNeverEchoes_REQ_CLI_010(t *testing.T) {
@@ -138,14 +141,17 @@ func TestUmbProviderModelAndConfigReload_REQ_CLI_010(t *testing.T) {
 		},
 		"provider.test": map[string]any{"provider_id": "grok", "ok": true, "models_count": 2, "latency_ms": 15},
 		"model.list": map[string]any{
-			"models": []map[string]any{
+			"items": []map[string]any{
 				{"id": "grok/grok-3", "provider": "grok", "local": false, "health": "ok", "caps": map[string]any{"context_window": 131072}},
 			},
 		},
 		"model.route": map[string]any{
-			"policy":     "local-first",
-			"candidates": []string{"grok/grok-3"},
-			"skipped":    []any{},
+			"class":  "code",
+			"policy": "local-first",
+			"candidates": []map[string]any{
+				{"model_id": "grok/grok-3", "rank": 1, "kept": true, "reason": "eligible"},
+				{"model_id": "ollama/tiny", "rank": nil, "kept": false, "reason": "missing_tools"},
+			},
 		},
 		"config.reload": map[string]any{
 			"providers": []map[string]any{{"id": "grok", "type": "xai", "health": "ok"}},
@@ -160,6 +166,7 @@ func TestUmbProviderModelAndConfigReload_REQ_CLI_010(t *testing.T) {
 		{[]string{"provider", "test", "grok", "--socket", socket, "--no-autostart"}, "2 models"},
 		{[]string{"model", "list", "--socket", socket, "--no-autostart"}, "grok/grok-3"},
 		{[]string{"model", "route", "code", "--socket", socket, "--no-autostart"}, "grok/grok-3"},
+		{[]string{"model", "route", "code", "--socket", socket, "--no-autostart"}, "skipped: ollama/tiny (missing_tools)"},
 		{[]string{"config", "reload", "--socket", socket, "--no-autostart"}, "1 providers"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -169,5 +176,81 @@ func TestUmbProviderModelAndConfigReload_REQ_CLI_010(t *testing.T) {
 		if !strings.Contains(stdout.String(), tc.want) {
 			t.Errorf("%v stdout=%q, want substring %q", tc.args, stdout.String(), tc.want)
 		}
+	}
+}
+
+type stubAPIModels struct {
+	items []api.Model
+	route api.ModelRoute
+}
+
+func (s *stubAPIModels) List(_ context.Context, _ bool) ([]api.Model, error) { return s.items, nil }
+func (s *stubAPIModels) Route(_ context.Context, _ api.ModelRouteParams) (api.ModelRoute, error) {
+	return s.route, nil
+}
+
+// TestUmbModelListAndRouteAgainstRealAPIServer_REQ_CLI_010 exercises `umb model list` and
+// `umb model route` against the real `internal/api` server so wire-field drift (e.g. `items`
+// vs `models`, structured `RouteCandidate` objects) can never hide behind a fake daemon.
+func TestUmbModelListAndRouteAgainstRealAPIServer_REQ_CLI_010(t *testing.T) {
+	ctx := t.Context()
+	rank1 := 1
+	stub := &stubAPIModels{
+		items: []api.Model{{
+			ID:       "ollama/gpt-oss:20b",
+			Provider: "ollama",
+			Local:    true,
+			Health:   "ok",
+			Caps:     api.ModelCaps{Tools: true, ContextWindow: 131072},
+		}},
+		route: api.ModelRoute{
+			Class:  "code",
+			Policy: "local-first",
+			Candidates: []api.RouteCandidate{
+				{ModelID: "ollama/gpt-oss:20b", Rank: &rank1, Kept: true, Reason: "eligible", Provider: "ollama", Local: true, Health: "ok"},
+				{ModelID: "openai/gpt-4o", Kept: false, Reason: "provider_down", Provider: "openai", Health: "down"},
+			},
+		},
+	}
+
+	dir := socketDir(t)
+	sock := filepath.Join(dir, "umbral.sock")
+	srv, err := api.Listen(ctx, api.Config{
+		SocketPath:    sock,
+		TokenPath:     filepath.Join(dir, "token"),
+		DaemonVersion: "0.1.0-test",
+		Models:        stub,
+		ModelRoutes:   stub,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(serveCtx)
+	}()
+	defer func() {
+		cancelServe()
+		<-done
+	}()
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"model", "list", "--socket", sock, "--no-autostart"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("umb model list exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "ollama/gpt-oss:20b") || !strings.Contains(stdout.String(), "ctx=131072") {
+		t.Fatalf("unexpected model list output: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"model", "route", "code", "--socket", sock, "--no-autostart"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("umb model route exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "candidates: ollama/gpt-oss:20b") ||
+		!strings.Contains(stdout.String(), "skipped: openai/gpt-4o (provider_down)") {
+		t.Fatalf("unexpected model route output: %q", stdout.String())
 	}
 }

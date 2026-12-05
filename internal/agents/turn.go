@@ -485,7 +485,9 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 			t.notJSON[c.ID] = true
 		}
 		calls = append(calls, c)
-		am.ToolCalls = append(am.ToolCalls, llm.ToolCall{ID: c.ID, Name: a.Name, Input: a.Input})
+		am.ToolCalls = append(am.ToolCalls, llm.ToolCall{
+			ID: c.ID, Name: a.Name, Input: a.Input, ThoughtSignature: a.ThoughtSignature,
+		})
 	}
 	if messageID != "" {
 		t.history = append(t.history, am)

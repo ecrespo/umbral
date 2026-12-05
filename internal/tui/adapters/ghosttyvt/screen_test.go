@@ -218,3 +218,31 @@ func TestAtPromptFollowsTheShellsMarkers_REQ_PLG_002(t *testing.T) {
 		t.Error("a running command's output reported a prompt")
 	}
 }
+
+// TestLinesPreservesANSIColorsAndWideChars_REQ_TUI_001 verifies that the TUI VT screen
+// preserves truecolor/SGR styles per cell, resets styles at line end so color never bleeds
+// into adjacent panes, keeps plain lines free of unnecessary escapes, and skips wide-char
+// spacer cells.
+func TestLinesPreservesANSIColorsAndWideChars_REQ_TUI_001(t *testing.T) {
+	t.Parallel()
+	s := newScreen(t, 40, 6)
+	if _, err := s.Write([]byte("\x1b[1;38;2;255;198;90;48;2;30;26;82mhi 🐍\x1b[0m\r\nplain\r\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	lines, err := s.Lines()
+	if err != nil {
+		t.Fatalf("Lines: %v", err)
+	}
+	if !strings.Contains(lines[0], "\x1b[") || !strings.Contains(lines[0], "38;2;255;198;90") || !strings.Contains(lines[0], "48;2;30;26;82") {
+		t.Fatalf("row 0 lost ANSI truecolor styles: %q", lines[0])
+	}
+	if !strings.Contains(lines[0], "hi 🐍") {
+		t.Fatalf("row 0 lost wide grapheme: %q", lines[0])
+	}
+	if !strings.HasSuffix(lines[0], "\x1b[0m") {
+		t.Fatalf("styled row 0 did not reset SGR at end: %q", lines[0])
+	}
+	if lines[1] != "plain" {
+		t.Fatalf("plain row 1 = %q, want %q with no stray escapes", lines[1], "plain")
+	}
+}

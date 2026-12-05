@@ -76,6 +76,17 @@ type fakeDaemon struct {
 	traceListFn     func() ([]ports.TraceTurn, error)
 	traceGetFn      func(string) (ports.TraceDetail, error)
 	traceAnnotateFn func(string, string, *float64, string) (ports.TraceAnnotation, error)
+
+	modelsList    []ports.ModelInfo
+	defaultModel  string
+	createdModels []string
+	updatedModels []string
+
+	addedMcps       []ports.McpAddParams
+	removedMcps     []string
+	inspectedSkills []string
+	installedSkills []string
+	removedSkills   []string
 }
 
 func newFakeDaemon() *fakeDaemon {
@@ -457,6 +468,14 @@ func keyPress(t *testing.T, s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
 		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	case keyEsc:
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "ctrl+b", "ctrl+p", "ctrl+g", "ctrl+t", "ctrl+n", "ctrl+s", "ctrl+o", "ctrl+c", "ctrl+q", "ctrl+w", "ctrl+v":

@@ -156,11 +156,46 @@ func (p *Provider) Models(ctx context.Context) ([]domain.Model, error) {
 	return out, nil
 }
 
+// skipThoughtSignatureValidator is Google's documented sentinel for replayed historical
+// function calls that do not carry a Gemini thought_signature (e.g. from an earlier turn or
+// another provider in the same thread).
+const skipThoughtSignatureValidator = "skip_thought_signature_validator"
+
 // Stream implements ports.Provider.
 func (p *Provider) Stream(ctx context.Context, req domain.Request) (iter.Seq2[domain.Event, error], error) {
 	lm, err := p.fp.LanguageModel(ctx, req.Model)
 	if err != nil {
 		return nil, fantasyconv.Error(p.cfg.ID, err)
 	}
-	return fantasyconv.Stream(ctx, p.cfg.ID, lm, req)
+	return fantasyconv.Stream(ctx, p.cfg.ID, lm, withFallbackThoughtSignatures(req))
+}
+
+func withFallbackThoughtSignatures(req domain.Request) domain.Request {
+	cloned := false
+	for i, m := range req.Messages {
+		if m.Role != domain.RoleAssistant || len(m.ToolCalls) == 0 {
+			continue
+		}
+		hasSig := false
+		for _, tc := range m.ToolCalls {
+			if tc.ThoughtSignature != "" {
+				hasSig = true
+				break
+			}
+		}
+		if hasSig {
+			continue
+		}
+		if !cloned {
+			msgs := make([]domain.Message, len(req.Messages))
+			copy(msgs, req.Messages)
+			req.Messages = msgs
+			cloned = true
+		}
+		tcs := make([]domain.ToolCall, len(m.ToolCalls))
+		copy(tcs, m.ToolCalls)
+		tcs[0].ThoughtSignature = skipThoughtSignatureValidator
+		req.Messages[i].ToolCalls = tcs
+	}
+	return req
 }
