@@ -30,11 +30,12 @@ disagree, that file is the newer one.
 | `constitution.md` | 9 non-negotiable articles, the stack constraints and their amendments |
 | `prd/umbral-mvp.md` | PRD with EARS criteria (REQ-*) for F0, F1 and the release |
 | `prd/umbral-f2.md` | PRD for F2: orchestration, the agent in the terminal, desktop, durability and remote hosts, Windows, extensibility |
+| `prd/umbral-harness-evals.md` | PRD for H1–H4: Loop Engineering, composable Agent Harness, local Trace store, native `agentevals`, and opt-in Event Triggers |
 | `api/umbral-daemon-api-v1.md` | JSON-RPC contract client ↔ `umbrald` |
-| `technical/umbral-architecture.md` | Technical Design (DD-001 … DD-017) |
+| `technical/umbral-architecture.md` | Technical Design (DD-001 … DD-019) |
 | `data-model/umbral-schema.md` | SQLite schema, indexes ↔ queries, retention, recovery |
 | `plans/umbral-mvp-plan.md` | phased plan |
-| `tasks/umbral-f0-tasks.md`, `tasks/umbral-f1-tasks.md`, `tasks/umbral-f2-tasks.md`, `tasks/umbral-hardening-tasks.md` | executable tasks with traceability matrices and execution logs |
+| `tasks/umbral-f0-tasks.md`, `tasks/umbral-f1-tasks.md`, `tasks/umbral-f2-tasks.md`, `tasks/umbral-hardening-tasks.md`, `tasks/umbral-harness-evals-tasks.md` | executable tasks with traceability matrices and execution logs |
 | `analyze/analyze-2026-09-20b.md` | current validation: verdict READY TO IMPLEMENT; C-03 and C-04, both LOW, are open |
 | `analyze/analyze-2026-09-20.md`, `analyze/analyze-2026-09-11b.md`, `analyze/analyze-2026-09-11.md` | earlier reports, kept as history |
 | `../changes/` | the open Delta Specs |

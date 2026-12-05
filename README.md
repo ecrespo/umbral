@@ -54,10 +54,23 @@ detailed status.
 - **Clients.** `umb` drives all of it from a script and publishes the protocol
   (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
   `umbral-desktop` is built and smoke-tested in CI.
-- **Packaging.** A `.deb` with a `systemd --user` unit, and tar.gz archives for Linux and
-  macOS, each built and checked in CI. The release workflow (`T-REL-03`) has been verified
-  end-to-end on draft release `v0.1.0-rc.2` (checksums, SLSA and CycloneDX attestations, and
-  stray-commit tag refusal).
+- **Multi-provider native LLMs, OAuth 2.0, and multi-agent ACP hosting (2026-12-04, PRs #118 & #119).**
+  First-class adapters for **Anthropic**, **OpenAI**, **Google Gemini / Vertex**, and **xAI (Grok)**
+  alongside Ollama, llama.cpp, LM Studio, OpenRouter, and yzma; OS keyring R/W and daemon-owned
+  OAuth 2.0 (PKCE loopback + RFC 8628 Device Code + single-flight refresh) managed via `umb auth`,
+  Fyne Desktop's **Providers** tab, and the TUI's `alt+p` view; built-in ACP hosting manifests for
+  `claude-code`, `codex`, `gemini-cli`, `grok`, and `opencode` behind a multi-provider/OAuth Model Relay.
+- **Packaging.** Split `.deb` (Debian/Ubuntu), `.rpm` (Fedora), Flatpak, Snap, AppImage,
+  Windows Inno Setup `.exe`, macOS `.dmg`, and `tar.gz` archives, all built and verified in CI.
+  The release workflow (`T-REL-03`) has been verified end-to-end on draft release `v0.1.0-rc.2`
+  (checksums, SLSA and CycloneDX attestations, and stray-commit tag refusal).
+- **Next architecture milestone — Loop Engineering, Agent Harness & Agent Evals (specified 2026-12-04).**
+  The SDD package for phases **H1–H4** ([`specs/prd/umbral-harness-evals.md`](specs/prd/umbral-harness-evals.md),
+  [`specs/tasks/umbral-harness-evals-tasks.md`](specs/tasks/umbral-harness-evals-tasks.md),
+  [`changes/2026-12-loop-harness-evals/`](changes/2026-12-loop-harness-evals/)) defines a local-first
+  SQLite trace store + Go `agentevals` trajectory/judge engine (H3), composable Loop 1/2 harness
+  middleware with doom-loop breaking, cache-safe compaction, offloading, and pre-stop verification
+  gates (H1), structured planning and scoped subagents (H2), and opt-in Loop 3 event triggers (H4).
 - **A sandbox for what runs unasked (Hardening, done 2026-11-21).** Hosted agents and the
   shell of a `full-auto` thread are confined by the kernel, with Landlock and seccomp on Linux
   and `sandbox-exec` on macOS (`T-HRD-15` … `17`, `T-HRD-21`): writes only in the thread's
@@ -110,35 +123,40 @@ detailed status.
   - workspaces, tabs and panes owned by the daemon, with portable layouts;
   - one glance tells you which project is blocked, working or ready to review;
   - waits (`thread.wait`, `send --wait`) so another agent or a shell script can drive a thread.
-- **Open protocols:** MCP for tools, ACP for external agents (Claude Code, Gemini CLI, Codex…) and OpenAI-compatible APIs for models.
+- **Open protocols:** MCP for tools, ACP for external agents (Claude Code, Codex, Gemini CLI, Grok, OpenCode…), OAuth 2.0 (PKCE & Device Code), OpenTelemetry traces, and native provider protocols (Anthropic, OpenAI, Google Gemini, xAI, Ollama).
 
-![Umbral architecture, components and features](docs/diagrams/umbral-architecture.png)
+![Umbral architecture, components, harness and evals](docs/diagrams/umbral-architecture.png)
 
-<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (open it at excalidraw.com).</sub>
+<sub>Editable source: [`docs/diagrams/umbral-architecture.excalidraw`](docs/diagrams/umbral-architecture.excalidraw) (v2.0 — open at excalidraw.com).</sub>
+
+![Umbral Agent Harness, Four-Loop Stack and Agent Evals](docs/diagrams/umbral-agent-harness-loops.png)
+
+<sub>Editable source: [`docs/diagrams/umbral-agent-harness-loops.excalidraw`](docs/diagrams/umbral-agent-harness-loops.excalidraw) (v1.0 — open at excalidraw.com).</sub>
 
 ```mermaid
 flowchart LR
   subgraph Clients
-    TUI["umbral-tui"]
-    CLI["umb"]
-    GUI["umbral-desktop"]
+    TUI["umbral-tui (Bubble Tea v2)"]
+    CLI["umb CLI"]
+    GUI["umbral-desktop (Fyne v2)"]
   end
   subgraph D["umbrald"]
     API["api JSON-RPC"]
     BUS(("bus"))
-    WSP["workspaces"]
+    WSP["workspaces + worktrees"]
     SES["sessions: PTY + VT + blocks"]
-    AGT["agents"]
-    CTX["context + skills"]
-    TOOLS["tools"]
-    MCPC["mcp client"]
-    GW["llmgw"]
-    SEC["security"]
+    AGT["agents + harness (Loop 1/2)"]
+    CTX["context + offload + skills"]
+    TOOLS["tools + plugins"]
+    MCPC["mcp + acp + relay"]
+    GW["llmgw (10 providers + OAuth)"]
+    SEC["security + OS sandbox"]
+    TRC["traces + evals (Loop 4)"]
     STORE[("store: SQLite WAL + FTS5")]
   end
-  LOC["Ollama / llama.cpp / LM Studio"]
-  REM["OpenRouter / HF / OmniRoute"]
-  EXT["MCP servers"]
+  LOC["Ollama / llama.cpp / LM Studio / yzma"]
+  REM["Anthropic / OpenAI / Gemini / xAI / OpenRouter"]
+  EXT["MCP servers / ACP agents"]
   SKL["skill bundles (SKILL.md)"]
   TUI --> API
   CLI --> API
@@ -152,6 +170,7 @@ flowchart LR
   AGT --> TOOLS
   AGT --> SEC
   AGT --> GW
+  AGT --> TRC
   TOOLS --> MCPC
   MCPC --> EXT
   CTX --> SKL
@@ -160,6 +179,7 @@ flowchart LR
   SES --> STORE
   WSP --> STORE
   AGT --> STORE
+  TRC --> STORE
 ```
 
 ## Roadmap
@@ -174,7 +194,8 @@ flowchart LR
 | F2d Handoff and remote | live PTY handoff, remote daemons over ssh | 🧪 built, awaiting close |
 | F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
 | F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |
-| Hardening → release 0.1 | signed releases, a sandbox for hosted agents and `full-auto` (done), the release gates (open) | ⏳ in progress |
+| Hardening → release 0.1 | signed releases, OS sandbox + Model Relay, multi-provider & OAuth 2.0, multi-platform packages (done); manual release gates (open) | ⏳ in progress |
+| H1–H4 Loops, Harness & Evals | local SQLite trace store & Go `agentevals` engine (H3), Loop 1/2 composable harness middleware & verify gates (H1), planning & scoped subagents (H2), opt-in Loop 3 event triggers (H4) | 📋 specified (SDD approved 2026-12-04) |
 | F3 Platform | background agents, MCP/ACP server, WASM plugins | 🔭 horizon, not specified yet |
 
 ## Documentation
