@@ -16,15 +16,20 @@ const (
 // too, with its status and error (REQ-LLM-003).
 type UsageRecord struct {
 	// ThreadID and TurnID are empty for a call made for no thread.
-	ThreadID  string
-	TurnID    string
-	ModelID   string
-	Provider  string
-	Status    string
-	InTokens  int64
-	OutTokens int64
+	ThreadID        string
+	TurnID          string
+	ModelID         string
+	Provider        string
+	Status          string
+	InTokens        int64
+	OutTokens       int64
+	CacheReadTokens int64
+	ReasoningTokens int64
 	// FirstTokenMS is nil when no token arrived.
 	FirstTokenMS *int64
+	DurationMS   int64
+	StepIndex    int
+	TraceID      string
 	// CostMicroUSD is micro-USD (Art. 6).
 	CostMicroUSD int64
 	Error        string

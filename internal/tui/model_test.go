@@ -72,6 +72,10 @@ type fakeDaemon struct {
 	logoutFn       func(string) error
 	testProviderFn func(string) (ports.ProviderTestResult, error)
 	reloadCfgFn    func() error
+
+	traceListFn     func() ([]ports.TraceTurn, error)
+	traceGetFn      func(string) (ports.TraceDetail, error)
+	traceAnnotateFn func(string, string, *float64, string) (ports.TraceAnnotation, error)
 }
 
 func newFakeDaemon() *fakeDaemon {

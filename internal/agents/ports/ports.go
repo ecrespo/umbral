@@ -126,11 +126,12 @@ type Publisher interface {
 // ModelCall is one call through the model gateway. Model, when set, is the only candidate;
 // otherwise Class picks them.
 type ModelCall struct {
-	ThreadID string
-	TurnID   string
-	Class    string
-	Model    string
-	Request  llm.Request
+	ThreadID  string
+	TurnID    string
+	StepIndex int
+	Class     string
+	Model     string
+	Request   llm.Request
 }
 
 // Models is the model gateway as the runtime sees it.
@@ -228,11 +229,18 @@ type Tracer interface {
 	Tool(ctx context.Context, callID, tool string) (context.Context, func(ToolTrace))
 }
 
+// SpanTracer is optionally implemented by a Tracer to capture fine-grained execution
+// spans (step, compact, policy, approval, verify, subagent) locally (REQ-TRC-001).
+type SpanTracer interface {
+	Span(ctx context.Context, kind, name string, stepIndex int, attrs map[string]any) (context.Context, func(status string, extra map[string]any))
+}
+
 // TurnTrace is how a turn ended, for its span.
 type TurnTrace struct {
 	StopReason domain.StopReason
 	// Model is the catalog id that served the turn's last model call, if any did.
 	Model string
+	Steps int
 	Usage domain.Usage
 }
 

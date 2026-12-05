@@ -40,6 +40,7 @@ type Shell struct {
 	files     *FilesView
 	mcp       *MCPView
 	providers *ProvidersView
+	traces    *TracesView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -67,6 +68,9 @@ func (s *Shell) MCPView() *MCPView { return s.mcp }
 
 // ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
 func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
+
+// TracesView returns the mounted Traces & Evals side panel, or nil in standalone shell mode.
+func (s *Shell) TracesView() *TracesView { return s.traces }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -109,6 +113,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	fv := NewFilesView(bridge, s.status)
 	mv := NewMCPView(bridge, s.status)
 	pv := NewProvidersView(bridge, s.status)
+	trv := NewTracesView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
@@ -135,6 +140,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	filesTab := container.NewTabItem("Files", fv.Object())
 	mcpTab := container.NewTabItem("MCP", mv.Object())
 	providersTab := container.NewTabItem("Providers", pv.Object())
+	tracesTab := container.NewTabItem("Traces & Evals", trv.Object())
 	sideTabs := container.NewAppTabs(
 		container.NewTabItem("Threads", tv.Object()),
 		approvalsTab,
@@ -142,6 +148,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		filesTab,
 		mcpTab,
 		providersTab,
+		tracesTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
 	av.SetOnBadge(func(count int) {
@@ -193,6 +200,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.files = fv
 	s.mcp = mv
 	s.providers = pv
+	s.traces = trv
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)

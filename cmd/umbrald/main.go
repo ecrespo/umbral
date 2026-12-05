@@ -515,9 +515,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	})
 	defer authSvc.Close()
 
-	models, err := newGateway(ctx, logger, modelStore, egress, usage, modelTracer{telemetry}, redact)
+	traceService, err := newTracesService(db, redact)
+	if err != nil {
+		logger.Error("cannot build the trace store", slog.Any("error", err))
+		return exitCantCreate
+	}
+
+	models, err := newGateway(ctx, logger, modelStore, egress, traceUsageLog{inner: usage}, modelTracer{t: telemetry, traces: traceService}, redact)
 	if err != nil {
 		logger.Error("cannot build the model gateway", slog.Any("error", err))
+		return exitCantCreate
+	}
+	evalService, err := newEvalsService(db, traceService, models.router)
+	if err != nil {
+		logger.Error("cannot build the evals service", slog.Any("error", err))
 		return exitCantCreate
 	}
 	models.tokenFor = func(prov config.Provider) fantasyconv.TokenFunc {
@@ -582,7 +593,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		agents:    runtimeAgents{host: acpHost},
 		worktrees: runtimeWorktrees{svc: worktreeEngine},
 		logger:    logger, db: db, bus: eventBus, gateway: models, egress: egress,
-		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{telemetry},
+		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
 		stallLocal:  time.Duration(settings.Stall.LocalS) * time.Second,
 		stallRemote: time.Duration(settings.Stall.RemoteS) * time.Second,
@@ -714,6 +725,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Sandbox:       sandboxStatus(sandbox),
 		Configuration: providers,
 		Auth:          newAuthBridge(providers, authSvc, models),
+		Traces:        traceService,
+		Evals:         evalService,
 		Models:        models,
 		ModelRoutes:   models,
 		Threads:       runtime,

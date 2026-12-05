@@ -469,6 +469,107 @@ func (d *Daemon) ReloadConfig(ctx context.Context) error {
 	return d.current().Call(ctx, "config.reload", nil, nil)
 }
 
+// TraceList lists recent local traces (`trace.list`, REQ-TRC-002).
+func (d *Daemon) TraceList(ctx context.Context, limit int) ([]ports.TraceTurn, error) {
+	var out struct {
+		Traces []struct {
+			TurnID       string `json:"turn_id"`
+			ThreadID     string `json:"thread_id"`
+			TraceID      string `json:"trace_id"`
+			Status       string `json:"status"`
+			StopReason   string `json:"stop_reason"`
+			Steps        int    `json:"steps"`
+			InTokens     int    `json:"in_tokens"`
+			OutTokens    int    `json:"out_tokens"`
+			CostMicroUSD int64  `json:"cost_micro_usd"`
+		} `json:"traces"`
+	}
+	if err := d.current().Call(ctx, "trace.list", map[string]any{"limit": limit}, &out); err != nil {
+		return nil, err
+	}
+	res := make([]ports.TraceTurn, 0, len(out.Traces))
+	for _, t := range out.Traces {
+		res = append(res, ports.TraceTurn{
+			TurnID: t.TurnID, ThreadID: t.ThreadID, TraceID: t.TraceID,
+			Status: t.Status, StopReason: t.StopReason, Steps: t.Steps,
+			InTokens: t.InTokens, OutTokens: t.OutTokens, CostMicroUSD: t.CostMicroUSD,
+		})
+	}
+	return res, nil
+}
+
+// TraceGet loads one redacted trace (`trace.get`, REQ-TRC-002).
+func (d *Daemon) TraceGet(ctx context.Context, traceID string) (ports.TraceDetail, error) {
+	var out struct {
+		Turn struct {
+			TurnID       string `json:"turn_id"`
+			ThreadID     string `json:"thread_id"`
+			TraceID      string `json:"trace_id"`
+			Status       string `json:"status"`
+			StopReason   string `json:"stop_reason"`
+			Steps        int    `json:"steps"`
+			InTokens     int    `json:"in_tokens"`
+			OutTokens    int    `json:"out_tokens"`
+			CostMicroUSD int64  `json:"cost_micro_usd"`
+		} `json:"turn"`
+		Spans []struct {
+			Kind   string `json:"kind"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"spans"`
+		Annotations []struct {
+			ID      string   `json:"id"`
+			TraceID string   `json:"trace_id"`
+			Label   string   `json:"label"`
+			Score   *float64 `json:"score"`
+			Comment string   `json:"comment"`
+		} `json:"annotations"`
+	}
+	if err := d.current().Call(ctx, "trace.get", map[string]any{"trace_id": traceID}, &out); err != nil {
+		return ports.TraceDetail{}, err
+	}
+	det := ports.TraceDetail{
+		Turn: ports.TraceTurn{
+			TurnID: out.Turn.TurnID, ThreadID: out.Turn.ThreadID, TraceID: out.Turn.TraceID,
+			Status: out.Turn.Status, StopReason: out.Turn.StopReason, Steps: out.Turn.Steps,
+			InTokens: out.Turn.InTokens, OutTokens: out.Turn.OutTokens, CostMicroUSD: out.Turn.CostMicroUSD,
+		},
+		Spans:       make([]ports.TraceSpan, 0, len(out.Spans)),
+		Annotations: make([]ports.TraceAnnotation, 0, len(out.Annotations)),
+	}
+	for _, sp := range out.Spans {
+		det.Spans = append(det.Spans, ports.TraceSpan{Kind: sp.Kind, Name: sp.Name, Status: sp.Status})
+	}
+	for _, a := range out.Annotations {
+		det.Annotations = append(det.Annotations, ports.TraceAnnotation{ID: a.ID, TraceID: a.TraceID, Label: a.Label, Score: a.Score, Comment: a.Comment})
+	}
+	return det, nil
+}
+
+// TraceAnnotate labels a trace (`trace.annotate`, REQ-TRC-002).
+func (d *Daemon) TraceAnnotate(ctx context.Context, traceID, label string, score *float64, comment string) (ports.TraceAnnotation, error) {
+	params := map[string]any{"trace_id": traceID, "label": label, "comment": comment}
+	if score != nil {
+		params["score"] = *score
+	}
+	var out struct {
+		Annotation struct {
+			ID      string   `json:"id"`
+			TraceID string   `json:"trace_id"`
+			Label   string   `json:"label"`
+			Score   *float64 `json:"score"`
+			Comment string   `json:"comment"`
+		} `json:"annotation"`
+	}
+	if err := d.current().Call(ctx, "trace.annotate", params, &out); err != nil {
+		return ports.TraceAnnotation{}, err
+	}
+	return ports.TraceAnnotation{
+		ID: out.Annotation.ID, TraceID: out.Annotation.TraceID,
+		Label: out.Annotation.Label, Score: out.Annotation.Score, Comment: out.Annotation.Comment,
+	}, nil
+}
+
 // Focus tells the daemon which thread this client views, none for "" (API Spec §5.23).
 func (d *Daemon) Focus(ctx context.Context, threadID string) error {
 	var id any

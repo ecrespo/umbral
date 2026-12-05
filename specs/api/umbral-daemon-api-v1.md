@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -163,6 +163,9 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
 `config.reload`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
 `auth.oauth.cancel`, `auth.logout`, `auth.status`, `provider.test`,
+`trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
+`eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
+`eval.run`, `eval.runs`, `eval.results`, `eval.compare`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
 `tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
@@ -1766,6 +1769,55 @@ or API key from the OS keyring and reloads the gateway.
 `provider.test` params: `{provider_id}`. **Result:**
 `{provider_id, ok, models_count, latency_ms, error?}`. Refreshes discovery and reports whether the
 provider responds with available models.
+
+### 5.47 `trace.list` / `trace.get` / `trace.annotate` / `trace.export` — REQ-TRC-001, REQ-TRC-002
+
+Local-first durable trajectory queries, annotations, and redacted exports (capability `traces`,
+delta `2026-12-loop-harness-evals`). Every client kind (`tui`, `desktop`, `cli`) may call them
+(§2), and every method is `userOnly` — refused with `PERMISSION_DENIED` to any peer inside an
+agent's terminal or hosted ACP agent (`REQ-ORC-004`). Every response and export is scrubbed through
+the daemon's redactor (Art. 5).
+
+`trace.list` params: `{thread_id?, status?, stop_reason?, limit?, offset?}`. **Result:**
+`{traces: [Turn]}`. Lists durable turn records ordered most-recent first.
+
+`trace.get` params: `{trace_id}` (accepts either a `trace_id` or a `trn_…` `turn_id`). **Result:**
+`{turn, spans, messages, tool_calls, annotations, trajectory}`. Returns the reconstructed, redacted
+trajectory and execution spans.
+
+`trace.annotate` params: `{trace_id, label, score?, comment?, author?}`. **Result:**
+`{annotation}`. Attaches a human or automated label (`1..64` chars), optional numeric score, and
+redacted comment to the trace.
+
+`trace.export` params: `{trace_id, format?}` (`agentevals_json` default, or `jsonl`). **Result:**
+`{trace_id, format, content}`. Returns a redacted `agentevals`-compatible trajectory export.
+
+### 5.48 `eval.dataset.create` / `eval.dataset.list` / `eval.dataset.add_case` / `eval.dataset.from_trace` / `eval.run` / `eval.runs` / `eval.results` / `eval.compare` — REQ-EVL-001, REQ-EVL-002, REQ-EVL-003, REQ-EVL-004
+
+Local-first offline evaluation engine (capability `evals`, delta `2026-12-loop-harness-evals`).
+Every client kind (`tui`, `desktop`, `cli`) may call them (§2), and every method is `userOnly`
+(`REQ-ORC-004`). Deterministic trajectory and state graders run offline with zero LLM cost by
+default; LLM-as-a-judge runs only when `judge_model` is explicitly specified and routes strictly
+through `llmgw.Router`.
+
+`eval.dataset.create` params: `{name, description?}`. **Result:** `{dataset}`.
+
+`eval.dataset.list` params: `{}`. **Result:** `{datasets: [Dataset]}`.
+
+`eval.dataset.add_case` params: `{dataset, case}`. **Result:** `{case}`.
+
+`eval.dataset.from_trace` params: `{dataset, trace_id, name?, match_mode?, tags?}`. **Result:**
+`{case}`. Converts a redacted trace into a versioned eval case with reference trajectory.
+
+`eval.run` params: `{dataset, model?, harness_profile?, judge_model?, git_sha?, k?, baseline_run_id?, fail_under?}`.
+**Result:** `{detail: {run, results}, comparison?, gate_passed, gate_reason?}`.
+
+`eval.runs` params: `{dataset?, limit?}`. **Result:** `{runs: [Run]}`.
+
+`eval.results` params: `{run_id}`. **Result:** `{run, results}`.
+
+`eval.compare` params: `{baseline_run_id, candidate_run_id}`. **Result:**
+`{baseline_id, candidate_id, pass_rate_delta, pass_at_k_delta, pass_pow_k_delta, cost_delta_micro_usd, improved, regressed, unchanged, has_regression, case_diffs}`.
 
 ## 6. Notifications (daemon → client)
 

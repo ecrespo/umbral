@@ -250,6 +250,30 @@ Validate `config.toml` and `models.toml` and apply provider, router, and credent
 umb config reload [--json]
 ```
 
+### `umb trace`
+Inspect, annotate, and export redacted local agent trajectories (`REQ-TRC-001`, `REQ-TRC-002`):
+
+```bash
+umb trace list [--thread ID] [--status S] [--stop-reason R] [--limit N] [--json]
+umb trace show TRACE_OR_TURN_ID [--json]
+umb trace annotate TRACE_OR_TURN_ID --label LABEL [--score F] [--comment TEXT] [--json]
+umb trace export TRACE_OR_TURN_ID [--format agentevals_json|jsonl] [--out FILE]
+```
+
+### `umb eval`
+Curate local evaluation datasets from real traces, run offline deterministic or opt-in LLM-as-a-judge evaluations, and gate regressions against baselines (`REQ-EVL-001`…`004`):
+
+```bash
+umb eval dataset create NAME [--description TEXT] [--json]
+umb eval dataset list [--json]
+umb eval dataset from-trace DATASET TRACE_ID [--name CASE] [--mode strict|unordered|subset|superset] [--tags a,b] [--json]
+umb eval run DATASET [--k N] [--model M] [--profile P] [--judge PROVIDER/MODEL] [--baseline RUN_ID] [--fail-under SCORE] [--json]
+umb eval results RUN_ID [--json]
+umb eval compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--json]
+```
+
+- `umb eval run` and `umb eval compare` exit non-zero when `--fail-under` is not met or any regression is detected against `--baseline`.
+
 ---
 
 ## Security, policy, notifications, and API diagnostics

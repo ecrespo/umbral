@@ -26,8 +26,10 @@ import (
 
 	"github.com/ecrespo/umbral/internal/bus"
 	"github.com/ecrespo/umbral/internal/config"
+	evalports "github.com/ecrespo/umbral/internal/evals/ports"
 	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
+	trcports "github.com/ecrespo/umbral/internal/traces/ports"
 	wsports "github.com/ecrespo/umbral/internal/workspaces/ports"
 )
 
@@ -174,6 +176,11 @@ type Config struct {
 	// Auth serves auth.* and provider.test (REQ-SEC-019, REQ-SEC-020, REQ-CLI-010). A nil
 	// value leaves them answering NOT_IMPLEMENTED.
 	Auth AuthManager
+	// Traces serves trace.* (REQ-TRC-001, REQ-TRC-002). A nil value leaves them answering
+	// NOT_IMPLEMENTED.
+	Traces trcports.Service
+	// Evals serves eval.* (REQ-EVL-001…004). A nil value leaves them answering NOT_IMPLEMENTED.
+	Evals evalports.Service
 	// Models serves model.list. A nil value leaves it answering NOT_IMPLEMENTED.
 	Models ModelService
 	// ModelRoutes is model.route (REQ-RTR-003). A nil value leaves it answering NOT_IMPLEMENTED.

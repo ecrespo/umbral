@@ -208,6 +208,20 @@ func (f *fakeBridge) ConfigReload() error {
 	return fn()
 }
 
+func (f *fakeBridge) TraceList(int) ([]desktop.TraceTurnView, error) { return nil, nil }
+func (f *fakeBridge) TraceGet(string) (desktop.TraceDetailView, error) {
+	return desktop.TraceDetailView{}, nil
+}
+
+func (f *fakeBridge) TraceAnnotate(string, string, *float64, string) (desktop.TraceAnnotationView, error) {
+	return desktop.TraceAnnotationView{}, nil
+}
+func (f *fakeBridge) EvalCaseFromTrace(string, string, string) (string, error) { return "", nil }
+func (f *fakeBridge) EvalListRuns(string, int) ([]desktop.EvalRunView, error)  { return nil, nil }
+func (f *fakeBridge) EvalCompare(string, string) (desktop.EvalComparisonView, error) {
+	return desktop.EvalComparisonView{}, nil
+}
+
 func (f *fakeBridge) callCount(method string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

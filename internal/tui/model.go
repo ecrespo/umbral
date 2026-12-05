@@ -226,6 +226,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.providerTested(msg)
 		return m, nil
 
+	case tracesLoadedMsg:
+		m.tracesLoaded(msg)
+		return m, nil
+
+	case traceDetailLoadedMsg:
+		m.traceDetailLoaded(msg)
+		return m, nil
+
+	case traceAnnotatedMsg:
+		return m, m.traceAnnotated(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil
