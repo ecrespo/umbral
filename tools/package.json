@@ -4,7 +4,7 @@
   "description": "Validation tooling for Umbral specs (Mermaid).",
   "type": "module",
   "dependencies": {
-    "jsdom": "^24.1.0",
+    "jsdom": "^31.0.1",
     "mermaid": "^11.4.0"
   }
 }
