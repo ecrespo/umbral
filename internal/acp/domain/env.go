@@ -64,6 +64,12 @@ var Inherited = []string{"PATH", "LANG"}
 // daemon's, the isolation, the generated configuration's location, the resolved refs, and the
 // manifest's fixed variables last, so no ref overrides one.
 func Environment(daemon []string, iso Isolation, m Manifest, refs map[string]string) []string {
+	return EnvironmentWithExtra(daemon, iso, m, refs, nil)
+}
+
+// EnvironmentWithExtra is Environment plus daemon-injected relay variables (REQ-ACP-010),
+// applied after FixedEnv so relay routing takes precedence over any reserved prefix.
+func EnvironmentWithExtra(daemon []string, iso Isolation, m Manifest, refs, extra map[string]string) []string {
 	env := map[string]string{}
 	for _, kv := range daemon {
 		name, value, ok := strings.Cut(kv, "=")
@@ -86,6 +92,9 @@ func Environment(daemon []string, iso Isolation, m Manifest, refs map[string]str
 		env[m.ConfigEnv] = filepath.Join(iso.Config(), m.ConfigPath)
 	}
 	for name, value := range m.FixedEnv {
+		env[name] = value
+	}
+	for name, value := range extra {
 		env[name] = value
 	}
 	out := make([]string, 0, len(env))

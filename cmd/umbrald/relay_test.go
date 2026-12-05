@@ -10,11 +10,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ecrespo/umbral/internal/acp/adapters/relay"
 	acpdomain "github.com/ecrespo/umbral/internal/acp/domain"
 	"github.com/ecrespo/umbral/internal/config"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
+	"github.com/ecrespo/umbral/internal/security"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
 
@@ -129,3 +131,59 @@ func TestARelaysRecordErrorStopsTheRequest_REQ_SBX_009(t *testing.T) {
 type failingEgress struct{ err error }
 
 func (f failingEgress) Record(context.Context, llmdomain.EgressRecord) error { return f.err }
+
+func TestRelayKeysResolvesOAuthTokenAndScheme_REQ_SBX_009(t *testing.T) {
+	t.Parallel()
+
+	kr := newMemKeyringE2E()
+	bundle := secdomain.OAuthTokenBundle{
+		AccessToken: secdomain.NewSecret("ya29.relay-oauth-token"),
+		TokenType:   "Bearer",
+		ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+	}
+	raw, err := bundle.MarshalKeyring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kr.Set(t.Context(), "umbral/oauth/gemini", raw); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &providerConfig{
+		keyring: kr,
+		models: config.Models{Providers: []config.Provider{
+			{ID: "anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com", Credential: config.CredentialRef{Kind: config.CredentialKeyring, Ref: "umbral/anthropic"}},
+			{ID: "google-key", Type: "google", BaseURL: "https://generativelanguage.googleapis.com", Credential: config.CredentialRef{Kind: config.CredentialKeyring, Ref: "umbral/google"}},
+			{
+				ID: "gemini", Type: "google", BaseURL: "https://generativelanguage.googleapis.com",
+				Credential: config.CredentialRef{Kind: config.CredentialOAuth, Ref: "umbral/oauth/gemini"},
+				OAuth:      &config.OAuthConfig{Preset: "google", Flow: "pkce", ClientID: "cid", KeyringPath: "umbral/oauth/gemini"},
+			},
+		}},
+		resolved: []secdomain.ResolvedCredential{
+			{ProviderID: "anthropic", Health: secdomain.HealthUnknown, Secret: secdomain.NewSecret("sk-ant-key")},
+			{ProviderID: "google-key", Health: secdomain.HealthUnknown, Secret: secdomain.NewSecret("AIzaKey")},
+			{ProviderID: "gemini", Health: secdomain.HealthUnknown},
+		},
+	}
+
+	authSvc := security.NewAuthService(security.AuthConfig{Keyring: kr})
+	defer authSvc.Close()
+
+	cfgAnt, err := relayConfigWithAuth(p, authSvc, &gatewayEgress{}, "th_1", "anthropic")
+	if err != nil || cfgAnt.Upstream.AuthScheme != acpdomain.AuthSchemeAnthropic {
+		t.Fatalf("anthropic relay config = %+v, err=%v", cfgAnt.Upstream, err)
+	}
+	cfgGKey, err := relayConfigWithAuth(p, authSvc, &gatewayEgress{}, "th_1", "google-key")
+	if err != nil || cfgGKey.Upstream.AuthScheme != acpdomain.AuthSchemeGoogle {
+		t.Fatalf("google-key relay config = %+v, err=%v", cfgGKey.Upstream, err)
+	}
+	cfgGOAuth, err := relayConfigWithAuth(p, authSvc, &gatewayEgress{}, "th_1", "gemini")
+	if err != nil || cfgGOAuth.Upstream.AuthScheme != acpdomain.AuthSchemeBearer {
+		t.Fatalf("gemini oauth relay config = %+v, err=%v", cfgGOAuth.Upstream, err)
+	}
+	tok, err := cfgGOAuth.Keys.Key(t.Context(), "gemini")
+	if err != nil || tok != "ya29.relay-oauth-token" {
+		t.Fatalf("oauth relay Key() = %q, %v; want ya29.relay-oauth-token", tok, err)
+	}
+}

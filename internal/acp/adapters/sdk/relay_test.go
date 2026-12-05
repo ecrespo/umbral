@@ -276,3 +276,41 @@ func TestARelayEntryIsRefusedBeforeLaunch_REQ_ACP_009(t *testing.T) {
 		}
 	}
 }
+
+func TestHostLaunchesEnvRelayManifestWithSinglePort_REQ_ACP_010(t *testing.T) {
+	t.Parallel()
+
+	c := &confiner{network: true}
+	var profiles []bool
+	relays := &fakeRelays{upstream: map[string]string{"anthropic": "https://api.anthropic.com"}}
+	h := newHost(t, func(cfg *Config) {
+		cfg.Entries[0].Manifest = domain.ManifestClaudeCode
+		cfg.Entries[0].Relay = "anthropic"
+		cfg.Entries[0].Config = map[string]any{"model": "claude-sonnet-4-5"}
+		cfg.Relays = relays
+		cfg.Confiner = c
+		cfg.NetworkProfile = func(_ context.Context, _ string, confined bool) error {
+			profiles = append(profiles, confined)
+			return nil
+		}
+	})
+
+	r := report(t, h, workDir(t))
+	start, rl := relays.last(t)
+	if start.provider != "anthropic" || start.port == 0 {
+		t.Fatalf("relay start = %+v", start)
+	}
+	if !slices.Contains(r.Env, "ANTHROPIC_BASE_URL="+rl.origin) || !slices.Contains(r.Env, "ANTHROPIC_API_KEY="+rl.token) {
+		t.Errorf("relay env missing expected ANTHROPIC_BASE_URL/API_KEY; env=%q", r.Env)
+	}
+	if slices.Contains(r.Args, "--port") {
+		t.Errorf("env-relay manifest should not inject --port, got args %q", r.Args)
+	}
+	want := &domain.Net{Connect: []uint16{start.port}}
+	if len(c.got) != 1 || c.got[0].Net == nil || !slices.Equal(c.got[0].Net.Connect, want.Connect) || len(c.got[0].Net.Bind) != 0 {
+		t.Errorf("sandbox net = %+v, want Connect=%v Bind=nil", c.got, want.Connect)
+	}
+	if !slices.Equal(profiles, []bool{true}) {
+		t.Errorf("profiles = %v, want [true]", profiles)
+	}
+}

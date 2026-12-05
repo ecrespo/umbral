@@ -109,19 +109,19 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // T-F1-20, where there is something to test them against.
 func keyBytes(msg tea.KeyPressMsg) []byte {
 	switch msg.String() {
-	case "enter":
+	case keyEnter:
 		return []byte("\r")
 	case "tab":
 		return []byte("\t")
-	case "backspace":
+	case keyBackspace:
 		return []byte{0x7f}
 	case "delete":
 		return []byte("\x1b[3~")
 	case keyEsc:
 		return []byte{0x1b}
-	case "up":
+	case keyUp:
 		return []byte("\x1b[A")
-	case "down":
+	case keyDown:
 		return []byte("\x1b[B")
 	case "right":
 		return []byte("\x1b[C")

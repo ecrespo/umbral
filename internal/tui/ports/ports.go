@@ -108,6 +108,16 @@ type Daemon interface {
 	// (`thread.hand_back`).
 	TakeOver(ctx context.Context, threadID string) (sessionID string, err error)
 	HandBack(ctx context.Context, threadID string) error
+	// Provider authentication and config reload (REQ-TUI-005).
+	AuthStatus(ctx context.Context) ([]ProviderAuth, error)
+	SetProviderKey(ctx context.Context, providerID, secret string) error
+	DeleteProviderKey(ctx context.Context, providerID string) error
+	StartOAuth(ctx context.Context, providerID string) (OAuthFlow, error)
+	OAuthStatus(ctx context.Context, flowID string) (OAuthFlow, error)
+	CancelOAuth(ctx context.Context, flowID string) error
+	LogoutProvider(ctx context.Context, providerID string) error
+	TestProvider(ctx context.Context, providerID string) (ProviderTestResult, error)
+	ReloadConfig(ctx context.Context) error
 	// Events is closed when the connection ends; the model then shows a disconnected
 	// state instead of a frozen screen.
 	Events() <-chan Event
@@ -147,6 +157,40 @@ type ThreadList struct {
 	Seq         uint64
 	WorkspaceID string
 	Threads     []Thread
+}
+
+// ProviderAuth is one configured provider's live authentication state (`auth.status`, REQ-TUI-005).
+type ProviderAuth struct {
+	ProviderID    string
+	Type          string
+	Kind          string
+	KeyringPath   string
+	Authenticated bool
+	ExpiresAtMs   int64
+	HasRefresh    bool
+	Reason        string
+}
+
+// OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
+type OAuthFlow struct {
+	FlowID          string
+	ProviderID      string
+	Flow            string
+	State           string
+	AuthURL         string
+	VerificationURI string
+	UserCode        string
+	ExpiresAtMs     int64
+	Error           string
+}
+
+// ProviderTestResult is the result of probing a provider via `provider.test`.
+type ProviderTestResult struct {
+	ProviderID  string
+	OK          bool
+	ModelsCount int
+	LatencyMs   int64
+	Error       string
 }
 
 // Thread is a thread as the panel lists it (API §4's Thread): WorkspaceID and WorktreeID are

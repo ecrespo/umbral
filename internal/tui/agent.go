@@ -19,8 +19,14 @@ import (
 // is typing to it. ctrl+space moves input between the shell and the
 // panel.
 
-// keyEsc is the escape key's name, which the panel and the shell both route.
-const keyEsc = "esc"
+// Key names routed across the panel, shell, and providers view.
+const (
+	keyEsc       = "esc"
+	keyUp        = "up"
+	keyDown      = "down"
+	keyEnter     = "enter"
+	keyBackspace = "backspace"
+)
 
 // Panel width bounds. A panel narrower than the minimum cannot show a diff line; one wider
 // than the maximum takes columns the shell needs more.
@@ -101,6 +107,8 @@ type agentPanel struct {
 	skills  []ports.Skill
 	// trust is the open trust view, nil when none is (mcptrust.go).
 	trust *trustView
+	// providers is the open Providers & Auth view (alt+p), nil when closed (providers.go).
+	providers *providersView
 }
 
 type outgoing struct {
@@ -270,7 +278,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
+	if a.providers != nil {
+		return m.handleProvidersKey(msg)
+	}
+
 	switch key {
+	case "alt+p":
+		return m.openProvidersView()
 	case "ctrl+w":
 		return m.nextHeldServer()
 	case "ctrl+v":
@@ -279,13 +293,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.trustShown()
 		}
 		return nil
-	case "up":
+	case keyUp:
 		return m.selectThread(-1)
-	case "down":
+	case keyDown:
 		return m.selectThread(+1)
-	case "enter":
+	case keyEnter:
 		return m.sendInput()
-	case "backspace":
+	case keyBackspace:
 		if n := len(a.input); n > 0 {
 			a.input = a.input[:n-1]
 		}
@@ -1037,6 +1051,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		// The trust view takes the transcript's room, cut from its end: what is asked and
 		// the keys stay on screen, and a cut is recorded so it is not trusted from here.
 		body = m.fitTrustLines(m.trustLines(width), room, width)
+	case a.providers != nil:
+		body = m.renderProvidersLines(width, room)
 	case len(body) > room:
 		body = body[len(body)-room:]
 	}

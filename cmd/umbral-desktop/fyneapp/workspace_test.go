@@ -17,17 +17,26 @@ import (
 )
 
 type fakeBridge struct {
-	mu         sync.Mutex
-	handlers   map[string]func(json.RawMessage) (json.RawMessage, error)
-	threadsFn  func(string) ([]desktop.ThreadRow, error)
-	mcpToolsFn func(string) (desktop.McpListing, error)
-	trustMcpFn func(string, string) (json.RawMessage, error)
-	onInput    func(string, string)
-	calls      []string
-	attached   []string
-	detached   []string
-	inputs     []string
-	resizes    []string
+	mu             sync.Mutex
+	handlers       map[string]func(json.RawMessage) (json.RawMessage, error)
+	threadsFn      func(string) ([]desktop.ThreadRow, error)
+	mcpToolsFn     func(string) (desktop.McpListing, error)
+	trustMcpFn     func(string, string) (json.RawMessage, error)
+	authStatusFn   func() ([]desktop.ProviderAuthView, error)
+	authSetKeyFn   func(string, string) error
+	authDelKeyFn   func(string) error
+	authStartFn    func(string) (desktop.OAuthFlowView, error)
+	authPollFn     func(string) (desktop.OAuthFlowView, error)
+	authCancelFn   func(string) error
+	authLogoutFn   func(string) error
+	providerTestFn func(string) (desktop.ProviderTestResult, error)
+	configReloadFn func() error
+	onInput        func(string, string)
+	calls          []string
+	attached       []string
+	detached       []string
+	inputs         []string
+	resizes        []string
 }
 
 func newFakeBridge() *fakeBridge {
@@ -107,6 +116,96 @@ func (f *fakeBridge) TrustMcp(name, digest string) (json.RawMessage, error) {
 		return json.RawMessage(`{}`), nil
 	}
 	return fn(name, digest)
+}
+
+func (f *fakeBridge) AuthStatus() ([]desktop.ProviderAuthView, error) {
+	f.mu.Lock()
+	fn := f.authStatusFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn()
+}
+
+func (f *fakeBridge) AuthSetKey(providerID, secret string) error {
+	f.mu.Lock()
+	fn := f.authSetKeyFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(providerID, secret)
+}
+
+func (f *fakeBridge) AuthDeleteKey(providerID string) error {
+	f.mu.Lock()
+	fn := f.authDelKeyFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(providerID)
+}
+
+func (f *fakeBridge) AuthStartOAuth(providerID string) (desktop.OAuthFlowView, error) {
+	f.mu.Lock()
+	fn := f.authStartFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.OAuthFlowView{}, nil
+	}
+	return fn(providerID)
+}
+
+func (f *fakeBridge) AuthOAuthStatus(flowID string) (desktop.OAuthFlowView, error) {
+	f.mu.Lock()
+	fn := f.authPollFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.OAuthFlowView{}, nil
+	}
+	return fn(flowID)
+}
+
+func (f *fakeBridge) AuthCancelOAuth(flowID string) error {
+	f.mu.Lock()
+	fn := f.authCancelFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(flowID)
+}
+
+func (f *fakeBridge) AuthLogout(providerID string) error {
+	f.mu.Lock()
+	fn := f.authLogoutFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(providerID)
+}
+
+func (f *fakeBridge) ProviderTest(providerID string) (desktop.ProviderTestResult, error) {
+	f.mu.Lock()
+	fn := f.providerTestFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.ProviderTestResult{ProviderID: providerID, OK: true}, nil
+	}
+	return fn(providerID)
+}
+
+func (f *fakeBridge) ConfigReload() error {
+	f.mu.Lock()
+	fn := f.configReloadFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 func (f *fakeBridge) callCount(method string) int {

@@ -104,3 +104,91 @@ func TestARelayEntryTakesNoEnvRefs_REQ_ACP_009(t *testing.T) {
 		t.Error("a relay that names no provider id was accepted")
 	}
 }
+
+func TestBuiltinACPManifestsEnforceGuardrailsAndRelayEnv_REQ_ACP_010(t *testing.T) {
+	t.Parallel()
+
+	builtins := Builtin()
+	cases := []struct {
+		name        string
+		upstream    string
+		wantBaseEnv string
+		wantKeyEnv  string
+		wantBaseVal string
+		reservedEnv string
+		projectFile string
+	}{
+		{
+			name:        ManifestClaudeCode,
+			upstream:    "https://api.anthropic.com",
+			wantBaseEnv: "ANTHROPIC_BASE_URL",
+			wantKeyEnv:  "ANTHROPIC_API_KEY",
+			wantBaseVal: "http://127.0.0.1:41001",
+			reservedEnv: "ANTHROPIC_API_KEY",
+			projectFile: ".claude",
+		},
+		{
+			name:        ManifestCodex,
+			upstream:    "https://api.openai.com/v1",
+			wantBaseEnv: "OPENAI_BASE_URL",
+			wantKeyEnv:  "OPENAI_API_KEY",
+			wantBaseVal: "http://127.0.0.1:41001/v1",
+			reservedEnv: "OPENAI_API_KEY",
+			projectFile: ".codex",
+		},
+		{
+			name:        ManifestGeminiCLI,
+			upstream:    "https://generativelanguage.googleapis.com",
+			wantBaseEnv: "GEMINI_API_BASE",
+			wantKeyEnv:  "GEMINI_API_KEY",
+			wantBaseVal: "http://127.0.0.1:41001",
+			reservedEnv: "GEMINI_API_KEY",
+			projectFile: ".gemini",
+		},
+		{
+			name:        ManifestGrok,
+			upstream:    "https://api.x.ai/v1",
+			wantBaseEnv: "XAI_BASE_URL",
+			wantKeyEnv:  "XAI_API_KEY",
+			wantBaseVal: "http://127.0.0.1:41001/v1",
+			reservedEnv: "XAI_API_KEY",
+			projectFile: ".grok",
+		},
+	}
+
+	for _, tc := range cases {
+		m, ok := builtins[tc.name]
+		if !ok {
+			t.Fatalf("missing built-in ACP manifest %q", tc.name)
+		}
+		if !m.SupportsRelay() || m.RelayEnv == nil {
+			t.Fatalf("%s: expected SupportsRelay() with RelayEnv", tc.name)
+		}
+		if !m.ReservesEnv(tc.reservedEnv) {
+			t.Errorf("%s: expected %s to be reserved", tc.name, tc.reservedEnv)
+		}
+		foundProj := false
+		for _, pc := range m.ProjectConfig {
+			if pc == tc.projectFile {
+				foundProj = true
+				break
+			}
+		}
+		if !foundProj {
+			t.Errorf("%s: ProjectConfig %v missing %q", tc.name, m.ProjectConfig, tc.projectFile)
+		}
+		if _, err := m.Generate(map[string]any{"model": "test-model"}); err != nil {
+			t.Errorf("%s: Generate(model) failed: %v", tc.name, err)
+		}
+		if _, err := m.Generate(map[string]any{"permissions": "allow"}); err == nil {
+			t.Errorf("%s: Generate accepted disallowed permissions key", tc.name)
+		}
+		envVars, err := m.RelayEnv(tc.upstream, "http://127.0.0.1:41001", "relay-tok-99")
+		if err != nil {
+			t.Fatalf("%s: RelayEnv failed: %v", tc.name, err)
+		}
+		if envVars[tc.wantBaseEnv] != tc.wantBaseVal || envVars[tc.wantKeyEnv] != "relay-tok-99" {
+			t.Errorf("%s: RelayEnv = %v, want %s=%q %s=relay-tok-99", tc.name, envVars, tc.wantBaseEnv, tc.wantBaseVal, tc.wantKeyEnv)
+		}
+	}
+}

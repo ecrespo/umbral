@@ -1,10 +1,19 @@
 package domain
 
+// Upstream auth header schemes supported by the Model Relay (REQ-SBX-009).
+const (
+	AuthSchemeBearer    = "bearer"
+	AuthSchemeAnthropic = "anthropic"
+	AuthSchemeGoogle    = "google"
+)
+
 // Upstream is the one model endpoint a hosted thread's relay forwards to (REQ-SBX-009, delta
-// `2026-11-model-relay` decision 1): the provider of `models.toml` and its base URL.
+// `2026-11-model-relay` decision 1, amended by delta `2026-12-acp-agents-auth-ui`): the
+// provider of `models.toml`, its base URL, and its upstream auth header scheme.
 type Upstream struct {
-	Provider string
-	BaseURL  string
+	Provider   string
+	BaseURL    string
+	AuthScheme string
 }
 
 // Egress is one request a relay forwarded to an endpoint off the machine (REQ-SBX-009,

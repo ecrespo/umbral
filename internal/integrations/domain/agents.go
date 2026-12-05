@@ -182,6 +182,11 @@ func Builtins() []Manifest {
 			Executables: []string{"goose"},
 		},
 		{
+			Name: "grok", DisplayName: "Grok CLI", StateSource: AgentStateACP,
+			Executables: []string{"grok"},
+			Argv:        []string{`^\S*node\S*\s+\S*(@xai/grok|/grok(\s|$))`},
+		},
+		{
 			Name: "opencode", DisplayName: "OpenCode", StateSource: AgentStateACP,
 			Executables: []string{"opencode"},
 			Argv:        []string{`^\S*node\S*\s+\S*(opencode-ai/|/opencode(\s|$))`},

@@ -62,6 +62,16 @@ type fakeDaemon struct {
 	handBacks []string
 	// subscribed are the sessions session.subscribe was called for, in order.
 	subscribed []string
+
+	authStatusFn   func() ([]ports.ProviderAuth, error)
+	setKeyFn       func(string, string) error
+	delKeyFn       func(string) error
+	startOAuthFn   func(string) (ports.OAuthFlow, error)
+	pollOAuthFn    func(string) (ports.OAuthFlow, error)
+	cancelOAuthFn  func(string) error
+	logoutFn       func(string) error
+	testProviderFn func(string) (ports.ProviderTestResult, error)
+	reloadCfgFn    func() error
 }
 
 func newFakeDaemon() *fakeDaemon {
