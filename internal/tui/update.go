@@ -32,7 +32,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 
 	case "ctrl+t":
-		return m, m.openTabCmd()
+		return m, tea.Batch(m.dismissWelcome(), m.openTabCmd())
 
 	case "ctrl+n":
 		if len(m.tabs) > 0 {
@@ -42,7 +42,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "ctrl+s":
-		return m, m.split()
+		return m, tea.Batch(m.dismissWelcome(), m.split())
 
 	case "ctrl+o":
 		if t := m.focusedTab(); t != nil && len(t.panes) > 0 {
@@ -53,7 +53,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "ctrl+b":
 		m.showBlocks = !m.showBlocks
-		cmds := []tea.Cmd{m.resize(m.width, m.height)}
+		cmds := []tea.Cmd{m.dismissWelcome(), m.resize(m.width, m.height)}
 		if m.showBlocks {
 			cmds = append(cmds, m.loadBlocksForFocus())
 		}
@@ -67,7 +67,23 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "ctrl+space":
 		// REQ-TUI-002. A terminal sends ctrl+space as NUL, which Bubble Tea names this way.
+		m.showWelcome = false
 		return m, m.toggleMode()
+
+	case keyAltM:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(func() tea.Cmd { return m.openModelsView("") })
+		}
+
+	case keyAltP:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openProvidersView)
+		}
+
+	case keyAltT:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openTracesView)
+		}
 
 	case "alt+a":
 		// Only where there is a block to attach: elsewhere it is the shell's ESC a.
@@ -95,6 +111,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if data := keyBytes(msg); len(data) > 0 {
+		if msg.String() == keyEnter && m.showWelcome {
+			return m, tea.Batch(m.dismissWelcome(), m.inputCmd(p.sessionID, data))
+		}
 		return m, m.inputCmd(p.sessionID, data)
 	}
 	return m, nil

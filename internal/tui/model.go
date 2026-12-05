@@ -47,6 +47,15 @@ type Model struct {
 
 	// showBlocks toggles the block list column.
 	showBlocks bool
+	// richChrome turns on ANSI-styled Umbral chrome, vertical dividers, and the startup
+	// welcome banner (enabled by cmd/umbral-tui unless NO_COLOR is set).
+	richChrome bool
+	// showWelcome renders the startup Umbral arch logo banner until the first command or panel open.
+	showWelcome bool
+	// hostOS caches the host OS/architecture label for the welcome banner and agent panel.
+	hostOS string
+	// selectedModel holds the active provider/model (e.g. "ollama/gpt-oss:20b").
+	selectedModel string
 
 	// agent is the agent panel (agent.go).
 	agent agentPanel
@@ -125,6 +134,7 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 		daemon:  daemon,
 		screens: screens,
 		focus:   &focusOrder{},
+		hostOS:  detectHostOS(),
 		// A sensible size until the terminal reports its own, so the first session is
 		// created with something valid rather than 0x0.
 		width:  80,
@@ -132,9 +142,25 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 	}
 }
 
+// SetRichChrome enables or disables Umbral's styled ANSI chrome, vertical column dividers,
+// and startup threshold-arch welcome banner. cmd/umbral-tui enables this by default unless
+// NO_COLOR is set.
+func (m *Model) SetRichChrome(on bool) {
+	m.richChrome = on
+	m.showWelcome = on
+}
+
 // Init opens the first session and starts listening for daemon events.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.openTabCmd(), m.waitForEvent(), m.loadApprovalsCmd(), m.loadExtensionsCmd(), m.loadThreadsCmd(), m.loadPluginKeysCmd())
+	return tea.Batch(
+		m.openTabCmd(),
+		m.waitForEvent(),
+		m.loadApprovalsCmd(),
+		m.loadExtensionsCmd(),
+		m.loadThreadsCmd(),
+		m.loadPluginKeysCmd(),
+		m.loadDefaultModelCmd(),
+	)
 }
 
 // Update is the single place the model changes.
@@ -237,6 +263,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case traceAnnotatedMsg:
 		return m, m.traceAnnotated(msg)
 
+	case modelsLoadedMsg:
+		m.modelsLoaded(msg)
+		return m, nil
+
+	case defaultModelLoadedMsg:
+		m.defaultModelLoaded(msg)
+		return m, nil
+
+	case modelSelectedMsg:
+		m.modelSelected(msg)
+		return m, nil
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil
@@ -257,36 +295,124 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.agent.mode {
 			m.paste(msg.Content)
+			return m, nil
+		}
+		if msg.Content == "" {
+			return m, nil
+		}
+		pasted := []byte("\x1b[200~" + msg.Content + "\x1b[201~")
+		if m.held != nil {
+			return m, m.inputCmd(m.held.sessionID, pasted)
+		}
+		if p := m.focusedPane(); p != nil && !p.exited {
+			return m, m.inputCmd(p.sessionID, pasted)
 		}
 		return m, nil
 	}
 	return m, nil
 }
 
-// View draws the frame: the tab bar, the panes side by side, the block list if it is open,
-// and the status line.
+// View draws the frame: the tab bar (styled when richChrome is on), optional startup
+// welcome logo banner, panes + block list + agent panel, and the status bar.
 func (m *Model) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
 	}
 
 	var b strings.Builder
-	b.WriteString(m.renderTabBar())
+	if m.richChrome {
+		b.WriteString(m.renderStyledTabBar())
+	} else {
+		b.WriteString(m.renderTabBar())
+	}
 	b.WriteByte('\n')
+
+	if m.welcomeHeight() > 0 {
+		for _, line := range m.renderWelcomeBanner() {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+	}
 
 	body := m.renderBody()
 	b.WriteString(body)
 	if !strings.HasSuffix(body, "\n") {
 		b.WriteByte('\n')
 	}
-	b.WriteString(m.renderStatus())
+	if m.richChrome {
+		b.WriteString(m.renderStyledStatusBar())
+	} else {
+		b.WriteString(m.renderStatus())
+	}
 
 	v := tea.NewView(b.String())
-	// The alternate screen, so quitting leaves the shell's scrollback as it was rather
-	// than strewn with a session's output. It is a property of the view in Bubble Tea v2
-	// rather than a program option.
 	v.AltScreen = true
+	v.Cursor = m.viewCursor()
+	v.WindowTitle = m.windowTitle()
 	return v
+}
+
+func (m *Model) dismissWelcome() tea.Cmd {
+	if !m.showWelcome {
+		return nil
+	}
+	m.showWelcome = false
+	return m.resize(m.width, m.height)
+}
+
+func (m *Model) viewCursor() *tea.Cursor {
+	topRows := 1 + m.welcomeHeight()
+	t := m.focusedTab()
+	if t == nil || len(t.panes) == 0 {
+		return nil
+	}
+	// Offset to the right of all tab panes (+ optional block list).
+	rightX := 0
+	for i, p := range t.panes {
+		if i > 0 {
+			rightX++
+		}
+		rightX += int(p.size.Cols)
+	}
+	if m.showBlocks {
+		rightX += 1 + blockListWidth
+	}
+	if m.held != nil {
+		if m.held.screen == nil {
+			return nil
+		}
+		cx, cy, err := m.held.screen.Cursor()
+		if err != nil {
+			return nil
+		}
+		x := rightX + 1 + clamp(int(cx), 0, max(int(m.held.size.Cols)-1, 0))
+		y := topRows + clamp(int(cy), 0, max(int(m.held.size.Rows)-1, 0))
+		return tea.NewCursor(x, y)
+	}
+	if m.agent.mode && m.agent.open {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil {
+			return nil
+		}
+		agentX := rightX + 1
+		inputCol := min(2+len(m.agent.input), max(m.agentPanelWidth()-1, 0))
+		y := topRows + max(m.bodyHeight()-1, 0)
+		return tea.NewCursor(agentX+inputCol, y)
+	}
+	p := m.focusedPane()
+	if p == nil || p.screen == nil || p.exited {
+		return nil
+	}
+	paneX := 0
+	for i := 0; i < t.focused && i < len(t.panes); i++ {
+		paneX += int(t.panes[i].size.Cols) + 1
+	}
+	cx, cy, err := p.screen.Cursor()
+	if err != nil {
+		return nil
+	}
+	x := paneX + clamp(int(cx), 0, max(int(p.size.Cols)-1, 0))
+	y := topRows + clamp(int(cy), 0, max(int(p.size.Rows)-1, 0))
+	return tea.NewCursor(x, y)
 }
 
 // CurrentTab reports which tab has focus. It exists for the tests, which have no screen to
@@ -371,8 +497,8 @@ func (m *Model) paneSize(paneCount int) sessdomain.Size {
 		// One column of separator between the panes.
 		width = (width - (paneCount - 1)) / paneCount
 	}
-	// The tab bar and the status line each take a row.
-	height := m.height - 2
+	// The tab bar, optional welcome banner, and status line reserve vertical rows.
+	height := m.bodyHeight()
 
 	return clampSize(width, height)
 }
@@ -444,27 +570,50 @@ func (m *Model) renderTabBar() string {
 	return b.String()
 }
 
-// renderBody puts the panes side by side and the block list beside them.
+// renderBody puts the panes side by side, the block list and the agent panel beside them.
 func (m *Model) renderBody() string {
+	bh := m.bodyHeight()
 	t := m.focusedTab()
 	if t == nil || len(t.panes) == 0 {
-		return "starting a session…"
+		return strings.Join(padTo([]string{"starting a session…"}, bh), "\n")
 	}
 
-	columns := make([][]string, 0, len(t.panes)+1)
+	columns := make([][]string, 0, len(t.panes)+2)
+	widths := make([]int, 0, len(t.panes)+2)
+	focusCol := t.focused
 	for _, p := range t.panes {
 		columns = append(columns, m.renderPane(p))
+		widths = append(widths, int(p.size.Cols))
 	}
 	if m.showBlocks {
-		columns = append(columns, m.renderBlockList())
+		bl := m.renderBlockList()
+		if m.richChrome {
+			bl = styleBlockRows(bl, blockListWidth)
+		}
+		columns = append(columns, bl)
+		widths = append(widths, blockListWidth)
 	}
 	switch {
 	case m.held != nil:
+		focusCol = len(columns)
 		columns = append(columns, m.renderHeld())
+		widths = append(widths, m.agentPanelWidth())
 	case m.agent.open:
-		columns = append(columns, m.renderAgentPanel(m.height-2))
+		if m.agent.mode {
+			focusCol = len(columns)
+		}
+		aw := m.agentPanelWidth()
+		ap := m.renderAgentPanel(bh)
+		if m.richChrome {
+			ap = styleAgentRows(ap, aw)
+		}
+		columns = append(columns, ap)
+		widths = append(widths, aw)
 	}
-	return joinColumns(columns, m.height-2)
+	if m.richChrome {
+		return joinStyledColumns(columns, widths, bh, focusCol)
+	}
+	return joinColumns(columns, bh)
 }
 
 func (m *Model) renderPane(p *pane) []string {
@@ -523,8 +672,8 @@ func (m *Model) renderStatus() string {
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "ctrl+t new tab · ctrl+n next tab · ctrl+s split · ctrl+o next pane · " +
-		"ctrl+b blocks · ctrl+p/ctrl+g prev/next block · alt+a attach the block · ctrl+space agent · ctrl+q quit"
+	return "ctrl+space agent · alt+m models · alt+p providers · alt+t traces · " +
+		"ctrl+b blocks · ctrl+s split · ctrl+t tab · ctrl+o pane · ctrl+q quit"
 }
 
 // joinColumns places rendered columns side by side, separated by a single space, and pads

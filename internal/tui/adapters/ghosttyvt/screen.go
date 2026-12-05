@@ -13,6 +13,7 @@ package ghosttyvt
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -41,9 +42,12 @@ const (
 // because the type is exported and because the day someone renders from a second
 // goroutine, the failure would be memory corruption rather than a test failure.
 type Screen struct {
-	mu   sync.Mutex
-	term *libghostty.Terminal
-	size sessdomain.Size
+	mu    sync.Mutex
+	term  *libghostty.Terminal
+	state *libghostty.RenderState
+	rows  *libghostty.RenderStateRowIterator
+	cells *libghostty.RenderStateRowCells
+	size  sessdomain.Size
 }
 
 // New builds a screen of the given size. It satisfies ports.ScreenFactory.
@@ -51,11 +55,21 @@ func New(size sessdomain.Size) (ports.Screen, error) {
 	if err := size.Validate(); err != nil {
 		return nil, err
 	}
-	term, err := newTerminal(size)
-	if err != nil {
+	s := &Screen{size: size}
+	var err error
+	if s.term, err = newTerminal(size); err != nil {
 		return nil, err
 	}
-	return &Screen{term: term, size: size}, nil
+	if s.state, err = libghostty.NewRenderState(); err == nil {
+		if s.rows, err = libghostty.NewRenderStateRowIterator(); err == nil {
+			s.cells, err = libghostty.NewRenderStateRowCells()
+		}
+	}
+	if err != nil {
+		s.release()
+		return nil, fmt.Errorf("ghosttyvt: create render state: %w", err)
+	}
+	return s, nil
 }
 
 func newTerminal(size sessdomain.Size) (*libghostty.Terminal, error) {
@@ -105,40 +119,39 @@ func (s *Screen) Resize(size sessdomain.Size) error {
 	return nil
 }
 
-// Lines renders the visible screen, one entry per row.
+// Lines renders the visible screen, one entry per row, preserving ANSI SGR colors and
+// text attributes via libghostty's RenderState while keeping plain unstyled rows free of
+// escape codes. Every styled row ends with SGR reset (`\x1b[0m`) so color never bleeds
+// into adjacent TUI columns.
 //
 // It returns exactly size.Rows entries, padding with empty strings, so the caller can
-// place a pane without counting. Trailing blank rows are what an empty terminal is made
-// of, and a caller that had to distinguish "no line" from "blank line" would get it wrong
-// at the bottom of every screen.
+// place a pane without counting.
 func (s *Screen) Lines() ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.term == nil {
 		return nil, fmt.Errorf("ghosttyvt: read a closed screen")
 	}
-
-	// Trim is off: it would collapse the blank rows this function has to report, and the
-	// caller needs the screen's shape, not its content.
-	formatter, err := libghostty.NewFormatter(s.term,
-		libghostty.WithFormatterFormat(libghostty.FormatterFormatPlain),
-		libghostty.WithFormatterTrim(false),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("ghosttyvt: create the formatter: %w", err)
+	if err := s.state.Update(s.term); err != nil {
+		return nil, fmt.Errorf("ghosttyvt: update render state: %w", err)
 	}
-	defer formatter.Close()
-
-	out, err := formatter.FormatString()
-	if err != nil {
-		return nil, fmt.Errorf("ghosttyvt: render the screen: %w", err)
+	if err := s.state.RowIterator(s.rows); err != nil {
+		return nil, fmt.Errorf("ghosttyvt: iterate rows: %w", err)
 	}
 
 	rows := int(s.size.Rows)
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	lines := make([]string, 0, rows)
+	for s.rows.Next() {
+		line, err := s.renderRow()
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	if err := s.state.Clean(); err != nil {
+		return nil, fmt.Errorf("ghosttyvt: clean render state: %w", err)
+	}
 
-	// The formatter renders the scrollback as well, and a pane shows the screen. The
-	// visible rows are the last ones.
 	if len(lines) > rows {
 		lines = lines[len(lines)-rows:]
 	}
@@ -146,6 +159,152 @@ func (s *Screen) Lines() ([]string, error) {
 		lines = append(lines, "")
 	}
 	return lines, nil
+}
+
+type cellStyle struct {
+	fg, bg       libghostty.ColorRGB
+	hasFg, hasBg bool
+	bold         bool
+	faint        bool
+	italic       bool
+	underline    bool
+	inverse      bool
+	strike       bool
+}
+
+func (c cellStyle) isZero() bool { return c == (cellStyle{}) }
+
+func (c cellStyle) sgr() string {
+	if c.isZero() {
+		return "\x1b[0m"
+	}
+	var b strings.Builder
+	b.WriteString("\x1b[0")
+	if c.bold {
+		b.WriteString(";1")
+	}
+	if c.faint {
+		b.WriteString(";2")
+	}
+	if c.italic {
+		b.WriteString(";3")
+	}
+	if c.underline {
+		b.WriteString(";4")
+	}
+	if c.inverse {
+		b.WriteString(";7")
+	}
+	if c.strike {
+		b.WriteString(";9")
+	}
+	if c.hasFg {
+		b.WriteString(";38;2;")
+		b.WriteString(strconv.Itoa(int(c.fg.R)))
+		b.WriteByte(';')
+		b.WriteString(strconv.Itoa(int(c.fg.G)))
+		b.WriteByte(';')
+		b.WriteString(strconv.Itoa(int(c.fg.B)))
+	}
+	if c.hasBg {
+		b.WriteString(";48;2;")
+		b.WriteString(strconv.Itoa(int(c.bg.R)))
+		b.WriteByte(';')
+		b.WriteString(strconv.Itoa(int(c.bg.G)))
+		b.WriteByte(';')
+		b.WriteString(strconv.Itoa(int(c.bg.B)))
+	}
+	b.WriteByte('m')
+	return b.String()
+}
+
+type styledRun struct {
+	style cellStyle
+	text  string
+}
+
+func (s *Screen) renderRow() (string, error) {
+	if err := s.rows.Cells(s.cells); err != nil {
+		return "", fmt.Errorf("ghosttyvt: read cells: %w", err)
+	}
+	var (
+		runs []styledRun
+		text []byte
+		cur  cellStyle
+		st   libghostty.RenderCellStyle
+	)
+	flush := func() {
+		if len(text) > 0 {
+			runs = append(runs, styledRun{style: cur, text: string(text)})
+			text = text[:0]
+		}
+	}
+	for s.cells.Next() {
+		if raw, err := s.cells.Raw(); err == nil {
+			if w, err := raw.Wide(); err == nil && (w == libghostty.CellWideSpacerTail || w == libghostty.CellWideSpacerHead) {
+				continue
+			}
+		}
+		if err := s.cells.StyleInto(&st); err != nil {
+			return "", fmt.Errorf("ghosttyvt: cell style: %w", err)
+		}
+		next := cellStyle{
+			fg:        st.Foreground,
+			bg:        st.Background,
+			hasFg:     st.HasForeground,
+			hasBg:     st.HasBackground,
+			bold:      st.Bold,
+			faint:     st.Faint,
+			italic:    st.Italic,
+			underline: st.Underline,
+			inverse:   st.Inverse,
+			strike:    st.Strikethrough,
+		}
+		if next != cur {
+			flush()
+			cur = next
+		}
+		n := len(text)
+		var err error
+		if text, err = s.cells.AppendGraphemes(text); err != nil {
+			return "", fmt.Errorf("ghosttyvt: cell text: %w", err)
+		}
+		if len(text) == n {
+			text = append(text, ' ')
+		}
+	}
+	flush()
+
+	// Trim trailing unstyled spaces while preserving styled background fills.
+	for len(runs) > 0 {
+		last := &runs[len(runs)-1]
+		if !last.style.isZero() {
+			break
+		}
+		last.text = strings.TrimRight(last.text, " ")
+		if last.text == "" {
+			runs = runs[:len(runs)-1]
+		} else {
+			break
+		}
+	}
+	if len(runs) == 0 {
+		return "", nil
+	}
+
+	var b strings.Builder
+	active := cellStyle{}
+	for _, r := range runs {
+		if r.style != active {
+			b.WriteString(r.style.sgr())
+			active = r.style
+		}
+		b.WriteString(r.text)
+	}
+	if !active.isZero() {
+		b.WriteString("\x1b[0m")
+	}
+	return b.String(), nil
 }
 
 // Reset empties the screen and its scrollback by building a fresh terminal of the same
@@ -203,14 +362,29 @@ func (s *Screen) AtPrompt() (bool, error) {
 	return at, nil
 }
 
-// Close releases the terminal. Calling it twice is not an error.
+// Close releases the terminal and its render state. Calling it twice is not an error.
 func (s *Screen) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.term == nil {
-		return nil
-	}
-	s.term.Close()
-	s.term = nil
+	s.release()
 	return nil
+}
+
+func (s *Screen) release() {
+	if s.cells != nil {
+		s.cells.Close()
+		s.cells = nil
+	}
+	if s.rows != nil {
+		s.rows.Close()
+		s.rows = nil
+	}
+	if s.state != nil {
+		s.state.Close()
+		s.state = nil
+	}
+	if s.term != nil {
+		s.term.Close()
+		s.term = nil
+	}
 }

@@ -22,6 +22,9 @@ import (
 // Key names routed across the panel, shell, and providers view.
 const (
 	keyEsc       = "esc"
+	keyAltM      = "alt+m"
+	keyAltP      = "alt+p"
+	keyAltT      = "alt+t"
 	keyUp        = "up"
 	keyDown      = "down"
 	keyEnter     = "enter"
@@ -113,6 +116,8 @@ type agentPanel struct {
 	providers *providersView
 	// traces is the open Trace Inspector overlay (alt+t), nil when closed (traces.go).
 	traces *tracesView
+	// models is the open Provider & Model picker overlay (alt+m), nil when closed (models.go).
+	models *modelsView
 }
 
 type outgoing struct {
@@ -188,6 +193,22 @@ func (m *Model) toggleMode() tea.Cmd {
 		return tea.Batch(m.resize(m.width, m.height), m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
 	}
 	return nil
+}
+
+// openAgentOverlay opens the agent panel directly onto an overlay (models, providers, traces)
+// from shell mode, dismissing the welcome banner and resizing panes cleanly.
+func (m *Model) openAgentOverlay(openFn func() tea.Cmd) tea.Cmd {
+	m.showWelcome = false
+	m.agent.mode = true
+	wasOpen := m.agent.open
+	m.agent.open = true
+	cmds := []tea.Cmd{openFn()}
+	if !wasOpen {
+		cmds = append(cmds, m.resize(m.width, m.height), m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
+	} else {
+		cmds = append(cmds, m.resize(m.width, m.height))
+	}
+	return tea.Batch(cmds...)
 }
 
 // closePanel hides the panel and gives the keyboard back to the shell.
@@ -288,11 +309,16 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.traces != nil {
 		return m.handleTracesKey(msg)
 	}
+	if a.models != nil {
+		return m.handleModelsKey(msg)
+	}
 
 	switch key {
-	case "alt+p":
+	case keyAltM:
+		return m.openModelsView("")
+	case keyAltP:
 		return m.openProvidersView()
-	case "alt+t":
+	case keyAltT:
 		return m.openTracesView()
 	case "ctrl+w":
 		return m.nextHeldServer()
@@ -1040,6 +1066,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 	header := "agent · " + state
 	if a.threadID != "" {
 		header += " · " + a.threadID
+	} else if m.selectedModel != "" {
+		header += " · " + oneLine(m.selectedModel)
 	}
 
 	var approval, diff, keys []string
@@ -1108,6 +1136,10 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderProvidersLines(width, room)
 	case a.traces != nil:
 		body = m.renderTracesLines(width, room)
+	case a.models != nil:
+		body = m.renderModelsLines(width, room)
+	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
+		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:
 		body = body[len(body)-room:]
 	}

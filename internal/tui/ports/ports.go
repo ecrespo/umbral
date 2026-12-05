@@ -175,6 +175,26 @@ type ProviderAuth struct {
 	Reason        string
 }
 
+// ModelInfo is one discovered model entry returned by `model.list` (API Spec §5.26).
+type ModelInfo struct {
+	ID            string
+	Provider      string
+	Local         bool
+	Health        string
+	Reason        string
+	ContextWindow int64
+}
+
+// ModelSelector is an optional Daemon capability for listing discovered models, inspecting
+// the default routed model, and selecting a provider/model for the active or next thread
+// (`model.list`, `model.route`, `thread.create`, `thread.update`, REQ-AGT-010, REQ-LLM-002).
+type ModelSelector interface {
+	Models(ctx context.Context, refresh bool) ([]ModelInfo, error)
+	DefaultModel(ctx context.Context) (string, error)
+	CreateThreadWithModel(ctx context.Context, cwd, workspaceID, model string) (string, error)
+	SetThreadModel(ctx context.Context, threadID, model string) error
+}
+
 // OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
 type OAuthFlow struct {
 	FlowID          string

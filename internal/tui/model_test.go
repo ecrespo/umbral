@@ -76,6 +76,11 @@ type fakeDaemon struct {
 	traceListFn     func() ([]ports.TraceTurn, error)
 	traceGetFn      func(string) (ports.TraceDetail, error)
 	traceAnnotateFn func(string, string, *float64, string) (ports.TraceAnnotation, error)
+
+	modelsList    []ports.ModelInfo
+	defaultModel  string
+	createdModels []string
+	updatedModels []string
 }
 
 func newFakeDaemon() *fakeDaemon {

@@ -127,7 +127,7 @@ func (m *Model) handleProvidersKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	switch key {
-	case keyEsc, "alt+p":
+	case keyEsc, keyAltP:
 		m.closeProvidersView()
 		return nil
 	case keyUp:
@@ -173,6 +173,11 @@ func (m *Model) handleProvidersKey(msg tea.KeyPressMsg) tea.Cmd {
 		p.activeFlow = nil
 		p.note = "cancelling OAuth login..."
 		return m.cancelProviderOAuthCmd(flowID)
+	case "m":
+		if cur, ok := m.currentProvider(); ok {
+			return m.openModelsView(cur.ProviderID)
+		}
+		return m.openModelsView("")
 	case "t":
 		cur, ok := m.currentProvider()
 		if !ok {
@@ -427,7 +432,7 @@ func (m *Model) renderProvidersLines(width, room int) []string {
 		return nil
 	}
 	lines := []string{
-		truncate("Providers & Auth  [k:key l:oauth t:test d:logout r:reload esc:close]", width),
+		truncate("Providers & Auth  [k:key l:oauth m:models t:test d:logout r:reload esc:close]", width),
 	}
 	if p.loading {
 		lines = append(lines, truncate("loading providers...", width))

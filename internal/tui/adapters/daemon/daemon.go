@@ -217,9 +217,18 @@ func (d *Daemon) Blocks(ctx context.Context, sessionID string, limit int) ([]ses
 
 // CreateThread starts a thread in cwd, in workspaceID unless it is "" (API Spec §5.19).
 func (d *Daemon) CreateThread(ctx context.Context, cwd, workspaceID string) (string, error) {
+	return d.CreateThreadWithModel(ctx, cwd, workspaceID, "")
+}
+
+// CreateThreadWithModel starts a thread in cwd with an optional explicit provider/model
+// override (API Spec §5.19, REQ-AGT-010).
+func (d *Daemon) CreateThreadWithModel(ctx context.Context, cwd, workspaceID, model string) (string, error) {
 	params := map[string]any{"cwd": cwd}
 	if workspaceID != "" {
 		params["workspace"] = workspaceID
+	}
+	if model != "" {
+		params["model"] = model
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -228,6 +237,64 @@ func (d *Daemon) CreateThread(ctx context.Context, cwd, workspaceID string) (str
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// SetThreadModel switches an existing thread's model for the next turn (API Spec §5.23, REQ-AGT-010).
+func (d *Daemon) SetThreadModel(ctx context.Context, threadID, model string) error {
+	params := map[string]any{paramThreadID: threadID, "model": model}
+	var out map[string]any
+	return d.current().Call(ctx, "thread.update", params, &out)
+}
+
+// Models returns the daemon's discovered model catalog (`model.list`, API Spec §5.26).
+func (d *Daemon) Models(ctx context.Context, refresh bool) ([]ports.ModelInfo, error) {
+	var out struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Provider string `json:"provider"`
+			Local    bool   `json:"local"`
+			Health   string `json:"health"`
+			Reason   string `json:"reason"`
+			Caps     struct {
+				ContextWindow int64 `json:"context_window"`
+			} `json:"caps"`
+		} `json:"items"`
+	}
+	if err := d.current().Call(ctx, "model.list", map[string]any{"refresh": refresh}, &out); err != nil {
+		return nil, err
+	}
+	items := make([]ports.ModelInfo, 0, len(out.Items))
+	for _, m := range out.Items {
+		items = append(items, ports.ModelInfo{
+			ID:            m.ID,
+			Provider:      m.Provider,
+			Local:         m.Local,
+			Health:        m.Health,
+			Reason:        m.Reason,
+			ContextWindow: m.Caps.ContextWindow,
+		})
+	}
+	return items, nil
+}
+
+// DefaultModel queries `model.route` for the default `code` class and returns the top kept
+// candidate (API Spec §5.40). Returns "" when no candidate is configured.
+func (d *Daemon) DefaultModel(ctx context.Context) (string, error) {
+	var out struct {
+		Candidates []struct {
+			ModelID string `json:"model_id"`
+			Kept    bool   `json:"kept"`
+		} `json:"candidates"`
+	}
+	if err := d.current().Call(ctx, "model.route", map[string]any{"class": "code"}, &out); err != nil {
+		return "", err
+	}
+	for _, c := range out.Candidates {
+		if c.Kept && c.ModelID != "" {
+			return c.ModelID, nil
+		}
+	}
+	return "", nil
 }
 
 // Threads reads the focused workspace and every thread from one `session.snapshot` (API Spec

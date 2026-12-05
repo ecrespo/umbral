@@ -134,7 +134,7 @@ func (m *Model) handleTracesKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch msg.String() {
-	case keyEsc, "alt+t":
+	case keyEsc, keyAltT:
 		m.closeTracesView()
 		return nil
 	case keyUp, "k":

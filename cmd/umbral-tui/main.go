@@ -107,6 +107,9 @@ func run(args []string, stderr *os.File) int {
 	// this side of the socket, and it is the daemon's own so the two cannot disagree
 	// about what the byte stream means.
 	model := tui.New(d, screens)
+	if os.Getenv("NO_COLOR") == "" {
+		model.SetRichChrome(true)
+	}
 
 	p := tea.NewProgram(model, tea.WithContext(ctx))
 	if _, err := p.Run(); err != nil {
