@@ -99,6 +99,11 @@ type agentPanel struct {
 	queued *outgoing
 
 	input []rune
+	// promptHistory stores sent user prompts for readline-style up/down recall.
+	promptHistory []string
+	histActive    bool
+	histIdx       int
+	histDraft     []rune
 
 	// approvals are every thread's, answered oldest first, one chord each. answered keeps
 	// what was answered here, so a late approval.list cannot bring one back.
@@ -329,12 +334,25 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case keyUp:
+		if len(a.promptHistory) > 0 {
+			m.historyStep(-1)
+			return nil
+		}
 		return m.selectThread(-1)
 	case keyDown:
+		if a.histActive {
+			m.historyStep(+1)
+			return nil
+		}
+		return m.selectThread(+1)
+	case "alt+up":
+		return m.selectThread(-1)
+	case "alt+down":
 		return m.selectThread(+1)
 	case keyEnter:
 		return m.sendInput()
 	case keyBackspace:
+		a.histActive, a.histDraft = false, nil
 		if n := len(a.input); n > 0 {
 			a.input = a.input[:n-1]
 		}
@@ -344,6 +362,7 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.cancelTurn()
 		}
 		a.input = nil
+		a.histActive, a.histDraft = false, nil
 		return nil
 	case keyEsc:
 		if a.trust != nil {
@@ -352,23 +371,58 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if len(a.input) > 0 {
 			a.input = nil
+			a.histActive, a.histDraft = false, nil
 			return nil
 		}
 		return m.closePanel()
 	case "space":
+		a.histActive, a.histDraft = false, nil
 		a.input = append(a.input, ' ')
 		return nil
 	}
 	if text := tea.Key(msg).Text; text != "" {
+		a.histActive, a.histDraft = false, nil
 		a.input = append(a.input, []rune(text)...)
 	}
 	return nil
+}
+
+// historyStep walks backward (delta < 0) or forward (delta > 0) through sent prompts,
+// preserving any unsent draft so pressing down past the newest prompt restores it.
+func (m *Model) historyStep(delta int) {
+	a := &m.agent
+	if len(a.promptHistory) == 0 {
+		return
+	}
+	if delta < 0 {
+		if !a.histActive {
+			a.histDraft = append([]rune(nil), a.input...)
+			a.histActive = true
+			a.histIdx = len(a.promptHistory) - 1
+		} else if a.histIdx > 0 {
+			a.histIdx--
+		}
+		a.input = []rune(a.promptHistory[a.histIdx])
+		return
+	}
+	if !a.histActive {
+		return
+	}
+	if a.histIdx < len(a.promptHistory)-1 {
+		a.histIdx++
+		a.input = []rune(a.promptHistory[a.histIdx])
+		return
+	}
+	a.histActive = false
+	a.input = append([]rune(nil), a.histDraft...)
+	a.histDraft = nil
 }
 
 // paste is text pasted in agent mode: one line of the input, without the control
 // characters a clipboard can carry.
 func (m *Model) paste(text string) {
 	text = strings.ReplaceAll(sanitize(text), "\n", " ")
+	m.agent.histActive, m.agent.histDraft = false, nil
 	m.agent.input = append(m.agent.input, []rune(text)...)
 }
 
@@ -384,6 +438,10 @@ func (m *Model) sendInput() tea.Cmd {
 		return nil
 	}
 	out := outgoing{text: text, attachments: parseAttachments(text)}
+	if len(a.promptHistory) == 0 || a.promptHistory[len(a.promptHistory)-1] != text {
+		a.promptHistory = append(a.promptHistory, text)
+	}
+	a.histActive, a.histDraft = false, nil
 	a.input = nil
 	a.entries = append(a.entries, entry{kind: entryUser, text: text})
 	a.running = true
@@ -1096,7 +1154,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	if a.mode {
 		input = append(input, wrap("> "+string(a.input)+"█", width)...)
 	} else {
-		input = append(input, "ctrl+space to type here")
+		input = append(input, "f2 / ctrl+space to type here")
 	}
 
 	// The approval takes what the header, its keys and the input leave, keeping its head:

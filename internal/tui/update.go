@@ -65,8 +65,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+g":
 		return m, m.jumpBlock(+1)
 
-	case "ctrl+space":
+	case "ctrl+space", "ctrl+@", "f2":
 		// REQ-TUI-002. A terminal sends ctrl+space as NUL, which Bubble Tea names this way.
+		// ctrl+@ covers emulators that decode NUL as ctrl+@, and f2 is an always-reachable
+		// fallback when desktop or input-method hotkeys (e.g. IBus/Wayland) swallow ctrl+space.
 		m.showWelcome = false
 		return m, m.toggleMode()
 

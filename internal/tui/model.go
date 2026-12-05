@@ -664,15 +664,15 @@ func (m *Model) renderStatus() string {
 		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
 	}
 	if m.agent.mode {
-		return "agent mode · enter send · ctrl+c stop the turn · esc close · ctrl+space back to the shell"
+		return "agent mode · ↑/↓ history · alt+↑/↓ thread · ctrl+c stop · esc close · f2/ctrl+space shell"
 	}
 	if len(m.agent.approvals) > 0 {
-		return "the agent is waiting for an approval: ctrl+space, then ctrl+y or ctrl+x"
+		return "the agent is waiting for an approval: f2/ctrl+space, then ctrl+y or ctrl+x"
 	}
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "ctrl+space agent · alt+m models · alt+p providers · alt+t traces · " +
+	return "f2/ctrl+space agent · alt+m models · alt+p providers · alt+t traces · " +
 		"ctrl+b blocks · ctrl+s split · ctrl+t tab · ctrl+o pane · ctrl+q quit"
 }
 

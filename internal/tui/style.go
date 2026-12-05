@@ -213,7 +213,7 @@ func (m *Model) renderWelcomeBanner() []string {
 	)
 	r4 := row(
 		"       ",
-		fgGold+"ctrl+space"+sgrReset+fgMuted+" agent · "+
+		fgGold+"f2/ctrl+space"+sgrReset+fgMuted+" agent · "+
 			fgGold+"alt+m"+sgrReset+fgMuted+" models · "+
 			fgGold+"alt+p"+sgrReset+fgMuted+" providers · "+
 			fgGold+"alt+t"+sgrReset+fgMuted+" traces · "+

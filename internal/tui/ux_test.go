@@ -213,3 +213,88 @@ func TestModelPickerSwitchesProviderAndModel_REQ_AGT_010(t *testing.T) {
 		t.Fatalf("updatedModels = %v, want [gemini/gemini-2.5-flash]", updated)
 	}
 }
+
+// TestF2AndCtrlAtToggleAgentMode_REQ_TUI_002 verifies that f2 and ctrl+@ reliably toggle
+// between shell mode and agent mode both when opening the panel and when the panel is already
+// open on screen (fallback for terminals/input-methods that swallow ctrl+space).
+func TestF2AndCtrlAtToggleAgentMode_REQ_TUI_002(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.openSession()
+
+	f2 := tea.KeyPressMsg{Code: tea.KeyF2}
+	ctrlAt := tea.KeyPressMsg{Code: '@', Mod: tea.ModCtrl}
+
+	h.step(f2)
+	if !h.m.AgentMode() || !h.m.AgentPanelOpen() {
+		t.Fatal("f2 did not open agent mode from shell")
+	}
+	h.step(f2)
+	if h.m.AgentMode() || !h.m.AgentPanelOpen() {
+		t.Fatal("f2 did not return to shell while keeping panel open")
+	}
+	h.step(f2)
+	if !h.m.AgentMode() {
+		t.Fatal("f2 did not return from shell back into an already-open agent panel")
+	}
+	h.step(ctrlAt)
+	if h.m.AgentMode() {
+		t.Fatal("ctrl+@ did not toggle back to shell mode")
+	}
+}
+
+// TestAgentPromptHistoryUpDownAndThreadSwitch_REQ_TUI_002 verifies readline-style prompt
+// history navigation with up/down arrows (preserving unsent drafts and allowing re-send)
+// while keeping alt+up/alt+down for thread switching.
+func TestAgentPromptHistoryUpDownAndThreadSwitch_REQ_TUI_002(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.daemon.setThreads(ports.ThreadList{WorkspaceID: "w1", Threads: []ports.Thread{
+		{ID: "thr_fake", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+		{ID: "thr_other", WorkspaceID: "w1", Attention: "idle", State: "idle"},
+	}})
+	h.openSession()
+	h.step(ctrlSpace())
+
+	h.typeText("first question")
+	h.step(keyPress(t, "enter"))
+	h.event(ports.Event{Kind: ports.EventTurnFinished, ThreadID: "thr_fake", StopReason: "end_turn"})
+
+	h.typeText("second question")
+	h.step(keyPress(t, "enter"))
+	h.event(ports.Event{Kind: ports.EventTurnFinished, ThreadID: "thr_fake", StopReason: "end_turn"})
+
+	// Type an unsent draft, then walk back through prompt history with up/down.
+	h.typeText("wip draft")
+	h.step(keyPress(t, "up"))
+	if got := h.m.AgentInput(); got != "second question" {
+		t.Fatalf("after 1st up: input = %q, want %q", got, "second question")
+	}
+	h.step(keyPress(t, "up"))
+	if got := h.m.AgentInput(); got != "first question" {
+		t.Fatalf("after 2nd up: input = %q, want %q", got, "first question")
+	}
+	h.step(keyPress(t, "down"))
+	if got := h.m.AgentInput(); got != "second question" {
+		t.Fatalf("after 1st down: input = %q, want %q", got, "second question")
+	}
+	h.step(keyPress(t, "down"))
+	if got := h.m.AgentInput(); got != "wip draft" {
+		t.Fatalf("after 2nd down: input = %q, want restored draft %q", got, "wip draft")
+	}
+
+	// Recall and re-send the previous question.
+	h.step(keyPress(t, "up"))
+	h.step(keyPress(t, "enter"))
+	_, sent, _, _ := h.daemon.agentCalls()
+	if len(sent) != 3 || sent[2].text != "second question" {
+		t.Fatalf("sent = %+v, want 3rd message to re-send %q", sent, "second question")
+	}
+	h.event(ports.Event{Kind: ports.EventTurnFinished, ThreadID: "thr_fake", StopReason: "end_turn"})
+
+	// alt+down switches threads even when prompt history exists.
+	h.step(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt})
+	if got := h.m.agent.threadID; got != "thr_other" {
+		t.Fatalf("alt+down threadID = %q, want thr_other", got)
+	}
+}
