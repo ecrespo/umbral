@@ -1,0 +1,297 @@
+package fyneapp_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2/test"
+
+	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
+	"github.com/ecrespo/umbral/internal/desktop"
+)
+
+func TestThreadsViewModelPickerAndPromptHistory_REQ_AGT_010(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	fb := newFakeBridge()
+	fb.modelsFn = func(bool) ([]desktop.ModelView, error) {
+		return []desktop.ModelView{
+			{ID: "gemini/gemini-2.5-flash", Provider: "gemini", Health: "ready"},
+			{ID: "ollama/gpt-oss:20b", Provider: "ollama", Local: true, Health: "ready"},
+			{ID: "ollama/qwen2.5:14b", Provider: "ollama", Local: true, Health: "ready"},
+		}, nil
+	}
+	fb.defaultModelFn = func() (string, error) {
+		return "ollama/gpt-oss:20b", nil
+	}
+	var switched []string
+	fb.setThreadModelFn = func(tid, model string) error {
+		switched = append(switched, tid+":"+model)
+		return nil
+	}
+	fb.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"id":"thr_1",
+			"title":"Parity test",
+			"state":"idle",
+			"model":"ollama/gpt-oss:20b",
+			"messages":[
+				{"role":"user","text":"first prompt"},
+				{"role":"assistant","text":"first reply"},
+				{"role":"user","text":"second prompt"}
+			]
+		}`), nil
+	}
+	fb.handlers["thread.send"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"ok":true}`), nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(fb, sb)
+
+	if err := tv.RefreshModels(false); err != nil {
+		t.Fatalf("RefreshModels() error: %v", err)
+	}
+	if got := tv.ActiveModel(); got != "ollama/gpt-oss:20b" {
+		t.Fatalf("ActiveModel() = %q, want ollama/gpt-oss:20b", got)
+	}
+	provs := tv.Providers()
+	if len(provs) != 3 || provs[0] != "all" || provs[1] != "gemini" || provs[2] != "ollama" {
+		t.Fatalf("Providers() = %v, want [all gemini ollama]", provs)
+	}
+
+	tv.SelectProvider("ollama")
+	if got := len(tv.FilteredModels()); got != 2 {
+		t.Fatalf("FilteredModels(ollama) len = %d, want 2", got)
+	}
+	tv.SelectProvider("gemini")
+	if got := len(tv.FilteredModels()); got != 1 {
+		t.Fatalf("FilteredModels(gemini) len = %d, want 1", got)
+	}
+
+	// OpenThread seeds prompt history from user messages.
+	if err := tv.OpenThread("thr_1"); err != nil {
+		t.Fatalf("OpenThread(thr_1) error: %v", err)
+	}
+	if hist := tv.PromptHistory(); len(hist) != 2 || hist[0] != "first prompt" || hist[1] != "second prompt" {
+		t.Fatalf("PromptHistory() = %v, want [first prompt, second prompt]", hist)
+	}
+
+	// Switching model on an open thread invokes thread.set_model via BridgeClient.
+	if err := tv.SelectModel("gemini/gemini-2.5-flash"); err != nil {
+		t.Fatalf("SelectModel() error: %v", err)
+	}
+	if len(switched) != 1 || switched[0] != "thr_1:gemini/gemini-2.5-flash" {
+		t.Fatalf("SetThreadModel calls = %v, want [thr_1:gemini/gemini-2.5-flash]", switched)
+	}
+	if got := tv.ActiveModel(); got != "gemini/gemini-2.5-flash" {
+		t.Fatalf("ActiveModel() after switch = %q, want gemini/gemini-2.5-flash", got)
+	}
+
+	// Prompt history navigation preserves unsent draft and steps backward/forward.
+	if got := tv.HistoryPrev("draft text"); got != "second prompt" {
+		t.Fatalf("HistoryPrev #1 = %q, want second prompt", got)
+	}
+	if got := tv.HistoryPrev("second prompt"); got != "first prompt" {
+		t.Fatalf("HistoryPrev #2 = %q, want first prompt", got)
+	}
+	if got := tv.HistoryNext("first prompt"); got != "second prompt" {
+		t.Fatalf("HistoryNext #1 = %q, want second prompt", got)
+	}
+	if got := tv.HistoryNext("second prompt"); got != "draft text" {
+		t.Fatalf("HistoryNext #2 = %q, want restored draft text", got)
+	}
+
+	// Sending a new prompt appends it to prompt history.
+	if err := tv.SendPrompt("third prompt"); err != nil {
+		t.Fatalf("SendPrompt() error: %v", err)
+	}
+	if got := tv.HistoryPrev(""); got != "third prompt" {
+		t.Fatalf("HistoryPrev after SendPrompt = %q, want third prompt", got)
+	}
+}
+
+func TestMCPViewAddAndRemoveServersPreservingTrust_REQ_MCP_001(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	var added []desktop.McpAddParams
+	var removed []string
+	servers := make(map[string]fyneapp.McpServerInfo)
+
+	fb := newFakeBridge()
+	fb.handlers["mcp.server.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		items := make([]fyneapp.McpServerInfo, 0, len(servers))
+		for _, s := range servers {
+			items = append(items, s)
+		}
+		return json.Marshal(map[string]any{"items": items})
+	}
+	fb.addMcpFn = func(p desktop.McpAddParams) error {
+		added = append(added, p)
+		servers[p.Name] = fyneapp.McpServerInfo{
+			Name:  p.Name,
+			State: "connected",
+			Trust: "untrusted",
+			Held:  []string{"tool_a"},
+		}
+		return nil
+	}
+	fb.removeMcpFn = func(name string) error {
+		removed = append(removed, name)
+		delete(servers, name)
+		return nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	mv := fyneapp.NewMCPView(fb, sb)
+
+	// Empty inputs rejected locally without RPC.
+	if err := mv.AddServer("", "npx -y foo"); err == nil {
+		t.Fatal("expected error for empty MCP server name")
+	}
+	if err := mv.AddServer("files", "   "); err == nil {
+		t.Fatal("expected error for empty MCP target")
+	}
+	if len(added) != 0 {
+		t.Fatalf("expected 0 AddMcpServer calls on invalid input, got %d", len(added))
+	}
+
+	// Stdio command parsing with quoted argument.
+	if err := mv.AddServer("files", `npx -y "@modelcontextprotocol/server-filesystem" /tmp`); err != nil {
+		t.Fatalf("AddServer(stdio) error: %v", err)
+	}
+	if len(added) != 1 || added[0].Transport != "stdio" || added[0].Command != "npx" || len(added[0].Args) != 3 {
+		t.Fatalf("stdio AddMcpServer = %+v", added)
+	}
+	if added[0].Args[1] != "@modelcontextprotocol/server-filesystem" {
+		t.Fatalf("quoted arg = %q, want unquoted package name", added[0].Args[1])
+	}
+
+	// Streamable HTTP URL auto-detection.
+	if err := mv.AddServer("remote", "https://mcp.example.test/v1"); err != nil {
+		t.Fatalf("AddServer(http) error: %v", err)
+	}
+	if len(added) != 2 || added[1].Transport != "streamable-http" || added[1].URL != "https://mcp.example.test/v1" {
+		t.Fatalf("http AddMcpServer = %+v", added[1])
+	}
+	if len(mv.Servers()) != 2 {
+		t.Fatalf("Servers() len = %d, want 2", len(mv.Servers()))
+	}
+
+	// Remove one server and confirm refresh reflects removal.
+	if err := mv.RemoveServer("files"); err != nil {
+		t.Fatalf("RemoveServer(files) error: %v", err)
+	}
+	if len(removed) != 1 || removed[0] != "files" {
+		t.Fatalf("RemoveMcpServer calls = %v, want [files]", removed)
+	}
+	if len(mv.Servers()) != 1 || mv.Servers()[0].Name != "remote" {
+		t.Fatalf("remaining servers = %+v, want only [remote]", mv.Servers())
+	}
+}
+
+func TestSkillsViewInspectInstallToggleAndRemove_REQ_SKL_001(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	installed := []desktop.SkillView{}
+	var installDigest string
+
+	fb := newFakeBridge()
+	fb.skillsFn = func() ([]desktop.SkillView, error) {
+		out := make([]desktop.SkillView, len(installed))
+		copy(out, installed)
+		return out, nil
+	}
+	fb.inspectSkillFn = func(path string) (desktop.SkillManifestView, error) {
+		return desktop.SkillManifestView{
+			Name:        "git-helper",
+			Description: "Helpful git workflow",
+			Version:     "1.0.0",
+			SHA256:      "sha256:deadbeef",
+			SizeBytes:   512,
+			Files:       []string{"SKILL.md"},
+		}, nil
+	}
+	fb.installSkillFn = func(path, expectedSHA256 string, _ bool) error {
+		installDigest = expectedSHA256
+		installed = append(installed, desktop.SkillView{
+			Name:        "git-helper",
+			Description: "Helpful git workflow",
+			Version:     "1.0.0",
+			Enabled:     true,
+		})
+		return nil
+	}
+	fb.setSkillEnabledFn = func(name string, enabled bool) error {
+		for i := range installed {
+			if installed[i].Name == name {
+				installed[i].Enabled = enabled
+			}
+		}
+		return nil
+	}
+	fb.removeSkillFn = func(name string) error {
+		next := installed[:0]
+		for _, sk := range installed {
+			if sk.Name != name {
+				next = append(next, sk)
+			}
+		}
+		installed = next
+		return nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	shell.MountWorkspace(w, fb, "/home/tester")
+
+	sv := shell.SkillsView()
+	if sv == nil {
+		t.Fatal("Shell.SkillsView() is nil after MountWorkspace")
+	}
+
+	// ConfirmInstall before Inspect must fail locally.
+	if err := sv.ConfirmInstall(false); err == nil {
+		t.Fatal("ConfirmInstall before Inspect should fail")
+	}
+
+	// Inspect then ConfirmInstall pins exact SHA-256 digest.
+	if err := sv.Inspect("/tmp/git-helper"); err != nil {
+		t.Fatalf("Inspect() error: %v", err)
+	}
+	if man := sv.InspectedManifest(); man == nil || man.SHA256 != "sha256:deadbeef" {
+		t.Fatalf("InspectedManifest() = %+v, want sha256:deadbeef", man)
+	}
+	if err := sv.ConfirmInstall(false); err != nil {
+		t.Fatalf("ConfirmInstall() error: %v", err)
+	}
+	if installDigest != "sha256:deadbeef" {
+		t.Fatalf("InstallSkill digest = %q, want sha256:deadbeef", installDigest)
+	}
+	if len(sv.Skills()) != 1 || !sv.Skills()[0].Enabled {
+		t.Fatalf("Skills() after install = %+v, want 1 enabled skill", sv.Skills())
+	}
+
+	// Toggle disable -> re-enable -> remove.
+	if err := sv.SetEnabled("git-helper", false); err != nil {
+		t.Fatalf("SetEnabled(false) error: %v", err)
+	}
+	if sv.Skills()[0].Enabled {
+		t.Fatal("expected git-helper to be disabled")
+	}
+	if err := sv.Remove("git-helper"); err != nil {
+		t.Fatalf("Remove() error: %v", err)
+	}
+	if len(sv.Skills()) != 0 {
+		t.Fatalf("Skills() after remove = %+v, want empty", sv.Skills())
+	}
+	if !strings.Contains(shell.StatusText(), "removed skill git-helper") {
+		t.Fatalf("StatusText() = %q, want removed skill git-helper", shell.StatusText())
+	}
+}
