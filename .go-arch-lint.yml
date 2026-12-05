@@ -93,6 +93,11 @@ components:
   # port of its own and asks the pure engine, so it belongs in neither domain nor adapters.
   security-service: { in: internal/security }
 
+  # Durable local trajectory store (T-EVL-01, DD-019).
+  traces-service: { in: internal/traces }
+  # Local-first agentevals engine (T-EVL-03, DD-019).
+  evals-service: { in: internal/evals }
+
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
   workspaces-integration: { in: internal/workspaces/integration }
@@ -202,6 +207,14 @@ components:
   plugins-ports:         { in: internal/plugins/ports }
   plugins-adapters:      { in: internal/plugins/adapters/** }
   notify-ports:          { in: internal/notify/ports }
+  # Local trace store (T-EVL-01, DD-019).
+  traces-domain:         { in: internal/traces/domain }
+  traces-ports:          { in: internal/traces/ports }
+  traces-adapters:       { in: internal/traces/adapters/** }
+  # Local-first agentevals engine (T-EVL-03, DD-019).
+  evals-domain:          { in: internal/evals/domain }
+  evals-ports:           { in: internal/evals/ports }
+  evals-adapters:        { in: internal/evals/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   x-sys-unix:   { in: golang.org/x/sys/unix }
@@ -558,6 +571,12 @@ deps:
       # worktree.* (T-F2-03): the engine's inbound port, its rows, diffs and refusals.
       - worktrees-ports
       - worktrees-domain
+      # trace.* (T-EVL-02): local trajectory queries, annotations, and redacted exports.
+      - traces-ports
+      - traces-domain
+      # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
+      - evals-ports
+      - evals-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -763,6 +782,16 @@ deps:
       - sandbox-domain
       # The live handoff of a running daemon's sessions (T-F2-40).
       - handoff
+      # Local trace store (T-EVL-01).
+      - traces-service
+      - traces-ports
+      - traces-adapters
+      - traces-domain
+      # Local-first agentevals engine (T-EVL-03..05).
+      - evals-service
+      - evals-ports
+      - evals-adapters
+      - evals-domain
       # Remote daemons over ssh (T-F2-41).
       - remote-service
       - remote-ports
@@ -1054,3 +1083,56 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - security-domain
+
+  # --- local trace store (DD-019, T-EVL-01) -----------------------------------
+  traces-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-domain
+  traces-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-domain
+  traces-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - traces-adapters
+      - traces-ports
+      - traces-domain
+      - store
+  traces-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - traces-service
+      - traces-ports
+      - traces-domain
+
+  # --- local-first agentevals engine (DD-019, T-EVL-03..05) -------------------
+  evals-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - evals-domain
+      - traces-domain
+  evals-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - evals-domain
+      - traces-domain
+      - llmgw-domain
+  evals-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - evals-adapters
+      - evals-ports
+      - evals-domain
+      - traces-domain
+      - store
+  evals-service:
+    anyVendorDeps: true
+    mayDependOn:
+      - evals-service
+      - evals-ports
+      - evals-domain
+      - traces-ports
+      - traces-domain
+      - llmgw-domain

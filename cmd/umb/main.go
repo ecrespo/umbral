@@ -117,6 +117,10 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdModel(ctx, args[1:], out, errOut), out, stderr)
 	case "config":
 		return finish(cmdConfig(ctx, args[1:], out, errOut), out, stderr)
+	case "trace":
+		return finish(cmdTrace(ctx, args[1:], out, errOut), out, stderr)
+	case "eval":
+		return finish(cmdEval(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "version", "--version", "-version":
@@ -187,6 +191,10 @@ Usage:
                                  land exactly the diff shown, as one commit (REQ-WT-004)
   umb worktree discard WORKTREE [--yes]
                                  drop the worktree and its branch (REQ-WT-005)
+  umb trace list|show|annotate|export
+                                 inspect, label and export redacted traces (REQ-TRC-002)
+  umb eval dataset|run|results|compare
+                                 curate datasets from traces and run offline evals (REQ-EVL-004)
   umb workspace create|list|focus|rename|close
   umb tab create|list|focus|rename|close
   umb pane split|list|get|focus|rename|close

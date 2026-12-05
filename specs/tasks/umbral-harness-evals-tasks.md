@@ -9,35 +9,35 @@
 
 ## Phase H3 · Local Trace Store, `agentevals` Engine & Loop 4 Flywheel (Baseline First)
 
-### [ ] T-EVL-01 · Migration `0013_turns_traces.sql` and `internal/traces` durable local store
+### [x] 2026-12-04 T-EVL-01 · Migration `0013_turns_traces.sql` and `internal/traces` durable local store
 - **What:** Add forward-only SQLite migration `0013_turns_traces.sql` (`turns`, `trace_spans`, `trace_annotations`, plus column extensions on `threads`, `messages`, `usage`) and implement `internal/traces/{domain,ports,adapters/tracestore}` persisting turn outcomes, step/llm/tool/compact/approval/policy/verify/subagent spans, `cache_read_tokens`, `reasoning_tokens`, and human/automated annotations. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-TRC-001
 - **Files:** `internal/store/migrations/0013_turns_traces.sql`, `internal/traces/domain/**`, `internal/traces/ports/**`, `internal/traces/adapters/tracestore/**`, `.go-arch-lint.yml`
 - **Depends on:** SDD approval (`2026-12-loop-harness-evals`)
 - **Done:** `TestTraceStorePersistsTurnsSpansAndAnnotationsAcrossRestart_REQ_TRC_001` and `task arch` pass under `-race`.
 
-### [ ] T-EVL-02 · Wire trace capture into runtime/gateway, `trace.*` RPCs, and `umb trace` CLI
+### [x] 2026-12-04 T-EVL-02 · Wire trace capture into runtime/gateway, `trace.*` RPCs, and `umb trace` CLI
 - **What:** Emit step, compaction, approval-wait, and policy spans from `internal/agents` and `cache_read_tokens`/`reasoning_tokens`/`trace_id` from `internal/llmgw` into `internal/traces` (keeping `internal/obs` as a leaf sink). Expose `userOnly` JSON-RPC methods `trace.list`, `trace.get`, `trace.annotate`, `trace.export` (with mandatory secret redaction and `agentevals` JSON / JSONL formats) and CLI `umb trace list|show|annotate|export`. Update `specs/api/umbral-daemon-api-v1.md`.
 - **REQ:** REQ-TRC-001, REQ-TRC-002
 - **Files:** `internal/agents/turn.go`, `internal/llmgw/router.go`, `internal/api/traces.go`, `cmd/umbrald/traces.go`, `cmd/umb/trace.go`, `specs/api/umbral-daemon-api-v1.md`
 - **Depends on:** T-EVL-01
 - **Done:** `TestTraceRPCsAndCLIExportRedactedAgentevalsTrajectory_REQ_TRC_002` and `task schema` pass under `-race`.
 
-### [ ] T-EVL-03 · Migration `0014_evals.sql` and pure-Go `agentevals` trajectory matchers (`internal/evals/domain`)
+### [x] 2026-12-04 T-EVL-03 · Migration `0014_evals.sql` and pure-Go `agentevals` trajectory matchers (`internal/evals/domain`)
 - **What:** Add migration `0014_evals.sql` (`eval_datasets`, `eval_cases`, `eval_runs`, `eval_results`) and implement pure-stdlib `internal/evals/domain`: trajectory matchers (`strict`, `unordered`, `subset`, `superset`), `tool_args_match_mode` (`exact`, `ignore`, `subset`, `superset`), per-tool argument match overrides (regex, path normalization, custom predicates), and `pass@k` / `pass^k` unbiased estimators.
 - **REQ:** REQ-EVL-001, REQ-EVL-002
 - **Files:** `internal/store/migrations/0014_evals.sql`, `internal/evals/domain/**`, `.go-arch-lint.yml`
 - **Depends on:** T-EVL-01
 - **Done:** `TestTrajectoryMatchersStrictUnorderedSubsetSuperset_REQ_EVL_002` and `TestPassAtKAndPassPowKMath_REQ_EVL_002` pass under `-race`.
 
-### [ ] T-EVL-04 · State graders and opt-in LLM-as-a-judge evaluator (`internal/evals`)
+### [x] 2026-12-04 T-EVL-04 · State graders and opt-in LLM-as-a-judge evaluator (`internal/evals`)
 - **What:** Implement deterministic workspace/state graders (command exit code, git diff / file match, policy decision assertions, zero-egress check) and opt-in LLM-as-a-judge trajectory & rubric evaluators (`TRAJECTORY_ACCURACY_PROMPT` and reference-based rubric) routed through `llmgw.Router` (offline-compatible with Ollama/yzma or any configured remote provider under redaction and `egress_log`).
 - **REQ:** REQ-EVL-002, REQ-EVL-003
 - **Files:** `internal/evals/ports/**`, `internal/evals/graders.go`, `internal/evals/judge.go`, `internal/evals/evals_test.go`
 - **Depends on:** T-EVL-03
 - **Done:** `TestDeterministicStateAndZeroEgressGraders_REQ_EVL_002` and `TestOptInLLMJudgeRoutesThroughGatewayAndRespectsOffline_REQ_EVL_003` pass under `-race`.
 
-### [ ] T-EVL-05 · Eval runner service, `eval.*` JSON-RPC methods, and `umb eval` CLI
+### [x] 2026-12-04 T-EVL-05 · Eval runner service, `eval.*` JSON-RPC methods, and `umb eval` CLI
 - **What:** Implement `internal/evals` dataset store, `trace -> case` curator, multi-attempt (`k`) runner, baseline comparator, `userOnly` RPCs (`eval.dataset.create|list|add_case|from_trace`, `eval.run`, `eval.results`, `eval.compare`), and CLI (`umb eval dataset from-trace`, `umb eval run [--k] [--judge] [--baseline] [--fail-under]`, `umb eval compare`). Update `specs/api/umbral-daemon-api-v1.md`.
 - **REQ:** REQ-EVL-001, REQ-EVL-004
 - **Files:** `internal/evals/service.go`, `internal/evals/adapters/evalstore/**`, `internal/api/evals.go`, `cmd/umbrald/evals.go`, `cmd/umb/eval.go`, `specs/api/umbral-daemon-api-v1.md`

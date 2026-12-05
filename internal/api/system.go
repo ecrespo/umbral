@@ -163,6 +163,16 @@ func (s *Server) registry() map[string]method {
 		m.capability = capabilityAuth
 		table[name] = m
 	}
+	for name, m := range traceMethods() {
+		m.available = hasTraces
+		m.capability = capabilityTraces
+		table[name] = m
+	}
+	for name, m := range evalMethods() {
+		m.available = hasEvals
+		m.capability = capabilityEvals
+		table[name] = m
+	}
 	return table
 }
 
