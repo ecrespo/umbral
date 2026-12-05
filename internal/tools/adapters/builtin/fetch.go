@@ -144,6 +144,7 @@ func newFetchURL(cfg FetchConfig) fetchURL {
 	transport := &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
+		TLSClientConfig:       secdomain.PQCTLSConfig(),
 		TLSHandshakeTimeout:   cfg.Timeout,
 		ResponseHeaderTimeout: cfg.Timeout,
 		MaxIdleConns:          4,

@@ -908,6 +908,34 @@ its matrix lists commands.
   the warning from `worktree.diff`, and one with no relative hooks path reads none; the clients
   show it. API §5.41 and Tech §5.2/§5.3h/§9.4 say what is marked.
 
+### [x] 2026-12-05 T-PQC-01 · Outbound TLS hybrid post-quantum key exchange (`X25519MLKEM768`)
+- **What:** Add `domain.PQCTLSConfig()` (`MinVersion: tls.VersionTLS12`, `CurvePreferences` starting with `tls.X25519MLKEM768` before classical curves) and `domain.IsPostQuantumCurve(tls.CurveID) bool` in `internal/security/domain/pqc_tls.go`, and wire `PQCTLSConfig()` into outbound HTTP transports (`internal/llmgw/adapters/fantasyconv`, `internal/security/adapters/rules`, `internal/tools/adapters/builtin`, `internal/obs`) per delta `2026-12-post-quantum-crypto` (DD-023).
+- **REQ:** REQ-SEC-021
+- **Files:** `internal/security/domain/pqc_tls.go`, `internal/security/domain/pqc_test.go`, `internal/llmgw/adapters/fantasyconv/client.go`, `internal/security/adapters/rules/fetch.go`, `internal/tools/adapters/builtin/fetch.go`, `internal/obs/telemetry.go`
+- **Depends on:** —
+- **Done:** `TestPQCTLSConfigPrefersX25519MLKEM768_REQ_SEC_021` (real local TLS 1.3 handshake verifying `CurveID == tls.X25519MLKEM768` and `IsPostQuantumCurve`) written first, red then green.
+
+### [x] 2026-12-05 T-PQC-02 · Hybrid `Ed25519 + ML-DSA-65` (FIPS 204) offline rule-bundle signatures
+- **What:** Extend `internal/security/domain` and `tools/rulesign` to generate, sign, and verify hybrid `ed25519+mldsa65` keys alongside existing classical `Ed25519` keys with a strict AND-combiner (`SignBundleHybrid`, `VerifyBundle` hybrid branch, `ParseAnyPublicKey`, `rulesign keygen --pqc`, auto-detected `rulesign sign`/`verify`) per delta `2026-12-post-quantum-crypto` (DD-023).
+- **REQ:** REQ-SEC-022
+- **Files:** `internal/security/domain/bundle.go`, `internal/security/domain/pqc_bundle.go`, `internal/security/domain/pqc_test.go`, `tools/rulesign/main.go`, `tools/rulesign/main_test.go`, `.go-arch-lint.yml`
+- **Depends on:** T-HRD-01
+- **Done:** `TestHybridEd25519MLDSA65BundleSignAndVerify_REQ_SEC_022` proves round-trip sign/verify, rejects tampered classical sig, rejects tampered ML-DSA-65 sig, rejects missing `pqc_sig`, and keeps existing classical `Ed25519` bundles 100% green; `tools/rulesign` tests cover `keygen --pqc`, `sign`, and `verify`.
+
+### [x] 2026-12-05 T-PQC-03 · Algorithm-agile post-quantum digests (`sha256:`, `sha3-256:`, `sha3-512:`)
+- **What:** Add constant-time `domain.Digest(alg, data)`, `domain.VerifyDigest(expected, data)`, and `domain.BundlePQCDigest(bundle)` supporting `sha256:`, `sha3-256:`, and `sha3-512:` (NIST FIPS 202) while refusing unprefixed, malformed, or unsupported algorithms per delta `2026-12-post-quantum-crypto` (DD-023).
+- **REQ:** REQ-SEC-023
+- **Files:** `internal/security/domain/pqc_digest.go`, `internal/security/domain/pqc_test.go`
+- **Depends on:** —
+- **Done:** `TestAlgorithmAgileDigestsConstantTimeVerify_REQ_SEC_023` verifies `sha256:`, `sha3-256:`, `sha3-512:` and rejects unknown algorithms, unprefixed hashes, and mutated payloads.
+
+### [x] 2026-12-05 T-PQC-04 · Hybrid `X25519 + ML-KEM-768` (FIPS 203) + AES-256-GCM sealed envelope
+- **What:** Implement pure-Go stdlib hybrid post-quantum KEM envelope (`GenerateHybridKEMKey`, `SealHybrid`, `OpenHybrid`) combining `crypto/ecdh` X25519 and `crypto/mlkem` ML-KEM-768 via domain-separated `SHA3-256` KDF into `AES-256-GCM` with authenticated AAD binding per delta `2026-12-post-quantum-crypto` (DD-023).
+- **REQ:** REQ-SEC-024
+- **Files:** `internal/security/domain/pqc_envelope.go`, `internal/security/domain/pqc_test.go`
+- **Depends on:** —
+- **Done:** `TestHybridMLKEM768X25519EnvelopeRoundTripAndTamperRejection_REQ_SEC_024` proves round-trip seal/open and fails closed on ciphertext, ML-KEM ciphertext, X25519 ephemeral key, nonce, AAD, or wrong-key tampering.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -919,6 +947,10 @@ its matrix lists commands.
 | REQ-PKG-009 | T-REL-03 | the release workflow's own verification step (`sha256sum -c SHA256SUMS`, both attestations of each package), added by T-REL-03; and its first tagged run, checked by hand on a download |
 | REQ-TUI-001, 002, 003, 004 | T-REL-02 (walk) | `docs/qa/f1-tui.md`; the harness tests are F1's |
 | REQ-SEC-011, REQ-SEC-013 | T-HRD-01 (the key) | TestTheEmbeddedSeedCarriesTheProjectKey_REQ_SEC_011 (the seed, its `.pub` file and the README agree); TestTheSeededDaemonRefusesABundleSignedByAnotherKey_REQ_SEC_013 and `scripts/verify_rule_signing.sh --negative-only` (negative half); at the close, `scripts/verify_rule_signing.sh <rules.json> <rules.json.sig>` with a bundle signed offline by the project key |
+| REQ-SEC-021 | T-PQC-01 | TestPQCTLSConfigPrefersX25519MLKEM768_REQ_SEC_021 |
+| REQ-SEC-022 | T-PQC-02 | TestHybridEd25519MLDSA65BundleSignAndVerify_REQ_SEC_022, TestRulesignPQCHybridKeygenSignVerify_REQ_SEC_022 |
+| REQ-SEC-023 | T-PQC-03 | TestAlgorithmAgileDigestsConstantTimeVerify_REQ_SEC_023 |
+| REQ-SEC-024 | T-PQC-04 | TestHybridMLKEM768X25519EnvelopeRoundTripAndTamperRejection_REQ_SEC_024 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
@@ -1061,3 +1093,4 @@ its matrix lists commands.
 | 2026-12-03 | T-PKG-15 | done | Added `packaging/macos/{Info.plist.tmpl,build_dmg.sh,check_dmg.sh,check_selftest.sh}` assembling `Umbral.app` (`CFBundleIdentifier = io.github.ecrespo.Umbral`, `Contents/MacOS/{umbral-desktop,umbrald,umb,umbral-tui}`, `Contents/Resources/icons.icns` verified byte-for-byte against `assets/branding/umbral-icons/macos/umbral.icns` and `CHECKSUMS.sha256`, conditional `Assets.car` / `CFBundleIconName` per `REQ-PKG-007`, and `launchd` plist template) and packaging `Umbral-<version>-darwin-arm64.dmg` with an `/Applications` symlink via `hdiutil`, keeping `umbral-<version>-darwin-arm64.tar.gz` as the headless CLI/TUI archive. Verified `Umbral.app` layout, plist validation, and 5/5 mutants locally on Linux (`--app`), and wired `task dmg`, CI `macos-dmg` job (`macos-latest` `hdiutil verify`, `plutil -lint`, live binary version check, and 6/6 mutants), and `.github/workflows/release.yml` (11 attested packages). |
 | 2026-12-05 | T-HRD-01 | done | Positive half verified live by the Tech Lead with the offline encrypted key `umbral-rules-2026a.key.age` (USB drive): signed `rules.json` v1 (all 15 built-in redaction rules + 24 built-in destructive patterns, `sha256: ee8ae8b80525982e7ad7e72ee2da9a5996c647a8677062271b58b1acd4ea34e9`) via `age -d … \| ./bin/rulesign sign`; `rulesign verify` passed against `5VgCmAxM6LVzK5x9XACQnhG1DsXagzTUX+UVknms9co=` (`SHA256:KDVQHGXp79RqucL/1XN2bweYM/CsTnGyLrzNYgDDH9c`); an isolated `umbrald` built with the embedded trustseed fetched `rules.json` + `.sig` over local HTTPS (`127.0.0.1` + `SSL_CERT_FILE`), accepted it (`umb rules status --json`: `version: 1`, `source: "remote"`, `verified_with: "key_01M7NYMYDJTK4FGC17YAJ1G6XG"`), refused a higher-version bundle signed with a throwaway key (`last_rejection.reason: "unknown_key"`, keeping v1 active), and recorded 4 `umbral-rules` rows in `egress_log`. `rules.json` + `rules.json.sig` are ready to attach to the `v0.1.0` release. |
 | 2026-12-05 | T-REL-02 | done | All 14 steps of `docs/qa/f1-tui.md` walked live by the Tech Lead in Terminator (238×54, resized to 134×32 → `tput cols=80`, and back → `tput cols=165` / `238`) on Ubuntu 26.04.1 LTS (GNOME Wayland) against a real `umbrald` using both `ollama/gpt-oss:20b` and `gemini/gemini-2.5-flash-lite` with 0 steps failed. Step 14 verified `@modelcontextprotocol/server-filesystem /tmp` (`16 tools held`, `sha256:b02686e9938cf15f9bd875f718071a53f050344ff3a062939e031399360b69e7`), confirmed `y` + Enter and `ctrl+v` refuse to trust an overflowing listing (`T-HRD-39`), and trusted via `umb mcp trust files`. During the walk, two real defects were uncovered and fixed with TDD: `umb model list`/`route` JSON wire decode mismatch (`794f9f2`) and Gemini 3.x `thought_signature` round-trip preservation on tool calls (`3698676`); plus TUI UX upgrades landed on the same branch (`9cf911c` TrueColor VT/chrome/welcome banner/`alt+m` provider→model picker, `58fb4a4` `f2`/`ctrl+@` toggle fallback and `↑`/`↓` prompt history, `828bb1c` `alt+e` MCPs & Skills manager, `8cf7d5c` inline cursor editing). Result recorded in `docs/qa/f1-tui.md`. |
+| 2026-12-05 | T-PQC-01 … T-PQC-04 | done | Delta `2026-12-post-quantum-crypto` (PRD 1.32 `REQ-SEC-021`…`024`, Tech 1.130 DD-023, `.go-arch-lint.yml` `mldsa65` allowance for `security-domain`). Implemented with TDD: `PQCTLSConfig()` (`X25519MLKEM768` first, wired into `fantasyconv`, `rules/fetch`, `builtin/fetch`, `obs/telemetry`), hybrid `Ed25519 + ML-DSA-65` (FIPS 204 via pure-Go `cloudflare/circl/sign/mldsa/mldsa65`) offline rule-bundle signing/verification with strict AND-combiner and `rulesign keygen --pqc` (100% backward compatible with `Ed25519`), constant-time algorithm-agile `Digest`/`VerifyDigest` (`sha256:`, `sha3-256:`, `sha3-512:`), and pure-Go stdlib `X25519 + ML-KEM-768` + `AES-256-GCM` hybrid sealed envelope (`SealHybrid`/`OpenHybrid`). Verified with `-race`, `golangci-lint` (0 issues), `go-arch-lint check`, and `sdd_check.py`. |

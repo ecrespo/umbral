@@ -248,6 +248,7 @@ components:
   wasm-adapters:         { in: internal/wasm/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
+  mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
   x-sys-unix:   { in: golang.org/x/sys/unix }
   x-sys-windows: { in: golang.org/x/sys/windows }
 
@@ -293,13 +294,15 @@ deps:
       - tools-domain
       - context-domain
       - security-domain
-  # The one exception to "domain: the standard library only": the destructive-command floor
-  # reads a command line with a real shell parser, mvdan.cc/sh's syntax package, which does no
-  # I/O and imports nothing outside its module (delta `2026-10-shell-parser`).
+  # The two narrow pure-Go vendor exceptions for `security-domain`:
+  # - `mvdan.cc/sh/v3/syntax` for the destructive-command shell parser (delta `2026-10-shell-parser`)
+  # - `github.com/cloudflare/circl/sign/mldsa/mldsa65` for NIST FIPS 204 ML-DSA-65 hybrid rule
+  #   signatures (delta `2026-12-post-quantum-crypto`, DD-023). Both do zero I/O.
   security-domain:
     anyVendorDeps: false
     canUse:
       - shell-syntax
+      - mldsa65
     mayDependOn:
       - sessions-domain
       - agents-domain

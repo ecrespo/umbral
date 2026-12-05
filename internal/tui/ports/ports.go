@@ -316,6 +316,23 @@ type ExtensionsManager interface {
 	RemoveSkill(ctx context.Context, name string) error
 }
 
+// ThreadMessage is one persisted message returned by `thread.get` (`include_messages: true`,
+// API Spec §5.23).
+type ThreadMessage struct {
+	ID        string
+	Role      string
+	Content   string
+	CreatedAt int64
+}
+
+// SessionResumer is an optional Daemon capability for re-attaching to live shell sessions
+// (`--resume` / `--session`, API §5.10) and loading persisted thread transcripts (`thread.get`,
+// API §5.23).
+type SessionResumer interface {
+	ListSessions(ctx context.Context) ([]sessdomain.Session, error)
+	ThreadMessages(ctx context.Context, threadID string, limit int) ([]ThreadMessage, error)
+}
+
 // PluginKey is a plugin's key binding: Key, as Bubble Tea names it, types Argv at the focused
 // pane's prompt.
 type PluginKey struct {

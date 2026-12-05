@@ -17,26 +17,36 @@ import (
 )
 
 type fakeBridge struct {
-	mu             sync.Mutex
-	handlers       map[string]func(json.RawMessage) (json.RawMessage, error)
-	threadsFn      func(string) ([]desktop.ThreadRow, error)
-	mcpToolsFn     func(string) (desktop.McpListing, error)
-	trustMcpFn     func(string, string) (json.RawMessage, error)
-	authStatusFn   func() ([]desktop.ProviderAuthView, error)
-	authSetKeyFn   func(string, string) error
-	authDelKeyFn   func(string) error
-	authStartFn    func(string) (desktop.OAuthFlowView, error)
-	authPollFn     func(string) (desktop.OAuthFlowView, error)
-	authCancelFn   func(string) error
-	authLogoutFn   func(string) error
-	providerTestFn func(string) (desktop.ProviderTestResult, error)
-	configReloadFn func() error
-	onInput        func(string, string)
-	calls          []string
-	attached       []string
-	detached       []string
-	inputs         []string
-	resizes        []string
+	mu                sync.Mutex
+	handlers          map[string]func(json.RawMessage) (json.RawMessage, error)
+	threadsFn         func(string) ([]desktop.ThreadRow, error)
+	mcpToolsFn        func(string) (desktop.McpListing, error)
+	trustMcpFn        func(string, string) (json.RawMessage, error)
+	addMcpFn          func(desktop.McpAddParams) error
+	removeMcpFn       func(string) error
+	modelsFn          func(bool) ([]desktop.ModelView, error)
+	defaultModelFn    func() (string, error)
+	setThreadModelFn  func(string, string) error
+	skillsFn          func() ([]desktop.SkillView, error)
+	inspectSkillFn    func(string) (desktop.SkillManifestView, error)
+	installSkillFn    func(string, string, bool) error
+	setSkillEnabledFn func(string, bool) error
+	removeSkillFn     func(string) error
+	authStatusFn      func() ([]desktop.ProviderAuthView, error)
+	authSetKeyFn      func(string, string) error
+	authDelKeyFn      func(string) error
+	authStartFn       func(string) (desktop.OAuthFlowView, error)
+	authPollFn        func(string) (desktop.OAuthFlowView, error)
+	authCancelFn      func(string) error
+	authLogoutFn      func(string) error
+	providerTestFn    func(string) (desktop.ProviderTestResult, error)
+	configReloadFn    func() error
+	onInput           func(string, string)
+	calls             []string
+	attached          []string
+	detached          []string
+	inputs            []string
+	resizes           []string
 }
 
 func newFakeBridge() *fakeBridge {
@@ -116,6 +126,106 @@ func (f *fakeBridge) TrustMcp(name, digest string) (json.RawMessage, error) {
 		return json.RawMessage(`{}`), nil
 	}
 	return fn(name, digest)
+}
+
+func (f *fakeBridge) AddMcpServer(p desktop.McpAddParams) error {
+	f.mu.Lock()
+	fn := f.addMcpFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(p)
+}
+
+func (f *fakeBridge) RemoveMcpServer(name string) error {
+	f.mu.Lock()
+	fn := f.removeMcpFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(name)
+}
+
+func (f *fakeBridge) Models(refresh bool) ([]desktop.ModelView, error) {
+	f.mu.Lock()
+	fn := f.modelsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn(refresh)
+}
+
+func (f *fakeBridge) DefaultModel() (string, error) {
+	f.mu.Lock()
+	fn := f.defaultModelFn
+	f.mu.Unlock()
+	if fn == nil {
+		return "", nil
+	}
+	return fn()
+}
+
+func (f *fakeBridge) SetThreadModel(threadID, model string) error {
+	f.mu.Lock()
+	fn := f.setThreadModelFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(threadID, model)
+}
+
+func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {
+	f.mu.Lock()
+	fn := f.skillsFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn()
+}
+
+func (f *fakeBridge) InspectSkill(path string) (desktop.SkillManifestView, error) {
+	f.mu.Lock()
+	fn := f.inspectSkillFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.SkillManifestView{}, nil
+	}
+	return fn(path)
+}
+
+func (f *fakeBridge) InstallSkill(path, expectedSHA256 string, replace bool) error {
+	f.mu.Lock()
+	fn := f.installSkillFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(path, expectedSHA256, replace)
+}
+
+func (f *fakeBridge) SetSkillEnabled(name string, enabled bool) error {
+	f.mu.Lock()
+	fn := f.setSkillEnabledFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(name, enabled)
+}
+
+func (f *fakeBridge) RemoveSkill(name string) error {
+	f.mu.Lock()
+	fn := f.removeSkillFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(name)
 }
 
 func (f *fakeBridge) AuthStatus() ([]desktop.ProviderAuthView, error) {

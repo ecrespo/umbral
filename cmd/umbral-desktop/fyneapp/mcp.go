@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -32,8 +33,10 @@ type MCPView struct {
 	status  *StatusBar
 	onBadge func(int)
 
-	root    *fyne.Container
-	listBox *fyne.Container
+	root        *fyne.Container
+	listBox     *fyne.Container
+	nameEntry   *widget.Entry
+	targetEntry *widget.Entry
 
 	servers     []McpServerInfo
 	heldCount   int
@@ -49,14 +52,32 @@ func NewMCPView(bridge BridgeClient, status *StatusBar) *MCPView {
 		bridge:      bridge,
 		status:      status,
 		listBox:     container.NewVBox(),
+		nameEntry:   widget.NewEntry(),
+		targetEntry: widget.NewEntry(),
 		shownDigest: make(map[string]string),
 		shownTools:  make(map[string][]desktop.McpTool),
 		toolsBoxes:  make(map[string]*fyne.Container),
 	}
-	header := container.NewBorder(
-		nil, nil,
-		widget.NewLabelWithStyle("MCP Servers", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewButton("Refresh", func() { _ = v.Refresh() }),
+	v.nameEntry.SetPlaceHolder("server name (e.g. files)")
+	v.targetEntry.SetPlaceHolder("npx -y @pkg/mcp or https://host/mcp")
+	addBtn := widget.NewButton("Add MCP", func() {
+		if err := v.AddServer(v.nameEntry.Text, v.targetEntry.Text); err == nil {
+			v.nameEntry.SetText("")
+			v.targetEntry.SetText("")
+		}
+	})
+	addBar := container.NewVBox(
+		v.nameEntry,
+		container.NewBorder(nil, nil, nil, addBtn, v.targetEntry),
+		widget.NewSeparator(),
+	)
+	header := container.NewVBox(
+		container.NewBorder(
+			nil, nil,
+			widget.NewLabelWithStyle("MCP Servers", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			widget.NewButton("Refresh", func() { _ = v.Refresh() }),
+		),
+		addBar,
 	)
 	v.root = container.NewBorder(header, nil, nil, nil, container.NewVScroll(v.listBox))
 	return v
@@ -159,7 +180,11 @@ func (v *MCPView) buildServerRow(srv McpServerInfo) fyne.CanvasObject {
 	showBtn := widget.NewButton(mcpShowButtonLabel, func() {
 		_ = v.ShowTools(name)
 	})
-	row := container.NewVBox(container.NewBorder(nil, nil, nil, showBtn, titleLbl))
+	removeBtn := widget.NewButton("Remove", func() {
+		_ = v.RemoveServer(name)
+	})
+	actions := container.NewHBox(showBtn, removeBtn)
+	row := container.NewVBox(container.NewBorder(nil, nil, nil, actions, titleLbl))
 	if srv.LastError != "" {
 		errLbl := widget.NewLabel("Error: " + SanitizeLine(srv.LastError, 0))
 		errLbl.Wrapping = fyne.TextWrapWord
@@ -303,6 +328,110 @@ func (v *MCPView) Trust(name string) error {
 		v.status.SetStatus("trusted " + SanitizeLine(name, 0))
 	}
 	return v.Refresh()
+}
+
+// AddServer registers a new untrusted MCP server (stdio command or streamable-http URL)
+// and refreshes the list so its tools can be reviewed and trusted via ShowTools/Trust.
+func (v *MCPView) AddServer(name, target string) error {
+	p, err := parseMcpTarget(name, target)
+	if err != nil {
+		if v.status != nil {
+			v.status.SetStatus("mcp add: " + SanitizeLine(err.Error(), 120))
+		}
+		return err
+	}
+	if v.bridge == nil {
+		return nil
+	}
+	if err := v.bridge.AddMcpServer(p); err != nil {
+		if v.status != nil {
+			v.status.SetStatus("mcp add failed: " + SanitizeLine(err.Error(), 120))
+		}
+		return err
+	}
+	if v.status != nil {
+		v.status.SetStatus("added MCP " + SanitizeLine(p.Name, 0) + " (untrusted — review tools to enable)")
+	}
+	return v.Refresh()
+}
+
+// RemoveServer deletes a configured MCP server and refreshes the list.
+func (v *MCPView) RemoveServer(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("server name is required")
+	}
+	if v.bridge == nil {
+		return nil
+	}
+	if err := v.bridge.RemoveMcpServer(name); err != nil {
+		if v.status != nil {
+			v.status.SetStatus("mcp remove failed: " + SanitizeLine(err.Error(), 120))
+		}
+		return err
+	}
+	v.clearShownServer(name)
+	if v.status != nil {
+		v.status.SetStatus("removed MCP " + SanitizeLine(name, 0))
+	}
+	return v.Refresh()
+}
+
+func parseMcpTarget(name, target string) (desktop.McpAddParams, error) {
+	name = strings.TrimSpace(name)
+	target = strings.TrimSpace(target)
+	if name == "" {
+		return desktop.McpAddParams{}, errors.New("server name is required")
+	}
+	if target == "" {
+		return desktop.McpAddParams{}, errors.New("command or URL is required")
+	}
+	if strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://") {
+		return desktop.McpAddParams{
+			Name:      name,
+			Transport: "streamable-http",
+			URL:       target,
+		}, nil
+	}
+	fields := splitShellArgs(target)
+	if len(fields) == 0 {
+		return desktop.McpAddParams{}, errors.New("command is required")
+	}
+	return desktop.McpAddParams{
+		Name:      name,
+		Transport: "stdio",
+		Command:   fields[0],
+		Args:      fields[1:],
+	}, nil
+}
+
+func splitShellArgs(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == ' ' || r == '\t':
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
 }
 
 // HandleServerState processes a daemon `mcp.server_state` notification.

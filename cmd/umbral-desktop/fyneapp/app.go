@@ -39,6 +39,7 @@ type Shell struct {
 	worktrees *WorktreesView
 	files     *FilesView
 	mcp       *MCPView
+	skills    *SkillsView
 	providers *ProvidersView
 	traces    *TracesView
 	blocks    *BlocksView
@@ -65,6 +66,9 @@ func (s *Shell) FilesView() *FilesView { return s.files }
 
 // MCPView returns the mounted MCP servers side panel, or nil in standalone shell mode.
 func (s *Shell) MCPView() *MCPView { return s.mcp }
+
+// SkillsView returns the mounted Skills side panel, or nil in standalone shell mode.
+func (s *Shell) SkillsView() *SkillsView { return s.skills }
 
 // ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
 func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
@@ -112,11 +116,15 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	wv.SetWindow(w)
 	fv := NewFilesView(bridge, s.status)
 	mv := NewMCPView(bridge, s.status)
+	sv := NewSkillsView(bridge, s.status)
 	pv := NewProvidersView(bridge, s.status)
 	trv := NewTracesView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
+	ws.SetOnWorkspaceFocus(func(wsID string) {
+		_ = tv.Refresh(wsID)
+	})
 	ws.SetOnPaneFocus(func(_, sessionID string) {
 		_ = bv.Refresh(sessionID)
 	})
@@ -134,6 +142,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = av.Refresh()
 		case "mcp.server_state":
 			mv.HandleServerState(params)
+		case "skill.changed":
+			_ = sv.Refresh()
 		}
 	})
 
@@ -141,6 +151,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	worktreesTab := container.NewTabItem("Worktrees", wv.Object())
 	filesTab := container.NewTabItem("Files", fv.Object())
 	mcpTab := container.NewTabItem("MCP", mv.Object())
+	skillsTab := container.NewTabItem("Skills", sv.Object())
 	providersTab := container.NewTabItem("Providers", pv.Object())
 	tracesTab := container.NewTabItem("Traces & Evals", trv.Object())
 	sideTabs := container.NewAppTabs(
@@ -149,6 +160,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		worktreesTab,
 		filesTab,
 		mcpTab,
+		skillsTab,
 		providersTab,
 		tracesTab,
 		container.NewTabItem("Blocks", bv.Object()),
@@ -173,6 +185,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		switch {
 		case ti.Text == "Threads":
 			_ = tv.Refresh(ws.FocusedWorkspaceID())
+			_ = tv.RefreshModels(false)
 		case ti == approvalsTab:
 			_ = av.Refresh()
 		case ti == worktreesTab:
@@ -181,6 +194,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = fv.Refresh(ws.FocusedWorkspaceID(), tv.ActiveThreadID())
 		case ti == mcpTab:
 			_ = mv.Refresh()
+		case ti == skillsTab:
+			_ = sv.Refresh()
 		case ti == providersTab:
 			_ = pv.Refresh()
 		case ti.Text == "Blocks":
@@ -201,6 +216,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.worktrees = wv
 	s.files = fv
 	s.mcp = mv
+	s.skills = sv
 	s.providers = pv
 	s.traces = trv
 	s.blocks = bv
