@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 )
 
 // Settings is what `$XDG_CONFIG_HOME/umbral/config.toml` can change about a daemon run
@@ -71,6 +73,8 @@ type Settings struct {
 	// Sandbox is `[sandbox]`: the opt-out and the extra write list of the sandbox around
 	// hosted agents (REQ-SBX-003, REQ-SBX-004). Read at start.
 	Sandbox Sandbox
+	// Harness is `[harness]`: Loop 1 & Loop 2 middleware profile (REQ-HRN-001…005).
+	Harness harnessdomain.Profile
 }
 
 // Remote is `[remote]` (delta `2026-10-remote-hosts`).
@@ -203,6 +207,7 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
 		MaxConcurrentTurns: DefaultMaxConcurrentTurns, ACP: DefaultACP(),
 		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
+		Harness:  harnessdomain.DefaultProfile(),
 	}
 
 	raw, err := os.ReadFile(path) // #nosec G304 -- the path is the daemon's own config location
@@ -338,12 +343,51 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, apiSection, maxMessageKey, err)
 			}
 			settings.MaxMessageBytes = n
+		case "harness.profile":
+			settings.Harness.Name = value
+		case "harness.doom_loop_threshold", "harness.doom_loop_window",
+			"harness.tool_repair_consecutive", "harness.tool_repair_per_turn",
+			"harness.readonly_parallel_limit", "harness.offload_threshold_bytes",
+			"harness.verify_timeout_s", "harness.max_verify_retries":
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want an integer", ErrSettingsInvalid, path, key, value)
+			}
+			switch key {
+			case "harness.doom_loop_threshold":
+				settings.Harness.DoomLoopThreshold = n
+			case "harness.doom_loop_window":
+				settings.Harness.DoomLoopWindow = n
+			case "harness.tool_repair_consecutive":
+				settings.Harness.ToolRepairConsecutive = n
+			case "harness.tool_repair_per_turn":
+				settings.Harness.ToolRepairPerTurn = n
+			case "harness.readonly_parallel_limit":
+				settings.Harness.ReadOnlyParallelLimit = n
+			case "harness.offload_threshold_bytes":
+				settings.Harness.OffloadThresholdBytes = n
+			case "harness.verify_timeout_s":
+				settings.Harness.VerifyTimeoutS = n
+			case "harness.max_verify_retries":
+				settings.Harness.MaxVerifyRetries = n
+			}
+		case "harness.verify_command":
+			if strings.TrimSpace(value) != "" {
+				settings.Harness.VerifyCommands = append(settings.Harness.VerifyCommands, value)
+			}
+		case "harness.rubric_model":
+			settings.Harness.RubricModel = value
+		case "harness.rubric_prompt":
+			settings.Harness.RubricPrompt = value
 		default:
 			if logger != nil {
 				logger.Warn("unknown setting ignored",
 					slog.String("key", key), slog.String("file", path))
 			}
 		}
+	}
+	if err := settings.Harness.Validate(); err != nil {
+		return Settings{}, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
 	}
 	return settings, nil
 }

@@ -69,7 +69,7 @@
 
 ## Phase H1 · Loop 1 & Loop 2 Composable Agent Harness & Context Engineering
 
-### [ ] T-HRN-01 · `internal/harness` middleware contracts, pipeline engine, and `.go-arch-lint.yml`
+### [x] 2026-12-04 T-HRN-01 · `internal/harness` middleware contracts, pipeline engine, and `.go-arch-lint.yml`
 - **What:** Define pure-Go `internal/harness/{domain,ports}` contracts (`Middleware`, `TurnContext`, `StepContext`, `ToolEvent`, `StopVerdict`, `Profile`), implement ordered pipeline execution (`BeforeTurn`, `BeforeModel`, `AfterModel`, `BeforeTool`, `AfterTool`, `BeforeStop`, `OnError`), and add `[harness]` strict schema validation in `internal/config/`. Update `.go-arch-lint.yml`.
 - **REQ:** REQ-HRN-001
 - **Files:** `internal/harness/domain/**`, `internal/harness/ports/**`, `internal/harness/pipeline.go`, `internal/harness/pipeline_test.go`, `internal/config/settings.go`, `.go-arch-lint.yml`
