@@ -97,7 +97,7 @@
 - **Depends on:** T-HRN-01
 - **Done:** `TestOffloadAndCacheSafeCompactionReuseCheckpoints_REQ_HRN_004` passes under `-race`.
 
-### [ ] T-HRN-05 · Loop 2 `BeforeStop` verification gate (`VerificationMiddleware` + opt-in `RubricMiddleware`)
+### [x] 2026-12-04 T-HRN-05 · Loop 2 `BeforeStop` verification gate (`VerificationMiddleware` + opt-in `RubricMiddleware`)
 - **What:** Implement `VerificationMiddleware` running configured deterministic project verifiers (e.g., build/test/lint commands bounded by timeout and policy) before accepting `end_turn`, feeding structured stderr/exit diagnostics back into Loop 1 for up to `max_verify_retries` attempts, plus optional opt-in `RubricMiddleware` using `llmgw.Router`.
 - **REQ:** REQ-HRN-005
 - **Files:** `internal/harness/verify.go`, `internal/harness/rubric.go`, `internal/harness/verify_test.go`
