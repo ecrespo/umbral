@@ -81,7 +81,7 @@
 - **Depends on:** T-F3-08
 - **Done:** `TestWASMToolsRegisterWithPolicyAndPropagateTaint_REQ_WSM_003` passes under `-race`.
 
-### [ ] T-F3-10 · Wire WASM plugin tools into `cmd/umbrald` and real compiled `.wasm` module execution test
+### [x] 2026-12-05 T-F3-10 · Wire WASM plugin tools into `cmd/umbrald` and real compiled `.wasm` module execution test
 - **What:** Wire `wazero` runtime and `wasmtools` loader into `cmd/umbrald` so installed plugins with pinned `.wasm` modules register their tools automatically into the daemon tool registry, verified with an in-repo minimal valid WASM binary fixture.
 - **REQ:** REQ-WSM-001, REQ-WSM-002, REQ-WSM-003
 - **Files:** `cmd/umbrald/wasm.go`, `cmd/umbrald/main.go`, `internal/wasm/adapters/wazero/runtime_test.go`

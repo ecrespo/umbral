@@ -559,6 +559,17 @@ type tomlManifest struct {
 		Key     string `toml:"key"`
 		Command string `toml:"command"`
 	} `toml:"keys"`
+	WASMTools []struct {
+		Name           string `toml:"name"`
+		Description    string `toml:"description"`
+		ModulePath     string `toml:"module_path"`
+		SHA256         string `toml:"sha256"`
+		Risk           string `toml:"risk"`
+		ReadOnlyMount  bool   `toml:"read_only_mount"`
+		WriteMount     bool   `toml:"write_mount"`
+		MaxMemoryPages uint32 `toml:"max_memory_pages"`
+		TimeoutMs      int    `toml:"timeout_ms"`
+	} `toml:"wasm_tools"`
 }
 
 // parse reads a manifest. Neither go-toml's rendering of a syntax error nor a type mismatch's
@@ -601,6 +612,19 @@ func parse(raw []byte) (domain.Manifest, error) {
 	}
 	for _, k := range f.Keys {
 		m.Keys = append(m.Keys, domain.Key{Key: k.Key, Command: k.Command})
+	}
+	for _, wt := range f.WASMTools {
+		m.WASMTools = append(m.WASMTools, domain.WASMTool{
+			Name:           wt.Name,
+			Description:    wt.Description,
+			ModulePath:     wt.ModulePath,
+			SHA256:         wt.SHA256,
+			Risk:           wt.Risk,
+			ReadOnlyMount:  wt.ReadOnlyMount,
+			WriteMount:     wt.WriteMount,
+			MaxMemoryPages: wt.MaxMemoryPages,
+			TimeoutMs:      wt.TimeoutMs,
+		})
 	}
 	return m, nil
 }

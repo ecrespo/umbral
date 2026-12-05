@@ -681,6 +681,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger.Error("cannot build the plugin store", slog.Any("error", err))
 		return exitCantCreate
 	}
+	if _, err := loadPluginWASMTools(ctx, filepath.Join(filepath.Dir(db.Path()), "plugins"), plugins, tools, nil, logger); err != nil {
+		logger.Warn("some plugin WASM tools were refused", slog.Any("error", err))
+	}
 	pluginDetection, err := plugins.DetectionFiles(ctx)
 	if err != nil {
 		logger.Error("cannot list the plugins' detection manifests", slog.Any("error", err))
