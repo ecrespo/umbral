@@ -44,7 +44,7 @@
 - **Depends on:** T-EVL-02, T-EVL-04
 - **Done:** `TestEvalDatasetFromTrace_REQ_EVL_001` and `TestEvalRunBaselineCompareAndGateExitCode_REQ_EVL_004` pass under `-race`.
 
-### [ ] T-EVL-06 · Declarative eval datasets for `US-003`, `US-F2-001`, and `US-F2-002` baseline
+### [x] 2026-12-04 T-EVL-06 · Declarative eval datasets for `US-003`, `US-F2-001`, and `US-F2-002` baseline
 - **What:** Express Umbral's existing live scenarios (`e2e/us003`, `e2e/usf2`, `usf2002`) as versioned declarative eval datasets under `evals/datasets/` with trajectory + state graders so H1/H2 harness improvements can be benchmarked apples-to-apples against the pre-H1 baseline.
 - **REQ:** REQ-EVL-001, REQ-EVL-002, REQ-EVL-004
 - **Files:** `evals/datasets/us003.yaml`, `evals/datasets/usf2.yaml`, `evals/datasets/usf2002.yaml`, `internal/evals/datasets_test.go`
