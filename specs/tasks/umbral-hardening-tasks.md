@@ -1013,7 +1013,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-38
 - **Done:** `TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035` verifies forged ANSI/OSC/bidi payloads are neutralized in CLI output.
 
-### [ ] T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
+### [x] 2026-12-06 T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
 - **What:** Audit and enforce owner-only SDDL (`FILE_FLAG_FIRST_PIPE_INSTANCE`), peer-SID verification helper, and non-inheritable ConPTY handles on Windows IPC paths (DD-025, Phase 3).
 - **REQ:** REQ-SEC-036
 - **Files:** `internal/ipc/pipe_sddl.go`, `internal/ipc/pipe_sddl_test.go`, `internal/ipc/listen_windows.go`

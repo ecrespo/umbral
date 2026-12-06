@@ -32,8 +32,33 @@ func VerifyPipeServer(conn net.Conn) error {
 	if err != nil {
 		return err
 	}
-	if !owner.Equals(me) {
-		return fmt.Errorf("%w: served as %s", ErrPipeImpostor, owner.String())
+	if err := VerifyPipePeerSID(me.String(), owner.String()); err != nil {
+		return fmt.Errorf("%w: %w", ErrPipeImpostor, err)
+	}
+	return nil
+}
+
+// VerifyPipeClient checks, before serving any RPC frame on an accepted named pipe connection,
+// that the connecting client process runs under the current user's SID (REQ-SEC-036).
+func VerifyPipeClient(conn net.Conn) error {
+	fd, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return fmt.Errorf("%w: cannot read the pipe's handle", ErrPipeImpostor)
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeClientProcessId(windows.Handle(fd.Fd()), &pid); err != nil {
+		return fmt.Errorf("%w: %w", ErrPipeImpostor, err)
+	}
+	peer, err := processUserSID(pid)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPipeImpostor, err)
+	}
+	me, err := currentUserSID()
+	if err != nil {
+		return err
+	}
+	if err := VerifyPipePeerSID(me.String(), peer.String()); err != nil {
+		return fmt.Errorf("%w: %w", ErrPipeImpostor, err)
 	}
 	return nil
 }
