@@ -63,9 +63,10 @@ type entry struct {
 // selected thread's is the panel's own; every other thread's is kept in agentPanel.views, so
 // switching back finds what arrived meanwhile.
 type threadView struct {
-	running  bool
-	thinking bool
-	entries  []entry
+	running       bool
+	thinking      bool
+	historyLoaded bool
+	entries       []entry
 	// turnTools and turnSkills are the MCP tools the running turn called and the skills it
 	// loaded, each once, in the order first used.
 	turnTools  []string
@@ -697,14 +698,14 @@ func (m *Model) approvalsLoaded(msg approvalsLoadedMsg) tea.Cmd {
 // is left to its own turn's end, since a send of this panel may not be listed yet. The views
 // of threads no longer listed are dropped, which bounds them: an ephemeral thread, `umb ai`'s,
 // is never listed.
-func (m *Model) threadsLoaded(msg threadsLoadedMsg) {
+func (m *Model) threadsLoaded(msg threadsLoadedMsg) tea.Cmd {
 	a := &m.agent
 	if msg.err != nil {
 		m.status = "threads: " + msg.err.Error()
-		return
+		return nil
 	}
 	if msg.conn != a.conn || msg.list.Seq < a.listedSeq {
-		return
+		return nil
 	}
 	a.listedSeq = msg.list.Seq
 	a.workspace, a.threads = msg.list.WorkspaceID, msg.list.Threads
@@ -721,6 +722,13 @@ func (m *Model) threadsLoaded(msg threadsLoadedMsg) {
 	if a.threadID != "" && m.listedRunning(a.threadID) {
 		a.running = true
 	}
+	if m.resumeThreadPending && a.threadID == "" {
+		m.resumeThreadPending = false
+		if shown := m.shownThreads(); len(shown) > 0 {
+			return m.switchTo(shown[0].ID)
+		}
+	}
+	return nil
 }
 
 // shownThreads are the threads the panel lists: the focused workspace's, or with none focused
@@ -788,7 +796,13 @@ func (m *Model) switchTo(threadID string) tea.Cmd {
 	a.threadView = *m.viewOf(threadID)
 	delete(a.views, threadID)
 	a.threadID = threadID
-	return m.syncView()
+	cmds := []tea.Cmd{m.syncView()}
+	if !a.historyLoaded && len(a.entries) == 0 {
+		if cmd := m.loadThreadHistoryCmd(threadID); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // threadLines are the thread list's rows: the selected one marked, each with its attention

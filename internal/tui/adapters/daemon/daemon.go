@@ -128,6 +128,69 @@ func (d *Daemon) CreateSession(ctx context.Context, size sessdomain.Size) (sessd
 	}, nil
 }
 
+// ListSessions returns every session held by the daemon (API Spec §5.10).
+func (d *Daemon) ListSessions(ctx context.Context) ([]sessdomain.Session, error) {
+	var out struct {
+		Items []struct {
+			ID          string `json:"id"`
+			Shell       string `json:"shell"`
+			CWD         string `json:"cwd"`
+			Cols        uint16 `json:"cols"`
+			Rows        uint16 `json:"rows"`
+			State       string `json:"state"`
+			Integration string `json:"integration"`
+			InputOwner  string `json:"input_owner"`
+			CreatedAt   int64  `json:"created_at"`
+		} `json:"items"`
+	}
+	if err := d.current().Call(ctx, "session.list", map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	items := make([]sessdomain.Session, 0, len(out.Items))
+	for _, s := range out.Items {
+		items = append(items, sessdomain.Session{
+			ID:          s.ID,
+			Shell:       s.Shell,
+			CWD:         s.CWD,
+			Size:        sessdomain.Size{Cols: s.Cols, Rows: s.Rows},
+			State:       sessdomain.State(s.State),
+			Integration: sessdomain.Integration(s.Integration),
+			InputOwner:  sessdomain.InputOwner(s.InputOwner),
+			CreatedAt:   epochMS(s.CreatedAt),
+		})
+	}
+	return items, nil
+}
+
+// ThreadMessages reads persisted messages for threadID via `thread.get` (API Spec §5.23).
+func (d *Daemon) ThreadMessages(ctx context.Context, threadID string, limit int) ([]ports.ThreadMessage, error) {
+	params := map[string]any{
+		paramThreadID:      threadID,
+		"include_messages": true,
+	}
+	if limit > 0 {
+		params["limit"] = limit
+	}
+	var out struct {
+		Messages []struct {
+			ID        string `json:"id"`
+			Role      string `json:"role"`
+			Content   string `json:"content"`
+			CreatedAt int64  `json:"created_at"`
+		} `json:"messages"`
+	}
+	if err := d.current().Call(ctx, "thread.get", params, &out); err != nil {
+		return nil, notImplementedIsEmpty(err)
+	}
+	msgs := make([]ports.ThreadMessage, 0, len(out.Messages))
+	for _, m := range out.Messages {
+		msgs = append(msgs, ports.ThreadMessage{
+			ID: m.ID, Role: m.Role, Content: m.Content, CreatedAt: m.CreatedAt,
+		})
+	}
+	return msgs, nil
+}
+
 // Subscribe attaches and returns the snapshot plus the seq it is current as of
 // (API Spec §5.11, REQ-TERM-004).
 func (d *Daemon) Subscribe(ctx context.Context, sessionID string) ([]byte, uint64, error) {

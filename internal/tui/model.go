@@ -56,6 +56,10 @@ type Model struct {
 	hostOS string
 	// selectedModel holds the active provider/model (e.g. "ollama/gpt-oss:20b").
 	selectedModel string
+	// resume / resumeSession control startup re-attachment to live daemon sessions (`--resume`).
+	resume              bool
+	resumeSession       string
+	resumeThreadPending bool
 
 	// agent is the agent panel (agent.go).
 	agent agentPanel
@@ -150,10 +154,15 @@ func (m *Model) SetRichChrome(on bool) {
 	m.showWelcome = on
 }
 
-// Init opens the first session and starts listening for daemon events.
+// Init opens the first session (or resumes live ones when --resume is set) and starts
+// listening for daemon events.
 func (m *Model) Init() tea.Cmd {
+	firstTab := m.openTabCmd()
+	if m.resume || m.resumeSession != "" {
+		firstTab = m.resumeSessionsCmd()
+	}
 	return tea.Batch(
-		m.openTabCmd(),
+		firstTab,
 		m.waitForEvent(),
 		m.loadApprovalsCmd(),
 		m.loadExtensionsCmd(),
@@ -174,6 +183,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tabOpenedMsg:
 		return m, m.addTab(msg)
+
+	case sessionsResumedMsg:
+		return m, m.sessionsResumed(msg)
+
+	case threadHistoryLoadedMsg:
+		m.threadHistoryLoaded(msg)
+		return m, nil
 
 	case paneAttachedMsg:
 		return m, m.attach(msg)
@@ -215,8 +231,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case threadsLoadedMsg:
-		m.threadsLoaded(msg)
-		return m, nil
+		return m, m.threadsLoaded(msg)
 
 	case approvalsLoadedMsg:
 		return m, m.approvalsLoaded(msg)

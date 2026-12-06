@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ const (
 	stateConfined   = "confined"
 	paramThreadID   = "thread_id"
 	planStatusDone  = "done"
+	providerAll     = "all"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -83,6 +85,17 @@ type ThreadsView struct {
 	messages       []ThreadMessage
 	confinement    string
 	cwdProvider    func() string
+
+	// Provider → Model picker state (parity with TUI `alt+m`).
+	models           []desktop.ModelView
+	selectedProvider string
+	activeModel      string
+
+	// Prompt history navigation (parity with TUI ↑/↓).
+	promptHistory []string
+	histIdx       int
+	histActive    bool
+	histDraft     string
 
 	content *fyne.Container
 	scroll  *container.Scroll
@@ -148,6 +161,211 @@ func (v *ThreadsView) ConfinementNotice() string {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	return v.confinement
+}
+
+// ActiveModel returns the currently selected model ID (used for new threads and model switching).
+func (v *ThreadsView) ActiveModel() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.activeModel
+}
+
+// Providers returns the sorted provider IDs available in the loaded model catalog ("all" first).
+func (v *ThreadsView) Providers() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 4)
+	for _, m := range v.models {
+		if m.Provider == "" {
+			continue
+		}
+		if _, ok := seen[m.Provider]; !ok {
+			seen[m.Provider] = struct{}{}
+			out = append(out, m.Provider)
+		}
+	}
+	sort.Strings(out)
+	return append([]string{providerAll}, out...)
+}
+
+// FilteredModels returns models matching the active provider filter (or all models when "all"/empty).
+func (v *ThreadsView) FilteredModels() []desktop.ModelView {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	prov := v.selectedProvider
+	out := make([]desktop.ModelView, 0, len(v.models))
+	for _, m := range v.models {
+		if prov == "" || prov == providerAll || m.Provider == prov {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// RefreshModels loads the daemon's model catalog and default model route.
+func (v *ThreadsView) RefreshModels(refresh bool) error {
+	if v.bridge == nil {
+		return nil
+	}
+	models, err := v.bridge.Models(refresh)
+	if err != nil {
+		if v.status != nil {
+			v.status.SetStatus("models list failed: " + SanitizeLine(err.Error(), 120))
+		}
+		return err
+	}
+	def, _ := v.bridge.DefaultModel()
+
+	v.mu.Lock()
+	v.models = models
+	if v.selectedProvider == "" {
+		v.selectedProvider = providerAll
+	}
+	if v.activeModel == "" && def != "" {
+		v.activeModel = def
+	}
+	active := v.activeThreadID
+	v.mu.Unlock()
+
+	if active != "" {
+		v.renderDetail()
+	} else {
+		v.renderList()
+	}
+	return nil
+}
+
+// SelectProvider filters the model selector to a specific provider ("all" shows every provider).
+func (v *ThreadsView) SelectProvider(provider string) {
+	if provider == "" {
+		provider = providerAll
+	}
+	v.mu.Lock()
+	v.selectedProvider = provider
+	active := v.activeThreadID
+	v.mu.Unlock()
+	if active != "" {
+		v.renderDetail()
+	} else {
+		v.renderList()
+	}
+}
+
+// SelectModel selects modelID for new threads and, if a thread is currently open, updates its
+// active model via `thread.set_model`.
+func (v *ThreadsView) SelectModel(modelID string) error {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return errors.New("model id is required")
+	}
+	v.mu.Lock()
+	tid := v.activeThreadID
+	v.mu.Unlock()
+
+	if tid != "" && v.bridge != nil {
+		if err := v.bridge.SetThreadModel(tid, modelID); err != nil {
+			if v.status != nil {
+				v.status.SetStatus("switch model failed: " + SanitizeLine(err.Error(), 120))
+			}
+			return err
+		}
+	}
+
+	v.mu.Lock()
+	v.activeModel = modelID
+	if v.activeThreadID == tid && tid != "" {
+		v.activeDetail.Model = modelID
+	}
+	v.mu.Unlock()
+
+	if v.status != nil {
+		v.status.SetStatus("model: " + SanitizeLine(modelID, 80))
+	}
+	if tid != "" {
+		v.renderDetail()
+	} else {
+		v.renderList()
+	}
+	return nil
+}
+
+// PromptHistory returns a copy of the recorded prompt history for the current session/thread.
+func (v *ThreadsView) PromptHistory() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]string, len(v.promptHistory))
+	copy(out, v.promptHistory)
+	return out
+}
+
+// HistoryPrev steps backward through prompt history, preserving the unsent draft on the first step.
+func (v *ThreadsView) HistoryPrev(current string) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.promptHistory) == 0 {
+		return current
+	}
+	if !v.histActive {
+		v.histDraft = current
+		v.histIdx = len(v.promptHistory) - 1
+		v.histActive = true
+	} else if v.histIdx > 0 {
+		v.histIdx--
+	}
+	return v.promptHistory[v.histIdx]
+}
+
+// HistoryNext steps forward through prompt history, restoring the draft past the newest entry.
+func (v *ThreadsView) HistoryNext(current string) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.histActive {
+		return current
+	}
+	if v.histIdx < len(v.promptHistory)-1 {
+		v.histIdx++
+		return v.promptHistory[v.histIdx]
+	}
+	v.histActive = false
+	v.histIdx = len(v.promptHistory)
+	return v.histDraft
+}
+
+func (v *ThreadsView) seedPromptHistoryLocked(msgs []ThreadMessage) {
+	seen := make(map[string]struct{}, len(v.promptHistory))
+	for _, existing := range v.promptHistory {
+		seen[existing] = struct{}{}
+	}
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			continue
+		}
+		if _, ok := seen[text]; ok {
+			continue
+		}
+		seen[text] = struct{}{}
+		v.promptHistory = append(v.promptHistory, text)
+	}
+	v.histActive = false
+	v.histIdx = len(v.promptHistory)
+	v.histDraft = ""
+}
+
+func (v *ThreadsView) recordPromptLocked(text string) {
+	if text == "" {
+		return
+	}
+	if n := len(v.promptHistory); n == 0 || v.promptHistory[n-1] != text {
+		v.promptHistory = append(v.promptHistory, text)
+	}
+	v.histActive = false
+	v.histIdx = len(v.promptHistory)
+	v.histDraft = ""
 }
 
 // Refresh fetches workspace-scoped threads via Bridge.Threads (REQ-ORC-003) and renders the list.
@@ -232,6 +450,10 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	v.activePlan = append([]desktop.PlanStep(nil), detail.Plan...)
 	v.messages = msgs
 	v.confinement = notice
+	if detail.Model != "" {
+		v.activeModel = detail.Model
+	}
+	v.seedPromptHistoryLocked(msgs)
 	v.mu.Unlock()
 
 	if prev != threadID {
@@ -286,6 +508,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		}
 		return err
 	}
+	v.mu.Lock()
+	v.recordPromptLocked(text)
+	v.mu.Unlock()
 	return v.OpenThread(threadID)
 }
 
@@ -373,6 +598,9 @@ func (v *ThreadsView) renderList() {
 		if wsID != "" {
 			params["workspace"] = wsID
 		}
+		if m := v.ActiveModel(); m != "" {
+			params["model"] = m
+		}
 		var created struct {
 			ID string `json:"id"`
 		}
@@ -387,6 +615,9 @@ func (v *ThreadsView) renderList() {
 		}
 	})
 	objs = append(objs, newBtn)
+	if picker := v.buildModelPicker(); picker != nil {
+		objs = append(objs, picker)
+	}
 
 	if wsID == "" {
 		objs = append(objs, widget.NewLabel("No workspace is focused."))
@@ -440,6 +671,9 @@ func (v *ThreadsView) renderDetail() {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
 	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
+	if picker := v.buildModelPicker(); picker != nil {
+		objs = append(objs, picker)
+	}
 
 	// Subagent child links (REQ-HRN-007).
 	for _, r := range rows {
@@ -494,6 +728,12 @@ func (v *ThreadsView) renderDetail() {
 
 	entry := widget.NewMultiLineEntry()
 	entry.SetPlaceHolder("Message the agent")
+	prevBtn := widget.NewButton("↑ Prev", func() {
+		entry.SetText(v.HistoryPrev(entry.Text))
+	})
+	nextBtn := widget.NewButton("↓ Next", func() {
+		entry.SetText(v.HistoryNext(entry.Text))
+	})
 	sendBtn := widget.NewButton("Send", func() {
 		if err := v.SendPrompt(entry.Text); err == nil {
 			entry.SetText("")
@@ -502,10 +742,63 @@ func (v *ThreadsView) renderDetail() {
 	cancelBtn := widget.NewButton("Cancel", func() {
 		_ = v.Cancel()
 	})
-	objs = append(objs, entry, container.NewHBox(sendBtn, cancelBtn))
+	objs = append(objs, entry, container.NewHBox(sendBtn, cancelBtn, prevBtn, nextBtn))
 
 	v.content.Objects = objs
 	v.content.Refresh()
+}
+
+func (v *ThreadsView) buildModelPicker() fyne.CanvasObject {
+	providers := v.Providers()
+	filtered := v.FilteredModels()
+	v.mu.RLock()
+	selProv := v.selectedProvider
+	activeModel := v.activeModel
+	v.mu.RUnlock()
+	if len(filtered) == 0 && len(providers) <= 1 && activeModel == "" {
+		return nil
+	}
+
+	provSelect := widget.NewSelect(providers, nil)
+	if selProv == "" {
+		selProv = providerAll
+	}
+	provSelect.SetSelected(selProv)
+	provSelect.OnChanged = func(chosen string) {
+		if chosen != selProv {
+			v.SelectProvider(chosen)
+		}
+	}
+
+	modelOpts := make([]string, 0, len(filtered)+1)
+	seenActive := false
+	for _, m := range filtered {
+		modelOpts = append(modelOpts, m.ID)
+		if m.ID == activeModel {
+			seenActive = true
+		}
+	}
+	if activeModel != "" && !seenActive {
+		modelOpts = append([]string{activeModel}, modelOpts...)
+	}
+
+	modelSelect := widget.NewSelect(modelOpts, nil)
+	if activeModel != "" {
+		modelSelect.SetSelected(activeModel)
+	}
+	modelSelect.OnChanged = func(chosen string) {
+		if chosen != "" && chosen != activeModel {
+			_ = v.SelectModel(chosen)
+		}
+	}
+
+	refreshBtn := widget.NewButton("↻", func() {
+		_ = v.RefreshModels(true)
+	})
+	return container.NewVBox(
+		container.NewBorder(nil, nil, widget.NewLabel("Provider:"), refreshBtn, provSelect),
+		container.NewBorder(nil, nil, widget.NewLabel("Model:"), nil, modelSelect),
+	)
 }
 
 // FormatThreadMeta formats one workspace thread row with REQ-ORC-003 fields: attention state,

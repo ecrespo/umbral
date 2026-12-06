@@ -87,6 +87,9 @@ type fakeDaemon struct {
 	inspectedSkills []string
 	installedSkills []string
 	removedSkills   []string
+
+	liveSessions   []sessdomain.Session
+	threadMessages map[string][]ports.ThreadMessage
 }
 
 func newFakeDaemon() *fakeDaemon {

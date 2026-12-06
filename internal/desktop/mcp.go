@@ -65,7 +65,7 @@ func (t *trustBook) tools(ctx context.Context, c caller, name string) (McpListin
 			InputSchema json.RawMessage `json:"input_schema"`
 		} `json:"tools"`
 	}
-	if err := c.Call(ctx, "mcp.server.tools", map[string]any{"name": name}, &out); err != nil {
+	if err := c.Call(ctx, "mcp.server.tools", map[string]any{paramName: name}, &out); err != nil {
 		return McpListing{}, err
 	}
 	l := McpListing{Name: printable(out.Name), Digest: printable(out.Digest), Tools: make([]McpTool, 0, len(out.Tools))}

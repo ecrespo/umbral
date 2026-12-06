@@ -18,6 +18,16 @@ type BridgeClient interface {
 	Threads(workspaceID string) ([]desktop.ThreadRow, error)
 	McpTools(name string) (desktop.McpListing, error)
 	TrustMcp(name, digest string) (json.RawMessage, error)
+	AddMcpServer(p desktop.McpAddParams) error
+	RemoveMcpServer(name string) error
+	Models(refresh bool) ([]desktop.ModelView, error)
+	DefaultModel() (string, error)
+	SetThreadModel(threadID, model string) error
+	Skills() ([]desktop.SkillView, error)
+	InspectSkill(path string) (desktop.SkillManifestView, error)
+	InstallSkill(path, expectedSHA256 string, replace bool) error
+	SetSkillEnabled(name string, enabled bool) error
+	RemoveSkill(name string) error
 	AuthStatus() ([]desktop.ProviderAuthView, error)
 	AuthSetKey(providerID, secret string) error
 	AuthDeleteKey(providerID string) error
