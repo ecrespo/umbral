@@ -36,7 +36,7 @@ func ReadConfigFile(path string, maxBytes int64) ([]byte, error) {
 	}
 	target := path
 	if linfo.Mode()&os.ModeSymlink != 0 {
-		realDir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		allowedRoot, err := configSymlinkRoot(path)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: resolve config directory: %w", ErrSettingsInvalid, path, err)
 		}
@@ -44,7 +44,7 @@ func ReadConfigFile(path string, maxBytes int64) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: resolve config symlink: %w", ErrSettingsInvalid, path, err)
 		}
-		if !pathWithinDir(realDir, realTarget) {
+		if !pathWithinDir(allowedRoot, realTarget) {
 			return nil, fmt.Errorf("%w: %s: symlink escapes configuration directory", ErrSettingsInvalid, path)
 		}
 		target = realTarget
@@ -79,6 +79,19 @@ func ReadConfigFile(path string, maxBytes int64) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s: exceeds %d byte limit", ErrSettingsInvalid, path, maxBytes)
 	}
 	return raw, nil
+}
+
+func configSymlinkRoot(path string) (string, error) {
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		if realXDG, err := filepath.EvalSymlinks(xdg); err == nil && pathWithinDir(realXDG, realDir) {
+			return realXDG, nil
+		}
+	}
+	return realDir, nil
 }
 
 func pathWithinDir(dir, target string) bool {
