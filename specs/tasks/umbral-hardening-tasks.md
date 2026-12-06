@@ -999,7 +999,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-31
 - **Done:** `TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033` verifies ANSI/bidi stripping, key-sorted deterministic output, and length bounds.
 
-### [ ] T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
+### [x] 2026-12-06 T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
 - **What:** Strip control/bidi spoof sequences and wrap block metadata (`command`, `cwd`, `exit_code`) and `run_command` outputs in explicit non-instruction delimiters when rendering agent context (DD-025, Phase 2).
 - **REQ:** REQ-SEC-034
 - **Files:** `internal/context/domain/context.go`, `internal/context/domain/context_test.go`

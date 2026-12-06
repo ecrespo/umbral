@@ -385,6 +385,8 @@ func toolMessage(c domain.ToolCall) llm.Message {
 	text := c.Result
 	if c.Status == domain.ToolPending {
 		text = "the call was interrupted before it finished"
+	} else if c.Tool == "run_command" {
+		text = ctxdomain.WrapUntrustedOutput("run_command", text)
 	}
 	return llm.Message{
 		Role: llm.RoleTool, ToolCallID: c.ID, ToolName: c.Tool, Text: text,
