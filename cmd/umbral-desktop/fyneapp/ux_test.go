@@ -200,3 +200,64 @@ func TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007(t *testing.T) 
 		t.Fatalf("persisted language = %q, want en", persisted2.Language)
 	}
 }
+
+// TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008 verifies tapping the top-bar
+// sidebar toggle button hides the left workspace sidebar, persists `sidebar_collapsed = true`
+// across restart, and tapping the same button again restores the left sidebar.
+func TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	app := test.NewApp()
+	defer app.Quit()
+
+	bridge := newFakeBridge()
+	w, shell := fyneapp.NewShellWindow(app, "0.1.0-test")
+	shell.MountWorkspace(w, bridge, t.TempDir())
+
+	btn := shell.StatusBar().SidebarButton()
+	if btn == nil || btn.Hidden {
+		t.Fatal("expected visible sidebar toggle button after MountWorkspace")
+	}
+	if shell.SidebarCollapsed() || !shell.IsLeftTreeVisible() {
+		t.Fatal("expected left sidebar to start expanded")
+	}
+	if btn.Text != "«" {
+		t.Fatalf("initial button text = %q, want «", btn.Text)
+	}
+
+	// Tap button to collapse left sidebar.
+	test.Tap(btn)
+	if !shell.SidebarCollapsed() || shell.IsLeftTreeVisible() {
+		t.Fatal("expected left sidebar to be collapsed and hidden after tap")
+	}
+	if btn.Text != "»" {
+		t.Fatalf("collapsed button text = %q, want »", btn.Text)
+	}
+
+	// Reload into a fresh window and verify persisted collapsed state is restored on startup.
+	w2, shell2 := fyneapp.NewShellWindow(app, "0.1.0-test")
+	shell2.MountWorkspace(w2, bridge, t.TempDir())
+	if !shell2.SidebarCollapsed() || shell2.IsLeftTreeVisible() {
+		t.Fatal("expected reloaded window to start with collapsed left sidebar")
+	}
+	btn2 := shell2.StatusBar().SidebarButton()
+	if btn2.Text != "»" {
+		t.Fatalf("reloaded button text = %q, want »", btn2.Text)
+	}
+
+	// Tap the same button again to expand the left sidebar.
+	test.Tap(btn2)
+	if shell2.SidebarCollapsed() || !shell2.IsLeftTreeVisible() {
+		t.Fatal("expected left sidebar to expand again after second tap")
+	}
+	if btn2.Text != "«" {
+		t.Fatalf("expanded button text = %q, want «", btn2.Text)
+	}
+
+	reloadedPrefs, err := desktop.LoadPrefs()
+	if err != nil {
+		t.Fatalf("LoadPrefs: %v", err)
+	}
+	if reloadedPrefs.SidebarCollapsed {
+		t.Fatal("expected persisted SidebarCollapsed = false after expanding")
+	}
+}

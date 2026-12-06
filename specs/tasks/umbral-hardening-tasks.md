@@ -1062,7 +1062,7 @@ its matrix lists commands.
 - **Depends on:** T-UX-03
 - **Done:** `TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007` verifies switching `en` ↔ `es` updates visible UI labels live and persists to `config.toml`.
 
-### [ ] T-UX-05 · Collapsible Left Workspace Sidebar in `umbral-desktop`
+### [x] 2026-12-06 T-UX-05 · Collapsible Left Workspace Sidebar in `umbral-desktop`
 - **What:** Add a top-bar collapse/expand toggle button (`«` / `»`) and `Ctrl+B` shortcut in `cmd/umbral-desktop/fyneapp/app.go` that hides or expands the left workspace/tab sidebar so the terminal and agent panes take the full window width, persisting `sidebar_collapsed` in `config.toml` (DD-026).
 - **REQ:** REQ-DSK-008
 - **Files:** `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`

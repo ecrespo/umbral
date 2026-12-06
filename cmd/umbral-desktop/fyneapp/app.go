@@ -5,6 +5,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
@@ -70,6 +71,10 @@ type Shell struct {
 	settingsTab    *container.TabItem
 	approvalsCount int
 	mcpCount       int
+	mainSplit      *container.Split
+	centerRight    *container.Split
+	sidebarBody    *fyne.Container
+	sidebarOffset  float64
 	root           fyne.CanvasObject
 }
 
@@ -137,6 +142,69 @@ func (s *Shell) TabTitles() []string {
 		out = append(out, item.Text)
 	}
 	return out
+}
+
+// SidebarCollapsed reports whether the left workspace sidebar is currently hidden (REQ-DSK-008).
+func (s *Shell) SidebarCollapsed() bool {
+	return s.prefs.SidebarCollapsed
+}
+
+// IsLeftTreeVisible reports whether the left workspace split containing the workspace tree is
+// currently rendered inside the main body container.
+func (s *Shell) IsLeftTreeVisible() bool {
+	if s.sidebarBody == nil || s.mainSplit == nil || len(s.sidebarBody.Objects) == 0 {
+		return false
+	}
+	return s.sidebarBody.Objects[0] == s.mainSplit
+}
+
+// ToggleSidebar flips the left workspace sidebar between hidden and expanded states and persists
+// the state in `config.toml` (REQ-DSK-008).
+func (s *Shell) ToggleSidebar() error {
+	return s.SetSidebarCollapsed(!s.prefs.SidebarCollapsed)
+}
+
+// SetSidebarCollapsed sets whether the left workspace sidebar is hidden, updates the layout
+// immediately, and persists `sidebar_collapsed` in `config.toml` (REQ-DSK-008).
+func (s *Shell) SetSidebarCollapsed(collapsed bool) error {
+	if s.settings != nil {
+		s.prefs = s.settings.Prefs()
+	}
+	if collapsed && s.mainSplit != nil && s.mainSplit.Offset > 0.05 && s.mainSplit.Offset < 0.8 {
+		s.sidebarOffset = s.mainSplit.Offset
+	}
+	s.prefs.SidebarCollapsed = collapsed
+	if s.settings != nil {
+		s.settings.SyncPrefs(s.prefs)
+	}
+	s.applySidebarLayout()
+	if s.savePrefs != nil {
+		if err := s.savePrefs(s.prefs); err != nil {
+			if s.status != nil {
+				s.status.ShowError(err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Shell) applySidebarLayout() {
+	if s.status != nil {
+		s.status.SetSidebarCollapsed(s.prefs.SidebarCollapsed)
+	}
+	if s.sidebarBody == nil || s.mainSplit == nil || s.centerRight == nil {
+		return
+	}
+	if s.prefs.SidebarCollapsed {
+		s.sidebarBody.Objects = []fyne.CanvasObject{s.centerRight}
+	} else {
+		if s.sidebarOffset > 0.05 {
+			s.mainSplit.SetOffset(s.sidebarOffset)
+		}
+		s.sidebarBody.Objects = []fyne.CanvasObject{s.mainSplit}
+	}
+	s.sidebarBody.Refresh()
 }
 
 // VersionText returns the version text displayed in the top bar.
@@ -321,7 +389,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	mainSplit := container.NewHSplit(ws.TreeObject(), centerRight)
 	mainSplit.SetOffset(0.16)
 
-	root := container.NewBorder(s.status.Object(), nil, nil, nil, mainSplit)
+	sidebarBody := container.NewStack(mainSplit)
+	root := container.NewBorder(s.status.Object(), nil, nil, nil, sidebarBody)
 	s.workspace = ws
 	s.threads = tv
 	s.approvals = av
@@ -346,7 +415,23 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.tracesTab = tracesTab
 	s.blocksTab = blocksTab
 	s.settingsTab = settingsTab
+	s.mainSplit = mainSplit
+	s.centerRight = centerRight
+	s.sidebarBody = sidebarBody
+	s.sidebarOffset = 0.16
 	s.root = root
+
+	s.status.BindSidebarToggle(func() {
+		_ = s.ToggleSidebar()
+	})
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyB, Modifier: fyne.KeyModifierShortcutDefault},
+		func(_ fyne.Shortcut) {
+			_ = s.ToggleSidebar()
+		},
+	)
+
+	s.applySidebarLayout()
 	s.applyLabels()
 	w.SetContent(root)
 }
