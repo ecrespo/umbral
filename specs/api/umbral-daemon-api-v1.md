@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -1874,6 +1874,13 @@ confinement is actively enforcing (`REQ-BKG-003`).
 `background.resume` params: `{id}`. **Result:** `{job}`.
 
 `background.cancel` params: `{id}`. **Result:** `{job}`.
+
+### 5.53 `usage.summary` — REQ-OBS-006
+
+Aggregates token usage and cost recorded in the SQLite `usage` table over a time window (`today`, `7d`, `30d`, or `all`; default `30d`), grouped by `provider` and by `(provider, model_id)` (capability `usage`, delta `2026-12-ux-usage-themes-i18n`). Read-only; every client kind (`tui`, `desktop`, `cli`) may call it (§2).
+
+`usage.summary` params: `{period?}` where `period` is `"today"`, `"7d"`, `"30d"`, or `"all"`.
+**Result:** `{period, since_ms, total: UsageTotals, by_provider: [ProviderUsage], by_model: [ModelUsage]}` where `UsageTotals` has `{calls, ok_calls, error_calls, in_tokens, out_tokens, cost_micro_usd}`, `ProviderUsage` adds `{provider}`, and `ModelUsage` adds `{provider, model_id}`.
 
 ## 6. Notifications (daemon → client)
 

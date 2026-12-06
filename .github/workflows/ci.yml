@@ -434,7 +434,7 @@ jobs:
           version: 0.16.0
       - name: pkg-config, which cgo asks for libghostty-vt's flags
         if: success() || failure()
-        run: choco install -y --no-progress pkgconfiglite
+        run: choco install -y --no-progress pkgconfiglite --version=0.28.0 --checksum=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type=sha256 --checksum64=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type64=sha256
       - name: Build libghostty-vt for Windows
         if: success() || failure()
         # Without SIMD: the SIMD UTF-8 path read a null pointer on the first non-ASCII byte in

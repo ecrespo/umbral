@@ -943,6 +943,53 @@ func (d *Daemon) RemoveSkill(ctx context.Context, name string) error {
 	return d.current().Call(ctx, "skill.remove", map[string]any{fieldName: name}, nil)
 }
 
+// UsageSummary reads per-provider and per-model token usage (`usage.summary`, API Spec §5.53).
+func (d *Daemon) UsageSummary(ctx context.Context, period string) (ports.UsageSummary, error) {
+	type wireTotals struct {
+		Calls        int64 `json:"calls"`
+		OKCalls      int64 `json:"ok_calls"`
+		ErrorCalls   int64 `json:"error_calls"`
+		InTokens     int64 `json:"in_tokens"`
+		OutTokens    int64 `json:"out_tokens"`
+		CostMicroUSD int64 `json:"cost_micro_usd"`
+	}
+	var out struct {
+		Period     string     `json:"period"`
+		SinceMS    int64      `json:"since_ms"`
+		Total      wireTotals `json:"total"`
+		ByProvider []struct {
+			Provider string `json:"provider"`
+			wireTotals
+		} `json:"by_provider"`
+		ByModel []struct {
+			Provider string `json:"provider"`
+			ModelID  string `json:"model_id"`
+			wireTotals
+		} `json:"by_model"`
+	}
+	if err := d.current().Call(ctx, "usage.summary", map[string]any{"period": period}, &out); err != nil {
+		return ports.UsageSummary{}, err
+	}
+	res := ports.UsageSummary{
+		Period:     out.Period,
+		SinceMS:    out.SinceMS,
+		Total:      ports.UsageTotals(out.Total),
+		ByProvider: make([]ports.ProviderUsage, 0, len(out.ByProvider)),
+		ByModel:    make([]ports.ModelUsage, 0, len(out.ByModel)),
+	}
+	for _, p := range out.ByProvider {
+		res.ByProvider = append(res.ByProvider, ports.ProviderUsage{
+			Provider: p.Provider, UsageTotals: ports.UsageTotals(p.wireTotals),
+		})
+	}
+	for _, m := range out.ByModel {
+		res.ByModel = append(res.ByModel, ports.ModelUsage{
+			Provider: m.Provider, ModelID: m.ModelID, UsageTotals: ports.UsageTotals(m.wireTotals),
+		})
+	}
+	return res, nil
+}
+
 // notImplementedIsEmpty turns NOT_IMPLEMENTED, a daemon run without that module, into an
 // empty list rather than an error to show (API Spec §8).
 func notImplementedIsEmpty(err error) error {

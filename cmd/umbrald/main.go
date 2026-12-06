@@ -773,6 +773,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		WorktreeThreads: runtime,
 		// remote.* and the relay to remote hosts' daemons (T-F2-41).
 		Remotes: remoteHosts,
+		// usage.summary over the SQLite usage table (T-UX-01, REQ-OBS-006).
+		Usage: db,
 		// A client inside an agent's terminal, or inside a hosted ACP agent, is refused what
 		// lands, drops or approves the agent's own work (REQ-ORC-004).
 		AgentPeer: insideAnAgent,

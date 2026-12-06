@@ -689,6 +689,13 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Every deferred surface from the initial audit becomes covered by deterministic regression tests across Linux, macOS, and Windows.
 - **Consequence:** Closes the 2026-11-30 security audit `coverage-ledger.json` with 0 remaining `deferred` entries.
 
+#### DD-026 · Per-Provider Usage Observability, Desktop Themes/i18n & Collapsible Sidebar (`2026-12-ux-usage-themes-i18n`)
+- **Decision:**
+  1. **Usage summary (`REQ-OBS-006`):** Query the existing SQLite `usage` table (`internal/store/usage.go`) to aggregate `calls`, `ok_calls`, `error_calls`, `in_tokens`, `out_tokens`, and `cost_micro_usd` grouped by `provider` and by `(provider, model_id)` over `today`, `7d`, `30d`, or `all`. Expose `usage.summary` in `internal/api/usage.go`, `umb usage` in `cmd/umb/usage.go`, an `alt+u` overlay in `internal/tui/`, and a `Usage` tab in `cmd/umbral-desktop/fyneapp/`.
+  2. **Desktop Appearance & Preferences (`REQ-DSK-006`, `REQ-DSK-007`, `REQ-DSK-008`):** Persist `[desktop]` keys (`theme`, `accent`, `language`, `sidebar_collapsed`) in `config.toml` via `internal/config/desktop.go` (atomic rewrite preserving comments/other sections, safe `0o600` permissions). `cmd/umbral-desktop/fyneapp/` implements 6 palette presets + optional custom hex accent in `UmbralTheme`, an embedded `en`/`es` i18n translator (`i18n.go`), a `Settings` tab (`settings.go`), and a top-bar collapse/expand toggle button (`«` / `»`) + `Ctrl+B` shortcut for the left workspaces rail.
+- **Rationale:** Gives users immediate visibility into token spend per provider/model across all three clients and makes `umbral-desktop` comfortable on smaller screens and across preferred themes/languages without adding external dependencies or schema migrations.
+- **Consequence:** Zero SQLite migrations; all desktop preferences remain local-first in `$XDG_CONFIG_HOME/umbral/config.toml`.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure

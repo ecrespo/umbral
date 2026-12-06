@@ -44,6 +44,7 @@ type BridgeClient interface {
 	EvalCaseFromTrace(dataset, traceID, caseName string) (string, error)
 	EvalListRuns(dataset string, limit int) ([]desktop.EvalRunView, error)
 	EvalCompare(baselineRunID, candidateRunID string) (desktop.EvalComparisonView, error)
+	UsageSummary(period string) (desktop.UsageSummaryView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

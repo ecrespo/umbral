@@ -245,3 +245,54 @@ func (b *Bridge) RemoveSkill(name string) error {
 	defer cancel()
 	return b.current().Call(ctx, "skill.remove", map[string]any{paramName: name}, nil)
 }
+
+// UsageTotalsView holds aggregated token/cost counts returned by `usage.summary` (API §5.53).
+type UsageTotalsView struct {
+	Calls        int64 `json:"calls"`
+	OKCalls      int64 `json:"ok_calls"`
+	ErrorCalls   int64 `json:"error_calls"`
+	InTokens     int64 `json:"in_tokens"`
+	OutTokens    int64 `json:"out_tokens"`
+	CostMicroUSD int64 `json:"cost_micro_usd"`
+}
+
+// ProviderUsageView is one provider's aggregated usage row.
+type ProviderUsageView struct {
+	Provider string `json:"provider"`
+	UsageTotalsView
+}
+
+// ModelUsageView is one (provider, model_id) aggregated usage row.
+type ModelUsageView struct {
+	Provider string `json:"provider"`
+	ModelID  string `json:"model_id"`
+	UsageTotalsView
+}
+
+// UsageSummaryView is the sanitized response of `usage.summary` (REQ-OBS-006).
+type UsageSummaryView struct {
+	Period     string              `json:"period"`
+	SinceMS    int64               `json:"since_ms"`
+	Total      UsageTotalsView     `json:"total"`
+	ByProvider []ProviderUsageView `json:"by_provider"`
+	ByModel    []ModelUsageView    `json:"by_model"`
+}
+
+// UsageSummary fetches aggregated token usage and cost per provider and model (`usage.summary`, API §5.53).
+func (b *Bridge) UsageSummary(period string) (UsageSummaryView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out UsageSummaryView
+	if err := b.current().Call(ctx, "usage.summary", map[string]any{"period": period}, &out); err != nil {
+		return UsageSummaryView{}, err
+	}
+	out.Period = printable(out.Period)
+	for i := range out.ByProvider {
+		out.ByProvider[i].Provider = printable(out.ByProvider[i].Provider)
+	}
+	for i := range out.ByModel {
+		out.ByModel[i].Provider = printable(out.ByModel[i].Provider)
+		out.ByModel[i].ModelID = printable(out.ByModel[i].ModelID)
+	}
+	return out, nil
+}

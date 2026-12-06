@@ -350,6 +350,7 @@ is from delta `2026-11-signed-releases`, and REQ-PKG-010 … REQ-PKG-016 are fro
 - **REQ-OBS-004** · MUST · ubiquitous — THE SYSTEM SHALL expose the metrics `umbral_waits_active`, `umbral_waits_stalled_total`, `umbral_reports_rate_limited_total` and `umbral_rule_updates_rejected_total`, labelled by reason where applicable.
 - **REQ-OBS-003** · SHOULD · optional — WHERE `otel.endpoint` is configured, THE SYSTEM SHOULD export traces through OTLP.
 - **REQ-OBS-005** · MUST · ubiquitous — THE SYSTEM SHALL report, per daemon run, the frame limit, the largest frame read and written, the frames refused in each direction and the frames written above 75 % of their limit, through `system.status` and `limits.get`, and SHALL log every refusal with its method and size and without its content.
+- **REQ-OBS-006** · MUST · event — WHEN a client invokes `usage.summary` (via RPC, `umb usage [--period today|7d|30d|all] [--json]`, `umbral-tui` `alt+u`, or the `Usage` tab in `umbral-desktop`), THE SYSTEM SHALL aggregate `in_tokens`, `out_tokens`, `cost_micro_usd`, and call counts from the SQLite `usage` table grouped by `provider` and by `(provider, model_id)` over the requested window (`today`, `7d`, `30d`, `all`) without introducing new schema migrations (delta `2026-12-ux-usage-themes-i18n`).
 
 ### 6.16 Skills (SKL)
 

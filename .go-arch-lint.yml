@@ -654,6 +654,7 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - client
+      - config
       - desktop-ports
       - sessions-domain
   tui:

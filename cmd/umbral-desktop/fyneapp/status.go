@@ -11,19 +11,29 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-const statusLogoSize float32 = 22
+const (
+	statusLogoSize       float32 = 22
+	sidebarCollapseGlyph         = "«"
+	sidebarExpandGlyph           = "»"
+)
 
-// StatusBar renders the top chrome bar (brand logo, live status/notice/reconnect line, and version).
+// StatusBar renders the top chrome bar (sidebar toggle, brand logo, live status/notice/reconnect
+// line, and version).
 type StatusBar struct {
-	logo    *canvas.Image
-	brand   *widget.Label
-	status  *widget.Label
-	version *widget.Label
-	root    fyne.CanvasObject
+	sidebarBtn *widget.Button
+	logo       *canvas.Image
+	brand      *widget.Label
+	status     *widget.Label
+	version    *widget.Label
+	root       fyne.CanvasObject
 }
 
 // NewStatusBar builds the top bar displaying the Umbral logo, version, and connection status.
 func NewStatusBar(version string) *StatusBar {
+	sidebarBtn := widget.NewButton(sidebarCollapseGlyph, nil)
+	sidebarBtn.Importance = widget.LowImportance
+	sidebarBtn.Hide()
+
 	logo := canvas.NewImageFromResource(AppIcon())
 	logo.FillMode = canvas.ImageFillContain
 	logo.SetMinSize(fyne.NewSize(statusLogoSize, statusLogoSize))
@@ -31,14 +41,33 @@ func NewStatusBar(version string) *StatusBar {
 	brand := widget.NewLabelWithStyle("Umbral", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	status := widget.NewLabel("connecting…")
 	ver := widget.NewLabel(version)
-	row := container.NewHBox(logo, brand, widget.NewSeparator(), status, layout.NewSpacer(), ver)
+	row := container.NewHBox(sidebarBtn, logo, brand, widget.NewSeparator(), status, layout.NewSpacer(), ver)
 	root := container.NewVBox(row, widget.NewSeparator())
 	return &StatusBar{
-		logo:    logo,
-		brand:   brand,
-		status:  status,
-		version: ver,
-		root:    root,
+		sidebarBtn: sidebarBtn,
+		logo:       logo,
+		brand:      brand,
+		status:     status,
+		version:    ver,
+		root:       root,
+	}
+}
+
+// SidebarButton returns the left-rail collapse/expand button in the top bar (REQ-DSK-008).
+func (s *StatusBar) SidebarButton() *widget.Button { return s.sidebarBtn }
+
+// BindSidebarToggle wires the collapse/expand button callback and makes the button visible.
+func (s *StatusBar) BindSidebarToggle(onToggle func()) {
+	s.sidebarBtn.OnTapped = onToggle
+	s.sidebarBtn.Show()
+}
+
+// SetSidebarCollapsed updates the toggle button glyph (`«` when expanded, `»` when collapsed).
+func (s *StatusBar) SetSidebarCollapsed(collapsed bool) {
+	if collapsed {
+		s.sidebarBtn.SetText(sidebarExpandGlyph)
+	} else {
+		s.sidebarBtn.SetText(sidebarCollapseGlyph)
 	}
 }
 

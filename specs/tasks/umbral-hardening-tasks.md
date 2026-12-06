@@ -1034,6 +1034,41 @@ its matrix lists commands.
 - **Depends on:** T-PQC-01
 - **Done:** `TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038` verifies redirect auth stripping, HTTPS enforcement, size bounds, and `0o600` atomic cache writes; updates `docs/security/audit-2026-11-30/coverage-ledger.json` and `PENDING.md`.
 
+### [x] 2026-12-06 T-UX-01 · Daemon `usage.summary` RPC and `umb usage` CLI
+- **What:** Aggregate SQLite `usage` rows by `provider` and `(provider, model_id)` over `today`/`7d`/`30d`/`all` (`internal/store/usage.go`), expose `usage.summary` in `internal/api/usage.go` + `cmd/umbrald`, and add `umb usage [--period ...] [--json]` in `cmd/umb/usage.go` (DD-026).
+- **REQ:** REQ-OBS-006
+- **Files:** `internal/store/usage.go`, `internal/store/usage_test.go`, `internal/api/usage.go`, `internal/api/usage_wire_test.go`, `cmd/umb/usage.go`, `cmd/umb/usage_test.go`, `cmd/umbrald/main.go`
+- **Depends on:** —
+- **Done:** `TestUsageSummaryAggregatesByProviderAndModel_REQ_OBS_006` passes with `-race`, `task schema` validates `usage.summary` against API Spec §5.53, and `umb usage` renders clean tabular and `--json` output.
+
+### [x] 2026-12-06 T-UX-02 · Token Usage & Cost UI in `umbral-tui` (`alt+u`) and `umbral-desktop` (`Usage` tab)
+- **What:** Wire `UsageSummary` into `internal/desktop/extensions.go` and `internal/tui/adapters/daemon/daemon.go`; add the `alt+u` usage overlay in `internal/tui/` and the `Usage` tab with period selector (`today`/`7d`/`30d`/`all`) in `cmd/umbral-desktop/fyneapp/usage.go` (DD-026).
+- **REQ:** REQ-OBS-006
+- **Files:** `internal/desktop/extensions.go`, `internal/tui/usage.go`, `internal/tui/usage_test.go`, `cmd/umbral-desktop/fyneapp/usage.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-01
+- **Done:** `TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006` verifies period switching and per-provider/per-model token and cost display in both TUI and headless Fyne Desktop tests.
+
+### [x] 2026-12-06 T-UX-03 · Themes & Custom Accent Colors in `umbral-desktop`
+- **What:** Extend `UmbralTheme` (`cmd/umbral-desktop/fyneapp/theme.go`) with 6 presets (`Umbral Dark`, `Umbral Light`, `High Contrast`, `Nord`, `Solarized Dark`, `Dracula`) plus optional custom hex accent color, persisted under `[desktop]` in `config.toml` via `internal/config/desktop.go` with instant live apply (DD-026).
+- **REQ:** REQ-DSK-006
+- **Files:** `internal/config/desktop.go`, `internal/config/desktop_test.go`, `cmd/umbral-desktop/fyneapp/theme.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** —
+- **Done:** `TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006` proves all 6 presets + custom accent hex apply live and round-trip cleanly in `config.toml`.
+
+### [x] 2026-12-06 T-UX-04 · Multi-language UI (i18n `en`/`es`) & `Settings` tab in `umbral-desktop`
+- **What:** Add embedded `en`/`es` translation catalog (`cmd/umbral-desktop/fyneapp/i18n.go`) and a `Settings` tab (`settings.go`) exposing Theme preset, Custom Accent hex, and Language selector with instant live UI refresh and persistence in `config.toml` (`[desktop]`) (DD-026).
+- **REQ:** REQ-DSK-007
+- **Files:** `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/settings.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-03
+- **Done:** `TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007` verifies switching `en` ↔ `es` updates visible UI labels live and persists to `config.toml`.
+
+### [x] 2026-12-06 T-UX-05 · Collapsible Left Workspace Sidebar in `umbral-desktop`
+- **What:** Add a top-bar collapse/expand toggle button (`«` / `»`) and `Ctrl+B` shortcut in `cmd/umbral-desktop/fyneapp/app.go` that hides or expands the left workspace/tab sidebar so the terminal and agent panes take the full window width, persisting `sidebar_collapsed` in `config.toml` (DD-026).
+- **REQ:** REQ-DSK-008
+- **Files:** `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-03
+- **Done:** `TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008` verifies collapsing hides the left rail, expanding restores it with the same button, and the state persists across reload.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1063,6 +1098,10 @@ its matrix lists commands.
 | REQ-SEC-036 | T-HRD-53 | TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036 |
 | REQ-SEC-037 | T-HRD-54 | TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037 |
 | REQ-SEC-038 | T-HRD-55 | TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038 |
+| REQ-OBS-006 | T-UX-01, T-UX-02 | TestUsageSummaryAggregatesByProviderAndModel_REQ_OBS_006, TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006 |
+| REQ-DSK-006 | T-UX-03 | TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006 |
+| REQ-DSK-007 | T-UX-04 | TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007 |
+| REQ-DSK-008 | T-UX-05 | TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
