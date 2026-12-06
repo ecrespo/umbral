@@ -37,15 +37,38 @@ func loadRules(logger *slog.Logger, settingsPath string, extraProtected ...strin
 	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)), dirs...)
 }
 
-// protectedWriteDirs returns the symlink-resolved, deduplicated list of directories protected
+// protectedDataPaths returns the resolved daemon state paths inside the data directory
+// (`umbral.db` and its SQLite sidecars, lockfile, `skills/`, `plugins/`, `artifacts/`, `rules/`).
+// It intentionally leaves `$XDG_DATA_HOME/umbral/worktrees/` unblocked so a thread whose own
+// WriteRoot is a daemon-managed worktree can still write inside that worktree (REQ-WT-002).
+func protectedDataPaths(dbPath string) []string {
+	if dbPath == "" {
+		return nil
+	}
+	resDB := resolvedAbove(dbPath)
+	dataDir := filepath.Dir(resDB)
+	return []string{
+		resDB,
+		resDB + "-wal",
+		resDB + "-shm",
+		resDB + "-journal",
+		resDB + config.DatabaseLockSuffix,
+		filepath.Join(dataDir, "skills"),
+		filepath.Join(dataDir, "plugins"),
+		filepath.Join(dataDir, "artifacts"),
+		filepath.Join(dataDir, "rules"),
+	}
+}
+
+// protectedWriteDirs returns the symlink-resolved, deduplicated list of paths protected
 // by REQ-SEC-025's hard write floor.
 func protectedWriteDirs(settingsPath, dbPath, socketPath, homeDir string, extra ...string) []string {
-	raw := make([]string, 0, 5+len(extra))
+	raw := make([]string, 0, 12+len(extra))
 	if settingsPath != "" {
 		raw = append(raw, filepath.Dir(settingsPath))
 	}
 	if dbPath != "" {
-		raw = append(raw, filepath.Dir(dbPath))
+		raw = append(raw, protectedDataPaths(dbPath)...)
 	}
 	if socketPath != "" {
 		raw = append(raw, filepath.Dir(socketPath))

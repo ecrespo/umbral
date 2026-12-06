@@ -247,8 +247,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 			return exitCantCreate
 		}
 	}
-	// Protect the resolved database directory (umbral.db, REQ-SEC-025 / T-HRD-42) in every mode.
-	activeRules.AddProtected(resolvedAbove(filepath.Dir(*dbPath)))
+	// Protect the resolved database state paths (umbral.db, skills, plugins, artifacts —
+	// REQ-SEC-025 / T-HRD-42) in every mode without blocking thread-owned worktrees.
+	activeRules.AddProtected(protectedDataPaths(*dbPath)...)
 	var dbLock *config.InstanceLock
 	if took != nil {
 		dbLock = took.dbLock
