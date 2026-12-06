@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -161,7 +161,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
 `mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
-`config.reload`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
+`config.reload`, `config.rollback`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
 `auth.oauth.cancel`, `auth.logout`, `auth.status`, `provider.test`,
 `trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
 `eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
@@ -1881,6 +1881,15 @@ Aggregates token usage and cost recorded in the SQLite `usage` table over a time
 
 `usage.summary` params: `{period?}` where `period` is `"today"`, `"7d"`, `"30d"`, or `"all"`.
 **Result:** `{period, since_ms, total: UsageTotals, by_provider: [ProviderUsage], by_model: [ModelUsage]}` where `UsageTotals` has `{calls, ok_calls, error_calls, in_tokens, out_tokens, cost_micro_usd}`, `ProviderUsage` adds `{provider}`, and `ModelUsage` adds `{provider, model_id}`.
+
+### 5.54 `config.history`, `config.diff`, `config.snapshot`, `config.rollback` — REQ-CFG-001, REQ-CFG-002
+
+Strictly local Git versioning of allowlisted Umbral configuration files (`config.toml`, `models.toml`, `rules/*.toml`, `agents/*.toml`) inside `$XDG_CONFIG_HOME/umbral` via `go-git/v5` (zero remotes, zero network/push, zero secrets via redactor; delta `2026-12-config-git-and-ondemand-sandbox`). `cli`, `tui`, and `desktop` may call all four methods; `config.rollback` is `userOnly` (§2).
+
+- `config.history` params: `{limit?}` (default 20, max 200). **Result:** `{revisions: [{hash, short_hash, message, author, timestamp_ms, files}]}`.
+- `config.diff` params: `{from?, to?}` (commit hashes; defaults to previous commit vs current working tree or `HEAD`). **Result:** `{from, to, diff}`.
+- `config.snapshot` params: `{message?}`. **Result:** `{revision, created}` where `created` is `false` if there were no allowlisted config changes since `HEAD`.
+- `config.rollback` (`userOnly`) params: `{revision}` (commit hash). Restores allowlisted files from `revision` atomically after validation, records a local rollback snapshot commit, and reloads live configuration. **Result:** `{revision, rolled_back_to, config: ConfigView}`.
 
 ## 6. Notifications (daemon → client)
 

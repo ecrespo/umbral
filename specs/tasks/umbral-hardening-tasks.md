@@ -1069,6 +1069,48 @@ its matrix lists commands.
 - **Depends on:** T-UX-03
 - **Done:** `TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008` verifies collapsing hides the left rail, expanding restores it with the same button, and the state persists across reload.
 
+### [ ] T-CFG-01 · Local-only pure-Go Git config versioning (`go-git/v5`) & zero-secret gate
+- **What:** Add `github.com/go-git/go-git/v5` (`>= v5.19.2`) behind hexagonal module `internal/configver/{domain,ports,adapters/gogit}` with `.go-arch-lint.yml` rules. Strictly local repository inside `$XDG_CONFIG_HOME/umbral` (zero remotes, zero network/push), allowlisting only `config.toml`, `models.toml`, `rules/*.toml`, `agents/*.toml`, `.gitignore`, and rejecting any file where Umbral's active redactor detects secrets. Wire auto-snapshots on startup, `config.reload`, and `limits.set` (DD-027).
+- **REQ:** REQ-CFG-001
+- **Files:** `internal/configver/domain/`, `internal/configver/ports/`, `internal/configver/adapters/gogit/`, `internal/configver/service.go`, `cmd/umbrald/main.go`, `.go-arch-lint.yml`
+- **Depends on:** —
+- **Done:** `TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001` proves local commits, history, diff, rollback, zero remotes, non-allowlisted file exclusion, and secret refusal.
+
+### [ ] T-CFG-02 · `config.history|diff|snapshot|rollback` RPC, `umb config` CLI, and Desktop history UI
+- **What:** Expose `config.history`, `config.diff`, `config.snapshot`, and `userOnly` `config.rollback` in `internal/api/config.go` (`task schema` green, `agentRefused` updated), add `umb config log|diff|snapshot|rollback` in `cmd/umb/config.go`, and add local config history/snapshot/rollback controls to Desktop `Settings` via `internal/desktop/` (DD-027).
+- **REQ:** REQ-CFG-002
+- **Files:** `internal/api/config.go`, `internal/api/config_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umb/config.go`, `cmd/umb/config_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/settings.go`
+- **Depends on:** T-CFG-01
+- **Done:** `TestConfigVersioningRPCAndUserOnlyRollback_REQ_CFG_002` verifies all 4 RPCs, `PERMISSION_DENIED` on `config.rollback` from agent terminals, `umb config`, and `task schema`.
+
+### [ ] T-CFG-03 · Agent built-in `config_history`, `config_diff`, and `config_propose_change` tools
+- **What:** Register read-only `config_history` and `config_diff` (`RiskReadFS`) and mediated `config_propose_change` (`RiskWriteFS`, routed through `security.Decide()` with `AllowAlways=false` under `UmbralConfig`, validating TOML and recording pre/post local Git snapshots) in `internal/tools/adapters/builtin/` (DD-027).
+- **REQ:** REQ-CFG-003
+- **Files:** `internal/tools/ports/ports.go`, `internal/tools/adapters/builtin/configver.go`, `internal/tools/adapters/builtin/configver_test.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-CFG-01
+- **Done:** `TestAgentConfigToolsInspectAndProposeWithSnapshots_REQ_CFG_003` proves read-only history/diff, mandatory approval (`AllowAlways=false`), TOML validation refusal, and pre/post local snapshots.
+
+### [ ] T-SBX-01 · On-demand sandbox mode (`auto|on|off`), taint escalation, and `sandbox_run` tool
+- **What:** Support `[sandbox] mode = "auto"|"enforce"|"off"` and per-call `sandbox: "auto"|"on"|"off"` on `run_command`; automatically escalate tainted turns (`REQ-SEC-006`) to kernel confinement when policy allows; register ephemeral `sandbox_run` built-in tool (`isolation: "kernel"|"vm"`) with fail-closed enforcement (DD-027).
+- **REQ:** REQ-SBX-010, REQ-SBX-011
+- **Files:** `internal/config/acp.go`, `internal/sessions/domain/`, `internal/tools/domain/`, `internal/tools/adapters/builtin/runcommand.go`, `internal/tools/adapters/builtin/sandboxrun.go`, `internal/tools/adapters/builtin/sandboxrun_test.go`
+- **Depends on:** —
+- **Done:** `TestOnDemandSandboxAndTaintEscalation_REQ_SBX_010` and `TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011` verify fail-closed on-demand execution, ephemeral isolation, and taint escalation.
+
+### [ ] T-SBX-02 · Windows process-isolation sandbox adapter (`winjob`)
+- **What:** Implement `internal/sandbox/adapters/winjob` providing Job Object process/memory limits and non-inheritable/restricted child execution on Windows with honest `system.status` disclosure and cross-OS build verification (DD-027).
+- **REQ:** REQ-SBX-012
+- **Files:** `internal/sandbox/adapters/winjob/`, `cmd/umbrald/sandbox_windows.go`
+- **Depends on:** —
+- **Done:** `TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012` passes and `GOOS=windows go build ./internal/sandbox/...` succeeds cleanly.
+
+### [ ] T-SBX-03 · Cross-OS QEMU MicroVM sandbox adapter (Linux KVM, macOS HVF, Windows WHPX)
+- **What:** Implement pure-Go `internal/sandbox/adapters/qemu` configurable via `[sandbox.qemu]` (`binary`, `kernel`, `initrd`, `memory_mb`, `cpus`, `accel = "auto"|"kvm"|"hvf"|"whpx"|"tcg"`), enforcing `-net none`, `-nodefaults`, scoped `virtio-9p` workdir only (refusing protected daemon directories and host `$HOME`), and wiring `isolation = "vm"` in `sandbox_run` with fail-closed behavior when unavailable (DD-027).
+- **REQ:** REQ-SBX-013
+- **Files:** `internal/config/acp.go`, `internal/sandbox/adapters/qemu/`, `internal/tools/adapters/builtin/sandboxrun.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-SBX-01
+- **Done:** `TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013` verifies Linux/macOS/Windows accel selection, `-net none`, protected-path rejection, fail-closed missing binary/image handling, and live KVM probe when available.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1102,6 +1144,13 @@ its matrix lists commands.
 | REQ-DSK-006 | T-UX-03 | TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006 |
 | REQ-DSK-007 | T-UX-04 | TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007 |
 | REQ-DSK-008 | T-UX-05 | TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008 |
+| REQ-CFG-001 | T-CFG-01 | TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001 |
+| REQ-CFG-002 | T-CFG-02 | TestConfigVersioningRPCAndUserOnlyRollback_REQ_CFG_002 |
+| REQ-CFG-003 | T-CFG-03 | TestAgentConfigToolsInspectAndProposeWithSnapshots_REQ_CFG_003 |
+| REQ-SBX-010 | T-SBX-01 | TestOnDemandSandboxAndTaintEscalation_REQ_SBX_010 |
+| REQ-SBX-011 | T-SBX-01 | TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011 |
+| REQ-SBX-012 | T-SBX-02 | TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012 |
+| REQ-SBX-013 | T-SBX-03 | TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
