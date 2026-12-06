@@ -166,14 +166,14 @@ func Dir() (string, error) {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
 		return filepath.Join(dir, "umbral"), nil
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == osWindows {
 		return windowsDir("APPDATA", "")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("config: locate the home directory: %w", err)
 	}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == osDarwin {
 		return filepath.Join(home, "Library", "Application Support", "Umbral"), nil
 	}
 	return filepath.Join(home, ".config", "umbral"), nil
@@ -210,7 +210,7 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		Harness:  harnessdomain.DefaultProfile(),
 	}
 
-	raw, err := os.ReadFile(path) // #nosec G304 -- the path is the daemon's own config location
+	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return settings, nil
 	}

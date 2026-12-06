@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +14,15 @@ import (
 func TestPresetsLoad_REQ_LLM_007(t *testing.T) {
 	t.Parallel()
 
-	m, err := LoadModels(filepath.Join("..", "..", "examples", "models.toml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "models.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "models.toml")
+	if err := os.WriteFile(copyPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadModels(copyPath)
 	if err != nil {
 		t.Fatal(err)
 	}

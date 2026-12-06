@@ -213,13 +213,30 @@
    "AI-AND-LLM.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "cmd/umb/{workspace",
+     "layout",
+     "wait",
+     "policy",
+     "thread",
+     "main",
+     "block_printable_test}.go"
+    ],
+    "invariant": "REQ-SEC-035 (T-HRD-52, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -475,13 +492,26 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Chained vulnerabilities and trust boundaries",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "cmd/umbrald/{rules",
+     "main",
+     "protected_writes_test}.go"
+    ],
+    "invariant": "REQ-SEC-025 (T-HRD-42, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -516,13 +546,25 @@
    "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/sandbox/domain/profile.go",
+     "internal/acp/domain/env.go"
+    ],
+    "invariant": "REQ-SEC-026 (T-HRD-43, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -1533,13 +1575,30 @@
    "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/api/{sanitize",
+     "server",
+     "conn",
+     "panes",
+     "notifications",
+     "agents",
+     "peer_scope_test}.go"
+    ],
+    "invariant": "REQ-SEC-030 (T-HRD-47, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -1802,13 +1861,24 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/agents/acp_isolation_test.go"
+    ],
+    "invariant": "REQ-SEC-029 (T-HRD-46, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -1837,13 +1907,26 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/api/threads.go",
+     "internal/agents/{ports/ports",
+     "runtime}.go"
+    ],
+    "invariant": "REQ-SEC-031 (T-HRD-48, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -2208,13 +2291,28 @@
    "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/config/{pipe_sddl",
+     "pipelisten_windows",
+     "pipeowner_windows}.go",
+     "internal/api/bind_windows.go",
+     "internal/sessions/adapters/pty/pty_windows.go"
+    ],
+    "invariant": "REQ-SEC-036 (T-HRD-53, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -2251,13 +2349,27 @@
    "AI-AND-LLM.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/config/{guard",
+     "settings",
+     "models",
+     "guard_test}.go"
+    ],
+    "invariant": "REQ-SEC-037 (T-HRD-54, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -2292,13 +2404,26 @@
    "AI-AND-LLM.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/context/domain/context.go",
+     "internal/context/adapters/local/local.go",
+     "internal/agents/turn.go"
+    ],
+    "invariant": "REQ-SEC-034 (T-HRD-51, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -2610,13 +2735,25 @@
    "AI-AND-LLM.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/llmgw/adapters/openrouter/{openrouter",
+     "openrouter_test}.go"
+    ],
+    "invariant": "REQ-SEC-038 (T-HRD-55, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -3648,13 +3785,27 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/security/domain/envcheck.go",
+     "internal/api/{workspaces",
+     "sessions",
+     "plugins}.go"
+    ],
+    "invariant": "REQ-SEC-032 (T-HRD-49, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -3940,13 +4091,26 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Chained vulnerabilities and trust boundaries",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/security/domain/{policy",
+     "ruleset",
+     "policy_config_test}.go"
+    ],
+    "invariant": "REQ-SEC-027 (T-HRD-44, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -4372,13 +4536,26 @@
    "AI-AND-LLM.md#Validation rules"
   ],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/mcp/domain/{sanitize",
+     "server}.go",
+     "internal/tools/adapters/mcptools/mcptools.go"
+    ],
+    "invariant": "REQ-SEC-033 (T-HRD-50, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"
@@ -4532,13 +4709,25 @@
   "ordinary_attack_class_block": "ATTACK-CLASSES.md#Chained vulnerabilities and trust boundaries",
   "selected_companion_blocks": [],
   "excluded_blocks": [],
-  "prior_status": "none",
+  "prior_status": "deferred",
   "attempts": [],
-  "wave": 1,
-  "status": "deferred",
-  "agent_id": null,
+  "wave": 2,
+  "status": "covered",
+  "agent_id": "security-pass2-2026-12-06",
   "reviewed_paths": [],
-  "local_checks": [],
+  "local_checks": [
+   {
+    "agent_id": "security-pass2-2026-12-06",
+    "reviewed_paths": [
+     "internal/worktrees/adapters/gitcli/{gitcli",
+     "gitcli_test}.go"
+    ],
+    "invariant": "REQ-SEC-028 (T-HRD-45, delta 2026-12-security-audit-pass2)",
+    "method": "tdd-regression",
+    "result": "Hardened and verified with TestWorktreeAndThreadCreateGitIgnoresRepoHooksAndFilters_REQ_SEC_028 under -race, golangci-lint, go-arch-lint, and cross-OS CI.",
+    "artifact": null
+   }
+  ],
   "result_fingerprints": [],
   "unresolved": [
    "quick_profile_final_critic"

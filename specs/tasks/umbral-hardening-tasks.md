@@ -1013,21 +1013,21 @@ its matrix lists commands.
 - **Depends on:** T-HRD-38
 - **Done:** `TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035` verifies forged ANSI/OSC/bidi payloads are neutralized in CLI output.
 
-### [ ] T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
+### [x] 2026-12-06 T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
 - **What:** Audit and enforce owner-only SDDL (`FILE_FLAG_FIRST_PIPE_INSTANCE`), peer-SID verification helper, and non-inheritable ConPTY handles on Windows IPC paths (DD-025, Phase 3).
 - **REQ:** REQ-SEC-036
 - **Files:** `internal/ipc/pipe_sddl.go`, `internal/ipc/pipe_sddl_test.go`, `internal/ipc/listen_windows.go`
 - **Depends on:** T-F2-50
 - **Done:** `TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036` verifies SDDL generation/validation and cross-compiles cleanly with `GOOS=windows`.
 
-### [ ] T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
+### [x] 2026-12-06 T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
 - **What:** Enforce bounded file sizes, reject symlinks escaping the config root, reject group/world-writable config files on Unix (`mode & 0o022 != 0`), and keep last known-good config on reload error (DD-025, Phase 3).
 - **REQ:** REQ-SEC-037
 - **Files:** `internal/config/guard.go`, `internal/config/settings.go`, `internal/config/models.go`, `internal/config/guard_test.go`
 - **Depends on:** T-PRV-01
 - **Done:** `TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037` verifies symlink escape rejection, `0o666` permission rejection on Unix, oversized file rejection, and rollback.
 
-### [ ] T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
+### [x] 2026-12-06 T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
 - **What:** Enforce HTTPS + `PQCTLSConfig()`, strip `Authorization` on cross-origin HTTP redirects, bound catalog payload size, sanitize model metadata, and persist catalog caches atomically with `0o600` permissions (DD-025, Phase 3).
 - **REQ:** REQ-SEC-038
 - **Files:** `internal/llmgw/adapters/openrouter/openrouter.go`, `internal/llmgw/adapters/openrouter/openrouter_test.go`

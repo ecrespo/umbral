@@ -1,8 +1,9 @@
 # Pending work — security audit 2026-11-30
 
-> **Superseded, 2026-12-01:** every lead is fixed (`T-HRD-24` … `T-HRD-38`), and these files are
-> published with the fixes. What is still open is sections 2 and 5's manual observations and the
-> second audit run; the rest below is the state before the fixes.
+> **Superseded, 2026-12-06:** Pass 1 leads (`T-HRD-24` … `T-HRD-38`) AND all 14 Pass 2 deferred
+> surfaces (`T-HRD-42` … `T-HRD-55`, `REQ-SEC-025` … `REQ-SEC-038`, delta
+> `2026-12-security-audit-pass2`) are now fixed, regression-tested, and marked `covered` in
+> `coverage-ledger.json` (0 `deferred` entries remaining). Only section 2's manual observations remain.
 
 What the audit left undone. Updated 2026-12-01: the execution part (section 1) is done —
 `RESULTS.md` holds the verdicts and raw output, and `findings.json` now carries 10 `confirmed`
@@ -61,7 +62,5 @@ notes of the audit report are not applied either.
 ## 5. Closing the audit
 
 - ~~Update `findings.json` from `RESULTS.md`~~ (done 2026-12-01; L04, L08, L11, L12 and L14 stay `needs_validation` on the items of sections 2 and 3).
-- Review the 14 areas the final critic deferred (`coverage-ledger.json`, status `deferred`):
-  the Windows IPC path, agent writes to the SQLite store and `config.toml`,
-  `internal/integrations`, the OpenRouter adapter, among others.
+- ~~Review the 14 areas the final critic deferred (`coverage-ledger.json`, status `deferred`)~~ (done 2026-12-06: all 14 surfaces hardened and regression-tested across `T-HRD-42`…`T-HRD-55` / `REQ-SEC-025`…`038`, 0 `deferred` entries remaining in `coverage-ledger.json`).
 - Remove or exclude the `Claude outputs/` directory at the repository root.
