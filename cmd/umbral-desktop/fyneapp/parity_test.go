@@ -377,3 +377,91 @@ func TestDesktopCWDAndThreadModeControls_REQ_AGT_010(t *testing.T) {
 		t.Fatalf("ActiveMode() = %q, want normal", got)
 	}
 }
+
+func TestThreadsViewStickyComposerToolCallsAndInlineApprovals_REQ_DSK_002(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	var responded map[string]any
+	fb := newFakeBridge()
+	fb.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"id":"thr_chat",
+			"title":"Organize books",
+			"state":"running",
+			"mode":"normal",
+			"cwd":"/home/tester/books",
+			"messages":[
+				{"role":"user","text":"organiza los PDFs"},
+				{"role":"assistant","text":""},
+				{"role":"assistant","text":"   "},
+				{"role":"assistant","text":"Listo, revisando la carpeta."}
+			]
+		}`), nil
+	}
+	fb.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+	fb.handlers["approval.respond"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		_ = json.Unmarshal(raw, &responded)
+		return json.RawMessage(`{}`), nil
+	}
+
+	tv := fyneapp.NewThreadsView(fb, fyneapp.NewStatusBar("0.1.0-test"))
+	approvalNotified := 0
+	tv.SetOnApprovalChange(func() { approvalNotified++ })
+
+	if err := tv.OpenThread("thr_chat"); err != nil {
+		t.Fatalf("OpenThread(thr_chat) error: %v", err)
+	}
+
+	// Empty assistant tool-call placeholders must be omitted.
+	msgs := tv.Messages()
+	if len(msgs) != 2 {
+		t.Fatalf("Messages() len = %d (%+v), want 2 (empty assistant placeholders skipped)", len(msgs), msgs)
+	}
+
+	// Live tool call appears and updates in-place by ID.
+	tv.HandleToolCall(json.RawMessage(`{"id":"tc_1","thread_id":"thr_chat","tool":"run_command","status":"running","args":{"command":"mv a.pdf ai/"}}`))
+	if got := tv.Messages(); len(got) != 3 || !strings.Contains(got[2].Text, "run_command [running]") {
+		t.Fatalf("after tool running: %+v", got)
+	}
+	tv.HandleToolCall(json.RawMessage(`{"id":"tc_1","thread_id":"thr_chat","tool":"run_command","status":"ok","result_summary":"exit 0"}`))
+	if got := tv.Messages(); len(got) != 3 || !strings.Contains(got[2].Text, "run_command [ok] — exit 0") {
+		t.Fatalf("after tool ok (should update in place): %+v", got)
+	}
+
+	// Foreign thread approval is ignored; active thread approval appears inline.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_other","thread_id":"thr_other","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if ids := tv.InlineApprovalIDs(); len(ids) != 0 {
+		t.Fatalf("foreign approval leaked into open chat: %v", ids)
+	}
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_1","thread_id":"thr_chat","tool":"run_command","risk":"Exec","reason":"policy","summary":"mv a.pdf ai/"}`))
+	if ids := tv.InlineApprovalIDs(); len(ids) != 1 || ids[0] != "apr_1" {
+		t.Fatalf("InlineApprovalIDs() = %v, want [apr_1]", ids)
+	}
+
+	// Answering inline approval calls approval.respond, removes it from chat, and notifies ApprovalsView.
+	if err := tv.RespondApproval("apr_1", "approve", "once"); err != nil {
+		t.Fatalf("RespondApproval() error: %v", err)
+	}
+	if responded["approval_id"] != "apr_1" || responded["decision"] != "approve" || responded["scope"] != "once" {
+		t.Fatalf("approval.respond payload = %+v", responded)
+	}
+	if len(tv.InlineApprovalIDs()) != 0 {
+		t.Fatalf("expected inline approvals cleared, got %v", tv.InlineApprovalIDs())
+	}
+	if approvalNotified != 1 {
+		t.Fatalf("onApprovalChange count = %d, want 1", approvalNotified)
+	}
+
+	// TurnFinished records non-end_turn stop reason cleanly and detail layout is non-nil.
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_chat","stop_reason":"max_steps"}`))
+	if got := tv.Messages(); len(got) != 4 || !strings.Contains(got[3].Text, "max_steps") {
+		t.Fatalf("after turn_finished(max_steps): %+v", got)
+	}
+	if tv.DetailLayout() == nil {
+		t.Fatal("DetailLayout() is nil")
+	}
+}

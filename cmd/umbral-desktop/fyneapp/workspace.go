@@ -604,7 +604,7 @@ func (v *WorkspaceView) buildLayoutNode(
 		if p.DetectedAgent != nil && p.DetectedAgent.Name != "" {
 			title += " [" + SanitizeLine(p.DetectedAgent.Name, 24) + "]"
 		}
-		if p.AttentionState != "" && p.AttentionState != "unknown" && p.AttentionState != "idle" {
+		if p.AttentionState != "" && p.AttentionState != "unknown" && p.AttentionState != stateIdle {
 			title += " · " + SanitizeLine(p.AttentionState, 24)
 		}
 	}
@@ -709,7 +709,7 @@ func formatWorkspaceSummary(ws WorkspaceInfo) string {
 	if name == "" {
 		name = ws.ID
 	}
-	if ws.AttentionState != "" && ws.AttentionState != "idle" && ws.AttentionState != "unknown" {
+	if ws.AttentionState != "" && ws.AttentionState != stateIdle && ws.AttentionState != "unknown" {
 		return name + " [" + SanitizeLine(ws.AttentionState, 24) + "]"
 	}
 	return name

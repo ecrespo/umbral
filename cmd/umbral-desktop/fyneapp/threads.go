@@ -21,6 +21,7 @@ const (
 	threadPageLimit = 1000
 	ulidAlphabet    = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	stateConfined   = "confined"
+	stateIdle       = "idle"
 	paramThreadID   = "thread_id"
 	planStatusDone  = "done"
 	providerAll     = "all"
@@ -47,6 +48,7 @@ type ThreadDetail struct {
 
 // ThreadMessage is one normalized transcript message displayed in the thread view.
 type ThreadMessage struct {
+	ID   string
 	Role string
 	Text string
 }
@@ -72,6 +74,20 @@ type threadDeltaPayload struct {
 type threadPlanUpdatedPayload struct {
 	ThreadID string             `json:"thread_id"`
 	Steps    []desktop.PlanStep `json:"steps"`
+}
+
+type threadToolCallPayload struct {
+	ID            string          `json:"id"`
+	ThreadID      string          `json:"thread_id"`
+	Tool          string          `json:"tool"`
+	Status        string          `json:"status"`
+	Args          json.RawMessage `json:"args"`
+	ResultSummary *string         `json:"result_summary"`
+}
+
+type threadTurnFinishedPayload struct {
+	ThreadID   string `json:"thread_id"`
+	StopReason string `json:"stop_reason"`
 }
 
 // ThreadsView renders workspace-scoped threads (REQ-ORC-003), thread transcripts, prompt input,
@@ -104,19 +120,72 @@ type ThreadsView struct {
 	histActive    bool
 	histDraft     string
 
-	content *fyne.Container
-	scroll  *container.Scroll
+	// Pending approvals belonging to the open thread, rendered inline in the chat.
+	pendingApprovals []approvalItem
+	onApprovalChange func()
+
+	root         *fyne.Container
+	content      *fyne.Container
+	scroll       *container.Scroll
+	detailTop    *fyne.Container
+	chatBox      *fyne.Container
+	chatScroll   *container.Scroll
+	detailBottom *fyne.Container
+	promptEntry  *widget.Entry
+	detailView   *fyne.Container
 }
 
 // NewThreadsView constructs the Threads side-panel view over bridge.
 func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	content := container.NewVBox(widget.NewLabel("No workspace is focused."))
-	return &ThreadsView{
-		bridge:  bridge,
-		status:  status,
-		content: content,
-		scroll:  container.NewVScroll(content),
+	scroll := container.NewVScroll(content)
+	detailTop := container.NewVBox()
+	chatBox := container.NewVBox()
+	chatScroll := container.NewVScroll(chatBox)
+
+	v := &ThreadsView{
+		bridge:     bridge,
+		status:     status,
+		content:    content,
+		scroll:     scroll,
+		detailTop:  detailTop,
+		chatBox:    chatBox,
+		chatScroll: chatScroll,
 	}
+
+	v.promptEntry = widget.NewMultiLineEntry()
+	v.promptEntry.SetPlaceHolder("Message the agent")
+	v.promptEntry.SetMinRowsVisible(2)
+	prevBtn := widget.NewButton("↑ Prev", func() {
+		v.promptEntry.SetText(v.HistoryPrev(v.promptEntry.Text))
+	})
+	nextBtn := widget.NewButton("↓ Next", func() {
+		v.promptEntry.SetText(v.HistoryNext(v.promptEntry.Text))
+	})
+	sendBtn := widget.NewButton("Send", func() {
+		if err := v.SendPrompt(v.promptEntry.Text); err == nil {
+			v.promptEntry.SetText("")
+		}
+	})
+	sendBtn.Importance = widget.HighImportance
+	cancelBtn := widget.NewButton("Cancel", func() {
+		_ = v.Cancel()
+	})
+	v.detailBottom = container.NewVBox(
+		widget.NewSeparator(),
+		v.promptEntry,
+		container.NewHBox(sendBtn, cancelBtn, prevBtn, nextBtn),
+	)
+	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
+	v.root = container.NewStack(v.scroll)
+	return v
+}
+
+// SetOnApprovalChange registers a callback invoked after an inline approval is answered.
+func (v *ThreadsView) SetOnApprovalChange(fn func()) {
+	v.mu.Lock()
+	v.onApprovalChange = fn
+	v.mu.Unlock()
 }
 
 // SetCWDProvider registers a callback providing the default directory for NewThread.
@@ -133,8 +202,23 @@ func (v *ThreadsView) SetHomeDir(dir string) {
 	v.mu.Unlock()
 }
 
-// Object returns the top-level scrollable Threads widget.
-func (v *ThreadsView) Object() fyne.CanvasObject { return v.scroll }
+// Object returns the top-level Threads widget.
+func (v *ThreadsView) Object() fyne.CanvasObject { return v.root }
+
+// DetailLayout returns the Border container used for the open thread view (fixed header,
+// scrollable chat, and fixed bottom composer).
+func (v *ThreadsView) DetailLayout() fyne.CanvasObject { return v.detailView }
+
+// InlineApprovalIDs returns the IDs of approvals currently displayed inline inside the open chat.
+func (v *ThreadsView) InlineApprovalIDs() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]string, 0, len(v.pendingApprovals))
+	for _, a := range v.pendingApprovals {
+		out = append(out, a.ID)
+	}
+	return out
+}
 
 // Rows returns the last fetched workspace-scoped thread rows.
 func (v *ThreadsView) Rows() []desktop.ThreadRow {
@@ -567,9 +651,16 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 		}
 		detail = resp.ThreadDetail
 		for _, m := range resp.Messages {
+			role := SanitizeLine(m.Role, 24)
+			text := SanitizeMultiline(extractMessageText(m))
+			// Skip empty assistant turns (tool-call-only placeholders) so the chat never fills
+			// with blank "assistant:" rows.
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
 			msgs = append(msgs, ThreadMessage{
-				Role: SanitizeLine(m.Role, 24),
-				Text: SanitizeMultiline(extractMessageText(m)),
+				Role: role,
+				Text: text,
 			})
 		}
 		if resp.NextCursor == nil || *resp.NextCursor == "" {
@@ -598,6 +689,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	if prev != threadID {
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
 	}
+	v.loadApprovalsForThread(threadID)
 
 	v.renderDetail()
 	return nil
@@ -610,6 +702,7 @@ func (v *ThreadsView) LeaveThread() {
 	v.activeThreadID = ""
 	v.activePlan = nil
 	v.messages = nil
+	v.pendingApprovals = nil
 	v.confinement = ""
 	wsID := v.workspaceID
 	v.mu.Unlock()
@@ -687,6 +780,159 @@ func (v *ThreadsView) HandleDelta(raw json.RawMessage) {
 	}
 	v.mu.Unlock()
 	v.renderDetail()
+}
+
+// HandleToolCall updates or appends a live tool-call progress row inside the open thread chat.
+func (v *ThreadsView) HandleToolCall(raw json.RawMessage) {
+	var p threadToolCallPayload
+	if err := json.Unmarshal(raw, &p); err != nil || p.Tool == "" {
+		return
+	}
+	v.mu.Lock()
+	if p.ThreadID != v.activeThreadID {
+		v.mu.Unlock()
+		return
+	}
+	summary := formatToolCallSummary(p)
+	updated := false
+	if p.ID != "" {
+		for i := range v.messages {
+			if v.messages[i].ID == p.ID {
+				v.messages[i].Text = summary
+				updated = true
+				break
+			}
+		}
+	}
+	if !updated {
+		v.messages = append(v.messages, ThreadMessage{
+			ID:   p.ID,
+			Role: "tool",
+			Text: summary,
+		})
+	}
+	v.mu.Unlock()
+	v.renderDetail()
+}
+
+// HandleTurnFinished updates thread state when a turn completes in the currently open thread.
+func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
+	var p threadTurnFinishedPayload
+	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
+		return
+	}
+	v.mu.Lock()
+	if p.ThreadID != v.activeThreadID {
+		v.mu.Unlock()
+		return
+	}
+	v.activeDetail.State = stateIdle
+	if p.StopReason != "" && p.StopReason != "end_turn" {
+		v.messages = append(v.messages, ThreadMessage{
+			Role: "status",
+			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
+		})
+	}
+	v.mu.Unlock()
+	v.renderDetail()
+}
+
+// HandleApprovalRequested displays an incoming approval inline in the chat when it belongs to
+// the currently open thread.
+func (v *ThreadsView) HandleApprovalRequested(raw json.RawMessage) {
+	var item approvalItem
+	if err := json.Unmarshal(raw, &item); err != nil || item.ID == "" {
+		return
+	}
+	v.mu.Lock()
+	if v.activeThreadID == "" || (item.ThreadID != "" && item.ThreadID != v.activeThreadID) {
+		v.mu.Unlock()
+		return
+	}
+	replaced := false
+	for i := range v.pendingApprovals {
+		if v.pendingApprovals[i].ID == item.ID {
+			v.pendingApprovals[i] = item
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		v.pendingApprovals = append(v.pendingApprovals, item)
+	}
+	v.mu.Unlock()
+	v.renderDetail()
+}
+
+// RespondApproval answers an inline chat approval via `approval.respond`, removes it from the
+// chat, and notifies the global Approvals badge.
+func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error {
+	if v.bridge == nil || approvalID == "" {
+		return nil
+	}
+	params := map[string]any{
+		"approval_id": approvalID,
+		"decision":    decision,
+		"scope":       scope,
+	}
+	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	v.mu.Lock()
+	next := v.pendingApprovals[:0]
+	for _, a := range v.pendingApprovals {
+		if a.ID != approvalID {
+			next = append(next, a)
+		}
+	}
+	v.pendingApprovals = next
+	cb := v.onApprovalChange
+	v.mu.Unlock()
+
+	if cb != nil {
+		cb()
+	}
+	v.renderDetail()
+	return nil
+}
+
+func (v *ThreadsView) loadApprovalsForThread(threadID string) {
+	if v.bridge == nil || threadID == "" {
+		return
+	}
+	var resp approvalListResponse
+	if err := callJSON(v.bridge, "approval.list", nil, &resp); err != nil {
+		return
+	}
+	mine := make([]approvalItem, 0, len(resp.Items))
+	for _, it := range resp.Items {
+		if it.ThreadID == "" || it.ThreadID == threadID {
+			mine = append(mine, it)
+		}
+	}
+	v.mu.Lock()
+	if v.activeThreadID == threadID {
+		v.pendingApprovals = mine
+	}
+	v.mu.Unlock()
+}
+
+func formatToolCallSummary(p threadToolCallPayload) string {
+	tool := SanitizeLine(p.Tool, 64)
+	status := SanitizeLine(p.Status, 32)
+	if status == "" {
+		status = "running"
+	}
+	line := fmt.Sprintf("⚙ %s [%s]", tool, status)
+	if p.ResultSummary != nil && strings.TrimSpace(*p.ResultSummary) != "" {
+		line += " — " + SanitizeLine(*p.ResultSummary, 160)
+	} else if len(p.Args) > 0 && string(p.Args) != "{}" {
+		line += " " + SanitizeLine(string(p.Args), 120)
+	}
+	return line
 }
 
 // HandlePlanUpdated updates the live plan checklist for thread.plan_updated notifications (REQ-HRN-006).
@@ -781,6 +1027,10 @@ func (v *ThreadsView) renderList() {
 
 	v.content.Objects = objs
 	v.content.Refresh()
+	if len(v.root.Objects) != 1 || v.root.Objects[0] != v.scroll {
+		v.root.Objects = []fyne.CanvasObject{v.scroll}
+		v.root.Refresh()
+	}
 }
 
 func (v *ThreadsView) renderDetail() {
@@ -791,26 +1041,27 @@ func (v *ThreadsView) renderDetail() {
 	msgs := make([]ThreadMessage, len(v.messages))
 	copy(msgs, v.messages)
 	rows := append([]desktop.ThreadRow(nil), v.rows...)
+	approvals := append([]approvalItem(nil), v.pendingApprovals...)
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(msgs)+len(plan)+10)
-	objs = append(objs, widget.NewButton("← threads", func() { v.LeaveThread() }))
+	topObjs := make([]fyne.CanvasObject, 0, len(plan)+10)
+	topObjs = append(topObjs, widget.NewButton("← threads", func() { v.LeaveThread() }))
 
 	title := SanitizeLine(d.Title, 100)
 	if title == "" {
 		title = d.ID
 	}
-	objs = append(objs, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	topObjs = append(topObjs, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.Model)
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
-	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
+	topObjs = append(topObjs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
 	if d.CWD != "" {
 		cwdLbl := widget.NewLabel("CWD: " + SanitizeLine(d.CWD, 160))
 		cwdLbl.Wrapping = fyne.TextWrapWord
-		objs = append(objs, cwdLbl)
+		topObjs = append(topObjs, cwdLbl)
 	}
 	curMode := d.Mode
 	if curMode == "" {
@@ -824,10 +1075,10 @@ func (v *ThreadsView) renderDetail() {
 				_ = v.SelectMode(chosen)
 			}
 		}
-		objs = append(objs, container.NewBorder(nil, nil, widget.NewLabel("Mode:"), nil, modeSelect))
+		topObjs = append(topObjs, container.NewBorder(nil, nil, widget.NewLabel("Mode:"), nil, modeSelect))
 	}
 	if picker := v.buildModelPicker(); picker != nil {
-		objs = append(objs, picker)
+		topObjs = append(topObjs, picker)
 	}
 
 	// Subagent child links (REQ-HRN-007).
@@ -838,7 +1089,7 @@ func (v *ThreadsView) renderDetail() {
 			if label == "" {
 				label = cid
 			}
-			objs = append(objs, widget.NewButton("↳ Subagent: "+label, func() {
+			topObjs = append(topObjs, widget.NewButton("↳ Subagent: "+label, func() {
 				_ = v.OpenThread(cid)
 			}))
 		}
@@ -852,7 +1103,7 @@ func (v *ThreadsView) renderDetail() {
 				doneCount++
 			}
 		}
-		objs = append(objs, widget.NewLabelWithStyle(
+		topObjs = append(topObjs, widget.NewLabelWithStyle(
 			fmt.Sprintf("Plan (%d/%d)", doneCount, len(plan)),
 			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
 		))
@@ -864,43 +1115,71 @@ func (v *ThreadsView) renderDetail() {
 			}
 			pl := widget.NewLabel(line)
 			pl.Wrapping = fyne.TextWrapWord
-			objs = append(objs, pl)
+			topObjs = append(topObjs, pl)
 		}
 	}
 
 	if notice != "" {
 		nl := widget.NewLabel(notice)
 		nl.Wrapping = fyne.TextWrapWord
-		objs = append(objs, nl)
+		topObjs = append(topObjs, nl)
 	}
-	objs = append(objs, widget.NewSeparator())
+	topObjs = append(topObjs, widget.NewSeparator())
 
+	chatObjs := make([]fyne.CanvasObject, 0, len(msgs)+len(approvals)*5)
 	for _, m := range msgs {
-		line := widget.NewLabel(fmt.Sprintf("%s: %s", m.Role, m.Text))
+		var line *widget.Label
+		if m.Role == "tool" || m.Role == "status" {
+			line = widget.NewLabelWithStyle(m.Text, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+		} else {
+			line = widget.NewLabel(fmt.Sprintf("%s: %s", m.Role, m.Text))
+		}
 		line.Wrapping = fyne.TextWrapWord
-		objs = append(objs, line)
+		chatObjs = append(chatObjs, line)
 	}
 
-	entry := widget.NewMultiLineEntry()
-	entry.SetPlaceHolder("Message the agent")
-	prevBtn := widget.NewButton("↑ Prev", func() {
-		entry.SetText(v.HistoryPrev(entry.Text))
-	})
-	nextBtn := widget.NewButton("↓ Next", func() {
-		entry.SetText(v.HistoryNext(entry.Text))
-	})
-	sendBtn := widget.NewButton("Send", func() {
-		if err := v.SendPrompt(entry.Text); err == nil {
-			entry.SetText("")
+	// Inline approval cards directly inside the chat stream.
+	for _, ap := range approvals {
+		aprID := ap.ID
+		card := container.NewVBox(
+			widget.NewSeparator(),
+			widget.NewLabelWithStyle(
+				fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
+				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+			),
+		)
+		if ap.Reason != "" {
+			r := widget.NewLabel(SanitizeLine(ap.Reason, 200))
+			r.Wrapping = fyne.TextWrapWord
+			card.Add(r)
 		}
-	})
-	cancelBtn := widget.NewButton("Cancel", func() {
-		_ = v.Cancel()
-	})
-	objs = append(objs, entry, container.NewHBox(sendBtn, cancelBtn, prevBtn, nextBtn))
+		if ap.Summary != "" {
+			s := widget.NewLabelWithStyle(SanitizeMultiline(ap.Summary), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+			s.Wrapping = fyne.TextWrapWord
+			card.Add(s)
+		}
+		if ap.Diff != "" {
+			df := widget.NewLabelWithStyle(SanitizeMultiline(ap.Diff), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+			df.Wrapping = fyne.TextWrapWord
+			card.Add(df)
+		}
+		onceBtn := widget.NewButton("Approve once", func() { _ = v.RespondApproval(aprID, "approve", "once") })
+		onceBtn.Importance = widget.HighImportance
+		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
+		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
+		card.Add(container.NewHBox(onceBtn, threadBtn, denyBtn))
+		chatObjs = append(chatObjs, card)
+	}
 
-	v.content.Objects = objs
-	v.content.Refresh()
+	v.detailTop.Objects = topObjs
+	v.detailTop.Refresh()
+	v.chatBox.Objects = chatObjs
+	v.chatBox.Refresh()
+	if len(v.root.Objects) != 1 || v.root.Objects[0] != v.detailView {
+		v.root.Objects = []fyne.CanvasObject{v.detailView}
+		v.root.Refresh()
+	}
+	v.chatScroll.ScrollToBottom()
 }
 
 func (v *ThreadsView) buildModelPicker() fyne.CanvasObject {
