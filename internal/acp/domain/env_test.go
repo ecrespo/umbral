@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,38 @@ func TestTheManifestsFixedVariablesReachTheAgent_REQ_ACP_009(t *testing.T) {
 	for _, unwanted := range []string{"OPENCODE_DISABLE_AUTOUPDATE=0", "AGENT_TELEMETRY=on"} {
 		if slices.Contains(env, unwanted) {
 			t.Errorf("a ref overrode a fixed variable: %s", unwanted)
+		}
+	}
+}
+
+func TestConfinedACPEnvIsolatesRuntimeDirAndScrubsSocketToken_REQ_SEC_026(t *testing.T) {
+	t.Parallel()
+
+	iso := Isolation{Root: "/run/user/1000/umbral/acp-thr_1"}
+	daemonEnv := []string{
+		"PATH=/usr/bin",
+		"LANG=C.UTF-8",
+		"XDG_RUNTIME_DIR=/run/user/1000",
+		"UMBRAL_SOCKET=/run/user/1000/umbral/umbral.sock",
+		"UMBRAL_SOCKET_PATH=/run/user/1000/umbral/umbral.sock",
+		"UMBRAL_TOKEN=supersecret",
+		"UMBRAL_HANDOFF_SOCKET=/run/user/1000/umbral/handoff.sock",
+	}
+	m := Manifest{
+		FixedEnv: map[string]string{
+			"UMBRAL_SOCKET": "/run/user/1000/umbral/umbral.sock",
+			"UMBRAL_TOKEN":  "leaked",
+		},
+	}
+	env := EnvironmentWithExtra(daemonEnv, iso, m, nil, map[string]string{
+		"UMBRAL_SOCKET_PATH": "/run/user/1000/umbral/umbral.sock",
+	})
+
+	for _, kv := range env {
+		for _, forbidden := range []string{"XDG_RUNTIME_DIR=", "UMBRAL_SOCKET=", "UMBRAL_SOCKET_PATH=", "UMBRAL_TOKEN=", "UMBRAL_HANDOFF_SOCKET="} {
+			if strings.HasPrefix(kv, forbidden) {
+				t.Errorf("confined ACP env leaked %q", kv)
+			}
 		}
 	}
 }

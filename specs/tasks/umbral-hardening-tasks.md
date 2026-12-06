@@ -943,7 +943,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-27
 - **Done:** `TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025`, `TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025`, live PTY CWD tests, and Fyne desktop CWD/mode parity tests pass with `-race`.
 
-### [ ] T-HRD-43 · Isolate confined agent processes from daemon sockets & auth token
+### [x] 2026-12-06 T-HRD-43 · Isolate confined agent processes from daemon sockets & auth token
 - **What:** Exclude Umbral's runtime directory (`$XDG_RUNTIME_DIR/umbral`, sockets, and token) from sandbox readable/writable paths in `internal/sandbox/domain/profile.go` and scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN` from confined child environments (DD-025, Phase 1).
 - **REQ:** REQ-SEC-026
 - **Files:** `internal/sandbox/domain/profile.go`, `internal/sandbox/domain/profile_test.go`, `internal/acp/domain/env.go`, `internal/acp/domain/env_test.go`
