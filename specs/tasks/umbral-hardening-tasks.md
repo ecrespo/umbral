@@ -1097,7 +1097,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestOnDemandSandboxAndTaintEscalation_REQ_SBX_010` and `TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011` verify fail-closed on-demand execution, ephemeral isolation, and taint escalation.
 
-### [ ] T-SBX-02 · Windows process-isolation sandbox adapter (`winjob`)
+### [x] 2026-12-06 T-SBX-02 · Windows process-isolation sandbox adapter (`winjob`)
 - **What:** Implement `internal/sandbox/adapters/winjob` providing Job Object process/memory limits and non-inheritable/restricted child execution on Windows with honest `system.status` disclosure and cross-OS build verification (DD-027).
 - **REQ:** REQ-SBX-012
 - **Files:** `internal/sandbox/adapters/winjob/`, `cmd/umbrald/sandbox_windows.go`
