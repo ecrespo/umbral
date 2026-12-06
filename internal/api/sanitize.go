@@ -5,6 +5,11 @@ import (
 	"unicode"
 )
 
+const (
+	issueUnsafe  = "unsafe"
+	fieldCommand = "command"
+)
+
 // sanitizePeerText strips ANSI/CSI/OSC escape sequences, C0/C1 control runes, and Unicode
 // bidirectional override/isolate runes from peer-reported strings (REQ-SEC-030).
 func sanitizePeerText(s string) string {

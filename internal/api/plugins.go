@@ -8,6 +8,7 @@ import (
 
 	plgdomain "github.com/ecrespo/umbral/internal/plugins/domain"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	wsdomain "github.com/ecrespo/umbral/internal/workspaces/domain"
 )
 
@@ -275,7 +276,7 @@ func handlePluginRun(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	if err := decode(raw, &p, "plugin.run"); err != nil {
 		return nil, err
 	}
-	for field, v := range map[string]string{"plugin": p.Plugin, "command": p.Command, "pane_id": p.PaneID} {
+	for field, v := range map[string]string{"plugin": p.Plugin, fieldCommand: p.Command, "pane_id": p.PaneID} {
 		if v == "" {
 			return nil, ValidationError(field+" is required", ErrorField{Field: field, Issue: requiredTag})
 		}
@@ -287,6 +288,9 @@ func handlePluginRun(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	cmd, ok := plugin.Command(p.Command)
 	if !ok {
 		return nil, fmt.Errorf("%w: plugin %s has no command %s", plgdomain.ErrNotFound, p.Plugin, p.Command)
+	}
+	if err := secdomain.ValidateArgv(cmd.Argv); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: fieldCommand, Issue: issueUnsafe})
 	}
 	pane, layout, err := tree.SplitPane(ctx, wsdomain.SplitParams{
 		PaneID: p.PaneID, Direction: wsdomain.SplitRight, Command: cmd.Argv, Focus: true,

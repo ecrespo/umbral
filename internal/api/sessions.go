@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 )
 
@@ -67,6 +68,9 @@ func handleSessionCreate(ctx context.Context, c *conn, raw json.RawMessage) (any
 		if err := json.Unmarshal(raw, &params); err != nil {
 			return nil, ValidationError("session.create parameters are not an object")
 		}
+	}
+	if err := secdomain.ValidateEnvAndCWD(params.Env, params.CWD); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: "env", Issue: issueUnsafe})
 	}
 
 	// shell_integration defaults to true (API Spec §5.3), which a bare bool cannot express.

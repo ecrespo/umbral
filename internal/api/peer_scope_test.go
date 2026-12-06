@@ -279,3 +279,36 @@ func TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031(t *test
 		t.Fatalf("expected untainted user SendParams, got %+v", ft.sent[1])
 	}
 }
+
+// TestSessionAndPaneEnvCWDWireValidation_REQ_SEC_032 verifies that session.create,
+// workspace.create, and pane.split reject dangerous loader/shell-injection env vars and
+// NUL-byte cwd values with VALIDATION_ERROR on the JSON-RPC wire.
+func TestSessionAndPaneEnvCWDWireValidation_REQ_SEC_032(t *testing.T) {
+	t.Parallel()
+
+	s := testServerWithConfig(t, Config{
+		Sessions:   newFakeSessions(),
+		Workspaces: &fakeTree{},
+	})
+	c := dial(t, s)
+	if resp := c.hello(s.Token(), ClientTUI); resp.Error != nil {
+		t.Fatalf("hello: %+v", resp.Error)
+	}
+
+	cases := []struct {
+		method string
+		params map[string]any
+	}{
+		{"session.create", map[string]any{"cols": 80, "rows": 24, "env": map[string]string{"LD_PRELOAD": "/tmp/evil.so"}}},
+		{"session.create", map[string]any{"cols": 80, "rows": 24, "cwd": "/tmp/bad\x00path"}},
+		{"workspace.create", map[string]any{"cwd": "/tmp/bad\x00ws"}},
+		{"pane.split", map[string]any{"pane_id": "w1:p1", "direction": "right", "env": map[string]string{"DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"}}},
+		{"pane.split", map[string]any{"pane_id": "w1:p1", "direction": "right", "env": map[string]string{"NODE_OPTIONS": "--require=/tmp/pwn.js"}}},
+	}
+	for i, tc := range cases {
+		resp := c.call(70+i, tc.method, tc.params)
+		if resp.Error == nil || resp.Error.Code != codeValidationError {
+			t.Errorf("%s %v: got %+v, want VALIDATION_ERROR", tc.method, tc.params, resp.Error)
+		}
+	}
+}

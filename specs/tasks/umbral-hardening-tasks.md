@@ -985,7 +985,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-47
 - **Done:** `TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031` verifies rejection of forbidden attachment refs and bounds enforcement.
 
-### [ ] T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
+### [x] 2026-12-06 T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
 - **What:** Reject NUL bytes, malformed env keys, and dangerous loader/shell-injection env vars (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `NODE_OPTIONS`, `PYTHONPATH`, `IFS`) in `pane.split`, `tab.create`, `workspace.create`, `session.create`, and `plugin.run` (DD-025, Phase 2).
 - **REQ:** REQ-SEC-032
 - **Files:** `internal/security/domain/envcheck.go`, `internal/api/workspaces.go`, `internal/api/sessions.go`, `internal/api/plugins.go`, `internal/security/domain/envcheck_test.go`
