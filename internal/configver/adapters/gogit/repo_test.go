@@ -153,3 +153,38 @@ func TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001(t *testing
 		t.Fatalf("expected ErrRemoteForbidden when remote exists, got %v", err)
 	}
 }
+
+func TestSnapshotNeverDeletesSymlinkedConfig_REQ_CFG_001(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[desktop]\ntheme = \"Umbral Dark\"\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	svc := configver.New(configver.Config{Dir: dir, Repo: gogit.New(dir)})
+	if _, err := svc.Snapshot(ctx, "initial", "umbral"); err != nil {
+		t.Fatalf("initial snapshot: %v", err)
+	}
+
+	// Replace config.toml with a dotfiles symlink and run Snapshot again.
+	target := filepath.Join(t.TempDir(), "dotfiles-config.toml")
+	if err := os.WriteFile(target, []byte("[desktop]\ntheme = \"Nord\"\n"), 0o600); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.Remove(cfgPath); err != nil {
+		t.Fatalf("remove config: %v", err)
+	}
+	if err := os.Symlink(target, cfgPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := svc.Snapshot(ctx, "after symlink", "umbral"); err != nil {
+		t.Fatalf("snapshot after symlink: %v", err)
+	}
+	info, err := os.Lstat(cfgPath)
+	if err != nil {
+		t.Fatalf("symlink was deleted by Snapshot: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config.toml is no longer a symlink: mode=%v", info.Mode())
+	}
+}

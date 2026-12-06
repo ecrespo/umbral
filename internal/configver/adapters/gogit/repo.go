@@ -124,13 +124,18 @@ func (r *Repo) Commit(ctx context.Context, files []string, message, author strin
 		}
 	}
 
-	// Unstage/remove previously tracked allowlisted files that no longer exist on disk.
+	// Unstage/remove previously tracked allowlisted files ONLY when they truly no longer exist
+	// on disk — never remove symlinks (e.g. dotfiles-managed config.toml), which scanAllowlisted
+	// intentionally skips so user symlinks survive untouched (REQ-CLI-007, REQ-CFG-001).
 	headCommit, headErr := headCommitOf(repo)
 	if headErr == nil && headCommit != nil {
 		if tree, terr := headCommit.Tree(); terr == nil {
 			_ = tree.Files().ForEach(func(f *object.File) error {
 				if domain.IsAllowlisted(f.Name) && !present[f.Name] {
-					_, _ = wt.Remove(f.Name)
+					full := filepath.Join(r.dir, filepath.FromSlash(f.Name))
+					if _, lerr := os.Lstat(full); errors.Is(lerr, os.ErrNotExist) {
+						_, _ = wt.Remove(f.Name)
+					}
 				}
 				return nil
 			})

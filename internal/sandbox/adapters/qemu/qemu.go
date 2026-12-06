@@ -284,10 +284,7 @@ func (r *Runner) validateWorkDir(workDir string) (string, error) {
 	if workDir == "" || !filepath.IsAbs(workDir) {
 		return "", fmt.Errorf("%w: %q must be an absolute path", ErrUnsafeWorkDir, workDir)
 	}
-	clean := filepath.Clean(workDir)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		clean = resolved
-	}
+	clean := resolvePath(workDir)
 	// Reject commas and control chars which could inject QEMU option fields in -virtfs / -drive.
 	if strings.ContainsAny(clean, ",\n\r\x00") {
 		return "", fmt.Errorf("%w: %q contains forbidden characters", ErrUnsafeWorkDir, workDir)
@@ -296,10 +293,7 @@ func (r *Runner) validateWorkDir(workDir string) (string, error) {
 		return "", fmt.Errorf("%w: refusing to mount filesystem root", ErrUnsafeWorkDir)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		cleanHome := filepath.Clean(home)
-		if resolved, rerr := filepath.EvalSymlinks(cleanHome); rerr == nil {
-			cleanHome = resolved
-		}
+		cleanHome := resolvePath(home)
 		if clean == cleanHome || domain.Within(cleanHome, clean) {
 			return "", fmt.Errorf("%w: refusing to mount host home directory %s", ErrUnsafeWorkDir, clean)
 		}
@@ -308,10 +302,7 @@ func (r *Runner) validateWorkDir(workDir string) (string, error) {
 		if prot == "" {
 			continue
 		}
-		p := filepath.Clean(prot)
-		if resolved, rerr := filepath.EvalSymlinks(p); rerr == nil {
-			p = resolved
-		}
+		p := resolvePath(prot)
 		if domain.Within(p, clean) || domain.Within(clean, p) {
 			return "", fmt.Errorf("%w: %s reaches protected directory %s", ErrUnsafeWorkDir, clean, p)
 		}
@@ -319,8 +310,38 @@ func (r *Runner) validateWorkDir(workDir string) (string, error) {
 	return clean, nil
 }
 
+// resolvePath resolves symlinks through the nearest existing ancestor so non-existent child
+// paths under symlinked roots (e.g. macOS /var -> /private/var) match protected prefixes.
+func resolvePath(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p
+		}
+		if rest == "" {
+			rest = filepath.Base(dir)
+		} else {
+			rest = filepath.Join(filepath.Base(dir), rest)
+		}
+	}
+}
+
 func resolveBinary(configured, goos, goarch string) string {
 	if configured != "" {
+		if filepath.IsAbs(configured) || strings.ContainsAny(configured, `/\`) {
+			if regularFileExists(configured) {
+				return configured
+			}
+			return ""
+		}
 		if p, err := exec.LookPath(configured); err == nil {
 			return p
 		}
