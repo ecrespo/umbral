@@ -77,9 +77,9 @@ func cmdPolicy(ctx context.Context, args []string, stdout, stderr *printer) int 
 	if f.asJSON {
 		return printJSON(stdout, stderr, result)
 	}
-	head := fmt.Sprintf("%s, decided by %s", result.Decision, result.DecidingRule)
+	head := fmt.Sprintf("%s, decided by %s", printable(result.Decision), printable(result.DecidingRule))
 	if result.Reason != "" {
-		head += " (" + result.Reason + ")"
+		head += " (" + printable(result.Reason) + ")"
 	}
 	if !result.AllowAlways {
 		head += "; never remembered as always"
@@ -93,9 +93,9 @@ func cmdPolicy(ctx context.Context, args []string, stdout, stderr *printer) int 
 		case s.Matched:
 			mark = "matched"
 		}
-		line := fmt.Sprintf("  %-20s %-8s %s", s.Step, mark, s.Detail)
+		line := fmt.Sprintf("  %-20s %-8s %s", printable(s.Step), mark, printable(s.Detail))
 		if s.Note != "" {
-			line += " (" + s.Note + ")"
+			line += " (" + printable(s.Note) + ")"
 		}
 		stdout.println(strings.TrimRight(line, " "))
 	}

@@ -417,12 +417,12 @@ func printObject(out *printer, kind string, obj map[string]any) {
 	if kind == "root_pane" {
 		kind = famPane
 	}
-	line := fmt.Sprintf("%-9s %s", kind, str(obj["id"]))
+	line := fmt.Sprintf("%-9s %s", printable(kind), printable(str(obj["id"])))
 	if label := str(obj[keyLabel]); label != "" {
-		line += "  " + label
+		line += "  " + printable(label)
 	}
 	if cwd := str(obj["cwd"]); cwd != "" {
-		line += "  " + cwd
+		line += "  " + printable(cwd)
 	}
 	out.println(line)
 }

@@ -1006,7 +1006,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034` verifies control/bidi stripping and delimiter wrapping for block and command outputs.
 
-### [ ] T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
+### [x] 2026-12-06 T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
 - **What:** Sanitize non-`--json` human-readable output of `umb` across blocks, threads, workspaces, waits, and policy commands by stripping ANSI/CSI/OSC escapes, C0/C1 controls, and bidi override runes (DD-025, Phase 2).
 - **REQ:** REQ-SEC-035
 - **Files:** `internal/cli/sanitize.go`, `internal/cli/sanitize_test.go`

@@ -335,18 +335,18 @@ func cmdStatus(ctx context.Context, args []string, stdout, stderr *printer) int 
 	if len(result.Providers) > 0 {
 		names := make([]string, 0, len(result.Providers))
 		for _, p := range result.Providers {
-			state := p.Health
+			state := printable(p.Health)
 			if p.Reason != "" {
-				state += ": " + p.Reason
+				state += ": " + printable(p.Reason)
 			}
-			names = append(names, p.ID+" ("+state+")")
+			names = append(names, printable(p.ID)+" ("+state+")")
 		}
 		stdout.printf("providers: %s\n", strings.Join(names, ", "))
 	}
 	if len(result.MCP) > 0 {
 		names := make([]string, 0, len(result.MCP))
 		for _, m := range result.MCP {
-			names = append(names, m.Name+" ("+m.State+")")
+			names = append(names, printable(m.Name)+" ("+printable(m.State)+")")
 		}
 		stdout.printf("mcp: %s\n", strings.Join(names, ", "))
 	}

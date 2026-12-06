@@ -54,7 +54,7 @@ func layoutApplyParams(pos []string, extra map[string]any) (map[string]any, erro
 // printLayout draws the tree with its splits, for a person; `--json` is the form a script
 // keeps and `layout apply` reads back.
 func printLayout(out, _ *printer, layout map[string]any) {
-	out.printf("layout of %s (focused %s)\n", str(layout["tab_id"]), str(layout["focused_pane_id"]))
+	out.printf("layout of %s (focused %s)\n", printable(str(layout["tab_id"])), printable(str(layout["focused_pane_id"])))
 	if root, ok := layout["root"].(map[string]any); ok {
 		printNode(out, root, "  ")
 	}
@@ -62,7 +62,7 @@ func printLayout(out, _ *printer, layout map[string]any) {
 
 func printNode(out *printer, node map[string]any, indent string) {
 	if str(node["type"]) == "split" {
-		out.printf("%ssplit %s %v\n", indent, str(node["direction"]), node["ratio"])
+		out.printf("%ssplit %s %v\n", indent, printable(str(node["direction"])), node["ratio"])
 		for _, child := range []string{"first", "second"} {
 			if c, ok := node[child].(map[string]any); ok {
 				printNode(out, c, indent+"  ")
@@ -70,17 +70,17 @@ func printNode(out *printer, node map[string]any, indent string) {
 		}
 		return
 	}
-	line := indent + "pane " + str(node["pane_id"])
+	line := indent + "pane " + printable(str(node["pane_id"]))
 	if label := str(node[keyLabel]); label != "" {
-		line += "  " + label
+		line += "  " + printable(label)
 	}
 	if cwd := str(node["cwd"]); cwd != "" {
-		line += "  " + cwd
+		line += "  " + printable(cwd)
 	}
 	if cmd, ok := node["command"].([]any); ok && len(cmd) > 0 {
 		parts := make([]string, len(cmd))
 		for i, a := range cmd {
-			parts[i] = str(a)
+			parts[i] = printable(str(a))
 		}
 		line += "  $ " + strings.Join(parts, " ")
 	}
@@ -104,7 +104,7 @@ func printApplied(out, errOut *printer, result map[string]any) {
 	}
 	if warnings, ok := result["warnings"].([]any); ok {
 		for _, w := range warnings {
-			errOut.printf("umb: note: %s\n", str(w))
+			errOut.printf("umb: note: %s\n", printable(str(w)))
 		}
 	}
 }
