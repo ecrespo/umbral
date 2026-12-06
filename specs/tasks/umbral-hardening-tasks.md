@@ -950,7 +950,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-30
 - **Done:** `TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026` verifies sandbox profiles exclude runtime sockets/token and confined envs scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN`.
 
-### [ ] T-HRD-44 · Block unasked `WriteFS` targeting Git control files
+### [x] 2026-12-06 T-HRD-44 · Block unasked `WriteFS` targeting Git control files
 - **What:** Add a Git control-file destructive floor in `internal/security/domain/policy.go` covering `.git/` internals, worktree `.git` pointer targets, and `.gitmodules` so `WriteFS` always asks with `AllowAlways = false` in every mode (DD-025, Phase 1).
 - **REQ:** REQ-SEC-027
 - **Files:** `internal/security/domain/policy.go`, `internal/security/domain/policy_config_test.go`

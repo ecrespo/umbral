@@ -98,3 +98,50 @@ func TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025(t *testing.
 		}
 	}
 }
+
+func TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	allowAll := []Rule{{Tool: "*", Pattern: "*", Decision: VerdictAllow, Source: RuleSourceUser}}
+
+	blocked := []string{
+		filepath.Join(repo, ".git", "config"),
+		filepath.Join(repo, ".git", "hooks", "pre-commit"),
+		filepath.Join(repo, ".git", "HEAD"),
+		filepath.Join(repo, ".git", "info", "exclude"),
+		filepath.Join(repo, ".git"),
+		filepath.Join(repo, ".gitmodules"),
+		filepath.Join(repo, "sub", "..", ".git", "config"),
+		".git/hooks/post-checkout",
+		".gitmodules",
+		filepath.Join(repo, ".GIT", "config"),
+	}
+	for _, mode := range []Mode{ModeAutoEdit, ModeFullAuto} {
+		for _, target := range blocked {
+			for _, tool := range []string{"write_file", "edit_file"} {
+				d := Decide(Action{
+					Tool: tool, Risk: RiskWriteFS, Target: target, Cwd: repo, WriteRoot: repo,
+				}, mode, allowAll, false)
+				if d.Verdict != VerdictAsk || d.Step != StepDestructive || d.AllowAlways {
+					t.Errorf("Decide(%s %q, %s) = %+v, want ask at StepDestructive with AllowAlways=false",
+						tool, target, mode, d)
+				}
+			}
+		}
+	}
+
+	// Normal git-adjacent project files remain allowed in auto-edit.
+	for _, okTarget := range []string{
+		filepath.Join(repo, ".gitignore"),
+		filepath.Join(repo, ".github", "workflows", "ci.yml"),
+		filepath.Join(repo, "README.md"),
+	} {
+		d := Decide(Action{
+			Tool: "write_file", Risk: RiskWriteFS, Target: okTarget, Cwd: repo, WriteRoot: repo,
+		}, ModeAutoEdit, nil, false)
+		if d.Verdict != VerdictAllow {
+			t.Errorf("Decide(write_file %q, auto-edit) = %+v, want allow", okTarget, d)
+		}
+	}
+}
