@@ -1020,7 +1020,7 @@ its matrix lists commands.
 - **Depends on:** T-F2-50
 - **Done:** `TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036` verifies SDDL generation/validation and cross-compiles cleanly with `GOOS=windows`.
 
-### [ ] T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
+### [x] 2026-12-06 T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
 - **What:** Enforce bounded file sizes, reject symlinks escaping the config root, reject group/world-writable config files on Unix (`mode & 0o022 != 0`), and keep last known-good config on reload error (DD-025, Phase 3).
 - **REQ:** REQ-SEC-037
 - **Files:** `internal/config/guard.go`, `internal/config/settings.go`, `internal/config/models.go`, `internal/config/guard_test.go`

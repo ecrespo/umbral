@@ -31,10 +31,10 @@ func RuntimeDir() (string, error) {
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
 		return filepath.Join(dir, "umbral"), nil
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == osWindows {
 		return windowsDir("LOCALAPPDATA", "run")
 	}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == osDarwin {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("config: locate the runtime directory: %w", err)
