@@ -1076,7 +1076,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001` proves local commits, history, diff, rollback, zero remotes, non-allowlisted file exclusion, and secret refusal.
 
-### [ ] T-CFG-02 · `config.history|diff|snapshot|rollback` RPC, `umb config` CLI, and Desktop history UI
+### [x] 2026-12-06 T-CFG-02 · `config.history|diff|snapshot|rollback` RPC, `umb config` CLI, and Desktop history UI
 - **What:** Expose `config.history`, `config.diff`, `config.snapshot`, and `userOnly` `config.rollback` in `internal/api/config.go` (`task schema` green, `agentRefused` updated), add `umb config log|diff|snapshot|rollback` in `cmd/umb/config.go`, and add local config history/snapshot/rollback controls to Desktop `Settings` via `internal/desktop/` (DD-027).
 - **REQ:** REQ-CFG-002
 - **Files:** `internal/api/config.go`, `internal/api/config_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umb/config.go`, `cmd/umb/config_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/settings.go`

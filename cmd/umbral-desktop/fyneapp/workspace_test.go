@@ -43,6 +43,9 @@ type fakeBridge struct {
 	providerTestFn    func(string) (desktop.ProviderTestResult, error)
 	configReloadFn    func() error
 	usageSummaryFn    func(string) (desktop.UsageSummaryView, error)
+	cfgHistoryFn      func(int) ([]desktop.ConfigRevisionView, error)
+	cfgSnapshotFn     func(string) (desktop.ConfigRevisionView, bool, error)
+	cfgRollbackFn     func(string) error
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -352,6 +355,36 @@ func (f *fakeBridge) UsageSummary(period string) (desktop.UsageSummaryView, erro
 		return desktop.UsageSummaryView{Period: period}, nil
 	}
 	return fn(period)
+}
+
+func (f *fakeBridge) ConfigHistory(limit int) ([]desktop.ConfigRevisionView, error) {
+	f.mu.Lock()
+	fn := f.cfgHistoryFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn(limit)
+}
+
+func (f *fakeBridge) ConfigSnapshot(message string) (desktop.ConfigRevisionView, bool, error) {
+	f.mu.Lock()
+	fn := f.cfgSnapshotFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.ConfigRevisionView{}, false, nil
+	}
+	return fn(message)
+}
+
+func (f *fakeBridge) ConfigRollback(revision string) error {
+	f.mu.Lock()
+	fn := f.cfgRollbackFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(revision)
 }
 
 func (f *fakeBridge) callCount(method string) int {

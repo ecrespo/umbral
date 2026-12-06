@@ -296,3 +296,61 @@ func (b *Bridge) UsageSummary(period string) (UsageSummaryView, error) {
 	}
 	return out, nil
 }
+
+// ConfigRevisionView describes one local Git configuration revision (`config.history`, API §5.54).
+type ConfigRevisionView struct {
+	Hash        string   `json:"hash"`
+	ShortHash   string   `json:"short_hash"`
+	Message     string   `json:"message"`
+	Author      string   `json:"author"`
+	TimestampMs int64    `json:"timestamp_ms"`
+	Files       []string `json:"files"`
+}
+
+// ConfigHistory fetches local Git configuration revisions (`config.history`, REQ-CFG-002).
+func (b *Bridge) ConfigHistory(limit int) ([]ConfigRevisionView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Revisions []ConfigRevisionView `json:"revisions"`
+	}
+	if err := b.current().Call(ctx, "config.history", struct {
+		Limit int `json:"limit"`
+	}{Limit: limit}, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Revisions {
+		out.Revisions[i].Hash = printable(out.Revisions[i].Hash)
+		out.Revisions[i].ShortHash = printable(out.Revisions[i].ShortHash)
+		out.Revisions[i].Message = printable(out.Revisions[i].Message)
+		out.Revisions[i].Author = printable(out.Revisions[i].Author)
+		for j := range out.Revisions[i].Files {
+			out.Revisions[i].Files[j] = printable(out.Revisions[i].Files[j])
+		}
+	}
+	return out.Revisions, nil
+}
+
+// ConfigSnapshot creates a local Git snapshot of allowlisted Umbral config files (`config.snapshot`).
+func (b *Bridge) ConfigSnapshot(message string) (ConfigRevisionView, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Revision ConfigRevisionView `json:"revision"`
+		Created  bool               `json:"created"`
+	}
+	if err := b.current().Call(ctx, "config.snapshot", map[string]any{"message": message}, &out); err != nil {
+		return ConfigRevisionView{}, false, err
+	}
+	out.Revision.Hash = printable(out.Revision.Hash)
+	out.Revision.ShortHash = printable(out.Revision.ShortHash)
+	out.Revision.Message = printable(out.Revision.Message)
+	return out.Revision, out.Created, nil
+}
+
+// ConfigRollback restores a prior local Git config revision (`config.rollback`, userOnly).
+func (b *Bridge) ConfigRollback(revision string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return b.current().Call(ctx, "config.rollback", map[string]any{"revision": revision}, nil)
+}

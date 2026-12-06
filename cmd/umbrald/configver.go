@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 
+	"github.com/ecrespo/umbral/internal/api"
 	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/configver"
 	"github.com/ecrespo/umbral/internal/configver/adapters/gogit"
+	cfgverdomain "github.com/ecrespo/umbral/internal/configver/domain"
 	"github.com/ecrespo/umbral/internal/security/adapters/rules"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
@@ -75,4 +78,93 @@ func snapshotConfigBestEffort(ctx context.Context, svc *configver.Service, msg s
 	if _, err := svc.Snapshot(ctx, msg, "umbrald"); err != nil && logger != nil {
 		logger.Warn("local config snapshot skipped", slog.String("reason", msg), slog.Any("error", err))
 	}
+}
+
+type configVerAPI struct {
+	svc       *configver.Service
+	providers *providerConfig
+}
+
+func newConfigVerAPI(svc *configver.Service, providers *providerConfig) *configVerAPI {
+	if svc == nil {
+		return nil
+	}
+	return &configVerAPI{svc: svc, providers: providers}
+}
+
+func toAPIRevision(r cfgverdomain.Revision) api.ConfigRevision {
+	return api.ConfigRevision{
+		Hash:        r.Hash,
+		ShortHash:   r.ShortHash,
+		Message:     r.Message,
+		Author:      r.Author,
+		TimestampMs: r.TimestampMs,
+		Files:       r.Files,
+	}
+}
+
+func mapConfigVerErr(err error) error {
+	switch {
+	case errors.Is(err, cfgverdomain.ErrInvalidRevision):
+		return api.ValidationError(err.Error())
+	case errors.Is(err, cfgverdomain.ErrRevisionNotFound):
+		return fmt.Errorf("%w: %w", api.ErrNotFound, err)
+	case errors.Is(err, cfgverdomain.ErrSecretDetected),
+		errors.Is(err, cfgverdomain.ErrRemoteForbidden),
+		errors.Is(err, cfgverdomain.ErrNotAllowlisted):
+		return api.ConfigInvalidError(err.Error())
+	default:
+		return err
+	}
+}
+
+func (a *configVerAPI) History(ctx context.Context, limit int) ([]api.ConfigRevision, error) {
+	revs, err := a.svc.History(ctx, limit)
+	if err != nil {
+		return nil, mapConfigVerErr(err)
+	}
+	out := make([]api.ConfigRevision, 0, len(revs))
+	for _, r := range revs {
+		out = append(out, toAPIRevision(r))
+	}
+	return out, nil
+}
+
+func (a *configVerAPI) Diff(ctx context.Context, from, to string) (api.ConfigDiffResult, error) {
+	d, err := a.svc.Diff(ctx, from, to)
+	if err != nil {
+		return api.ConfigDiffResult{}, mapConfigVerErr(err)
+	}
+	return api.ConfigDiffResult{From: d.From, To: d.To, Diff: d.Diff}, nil
+}
+
+func (a *configVerAPI) Snapshot(ctx context.Context, message string) (api.ConfigSnapshotResult, error) {
+	res, err := a.svc.Snapshot(ctx, message, "user")
+	if err != nil {
+		return api.ConfigSnapshotResult{}, mapConfigVerErr(err)
+	}
+	return api.ConfigSnapshotResult{
+		Revision: toAPIRevision(res.Revision),
+		Created:  res.Created,
+	}, nil
+}
+
+func (a *configVerAPI) Rollback(ctx context.Context, revision string) (api.ConfigRollbackResult, error) {
+	res, err := a.svc.Rollback(ctx, revision, "user")
+	if err != nil {
+		return api.ConfigRollbackResult{}, mapConfigVerErr(err)
+	}
+	var view api.ConfigView
+	if a.providers != nil {
+		var rerr error
+		view, rerr = a.providers.Reload(ctx)
+		if rerr != nil {
+			return api.ConfigRollbackResult{}, rerr
+		}
+	}
+	return api.ConfigRollbackResult{
+		Revision:     toAPIRevision(res.Revision),
+		RolledBackTo: revision,
+		Config:       view,
+	}, nil
 }

@@ -780,6 +780,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Remotes: remoteHosts,
 		// usage.summary over the SQLite usage table (T-UX-01, REQ-OBS-006).
 		Usage: db,
+		// Strictly local Git configuration versioning RPCs (T-CFG-02, REQ-CFG-002).
+		ConfigVersioning: newConfigVerAPI(configVer, providers),
 		// A client inside an agent's terminal, or inside a hosted ACP agent, is refused what
 		// lands, drops or approves the agent's own work (REQ-ORC-004).
 		AgentPeer: insideAnAgent,

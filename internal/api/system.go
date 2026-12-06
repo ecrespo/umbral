@@ -46,6 +46,23 @@ func (s *Server) registry() map[string]method {
 			handle: handleConfigReload, userOnly: true, kinds: treeClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
+		// Strictly local Git configuration versioning (API Spec §5.54, REQ-CFG-001, REQ-CFG-002).
+		"config.history": {
+			handle: handleConfigHistory, kinds: treeClients, available: configVerWired,
+			params: ConfigHistoryParams{}, result: ConfigHistoryResult{},
+		},
+		"config.diff": {
+			handle: handleConfigDiff, kinds: treeClients, available: configVerWired,
+			params: ConfigDiffParams{}, result: ConfigDiffResult{},
+		},
+		"config.snapshot": {
+			handle: handleConfigSnapshot, kinds: treeClients, available: configVerWired,
+			params: ConfigSnapshotParams{}, result: ConfigSnapshotResult{},
+		},
+		"config.rollback": {
+			handle: handleConfigRollback, userOnly: true, kinds: treeClients, available: configVerWired,
+			params: ConfigRollbackParams{}, result: ConfigRollbackResult{},
+		},
 
 		// The model catalog (API Spec §5.26); `umb` may list it too (§2).
 		"model.list": {

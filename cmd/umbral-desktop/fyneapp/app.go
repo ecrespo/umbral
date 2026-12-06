@@ -332,6 +332,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			s.applyLabels()
 		},
 	)
+	setv.SetBridge(bridge)
 	settingsTab := container.NewTabItem(s.i18n.T("tab.settings"), setv.Object())
 
 	sideTabs := container.NewAppTabs(
@@ -380,6 +381,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = uv.Refresh()
 		case blocksTab:
 			_ = bv.Refresh(ws.FocusedSessionID())
+		case settingsTab:
+			_ = setv.RefreshHistory()
 		}
 	}
 

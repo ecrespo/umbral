@@ -232,6 +232,9 @@ type Config struct {
 	// Usage serves usage.summary over the SQLite usage table (REQ-OBS-006). Nil leaves it
 	// answering NOT_IMPLEMENTED.
 	Usage UsageReader
+	// ConfigVersioning serves strictly local Git config versioning RPCs (config.history,
+	// config.diff, config.snapshot, config.rollback; REQ-CFG-001, REQ-CFG-002).
+	ConfigVersioning ConfigVersioningService
 	// AgentPeer reports whether a process runs inside one of the agent runtime's terminals.
 	// A connection it names is refused every userOnly method (REQ-ORC-004). Nil checks
 	// nothing.

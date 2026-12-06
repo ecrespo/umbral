@@ -1889,7 +1889,7 @@ Strictly local Git versioning of allowlisted Umbral configuration files (`config
 - `config.history` params: `{limit?}` (default 20, max 200). **Result:** `{revisions: [{hash, short_hash, message, author, timestamp_ms, files}]}`.
 - `config.diff` params: `{from?, to?}` (commit hashes; defaults to previous commit vs current working tree or `HEAD`). **Result:** `{from, to, diff}`.
 - `config.snapshot` params: `{message?}`. **Result:** `{revision, created}` where `created` is `false` if there were no allowlisted config changes since `HEAD`.
-- `config.rollback` (`userOnly`) params: `{revision}` (commit hash). Restores allowlisted files from `revision` atomically after validation, records a local rollback snapshot commit, and reloads live configuration. **Result:** `{revision, rolled_back_to, config: ConfigView}`.
+- `config.rollback` params: `{revision}` (`userOnly`, commit hash). Restores allowlisted files from `revision` atomically after validation, records a local rollback snapshot commit, and reloads live configuration. **Result:** `{revision, rolled_back_to, config: ConfigView}`.
 
 ## 6. Notifications (daemon → client)
 
