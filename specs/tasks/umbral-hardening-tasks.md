@@ -957,7 +957,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-42
 - **Done:** `TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027` proves `.git/config`, `.git/hooks/pre-commit`, `.git/HEAD`, and `.gitmodules` ask with `AllowAlways=false` in `auto-edit` and `full-auto`.
 
-### [ ] T-HRD-45 · Harden `git` invocations in `thread.create` and `worktree.create`
+### [x] 2026-12-06 T-HRD-45 · Harden `git` invocations in `thread.create` and `worktree.create`
 - **What:** Pass `-c core.hooksPath=/dev/null`, `-c core.fsmonitor=false`, `-c protocol.file.allow=never`, `-c credential.helper=`, and disabled clean/smudge filters on `git` calls in `internal/worktrees/adapters/gitcli` (DD-025, Phase 1).
 - **REQ:** REQ-SEC-028
 - **Files:** `internal/worktrees/adapters/gitcli/gitcli.go`, `internal/worktrees/adapters/gitcli/gitcli_test.go`
