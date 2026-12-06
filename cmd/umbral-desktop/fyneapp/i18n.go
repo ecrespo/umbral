@@ -1,0 +1,156 @@
+package fyneapp
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+)
+
+const (
+	langEN = "en"
+	langES = "es"
+)
+
+// LanguageOption describes a selectable desktop UI locale.
+type LanguageOption struct {
+	Code  string
+	Label string
+}
+
+var supportedLanguages = []LanguageOption{
+	{Code: langEN, Label: "English (en)"},
+	{Code: langES, Label: "Español (es)"},
+}
+
+var messageCatalogs = map[string]map[string]string{
+	langEN: {
+		"tab.threads":          "Threads",
+		"tab.approvals":        "Approvals",
+		"tab.worktrees":        "Worktrees",
+		"tab.files":            "Files",
+		"tab.mcp":              "MCP",
+		"tab.skills":           "Skills",
+		"tab.providers":        "Providers",
+		"tab.usage":            "Usage",
+		"tab.traces":           "Traces & Evals",
+		"tab.blocks":           "Blocks",
+		"tab.settings":         "Settings",
+		"usage.period":         "Period:",
+		"usage.refresh":        "Refresh",
+		"usage.by_provider":    "By Provider",
+		"usage.by_model":       "By Model",
+		"usage.empty":          "No usage loaded yet.",
+		"settings.appearance":  "Appearance",
+		"settings.theme":       "Theme Preset",
+		"settings.accent":      "Custom Accent (#RRGGBB)",
+		"settings.apply":       "Apply",
+		"settings.reset":       "Reset",
+		"settings.language":    "Language",
+		"settings.saved":       "Preferences saved to config.toml.",
+		"sidebar.hide_tooltip": "Hide workspace sidebar (Ctrl+B)",
+		"sidebar.show_tooltip": "Show workspace sidebar (Ctrl+B)",
+	},
+	langES: {
+		"tab.threads":          "Hilos",
+		"tab.approvals":        "Aprobaciones",
+		"tab.worktrees":        "Worktrees",
+		"tab.files":            "Archivos",
+		"tab.mcp":              "MCP",
+		"tab.skills":           "Habilidades",
+		"tab.providers":        "Proveedores",
+		"tab.usage":            "Uso",
+		"tab.traces":           "Trazas y Evals",
+		"tab.blocks":           "Bloques",
+		"tab.settings":         "Ajustes",
+		"usage.period":         "Período:",
+		"usage.refresh":        "Actualizar",
+		"usage.by_provider":    "Por Proveedor",
+		"usage.by_model":       "Por Modelo",
+		"usage.empty":          "Sin uso cargado aún.",
+		"settings.appearance":  "Apariencia",
+		"settings.theme":       "Tema",
+		"settings.accent":      "Color de Acento (#RRGGBB)",
+		"settings.apply":       "Aplicar",
+		"settings.reset":       "Restablecer",
+		"settings.language":    "Idioma",
+		"settings.saved":       "Preferencias guardadas en config.toml.",
+		"sidebar.hide_tooltip": "Ocultar barra lateral (Ctrl+B)",
+		"sidebar.show_tooltip": "Mostrar barra lateral (Ctrl+B)",
+	},
+}
+
+// SupportedLanguages returns the available UI language options in display order.
+func SupportedLanguages() []LanguageOption {
+	out := make([]LanguageOption, len(supportedLanguages))
+	copy(out, supportedLanguages)
+	return out
+}
+
+// Translator resolves localized UI strings from embedded language catalogs with English fallback
+// (REQ-DSK-007).
+type Translator struct {
+	mu   sync.RWMutex
+	lang string
+}
+
+// NewTranslator creates a Translator initialized to lang (defaulting to "en" if empty or unknown).
+func NewTranslator(lang string) *Translator {
+	code := strings.ToLower(strings.TrimSpace(lang))
+	if _, ok := messageCatalogs[code]; !ok {
+		code = langEN
+	}
+	return &Translator{lang: code}
+}
+
+// Language returns the active ISO 639-1 language code ("en" or "es").
+func (tr *Translator) Language() string {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	return tr.lang
+}
+
+// SetLanguage switches the active UI language.
+func (tr *Translator) SetLanguage(lang string) error {
+	code := strings.ToLower(strings.TrimSpace(lang))
+	if _, ok := messageCatalogs[code]; !ok {
+		return fmt.Errorf("unsupported language %q", lang)
+	}
+	tr.mu.Lock()
+	tr.lang = code
+	tr.mu.Unlock()
+	return nil
+}
+
+// T returns the localized string for key, falling back to English and finally to key itself.
+func (tr *Translator) T(key string) string {
+	tr.mu.RLock()
+	code := tr.lang
+	tr.mu.RUnlock()
+	if cat, ok := messageCatalogs[code]; ok {
+		if v, found := cat[key]; found {
+			return v
+		}
+	}
+	if v, found := messageCatalogs[langEN][key]; found {
+		return v
+	}
+	return key
+}
+
+func languageLabelForCode(code string) string {
+	for _, opt := range supportedLanguages {
+		if opt.Code == code {
+			return opt.Label
+		}
+	}
+	return supportedLanguages[0].Label
+}
+
+func languageCodeForLabel(label string) string {
+	for _, opt := range supportedLanguages {
+		if opt.Label == label || opt.Code == strings.ToLower(strings.TrimSpace(label)) {
+			return opt.Code
+		}
+	}
+	return ""
+}

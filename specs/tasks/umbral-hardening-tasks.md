@@ -1055,7 +1055,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006` proves all 6 presets + custom accent hex apply live and round-trip cleanly in `config.toml`.
 
-### [ ] T-UX-04 · Multi-language UI (i18n `en`/`es`) & `Settings` tab in `umbral-desktop`
+### [x] 2026-12-06 T-UX-04 · Multi-language UI (i18n `en`/`es`) & `Settings` tab in `umbral-desktop`
 - **What:** Add embedded `en`/`es` translation catalog (`cmd/umbral-desktop/fyneapp/i18n.go`) and a `Settings` tab (`settings.go`) exposing Theme preset, Custom Accent hex, and Language selector with instant live UI refresh and persistence in `config.toml` (`[desktop]`) (DD-026).
 - **REQ:** REQ-DSK-007
 - **Files:** `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/settings.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`

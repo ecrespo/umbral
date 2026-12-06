@@ -22,6 +22,7 @@ type UsageView struct {
 	period  string
 	summary desktop.UsageSummaryView
 
+	periodLabel  *widget.Label
 	periodSel    *widget.Select
 	refreshBtn   *widget.Button
 	totalsLabel  *widget.Label
@@ -39,6 +40,7 @@ func NewUsageView(bridge BridgeClient, status *StatusBar) *UsageView {
 		bridge:       bridge,
 		status:       status,
 		period:       "30d",
+		periodLabel:  widget.NewLabel("Period:"),
 		totalsLabel:  widget.NewLabel("No usage loaded yet."),
 		providerBox:  container.NewVBox(),
 		modelBox:     container.NewVBox(),
@@ -62,7 +64,7 @@ func NewUsageView(bridge BridgeClient, status *StatusBar) *UsageView {
 		_ = v.Refresh()
 	})
 
-	header := container.NewBorder(nil, nil, widget.NewLabel("Period:"), v.refreshBtn, v.periodSel)
+	header := container.NewBorder(nil, nil, v.periodLabel, v.refreshBtn, v.periodSel)
 	body := container.NewVScroll(container.NewVBox(
 		v.totalsLabel,
 		widget.NewSeparator(),
@@ -101,6 +103,23 @@ func (v *UsageView) ProviderRowCount() int { return len(v.providerBox.Objects) }
 
 // ModelRowCount returns the number of rendered model rows.
 func (v *UsageView) ModelRowCount() int { return len(v.modelBox.Objects) }
+
+// ApplyLabels updates visible localized headings and button text in the Usage tab (REQ-DSK-007).
+func (v *UsageView) ApplyLabels(tr *Translator) {
+	if tr == nil {
+		return
+	}
+	v.periodLabel.SetText(tr.T("usage.period"))
+	v.refreshBtn.SetText(tr.T("usage.refresh"))
+	v.providerHead.SetText(tr.T("usage.by_provider"))
+	v.modelHead.SetText(tr.T("usage.by_model"))
+	v.mu.Lock()
+	empty := v.summary.Total.Calls == 0 && len(v.summary.ByProvider) == 0 && len(v.summary.ByModel) == 0
+	v.mu.Unlock()
+	if empty {
+		v.totalsLabel.SetText(tr.T("usage.empty"))
+	}
+}
 
 // SetPeriod switches the active time window and refreshes from the daemon.
 func (v *UsageView) SetPeriod(period string) error {

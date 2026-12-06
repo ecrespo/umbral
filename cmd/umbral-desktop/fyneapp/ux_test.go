@@ -138,3 +138,65 @@ func TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006(t *testing.T) {
 		t.Fatalf("reloaded primary color mismatch")
 	}
 }
+
+// TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007 verifies switching between
+// English ("en") and Spanish ("es") updates visible UI tab and settings labels live without
+// restart and persists `[desktop] language` in `config.toml`.
+func TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	app := test.NewApp()
+	defer app.Quit()
+
+	bridge := newFakeBridge()
+	w, shell := fyneapp.NewShellWindow(app, "0.1.0-test")
+	shell.MountWorkspace(w, bridge, t.TempDir())
+
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	shell.SetSavePrefs(func(p desktop.Prefs) error {
+		return desktop.SavePrefsTo(cfgPath, p)
+	})
+
+	sv := shell.SettingsView()
+	if sv == nil {
+		t.Fatal("SettingsView is nil")
+	}
+	initialTabs := strings.Join(shell.TabTitles(), ",")
+	if !strings.Contains(initialTabs, "Threads") || !strings.Contains(initialTabs, "Settings") {
+		t.Fatalf("expected English tabs initially, got %q", initialTabs)
+	}
+
+	if err := sv.SetLanguage("es"); err != nil {
+		t.Fatalf("SetLanguage(es): %v", err)
+	}
+	esTabs := strings.Join(shell.TabTitles(), ",")
+	if !strings.Contains(esTabs, "Hilos") || !strings.Contains(esTabs, "Aprobaciones") || !strings.Contains(esTabs, "Ajustes") {
+		t.Fatalf("expected Spanish tabs after switch, got %q", esTabs)
+	}
+	if sv.SectionHeading() != "Apariencia" || sv.LanguageLabelText() != "Idioma" {
+		t.Fatalf("settings labels not translated: heading=%q lang=%q", sv.SectionHeading(), sv.LanguageLabelText())
+	}
+
+	persisted, err := desktop.LoadPrefsFrom(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadPrefsFrom: %v", err)
+	}
+	if persisted.Language != "es" {
+		t.Fatalf("persisted language = %q, want es", persisted.Language)
+	}
+
+	// Switching back to English restores labels and persists.
+	if err := sv.SetLanguage("en"); err != nil {
+		t.Fatalf("SetLanguage(en): %v", err)
+	}
+	enTabs := strings.Join(shell.TabTitles(), ",")
+	if !strings.Contains(enTabs, "Threads") || !strings.Contains(enTabs, "Settings") {
+		t.Fatalf("expected English tabs restored, got %q", enTabs)
+	}
+	persisted2, err := desktop.LoadPrefsFrom(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadPrefsFrom(en): %v", err)
+	}
+	if persisted2.Language != "en" {
+		t.Fatalf("persisted language = %q, want en", persisted2.Language)
+	}
+}
