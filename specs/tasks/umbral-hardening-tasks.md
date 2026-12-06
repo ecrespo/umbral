@@ -992,7 +992,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-34
 - **Done:** `TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032` proves all dangerous env vars and NUL-byte `cwd` inputs are rejected with `VALIDATION_ERROR`.
 
-### [ ] T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
+### [x] 2026-12-06 T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
 - **What:** Produce deterministic, ANSI/control/bidi-stripped, length-bounded canonical summaries for MCP tool call arguments used in `security.Decide()` and approvals (DD-025, Phase 2).
 - **REQ:** REQ-SEC-033
 - **Files:** `internal/mcp/sanitize.go`, `internal/mcp/sanitize_test.go`

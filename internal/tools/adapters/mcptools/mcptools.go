@@ -127,13 +127,10 @@ func (t tool) Action(env domain.Env, input json.RawMessage) (secdomain.Action, e
 	}, nil
 }
 
-// Summary is the server, the tool and the start of its arguments.
+// Summary is the server, the tool and the start of its canonical, sanitized arguments (REQ-SEC-033).
 func (t tool) Summary(input json.RawMessage) string {
-	args := mcpdomain.Compact(input)
-	if r := []rune(args); len(r) > 160 {
-		args = string(r[:160]) + "…"
-	}
-	return t.server + "." + t.name + " " + args
+	args := mcpdomain.CanonicalArgs(input, 160)
+	return mcpdomain.SanitizeText(t.server) + "." + mcpdomain.SanitizeText(t.name) + " " + args
 }
 
 // Run calls the server. A failure the server reports (`isError`) is still a result: its text

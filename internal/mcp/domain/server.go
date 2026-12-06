@@ -292,9 +292,5 @@ type CallResult struct {
 
 // Compact is the call's arguments as one line of JSON, the target the policy rules match.
 func Compact(args json.RawMessage) string {
-	var b bytes.Buffer
-	if err := json.Compact(&b, args); err != nil {
-		return string(args)
-	}
-	return b.String()
+	return CanonicalArgs(args, MaxCanonicalArgsRunes)
 }
