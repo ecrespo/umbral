@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
@@ -713,7 +714,11 @@ func isPathWithin(root, target string) bool {
 	if root == "" || target == "" {
 		return false
 	}
-	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+	r, t := filepath.Clean(root), filepath.Clean(target)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		r, t = strings.ToLower(r), strings.ToLower(t)
+	}
+	rel, err := filepath.Rel(r, t)
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
