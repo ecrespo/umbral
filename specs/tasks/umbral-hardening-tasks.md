@@ -971,42 +971,42 @@ its matrix lists commands.
 - **Depends on:** T-HRD-30
 - **Done:** `TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029` proves hosted ACP threads without a worktree reject `full-auto` and stay mediated.
 
-### [ ] T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
+### [x] 2026-12-06 T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
 - **What:** Bind `agent-terminal` peers calling `pane.report_state`, `pane.release_state`, `pane.report_metadata`, `notification.show`, and `agent.explain` strictly to their own owning pane/session and sanitize reported strings (DD-025, Phase 2).
 - **REQ:** REQ-SEC-030
 - **Files:** `internal/api/integrations.go`, `internal/api/peer_scope_test.go`
 - **Depends on:** T-HRD-05
 - **Done:** `TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030` rejects foreign pane spoofing from `agent-terminal` peers with `PERMISSION_DENIED`.
 
-### [ ] T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
+### [x] 2026-12-06 T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
 - **What:** Enforce count/size bounds, refuse daemon state/config or out-of-workspace file refs, and mark turns tainted for `thread.send` attachments sent by `agent-terminal` peers (DD-025, Phase 2).
 - **REQ:** REQ-SEC-031
 - **Files:** `internal/api/threads.go`, `internal/api/peer_scope_test.go`
 - **Depends on:** T-HRD-47
 - **Done:** `TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031` verifies rejection of forbidden attachment refs and bounds enforcement.
 
-### [ ] T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
+### [x] 2026-12-06 T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
 - **What:** Reject NUL bytes, malformed env keys, and dangerous loader/shell-injection env vars (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `NODE_OPTIONS`, `PYTHONPATH`, `IFS`) in `pane.split`, `tab.create`, `workspace.create`, `session.create`, and `plugin.run` (DD-025, Phase 2).
 - **REQ:** REQ-SEC-032
 - **Files:** `internal/security/domain/envcheck.go`, `internal/api/workspaces.go`, `internal/api/sessions.go`, `internal/api/plugins.go`, `internal/security/domain/envcheck_test.go`
 - **Depends on:** T-HRD-34
 - **Done:** `TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032` proves all dangerous env vars and NUL-byte `cwd` inputs are rejected with `VALIDATION_ERROR`.
 
-### [ ] T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
+### [x] 2026-12-06 T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
 - **What:** Produce deterministic, ANSI/control/bidi-stripped, length-bounded canonical summaries for MCP tool call arguments used in `security.Decide()` and approvals (DD-025, Phase 2).
 - **REQ:** REQ-SEC-033
 - **Files:** `internal/mcp/sanitize.go`, `internal/mcp/sanitize_test.go`
 - **Depends on:** T-HRD-31
 - **Done:** `TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033` verifies ANSI/bidi stripping, key-sorted deterministic output, and length bounds.
 
-### [ ] T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
+### [x] 2026-12-06 T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
 - **What:** Strip control/bidi spoof sequences and wrap block metadata (`command`, `cwd`, `exit_code`) and `run_command` outputs in explicit non-instruction delimiters when rendering agent context (DD-025, Phase 2).
 - **REQ:** REQ-SEC-034
 - **Files:** `internal/context/domain/context.go`, `internal/context/domain/context_test.go`
 - **Depends on:** —
 - **Done:** `TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034` verifies control/bidi stripping and delimiter wrapping for block and command outputs.
 
-### [ ] T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
+### [x] 2026-12-06 T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
 - **What:** Sanitize non-`--json` human-readable output of `umb` across blocks, threads, workspaces, waits, and policy commands by stripping ANSI/CSI/OSC escapes, C0/C1 controls, and bidi override runes (DD-025, Phase 2).
 - **REQ:** REQ-SEC-035
 - **Files:** `internal/cli/sanitize.go`, `internal/cli/sanitize_test.go`

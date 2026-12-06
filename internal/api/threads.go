@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
+	"github.com/ecrespo/umbral/internal/config"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	wtdomain "github.com/ecrespo/umbral/internal/worktrees/domain"
 
@@ -521,15 +526,25 @@ func handleThreadSend(ctx context.Context, c *conn, raw json.RawMessage) (any, e
 			return nil, err
 		}
 	}
-	refs, err := sendAttachments(p.Attachments)
+	fromAgent := c.fromAgent()
+	refs, err := sendAttachments(p.Attachments, fromAgent)
 	if err != nil {
 		if wait != nil {
 			wait.Close()
 		}
 		return nil, err
 	}
+	if fromAgent && len(refs) > 0 {
+		if err := validateAgentAttachments(ctx, svc, p.ThreadID, refs); err != nil {
+			if wait != nil {
+				wait.Close()
+			}
+			return nil, err
+		}
+	}
 	res, err := svc.Send(ctx, agentsports.SendParams{
-		ThreadID: p.ThreadID, Text: p.Text, Attachments: refs, ClientMsgID: p.ClientMsgID, RejectBlocked: wait != nil,
+		ThreadID: p.ThreadID, Text: p.Text, Attachments: refs, ClientMsgID: p.ClientMsgID,
+		RejectBlocked: wait != nil, Tainted: fromAgent && len(refs) > 0,
 	})
 	if err != nil {
 		if wait != nil {
@@ -553,10 +568,25 @@ func handleThreadSend(ctx context.Context, c *conn, raw json.RawMessage) (any, e
 	}), nil
 }
 
+// Strict attachment bounds for agent-terminal peers (REQ-SEC-031).
+const (
+	maxAgentAttachments = 8
+	maxAgentStdinBytes  = 64 << 10
+)
+
 // sendAttachments checks thread.send's attachments and decodes a `stdin` one's data. A
 // `stdin` attachment carries `data_b64` and nothing else, at most MaxStdinBytes of it once
-// decoded, and comes once per message; every other kind carries a `ref` and nothing else.
-func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
+// decoded (or maxAgentStdinBytes from an agent-terminal peer), and comes once per message;
+// every other kind carries a `ref` and nothing else.
+func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.AttachmentRef, error) {
+	if fromAgent && len(in) > maxAgentAttachments {
+		return nil, ValidationError(fmt.Sprintf("an agent terminal may attach at most %d items", maxAgentAttachments),
+			ErrorField{Field: "attachments", Issue: "too_many"})
+	}
+	stdinLimit := agentsports.MaxStdinBytes
+	if fromAgent {
+		stdinLimit = maxAgentStdinBytes
+	}
 	refs := make([]agentsports.AttachmentRef, 0, len(in))
 	stdin := false
 	for i, a := range in {
@@ -574,16 +604,16 @@ func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
 			return nil, ValidationError("a message has at most one stdin attachment", ErrorField{Field: field, Issue: "duplicate"})
 		case a.DataB64 == nil || a.Ref != "":
 			return nil, ValidationError("a stdin attachment carries data_b64 and no ref", ErrorField{Field: field, Issue: "unsupported"})
-		case base64.StdEncoding.DecodedLen(len(*a.DataB64)) > agentsports.MaxStdinBytes+2:
+		case base64.StdEncoding.DecodedLen(len(*a.DataB64)) > stdinLimit+2:
 			// Refused before decoding: a frame can hold 64 MiB.
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", agentsports.MaxStdinBytes), ErrorField{Field: field, Issue: "too_large"})
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: "too_large"})
 		}
 		data, err := base64.StdEncoding.DecodeString(*a.DataB64)
 		if err != nil {
 			return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: "invalid"})
 		}
-		if len(data) > agentsports.MaxStdinBytes {
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", agentsports.MaxStdinBytes), ErrorField{Field: field, Issue: "too_large"})
+		if len(data) > stdinLimit {
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: "too_large"})
 		}
 		if data == nil {
 			data = []byte{}
@@ -592,6 +622,104 @@ func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
 		refs = append(refs, agentsports.AttachmentRef{Kind: kindStdin, Data: data, Truncated: a.Truncated})
 	}
 	return refs, nil
+}
+
+// validateAgentAttachments enforces REQ-SEC-031: file and directory attachments submitted by
+// an agent-terminal peer must resolve inside the thread's CWD and must never target Umbral
+// state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
+func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, threadID string, refs []agentsports.AttachmentRef) error {
+	needsFS := false
+	for _, r := range refs {
+		if r.Kind == "file" || r.Kind == "dir" {
+			needsFS = true
+			break
+		}
+	}
+	if !needsFS {
+		return nil
+	}
+	th, err := svc.Get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if th.Cwd == "" {
+		return fmt.Errorf("%w: thread has no cwd for agent attachment scope", ErrPermissionDenied)
+	}
+	realCWD := resolveAboveSymlinks(th.Cwd)
+	protected := agentProtectedAttachmentDirs()
+	for _, r := range refs {
+		if r.Kind != "file" && r.Kind != "dir" {
+			continue
+		}
+		if strings.ContainsRune(r.Ref, '\x00') {
+			return ValidationError("attachment ref contains NUL byte", ErrorField{Field: "attachments", Issue: "nul_byte"})
+		}
+		candidate := r.Ref
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(th.Cwd, candidate)
+		}
+		resolved := resolveAboveSymlinks(candidate)
+		if !isPathWithin(realCWD, resolved) {
+			return fmt.Errorf("%w: agent attachment %q escapes thread cwd", ErrPermissionDenied, r.Ref)
+		}
+		for _, dir := range protected {
+			if isPathWithin(dir, resolved) {
+				return fmt.Errorf("%w: agent attachment %q targets protected state or credentials", ErrPermissionDenied, r.Ref)
+			}
+		}
+	}
+	return nil
+}
+
+func agentProtectedAttachmentDirs() []string {
+	var raw []string
+	if d, err := config.Dir(); err == nil && d != "" {
+		raw = append(raw, d)
+	}
+	if d, err := config.RuntimeDir(); err == nil && d != "" {
+		raw = append(raw, d)
+	}
+	if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" {
+		raw = append(raw, filepath.Join(xdgData, "umbral"))
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		raw = append(raw, filepath.Join(home, ".local", "share", "umbral"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		raw = append(raw, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg"))
+	}
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, resolveAboveSymlinks(p))
+	}
+	return out
+}
+
+func resolveAboveSymlinks(path string) string {
+	path = filepath.Clean(path)
+	var rest []string
+	for d := path; ; {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(append([]string{real}, rest...)...)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return path
+		}
+		rest = append([]string{filepath.Base(d)}, rest...)
+		d = parent
+	}
+}
+
+func isPathWithin(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+	r, t := filepath.Clean(root), filepath.Clean(target)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		r, t = strings.ToLower(r), strings.ToLower(t)
+	}
+	rel, err := filepath.Rel(r, t)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 type getThreadParams struct {

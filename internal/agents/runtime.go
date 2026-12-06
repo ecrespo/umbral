@@ -535,7 +535,7 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 	}
 	msg := domain.Message{
 		ID: r.cfg.NewID(prefixMessage), ThreadID: thread.ID, TurnID: r.cfg.NewID(prefixTurn), Role: domain.RoleUser,
-		Content: content, ClientMsgID: p.ClientMsgID, Attachments: attachments, CreatedAt: r.now(),
+		Content: content, ClientMsgID: p.ClientMsgID, Attachments: attachments, Tainted: p.Tainted, CreatedAt: r.now(),
 	}
 	// The place is taken before the turn is written, so the store says queued from the
 	// moment the send returns, and turns are granted in the order their sends got here.

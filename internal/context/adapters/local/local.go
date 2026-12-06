@@ -194,11 +194,7 @@ func listDir(dir string) ([]byte, error) {
 }
 
 func blockText(b domain.BlockText) string {
-	exit := "unknown (the block did not report how it ended)"
-	if b.ExitCode != nil {
-		exit = fmt.Sprint(*b.ExitCode)
-	}
-	return fmt.Sprintf("$ %s\nexit code: %s\n\n%s", b.Command, exit, b.Plain)
+	return domain.FormatBlockContext(b)
 }
 
 // Git reads the cwd's git state. Git runs with every command a repository's configuration can

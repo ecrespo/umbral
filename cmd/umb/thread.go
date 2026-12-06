@@ -186,19 +186,19 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 	}
 	switch sub {
 	case threadCreate, threadFork:
-		stdout.printf("%v\n", result["id"])
+		stdout.printf("%s\n", printable(fmt.Sprint(result["id"])))
 	case threadSend:
 		if state, ok := result["final_state"]; ok {
-			stdout.printf("%v %v\n", result["turn_id"], state)
+			stdout.printf("%s %s\n", printable(fmt.Sprint(result["turn_id"])), printable(fmt.Sprint(state)))
 		} else {
-			stdout.printf("%v\n", result["turn_id"])
+			stdout.printf("%s\n", printable(fmt.Sprint(result["turn_id"])))
 		}
 	case threadWait:
-		stdout.printf("%v\n", result["state"])
+		stdout.printf("%s\n", printable(fmt.Sprint(result["state"])))
 	case threadGet:
 		printThread(stdout, result)
 	case threadCancel:
-		stdout.printf("cancelled %s\n", pos[0])
+		stdout.printf("cancelled %s\n", printable(pos[0]))
 	}
 	return exitOK
 }

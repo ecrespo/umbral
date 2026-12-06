@@ -233,8 +233,12 @@ type Config struct {
 	// A connection it names is refused every userOnly method (REQ-ORC-004). Nil checks
 	// nothing.
 	AgentPeer func(pid int) bool
-	Bus       *bus.Bus
-	Logger    *slog.Logger
+	// AgentPeerPane resolves the owning pane ID for an agent-terminal peer PID so state,
+	// metadata, explain, and notification RPCs can enforce strict pane binding (REQ-SEC-030).
+	// Empty means the agent peer is not bound to a pane.
+	AgentPeerPane func(pid int) string
+	Bus           *bus.Bus
+	Logger        *slog.Logger
 
 	// MaxMessageBytes is the frame limit a connection gets once it completes the handshake
 	// (`[api] max_message_bytes`, API Spec §1). Zero means config.DefaultMaxMessageBytes.
