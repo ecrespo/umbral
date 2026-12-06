@@ -548,6 +548,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	providers.observe(models.configure)
 
+	// Strictly local Git configuration versioning (T-CFG-01, REQ-CFG-001): zero remotes, zero secrets.
+	configVer := newConfigVersioning(settingsPath, activeRules, logger)
+	providers.configVer = configVer
+	snapshotConfigBestEffort(ctx, configVer, "config: daemon startup", logger)
+
 	// The skill store (T-F1-34), its leftovers settled before anyone can install, and before
 	// the agent runtime, whose turns list its catalog and whose skill_load reads it (T-F1-36).
 	skillStore, err := newSkills(ctx, db, eventBus, logger)

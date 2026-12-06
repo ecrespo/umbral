@@ -1069,7 +1069,7 @@ its matrix lists commands.
 - **Depends on:** T-UX-03
 - **Done:** `TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008` verifies collapsing hides the left rail, expanding restores it with the same button, and the state persists across reload.
 
-### [ ] T-CFG-01 · Local-only pure-Go Git config versioning (`go-git/v5`) & zero-secret gate
+### [x] 2026-12-06 T-CFG-01 · Local-only pure-Go Git config versioning (`go-git/v5`) & zero-secret gate
 - **What:** Add `github.com/go-git/go-git/v5` (`>= v5.19.2`) behind hexagonal module `internal/configver/{domain,ports,adapters/gogit}` with `.go-arch-lint.yml` rules. Strictly local repository inside `$XDG_CONFIG_HOME/umbral` (zero remotes, zero network/push), allowlisting only `config.toml`, `models.toml`, `rules/*.toml`, `agents/*.toml`, `.gitignore`, and rejecting any file where Umbral's active redactor detects secrets. Wire auto-snapshots on startup, `config.reload`, and `limits.set` (DD-027).
 - **REQ:** REQ-CFG-001
 - **Files:** `internal/configver/domain/`, `internal/configver/ports/`, `internal/configver/adapters/gogit/`, `internal/configver/service.go`, `cmd/umbrald/main.go`, `.go-arch-lint.yml`

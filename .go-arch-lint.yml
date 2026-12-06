@@ -107,6 +107,8 @@ components:
   mcpserver-service: { in: internal/mcpserver }
   # Phase F3b ACP Server (T-F3-06, DD-021).
   acpserver-service: { in: internal/acpserver }
+  # Strictly local Git config versioning (T-CFG-01, DD-027).
+  configver-service: { in: internal/configver }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -246,6 +248,10 @@ components:
   wasm-domain:           { in: internal/wasm/domain }
   wasm-ports:            { in: internal/wasm/ports }
   wasm-adapters:         { in: internal/wasm/adapters/** }
+  # Strictly local Git config versioning (T-CFG-01, DD-027).
+  configver-domain:      { in: internal/configver/domain }
+  configver-ports:       { in: internal/configver/ports }
+  configver-adapters:    { in: internal/configver/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -870,6 +876,11 @@ deps:
       - remote-ports
       - remote-adapters
       - remote-domain
+      # Strictly local Git config versioning (T-CFG-01, DD-027).
+      - configver-service
+      - configver-ports
+      - configver-adapters
+      - configver-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1334,3 +1345,28 @@ deps:
       - wasm-adapters
       - wasm-ports
       - wasm-domain
+
+  # --- Strictly local Git config versioning (T-CFG-01, DD-027) ----------------
+  configver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-domain
+      - security-domain
+  configver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-domain
+  configver-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - configver-adapters
+      - configver-ports
+      - configver-domain
+      - configver-service
+  configver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-service
+      - configver-ports
+      - configver-domain
+      - security-domain

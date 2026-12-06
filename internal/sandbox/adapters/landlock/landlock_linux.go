@@ -146,10 +146,10 @@ func restrict(p domain.Profile) (int, error) {
 		return -1, errors.New("sandbox: this kernel's Landlock cannot confine the network")
 	}
 	rights := handled(version)
-	attr := unix.LandlockRulesetAttr{Access_fs: rights}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: rights}
 	if p.Net != nil {
 		// Every TCP bind and connect is governed, and only the ports below are allowed.
-		attr.Access_net = accessNetBindTCP | accessNetConnectTCP
+		attr.Handled_access_net = accessNetBindTCP | accessNetConnectTCP
 	}
 	if version >= 6 {
 		// No signal to a process outside the sandbox — the daemon, the user's shells — and no
