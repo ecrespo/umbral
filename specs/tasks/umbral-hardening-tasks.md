@@ -939,9 +939,100 @@ its matrix lists commands.
 ### [x] 2026-12-05 T-HRD-42 · Protected write floor for Umbral data/runtime & `$HOME/.ssh`/`.gnupg`, live PTY CWD, and Desktop CWD/mode controls
 - **What:** Widen `cmd/umbrald` `Policy.ProtectedWrites` (`REQ-SEC-025`, DD-024) to protect `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral` (sockets/token), `$HOME/.ssh`, and `$HOME/.gnupg` in every mode; add Linux `/proc/<pid>/cwd` live PTY CWD fallback in `sessions`/`workspaces`; disambiguate built-in vs MCP tools in `system.tmpl`; add editable CWD + thread mode controls in `umbral-desktop`.
 - **REQ:** REQ-SEC-025
-- **Files:** `cmd/umbrald/rules.go`, `cmd/umbrald/main.go`, `cmd/umbrald/rules_test.go`, `internal/security/domain/policy_config_test.go`, `internal/sessions/cwd_linux.go`, `internal/sessions/cwd_other.go`, `internal/sessions/service.go`, `internal/workspaces/service.go`, `internal/context/domain/templates/system.tmpl`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,threads.go,workspace.go,parity_test.go}`
+- **Files:** `cmd/umbrald/rules.go`, `cmd/umbrald/main.go`, `cmd/umbrald/protected_writes_test.go`, `internal/security/domain/policy_config_test.go`, `internal/sessions/cwd_linux.go`, `internal/sessions/cwd_darwin.go`, `internal/sessions/cwd_other.go`, `internal/sessions/service.go`, `internal/workspaces/service.go`, `internal/context/domain/templates/system.tmpl`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,threads.go,workspace.go,parity_test.go}`
 - **Depends on:** T-HRD-27
 - **Done:** `TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025`, `TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025`, live PTY CWD tests, and Fyne desktop CWD/mode parity tests pass with `-race`.
+
+### [ ] T-HRD-43 · Isolate confined agent processes from daemon sockets & auth token
+- **What:** Exclude Umbral's runtime directory (`$XDG_RUNTIME_DIR/umbral`, sockets, and token) from sandbox readable/writable paths in `internal/sandbox/domain/profile.go` and scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN` from confined child environments (DD-025, Phase 1).
+- **REQ:** REQ-SEC-026
+- **Files:** `internal/sandbox/domain/profile.go`, `internal/sandbox/domain/profile_test.go`, `internal/acp/domain/env.go`, `internal/acp/domain/env_test.go`
+- **Depends on:** T-HRD-30
+- **Done:** `TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026` verifies sandbox profiles exclude runtime sockets/token and confined envs scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN`.
+
+### [ ] T-HRD-44 · Block unasked `WriteFS` targeting Git control files
+- **What:** Add a Git control-file destructive floor in `internal/security/domain/policy.go` covering `.git/` internals, worktree `.git` pointer targets, and `.gitmodules` so `WriteFS` always asks with `AllowAlways = false` in every mode (DD-025, Phase 1).
+- **REQ:** REQ-SEC-027
+- **Files:** `internal/security/domain/policy.go`, `internal/security/domain/policy_config_test.go`
+- **Depends on:** T-HRD-42
+- **Done:** `TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027` proves `.git/config`, `.git/hooks/pre-commit`, `.git/HEAD`, and `.gitmodules` ask with `AllowAlways=false` in `auto-edit` and `full-auto`.
+
+### [ ] T-HRD-45 · Harden `git` invocations in `thread.create` and `worktree.create`
+- **What:** Pass `-c core.hooksPath=/dev/null`, `-c core.fsmonitor=false`, `-c protocol.file.allow=never`, `-c credential.helper=`, and disabled clean/smudge filters on `git` calls in `internal/worktrees/adapters/gitcli` (DD-025, Phase 1).
+- **REQ:** REQ-SEC-028
+- **Files:** `internal/worktrees/adapters/gitcli/gitcli.go`, `internal/worktrees/adapters/gitcli/gitcli_test.go`
+- **Depends on:** T-HRD-28, T-HRD-29
+- **Done:** `TestWorktreeAndThreadCreateGitIgnoresRepoHooksAndFilters_REQ_SEC_028` verifies a malicious repo `.git/config` with `core.hooksPath`, `core.fsmonitor`, or smudge filter never executes commands during worktree/thread creation.
+
+### [ ] T-HRD-46 · Enforce isolation policy for hosted ACP threads without worktree
+- **What:** Refuse `full-auto` on hosted ACP threads created without an isolated worktree and verify confinement disclosure (`REQ-SBX-006`) is surfaced (DD-025, Phase 1).
+- **REQ:** REQ-SEC-029
+- **Files:** `internal/api/threads.go`, `internal/agents/service.go`, `internal/agents/acp_isolation_test.go`
+- **Depends on:** T-HRD-30
+- **Done:** `TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029` proves hosted ACP threads without a worktree reject `full-auto` and stay mediated.
+
+### [ ] T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
+- **What:** Bind `agent-terminal` peers calling `pane.report_state`, `pane.release_state`, `pane.report_metadata`, `notification.show`, and `agent.explain` strictly to their own owning pane/session and sanitize reported strings (DD-025, Phase 2).
+- **REQ:** REQ-SEC-030
+- **Files:** `internal/api/integrations.go`, `internal/api/peer_scope_test.go`
+- **Depends on:** T-HRD-05
+- **Done:** `TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030` rejects foreign pane spoofing from `agent-terminal` peers with `PERMISSION_DENIED`.
+
+### [ ] T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
+- **What:** Enforce count/size bounds, refuse daemon state/config or out-of-workspace file refs, and mark turns tainted for `thread.send` attachments sent by `agent-terminal` peers (DD-025, Phase 2).
+- **REQ:** REQ-SEC-031
+- **Files:** `internal/api/threads.go`, `internal/api/peer_scope_test.go`
+- **Depends on:** T-HRD-47
+- **Done:** `TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031` verifies rejection of forbidden attachment refs and bounds enforcement.
+
+### [ ] T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
+- **What:** Reject NUL bytes, malformed env keys, and dangerous loader/shell-injection env vars (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `NODE_OPTIONS`, `PYTHONPATH`, `IFS`) in `pane.split`, `tab.create`, `workspace.create`, `session.create`, and `plugin.run` (DD-025, Phase 2).
+- **REQ:** REQ-SEC-032
+- **Files:** `internal/security/domain/envcheck.go`, `internal/api/workspaces.go`, `internal/api/sessions.go`, `internal/api/plugins.go`, `internal/security/domain/envcheck_test.go`
+- **Depends on:** T-HRD-34
+- **Done:** `TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032` proves all dangerous env vars and NUL-byte `cwd` inputs are rejected with `VALIDATION_ERROR`.
+
+### [ ] T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
+- **What:** Produce deterministic, ANSI/control/bidi-stripped, length-bounded canonical summaries for MCP tool call arguments used in `security.Decide()` and approvals (DD-025, Phase 2).
+- **REQ:** REQ-SEC-033
+- **Files:** `internal/mcp/sanitize.go`, `internal/mcp/sanitize_test.go`
+- **Depends on:** T-HRD-31
+- **Done:** `TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033` verifies ANSI/bidi stripping, key-sorted deterministic output, and length bounds.
+
+### [ ] T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
+- **What:** Strip control/bidi spoof sequences and wrap block metadata (`command`, `cwd`, `exit_code`) and `run_command` outputs in explicit non-instruction delimiters when rendering agent context (DD-025, Phase 2).
+- **REQ:** REQ-SEC-034
+- **Files:** `internal/context/domain/context.go`, `internal/context/domain/context_test.go`
+- **Depends on:** —
+- **Done:** `TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034` verifies control/bidi stripping and delimiter wrapping for block and command outputs.
+
+### [ ] T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
+- **What:** Sanitize non-`--json` human-readable output of `umb` across blocks, threads, workspaces, waits, and policy commands by stripping ANSI/CSI/OSC escapes, C0/C1 controls, and bidi override runes (DD-025, Phase 2).
+- **REQ:** REQ-SEC-035
+- **Files:** `internal/cli/sanitize.go`, `internal/cli/sanitize_test.go`
+- **Depends on:** T-HRD-38
+- **Done:** `TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035` verifies forged ANSI/OSC/bidi payloads are neutralized in CLI output.
+
+### [ ] T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
+- **What:** Audit and enforce owner-only SDDL (`FILE_FLAG_FIRST_PIPE_INSTANCE`), peer-SID verification helper, and non-inheritable ConPTY handles on Windows IPC paths (DD-025, Phase 3).
+- **REQ:** REQ-SEC-036
+- **Files:** `internal/ipc/pipe_sddl.go`, `internal/ipc/pipe_sddl_test.go`, `internal/ipc/listen_windows.go`
+- **Depends on:** T-F2-50
+- **Done:** `TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036` verifies SDDL generation/validation and cross-compiles cleanly with `GOOS=windows`.
+
+### [ ] T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
+- **What:** Enforce bounded file sizes, reject symlinks escaping the config root, reject group/world-writable config files on Unix (`mode & 0o022 != 0`), and keep last known-good config on reload error (DD-025, Phase 3).
+- **REQ:** REQ-SEC-037
+- **Files:** `internal/config/guard.go`, `internal/config/settings.go`, `internal/config/models.go`, `internal/config/guard_test.go`
+- **Depends on:** T-PRV-01
+- **Done:** `TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037` verifies symlink escape rejection, `0o666` permission rejection on Unix, oversized file rejection, and rollback.
+
+### [ ] T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
+- **What:** Enforce HTTPS + `PQCTLSConfig()`, strip `Authorization` on cross-origin HTTP redirects, bound catalog payload size, sanitize model metadata, and persist catalog caches atomically with `0o600` permissions (DD-025, Phase 3).
+- **REQ:** REQ-SEC-038
+- **Files:** `internal/llmgw/adapters/openrouter/openrouter.go`, `internal/llmgw/adapters/openrouter/openrouter_test.go`
+- **Depends on:** T-PQC-01
+- **Done:** `TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038` verifies redirect auth stripping, HTTPS enforcement, size bounds, and `0o600` atomic cache writes; updates `docs/security/audit-2026-11-30/coverage-ledger.json` and `PENDING.md`.
 
 ## Traceability matrix (hardening)
 
@@ -959,6 +1050,19 @@ its matrix lists commands.
 | REQ-SEC-023 | T-PQC-03 | TestAlgorithmAgileDigestsConstantTimeVerify_REQ_SEC_023 |
 | REQ-SEC-024 | T-PQC-04 | TestHybridMLKEM768X25519EnvelopeRoundTripAndTamperRejection_REQ_SEC_024 |
 | REQ-SEC-025 | T-HRD-42 | TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025, TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025 |
+| REQ-SEC-026 | T-HRD-43 | TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026 |
+| REQ-SEC-027 | T-HRD-44 | TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027 |
+| REQ-SEC-028 | T-HRD-45 | TestWorktreeAndThreadCreateGitIgnoresRepoHooksAndFilters_REQ_SEC_028 |
+| REQ-SEC-029 | T-HRD-46 | TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029 |
+| REQ-SEC-030 | T-HRD-47 | TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030 |
+| REQ-SEC-031 | T-HRD-48 | TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031 |
+| REQ-SEC-032 | T-HRD-49 | TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032 |
+| REQ-SEC-033 | T-HRD-50 | TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033 |
+| REQ-SEC-034 | T-HRD-51 | TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034 |
+| REQ-SEC-035 | T-HRD-52 | TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035 |
+| REQ-SEC-036 | T-HRD-53 | TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036 |
+| REQ-SEC-037 | T-HRD-54 | TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037 |
+| REQ-SEC-038 | T-HRD-55 | TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
