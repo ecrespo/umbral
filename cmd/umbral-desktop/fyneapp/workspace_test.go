@@ -42,6 +42,7 @@ type fakeBridge struct {
 	authLogoutFn      func(string) error
 	providerTestFn    func(string) (desktop.ProviderTestResult, error)
 	configReloadFn    func() error
+	usageSummaryFn    func(string) (desktop.UsageSummaryView, error)
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -341,6 +342,16 @@ func (f *fakeBridge) EvalCaseFromTrace(string, string, string) (string, error) {
 func (f *fakeBridge) EvalListRuns(string, int) ([]desktop.EvalRunView, error)  { return nil, nil }
 func (f *fakeBridge) EvalCompare(string, string) (desktop.EvalComparisonView, error) {
 	return desktop.EvalComparisonView{}, nil
+}
+
+func (f *fakeBridge) UsageSummary(period string) (desktop.UsageSummaryView, error) {
+	f.mu.Lock()
+	fn := f.usageSummaryFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.UsageSummaryView{Period: period}, nil
+	}
+	return fn(period)
 }
 
 func (f *fakeBridge) callCount(method string) int {

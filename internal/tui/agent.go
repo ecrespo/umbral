@@ -132,6 +132,8 @@ type agentPanel struct {
 	models *modelsView
 	// extensions is the open MCPs & Skills manager overlay (alt+e), nil when closed (extensions.go).
 	extensions *extensionsView
+	// usage is the open Token Usage & Cost overlay (alt+u), nil when closed (usage.go).
+	usage *usageView
 }
 
 type outgoing struct {
@@ -329,6 +331,9 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.extensions != nil {
 		return m.handleExtensionsKey(msg)
 	}
+	if a.usage != nil {
+		return m.handleUsageKey(msg)
+	}
 
 	switch key {
 	case keyAltE:
@@ -339,6 +344,8 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.openProvidersView()
 	case keyAltT:
 		return m.openTracesView()
+	case keyAltU:
+		return m.openUsageView()
 	case "ctrl+w":
 		return m.nextHeldServer()
 	case "ctrl+v":
@@ -1299,6 +1306,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderModelsLines(width, room)
 	case a.extensions != nil:
 		body = m.renderExtensionsLines(width, room)
+	case a.usage != nil:
+		body = m.renderUsageLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

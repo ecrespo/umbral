@@ -1041,7 +1041,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestUsageSummaryAggregatesByProviderAndModel_REQ_OBS_006` passes with `-race`, `task schema` validates `usage.summary` against API Spec §5.53, and `umb usage` renders clean tabular and `--json` output.
 
-### [ ] T-UX-02 · Token Usage & Cost UI in `umbral-tui` (`alt+u`) and `umbral-desktop` (`Usage` tab)
+### [x] 2026-12-06 T-UX-02 · Token Usage & Cost UI in `umbral-tui` (`alt+u`) and `umbral-desktop` (`Usage` tab)
 - **What:** Wire `UsageSummary` into `internal/desktop/extensions.go` and `internal/tui/adapters/daemon/daemon.go`; add the `alt+u` usage overlay in `internal/tui/` and the `Usage` tab with period selector (`today`/`7d`/`30d`/`all`) in `cmd/umbral-desktop/fyneapp/usage.go` (DD-026).
 - **REQ:** REQ-OBS-006
 - **Files:** `internal/desktop/extensions.go`, `internal/tui/usage.go`, `internal/tui/usage_test.go`, `cmd/umbral-desktop/fyneapp/usage.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`

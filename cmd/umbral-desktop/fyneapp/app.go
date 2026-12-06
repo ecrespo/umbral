@@ -42,6 +42,7 @@ type Shell struct {
 	skills    *SkillsView
 	providers *ProvidersView
 	traces    *TracesView
+	usage     *UsageView
 	blocks    *BlocksView
 	root      fyne.CanvasObject
 }
@@ -75,6 +76,9 @@ func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
 
 // TracesView returns the mounted Traces & Evals side panel, or nil in standalone shell mode.
 func (s *Shell) TracesView() *TracesView { return s.traces }
+
+// UsageView returns the mounted Token Usage side panel, or nil in standalone shell mode.
+func (s *Shell) UsageView() *UsageView { return s.usage }
 
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
@@ -119,6 +123,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	sv := NewSkillsView(bridge, s.status)
 	pv := NewProvidersView(bridge, s.status)
 	trv := NewTracesView(bridge, s.status)
+	uv := NewUsageView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
 	tv.SetHomeDir(homeDir)
@@ -166,6 +171,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	skillsTab := container.NewTabItem("Skills", sv.Object())
 	providersTab := container.NewTabItem("Providers", pv.Object())
 	tracesTab := container.NewTabItem("Traces & Evals", trv.Object())
+	usageTab := container.NewTabItem("Usage", uv.Object())
 	sideTabs := container.NewAppTabs(
 		container.NewTabItem("Threads", tv.Object()),
 		approvalsTab,
@@ -174,6 +180,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		mcpTab,
 		skillsTab,
 		providersTab,
+		usageTab,
 		tracesTab,
 		container.NewTabItem("Blocks", bv.Object()),
 	)
@@ -214,6 +221,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = sv.Refresh()
 		case ti == providersTab:
 			_ = pv.Refresh()
+		case ti == usageTab:
+			_ = uv.Refresh()
 		case ti.Text == "Blocks":
 			_ = bv.Refresh(ws.FocusedSessionID())
 		}
@@ -235,6 +244,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.skills = sv
 	s.providers = pv
 	s.traces = trv
+	s.usage = uv
 	s.blocks = bv
 	s.root = root
 	w.SetContent(root)

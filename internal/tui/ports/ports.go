@@ -480,6 +480,43 @@ type TraceAnnotation struct {
 	Comment string
 }
 
+// UsageTotals holds aggregated token, cost, and call counts (REQ-OBS-006).
+type UsageTotals struct {
+	Calls        int64
+	OKCalls      int64
+	ErrorCalls   int64
+	InTokens     int64
+	OutTokens    int64
+	CostMicroUSD int64
+}
+
+// ProviderUsage is one provider's usage row for the TUI alt+u overlay.
+type ProviderUsage struct {
+	Provider string
+	UsageTotals
+}
+
+// ModelUsage is one (provider, model_id) usage row for the TUI alt+u overlay.
+type ModelUsage struct {
+	Provider string
+	ModelID  string
+	UsageTotals
+}
+
+// UsageSummary is the aggregated usage summary returned by usage.summary (REQ-OBS-006).
+type UsageSummary struct {
+	Period     string
+	SinceMS    int64
+	Total      UsageTotals
+	ByProvider []ProviderUsage
+	ByModel    []ModelUsage
+}
+
+// UsageReader is an optional daemon port serving usage.summary (REQ-OBS-006).
+type UsageReader interface {
+	UsageSummary(ctx context.Context, period string) (UsageSummary, error)
+}
+
 // TraceDetail is the full trace inspected in the TUI.
 type TraceDetail struct {
 	Turn        TraceTurn

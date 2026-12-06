@@ -297,6 +297,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case extOpDoneMsg:
 		return m, m.extOpDone(msg)
 
+	case usageLoadedMsg:
+		m.usageLoaded(msg)
+		return m, nil
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil
@@ -416,7 +420,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil {
 			return nil
 		}
 		agentX := rightX + 1
@@ -711,7 +715,7 @@ func (m *Model) renderStatus() string {
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "f2/ctrl+space agent · alt+m models · alt+e mcp/skills · alt+p auth · " +
+	return "f2/ctrl+space agent · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · " +
 		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
 }
 
