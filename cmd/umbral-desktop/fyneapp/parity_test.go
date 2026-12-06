@@ -461,6 +461,12 @@ func TestThreadsViewStickyComposerToolCallsAndInlineApprovals_REQ_DSK_002(t *tes
 	if got := tv.Messages(); len(got) != 4 || !strings.Contains(got[3].Text, "max_steps") {
 		t.Fatalf("after turn_finished(max_steps): %+v", got)
 	}
+	// RefreshApprovals (triggered on tab switch back to Threads) preserves live messages.
+	tv.HandleDelta(json.RawMessage(`{"thread_id":"thr_chat","kind":"text","text":"streaming reply"}`))
+	tv.RefreshApprovals()
+	if got := tv.Messages(); len(got) != 5 || got[4].Text != "streaming reply" {
+		t.Fatalf("RefreshApprovals wiped live streamed message: %+v", got)
+	}
 	if tv.DetailLayout() == nil {
 		t.Fatal("DetailLayout() is nil")
 	}

@@ -196,8 +196,12 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	sideTabs.OnSelected = func(ti *container.TabItem) {
 		switch {
 		case ti.Text == "Threads":
-			_ = tv.Refresh(ws.FocusedWorkspaceID())
-			_ = tv.RefreshModels(false)
+			if tv.ActiveThreadID() != "" {
+				tv.RefreshApprovals()
+			} else {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+				_ = tv.RefreshModels(false)
+			}
 		case ti == approvalsTab:
 			_ = av.Refresh()
 		case ti == worktreesTab:

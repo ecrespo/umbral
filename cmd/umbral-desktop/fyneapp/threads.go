@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
@@ -120,9 +121,12 @@ type ThreadsView struct {
 	histActive    bool
 	histDraft     string
 
-	// Pending approvals belonging to the open thread, rendered inline in the chat.
+	// Pending approvals belonging to the open thread, rendered inline above the composer.
 	pendingApprovals []approvalItem
 	onApprovalChange func()
+
+	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
+	chatFollowBottom bool
 
 	root         *fyne.Container
 	content      *fyne.Container
@@ -130,6 +134,7 @@ type ThreadsView struct {
 	detailTop    *fyne.Container
 	chatBox      *fyne.Container
 	chatScroll   *container.Scroll
+	approvalBox  *fyne.Container
 	detailBottom *fyne.Container
 	promptEntry  *widget.Entry
 	detailView   *fyne.Container
@@ -142,15 +147,21 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	detailTop := container.NewVBox()
 	chatBox := container.NewVBox()
 	chatScroll := container.NewVScroll(chatBox)
+	approvalBox := container.NewVBox()
 
 	v := &ThreadsView{
-		bridge:     bridge,
-		status:     status,
-		content:    content,
-		scroll:     scroll,
-		detailTop:  detailTop,
-		chatBox:    chatBox,
-		chatScroll: chatScroll,
+		bridge:           bridge,
+		status:           status,
+		content:          content,
+		scroll:           scroll,
+		detailTop:        detailTop,
+		chatBox:          chatBox,
+		chatScroll:       chatScroll,
+		approvalBox:      approvalBox,
+		chatFollowBottom: true,
+	}
+	v.chatScroll.OnScrolled = func(pos fyne.Position) {
+		v.updateScrollFollow(pos)
 	}
 
 	v.promptEntry = widget.NewMultiLineEntry()
@@ -171,11 +182,14 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	cancelBtn := widget.NewButton("Cancel", func() {
 		_ = v.Cancel()
 	})
-	v.detailBottom = container.NewVBox(
+	composerBg := canvas.NewRectangle(colorDarkBg)
+	composerBody := container.NewVBox(
+		v.approvalBox,
 		widget.NewSeparator(),
 		v.promptEntry,
 		container.NewHBox(sendBtn, cancelBtn, prevBtn, nextBtn),
 	)
+	v.detailBottom = container.NewStack(composerBg, composerBody)
 	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
 	v.root = container.NewStack(v.scroll)
 	return v
@@ -674,6 +688,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	prev := v.activeThreadID
 	v.activeThreadID = threadID
 	v.activeDetail = detail
+	v.chatFollowBottom = true
 	v.activePlan = append([]desktop.PlanStep(nil), detail.Plan...)
 	v.messages = msgs
 	v.confinement = notice
@@ -742,8 +757,17 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	}
 	v.mu.Lock()
 	v.recordPromptLocked(text)
+	if v.activeThreadID == threadID {
+		v.activeDetail.State = "running"
+		v.chatFollowBottom = true
+		v.messages = append(v.messages, ThreadMessage{
+			Role: "user",
+			Text: SanitizeMultiline(text),
+		})
+	}
 	v.mu.Unlock()
-	return v.OpenThread(threadID)
+	v.renderDetail()
+	return nil
 }
 
 // Cancel sends thread.cancel for the currently opened thread.
@@ -897,6 +921,17 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 	}
 	v.renderDetail()
 	return nil
+}
+
+// RefreshApprovals reloads pending inline approvals for the currently open thread without
+// discarding live streamed assistant or tool-call messages.
+func (v *ThreadsView) RefreshApprovals() {
+	tid := v.ActiveThreadID()
+	if tid == "" {
+		return
+	}
+	v.loadApprovalsForThread(tid)
+	v.renderDetail()
 }
 
 func (v *ThreadsView) loadApprovalsForThread(threadID string) {
@@ -1126,7 +1161,7 @@ func (v *ThreadsView) renderDetail() {
 	}
 	topObjs = append(topObjs, widget.NewSeparator())
 
-	chatObjs := make([]fyne.CanvasObject, 0, len(msgs)+len(approvals)*5)
+	chatObjs := make([]fyne.CanvasObject, 0, len(msgs))
 	for _, m := range msgs {
 		var line *widget.Label
 		if m.Role == "tool" || m.Role == "status" {
@@ -1138,7 +1173,9 @@ func (v *ThreadsView) renderDetail() {
 		chatObjs = append(chatObjs, line)
 	}
 
-	// Inline approval cards directly inside the chat stream.
+	// Pin pending approval cards directly above the fixed composer so they are ALWAYS visible
+	// without scrolling and never clipped behind the transcript.
+	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals))
 	for _, ap := range approvals {
 		aprID := ap.ID
 		card := container.NewVBox(
@@ -1168,18 +1205,43 @@ func (v *ThreadsView) renderDetail() {
 		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
 		card.Add(container.NewHBox(onceBtn, threadBtn, denyBtn))
-		chatObjs = append(chatObjs, card)
+		approvalObjs = append(approvalObjs, card)
 	}
 
 	v.detailTop.Objects = topObjs
 	v.detailTop.Refresh()
+	v.approvalBox.Objects = approvalObjs
+	v.approvalBox.Refresh()
+	v.detailBottom.Refresh()
 	v.chatBox.Objects = chatObjs
 	v.chatBox.Refresh()
+	v.chatScroll.Refresh()
 	if len(v.root.Objects) != 1 || v.root.Objects[0] != v.detailView {
 		v.root.Objects = []fyne.CanvasObject{v.detailView}
 		v.root.Refresh()
 	}
-	v.chatScroll.ScrollToBottom()
+	v.detailView.Refresh()
+	v.mu.RLock()
+	follow := v.chatFollowBottom
+	v.mu.RUnlock()
+	if follow {
+		v.chatScroll.ScrollToBottom()
+	}
+}
+
+func (v *ThreadsView) updateScrollFollow(pos fyne.Position) {
+	contentH := v.chatBox.MinSize().Height
+	viewH := v.chatScroll.Size().Height
+	if viewH <= 0 || contentH <= viewH {
+		v.mu.Lock()
+		v.chatFollowBottom = true
+		v.mu.Unlock()
+		return
+	}
+	atBottom := pos.Y+viewH >= contentH-24
+	v.mu.Lock()
+	v.chatFollowBottom = atBottom
+	v.mu.Unlock()
 }
 
 func (v *ThreadsView) buildModelPicker() fyne.CanvasObject {
