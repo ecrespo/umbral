@@ -635,7 +635,7 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 		return nil
 	}
 
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted}
 	cfg := t.r.cfg
 	policy := cfg.Policy()
 
@@ -782,7 +782,7 @@ func (t *turnRun) runTool(ctx context.Context, c domain.ToolCall) error {
 // callTool runs one tool call: classify, record, decide, ask if it must, invoke.
 func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	cfg := t.r.cfg
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted}
 	call := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
 
 	var action secdomain.Action

@@ -45,6 +45,9 @@ type BridgeClient interface {
 	EvalListRuns(dataset string, limit int) ([]desktop.EvalRunView, error)
 	EvalCompare(baselineRunID, candidateRunID string) (desktop.EvalComparisonView, error)
 	UsageSummary(period string) (desktop.UsageSummaryView, error)
+	ConfigHistory(limit int) ([]desktop.ConfigRevisionView, error)
+	ConfigSnapshot(message string) (desktop.ConfigRevisionView, bool, error)
+	ConfigRollback(revision string) error
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

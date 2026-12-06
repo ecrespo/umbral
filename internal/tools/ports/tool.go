@@ -88,3 +88,63 @@ type SubagentResult struct {
 type SubagentRunner interface {
 	DelegateSubagent(ctx context.Context, req SubagentRequest) (SubagentResult, error)
 }
+
+// ConfigRevisionInfo is one local Git configuration revision visible to `config_history` (REQ-CFG-003).
+type ConfigRevisionInfo struct {
+	Hash        string
+	ShortHash   string
+	Message     string
+	Author      string
+	TimestampMs int64
+	Files       []string
+}
+
+// ConfigDiffInfo is the unified diff returned by `config_diff` (REQ-CFG-003).
+type ConfigDiffInfo struct {
+	From string
+	To   string
+	Diff string
+}
+
+// ConfigProposeResult reports the validated local Git snapshots recorded by `config_propose_change`.
+type ConfigProposeResult struct {
+	File           string
+	BeforeRevision string
+	AfterRevision  string
+}
+
+// ConfigManager lets Umbral's agent inspect local config history/diffs and propose validated,
+// user-approved configuration edits with before/after local Git snapshots (REQ-CFG-003).
+type ConfigManager interface {
+	ConfigDir() string
+	History(ctx context.Context, limit int) ([]ConfigRevisionInfo, error)
+	Diff(ctx context.Context, from, to string) (ConfigDiffInfo, error)
+	ProposeChange(ctx context.Context, file, content, message string) (ConfigProposeResult, error)
+}
+
+// SandboxRunRequest configures an on-demand or taint-escalated sandboxed command execution
+// (REQ-SBX-010, REQ-SBX-011, REQ-SBX-013).
+type SandboxRunRequest struct {
+	Command        string
+	WorkDir        string
+	Isolation      string // "kernel" (default) or "vm" (QEMU MicroVM)
+	AllowNetwork   bool
+	Ephemeral      bool
+	TimeoutSeconds int
+}
+
+// SandboxRunResult returns bounded output, exit code, and enforcement mechanism from a
+// sandboxed command execution.
+type SandboxRunResult struct {
+	ExitCode  int
+	Output    string
+	Mechanism string
+	Confined  bool
+}
+
+// SandboxRunner executes a command inside an isolated kernel or VM sandbox on demand.
+type SandboxRunner interface {
+	RunSandboxed(ctx context.Context, req SandboxRunRequest) (SandboxRunResult, error)
+	CanConfineKernel() bool
+	CanConfineVM() bool
+}

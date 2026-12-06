@@ -42,7 +42,7 @@ func splitACP(text string) (rest, acp string) {
 			if i := strings.Index(trimmed, "#"); i >= 0 {
 				name = strings.Trim(trimmed[:i], "[] \t")
 			}
-			inACP = name == "acp" || strings.HasPrefix(name, "acp.") || name == "sandbox"
+			inACP = name == "acp" || strings.HasPrefix(name, "acp.") || name == "sandbox" || strings.HasPrefix(name, "sandbox.")
 		}
 		blank := ""
 		if strings.HasSuffix(line, "\n") {
@@ -77,23 +77,47 @@ type acpFile struct {
 	Sandbox struct {
 		Mode  *string  `toml:"mode"`
 		Write []string `toml:"write"`
+		QEMU  struct {
+			Binary   string `toml:"binary"`
+			Kernel   string `toml:"kernel"`
+			Initrd   string `toml:"initrd"`
+			Accel    string `toml:"accel"`
+			MemoryMB int    `toml:"memory_mb"`
+			CPUs     int    `toml:"cpus"`
+		} `toml:"qemu"`
 	} `toml:"sandbox"`
 }
 
-// Sandbox is `[sandbox]` of config.toml (REQ-SBX-003, REQ-SBX-004). Read at start.
+// SandboxQEMU holds optional `[sandbox.qemu]` settings for cross-OS QEMU MicroVM isolation
+// (REQ-SBX-013, DD-027).
+type SandboxQEMU struct {
+	Binary   string
+	Kernel   string
+	Initrd   string
+	Accel    string
+	MemoryMB int
+	CPUs     int
+}
+
+// Sandbox is `[sandbox]` of config.toml (REQ-SBX-003, REQ-SBX-004, REQ-SBX-010, REQ-SBX-013).
 type Sandbox struct {
-	// Off is `mode = "off"`: nothing is confined, and every thread it affects says so. The
-	// default, `enforce`, confines wherever the system can.
+	// Off is `mode = "off"`: nothing is confined, and every thread it affects says so.
 	Off bool
+	// Auto is `mode = "auto"`: enforces kernel confinement on demand and automatically escalates
+	// tainted turns to kernel confinement where available (REQ-SBX-010, REQ-SBX-011).
+	Auto bool
 	// Write is `write`: directories a confined process may write beyond its profile — build
 	// caches are the expected entries. Each is a clean absolute path; the daemon refuses at
 	// start one that reaches a directory it protects.
 	Write []string
+	// QEMU holds optional `[sandbox.qemu]` configuration for hypervisor VM isolation.
+	QEMU SandboxQEMU
 }
 
 // The values of `[sandbox] mode`.
 const (
 	SandboxEnforce = "enforce"
+	SandboxAuto    = "auto"
 	SandboxOff     = "off"
 )
 
@@ -147,11 +171,34 @@ func parseACP(text string) (ACP, Sandbox, error) {
 	if v := f.Sandbox.Mode; v != nil {
 		switch *v {
 		case SandboxEnforce:
+		case SandboxAuto:
+			sandbox.Auto = true
 		case SandboxOff:
 			sandbox.Off = true
 		default:
-			return ACP{}, Sandbox{}, fmt.Errorf("sandbox.mode is %q, want %q or %q", *v, SandboxEnforce, SandboxOff)
+			return ACP{}, Sandbox{}, fmt.Errorf("sandbox.mode is %q, want %q, %q or %q", *v, SandboxEnforce, SandboxAuto, SandboxOff)
 		}
+	}
+	sandbox.QEMU = SandboxQEMU{
+		Binary:   strings.TrimSpace(f.Sandbox.QEMU.Binary),
+		Kernel:   strings.TrimSpace(f.Sandbox.QEMU.Kernel),
+		Initrd:   strings.TrimSpace(f.Sandbox.QEMU.Initrd),
+		Accel:    strings.TrimSpace(f.Sandbox.QEMU.Accel),
+		MemoryMB: f.Sandbox.QEMU.MemoryMB,
+		CPUs:     f.Sandbox.QEMU.CPUs,
+	}
+	if sandbox.QEMU.Accel != "" {
+		switch sandbox.QEMU.Accel {
+		case "auto", "kvm", "hvf", "whpx", "tcg":
+		default:
+			return ACP{}, Sandbox{}, fmt.Errorf("sandbox.qemu.accel is %q, want auto, kvm, hvf, whpx, or tcg", sandbox.QEMU.Accel)
+		}
+	}
+	if sandbox.QEMU.MemoryMB < 0 || sandbox.QEMU.MemoryMB > 16384 {
+		return ACP{}, Sandbox{}, fmt.Errorf("sandbox.qemu.memory_mb is %d, want 0..16384", sandbox.QEMU.MemoryMB)
+	}
+	if sandbox.QEMU.CPUs < 0 || sandbox.QEMU.CPUs > 32 {
+		return ACP{}, Sandbox{}, fmt.Errorf("sandbox.qemu.cpus is %d, want 0..32", sandbox.QEMU.CPUs)
 	}
 	for _, w := range f.Sandbox.Write {
 		if !filepath.IsAbs(w) || filepath.Clean(w) != w {

@@ -548,6 +548,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	providers.observe(models.configure)
 
+	// Strictly local Git configuration versioning (T-CFG-01, REQ-CFG-001): zero remotes, zero secrets.
+	configVer := newConfigVersioning(settingsPath, activeRules, logger)
+	providers.configVer = configVer
+	snapshotConfigBestEffort(ctx, configVer, "config: daemon startup", logger)
+
 	// The skill store (T-F1-34), its leftovers settled before anyone can install, and before
 	// the agent runtime, whose turns list its catalog and whose skill_load reads it (T-F1-36).
 	skillStore, err := newSkills(ctx, db, eventBus, logger)
@@ -597,6 +602,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		worktrees:      runtimeWorktrees{svc: worktreeEngine},
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,
+		configVer:      newConfigToolAdapter(configVer, providers),
+		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), newQEMUSandbox(settings.Sandbox.QEMU, confiner.protected)),
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
@@ -775,6 +782,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Remotes: remoteHosts,
 		// usage.summary over the SQLite usage table (T-UX-01, REQ-OBS-006).
 		Usage: db,
+		// Strictly local Git configuration versioning RPCs (T-CFG-02, REQ-CFG-002).
+		ConfigVersioning: newConfigVerAPI(configVer, providers),
 		// A client inside an agent's terminal, or inside a hosted ACP agent, is refused what
 		// lands, drops or approves the agent's own work (REQ-ORC-004).
 		AgentPeer: insideAnAgent,

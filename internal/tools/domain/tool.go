@@ -36,6 +36,9 @@ type Env struct {
 	// where a sandbox enforces (REQ-SBX-006): what the policy let run unasked and what the
 	// kernel bounds are then decided from the same reading.
 	FullAuto bool
+	// Tainted reports whether the turn has read untrusted external content (REQ-SEC-006),
+	// enabling automatic sandbox escalation for `run_command` in `auto` mode (REQ-SBX-011).
+	Tainted bool
 	// Target is set by the registry to the target the grant was checked against, with its
 	// links resolved at that check. A writer writes there and resolves nothing again, so a
 	// link swapped in since fails the write instead of redirecting it.

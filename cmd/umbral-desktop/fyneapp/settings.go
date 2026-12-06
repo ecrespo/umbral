@@ -17,6 +17,7 @@ import (
 type SettingsView struct {
 	mu           sync.Mutex
 	prefs        desktop.Prefs
+	bridge       BridgeClient
 	tr           *Translator
 	th           *UmbralTheme
 	status       *StatusBar
@@ -34,6 +35,10 @@ type SettingsView struct {
 	resetBtn     *widget.Button
 	langLabel    *widget.Label
 	langSel      *widget.Select
+	historyHead  *widget.Label
+	snapshotBtn  *widget.Button
+	refreshBtn   *widget.Button
+	historyBox   *fyne.Container
 	feedbackText *widget.Label
 	root         fyne.CanvasObject
 }
@@ -74,6 +79,8 @@ func NewSettingsView(
 		accentLabel:  widget.NewLabel(tr.T("settings.accent")),
 		accentEntry:  widget.NewEntry(),
 		langLabel:    widget.NewLabel(tr.T("settings.language")),
+		historyHead:  widget.NewLabelWithStyle(tr.T("settings.history"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		historyBox:   container.NewVBox(widget.NewLabel(tr.T("settings.history_none"))),
 		feedbackText: widget.NewLabel(""),
 	}
 	v.feedbackText.Wrapping = fyne.TextWrapWord
@@ -113,6 +120,12 @@ func NewSettingsView(
 		v.accentEntry.SetText("")
 		_ = v.SetAccent("")
 	})
+	v.snapshotBtn = widget.NewButton(tr.T("settings.snapshot"), func() {
+		_ = v.CreateSnapshot("desktop: manual snapshot")
+	})
+	v.refreshBtn = widget.NewButton(tr.T("usage.refresh"), func() {
+		_ = v.RefreshHistory()
+	})
 
 	v.mu.Lock()
 	v.suppressCB = true
@@ -124,6 +137,7 @@ func NewSettingsView(
 	v.mu.Unlock()
 
 	accentRow := container.NewBorder(nil, nil, nil, container.NewHBox(v.applyBtn, v.resetBtn), v.accentEntry)
+	historyActions := container.NewHBox(v.snapshotBtn, v.refreshBtn)
 	form := container.NewVBox(
 		v.sectionHead,
 		widget.NewSeparator(),
@@ -135,10 +149,80 @@ func NewSettingsView(
 		v.langLabel,
 		v.langSel,
 		widget.NewSeparator(),
+		v.historyHead,
+		historyActions,
+		v.historyBox,
+		widget.NewSeparator(),
 		v.feedbackText,
 	)
 	v.root = container.NewVScroll(form)
 	return v
+}
+
+// SetBridge binds the daemon bridge so SettingsView can load local config history, take
+// snapshots, and perform user-initiated rollbacks (`config.history|snapshot|rollback`, REQ-CFG-002).
+func (v *SettingsView) SetBridge(b BridgeClient) {
+	v.mu.Lock()
+	v.bridge = b
+	v.mu.Unlock()
+}
+
+// RefreshHistory loads the latest local Git config revisions from the daemon.
+func (v *SettingsView) RefreshHistory() error {
+	v.mu.Lock()
+	b := v.bridge
+	v.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	revs, err := b.ConfigHistory(15)
+	if err != nil {
+		v.setFeedback(fmt.Sprintf("history error: %v", err))
+		return err
+	}
+	rows := make([]fyne.CanvasObject, 0, len(revs))
+	if len(revs) == 0 {
+		rows = append(rows, widget.NewLabel(v.tr.T("settings.history_none")))
+	}
+	for _, r := range revs {
+		rev := r
+		lbl := widget.NewLabel(fmt.Sprintf("%s · %s", SanitizeLine(rev.ShortHash, 12), SanitizeLine(rev.Message, 80)))
+		lbl.Wrapping = fyne.TextWrapWord
+		rbBtn := widget.NewButton(v.tr.T("settings.rollback"), func() {
+			if rerr := b.ConfigRollback(rev.Hash); rerr != nil {
+				v.setFeedback(fmt.Sprintf("rollback failed: %v", rerr))
+				return
+			}
+			v.setFeedback(fmt.Sprintf("rolled back to %s", rev.ShortHash))
+			_ = v.RefreshHistory()
+		})
+		rbBtn.Importance = widget.LowImportance
+		rows = append(rows, container.NewBorder(nil, nil, nil, rbBtn, lbl))
+	}
+	v.historyBox.Objects = rows
+	v.historyBox.Refresh()
+	return nil
+}
+
+// CreateSnapshot triggers a manual local config snapshot via `config.snapshot`.
+func (v *SettingsView) CreateSnapshot(message string) error {
+	v.mu.Lock()
+	b := v.bridge
+	v.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	rev, created, err := b.ConfigSnapshot(message)
+	if err != nil {
+		v.setFeedback(fmt.Sprintf("snapshot failed: %v", err))
+		return err
+	}
+	if !created {
+		v.setFeedback("no local config changes to snapshot")
+	} else {
+		v.setFeedback(fmt.Sprintf("snapshot %s created", rev.ShortHash))
+	}
+	return v.RefreshHistory()
 }
 
 // Object returns the root canvas object for the Settings tab.
@@ -281,6 +365,9 @@ func (v *SettingsView) ApplyLabels(tr *Translator) {
 	v.applyBtn.SetText(tr.T("settings.apply"))
 	v.resetBtn.SetText(tr.T("settings.reset"))
 	v.langLabel.SetText(tr.T("settings.language"))
+	v.historyHead.SetText(tr.T("settings.history"))
+	v.snapshotBtn.SetText(tr.T("settings.snapshot"))
+	v.refreshBtn.SetText(tr.T("usage.refresh"))
 }
 
 func (v *SettingsView) setFeedback(msg string) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ecrespo/umbral/internal/api"
 	"github.com/ecrespo/umbral/internal/config"
+	"github.com/ecrespo/umbral/internal/configver"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 )
@@ -27,6 +28,7 @@ type providerConfig struct {
 	modelsPath   string
 	keyring      secports.Keyring
 	lookupEnv    func(string) (string, bool)
+	configVer    *configver.Service
 
 	// otelEndpoint is the `[otel] endpoint` the daemon started with, the one it exports to:
 	// the key needs a restart, so a reload never changes what config.get reports.
@@ -161,6 +163,7 @@ func (p *providerConfig) Reload(ctx context.Context) (api.ConfigView, error) {
 			fmt.Sprintf("%d provider entries were rejected; nothing was applied", len(details)), details...)
 	}
 	p.apply(settings, models, p.resolve(ctx, settings, models))
+	snapshotConfigBestEffort(ctx, p.configVer, "config: reload", p.logger)
 	return p.Get(ctx)
 }
 

@@ -13,6 +13,13 @@ import (
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 	sessionsports "github.com/ecrespo/umbral/internal/sessions/ports"
 	"github.com/ecrespo/umbral/internal/tools/domain"
+	"github.com/ecrespo/umbral/internal/tools/ports"
+)
+
+const (
+	sandboxModeAuto = "auto"
+	sandboxModeOn   = "on"
+	sandboxModeOff  = "off"
 )
 
 // run_command's limits: how long a command may run unless it asks for less or more, and how
@@ -27,12 +34,14 @@ const (
 // with origin agent (REQ-AGT-003). The terminal is the sessions module's; without one the
 // tool runs nothing.
 type runCommand struct {
-	term sessionsports.AgentTerminal
+	term    sessionsports.AgentTerminal
+	sandbox ports.SandboxRunner
 }
 
 type runInput struct {
 	Command        string `json:"command"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+	Sandbox        string `json:"sandbox"`
 }
 
 func (runCommand) Spec() domain.Spec {
@@ -40,13 +49,17 @@ func (runCommand) Spec() domain.Spec {
 		Name: "run_command",
 		Description: "Run one shell command line in this thread's terminal and return its exit code and output " +
 			"(the last 64 KiB). The shell keeps its state between calls, the working directory included. " +
-			"One line only: join steps with && or ;.",
+			"One line only: join steps with && or ;. Set sandbox=\"on\" to require kernel confinement on demand.",
 		Risk: secdomain.RiskExec,
-		InputSchema: object([]string{"command"}, map[string]any{
-			"command": nonEmpty("The command line."),
+		InputSchema: object([]string{fCommand}, map[string]any{
+			fCommand: nonEmpty("The command line."),
 			"timeout_seconds": map[string]any{
 				kType: tInteger, kMinimum: 1, kMaximum: runMaxTimeout,
 				kDescription: "Stop the command after this many seconds; 120 by default.",
+			},
+			"sandbox": map[string]any{
+				kType: tString, kEnum: []any{sandboxModeAuto, sandboxModeOn, sandboxModeOff},
+				kDescription: "On-demand confinement: auto (default; escalates when turn is tainted), on (require kernel sandbox, fail-closed), or off.",
 			},
 		}),
 	}
@@ -73,6 +86,32 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	var in runInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
+	}
+	mode := strings.TrimSpace(in.Sandbox)
+	if mode == "" {
+		mode = sandboxModeAuto
+	}
+	// On-demand sandbox ("on") fails closed if unavailable (REQ-SBX-010).
+	// Auto mode escalates tainted turns to kernel confinement where available (REQ-SBX-011).
+	if mode == sandboxModeOn || (mode == sandboxModeAuto && env.Tainted && r.sandbox != nil && r.sandbox.CanConfineKernel()) {
+		if r.sandbox == nil || !r.sandbox.CanConfineKernel() {
+			return domain.Result{}, errors.New("run_command: sandbox=\"on\" was requested, but kernel confinement is unavailable on this host")
+		}
+		timeoutS := int(runDefaultTimeout.Seconds())
+		if in.TimeoutSeconds > 0 {
+			timeoutS = in.TimeoutSeconds
+		}
+		res, err := r.sandbox.RunSandboxed(ctx, ports.SandboxRunRequest{
+			Command:        in.Command,
+			WorkDir:        env.Cwd,
+			Isolation:      isolationKernel,
+			Ephemeral:      false,
+			TimeoutSeconds: timeoutS,
+		})
+		if err != nil {
+			return domain.Result{}, err
+		}
+		return formatSandboxedResult(res, isolationKernel), nil
 	}
 	if r.term == nil {
 		return domain.Result{}, errors.New("run_command has no terminal in this daemon")
