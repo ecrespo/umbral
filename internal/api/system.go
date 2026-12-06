@@ -67,6 +67,12 @@ func (s *Server) registry() map[string]method {
 			params: setLimitsParams{}, result: setLimitsResult{},
 		},
 
+		// Per-provider and per-model token usage & cost summary (API Spec §5.53, REQ-OBS-006).
+		"usage.summary": {
+			handle: handleUsageSummary, available: hasUsage,
+			params: UsageSummaryParams{}, result: UsageSummaryResult{},
+		},
+
 		// api.schema prints the protocol this binary was built with (API Spec §5.37).
 		// It needs no module behind it and is granted to every client kind: a client
 		// that cannot ask what the daemon speaks has to guess.

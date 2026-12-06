@@ -1034,7 +1034,7 @@ its matrix lists commands.
 - **Depends on:** T-PQC-01
 - **Done:** `TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038` verifies redirect auth stripping, HTTPS enforcement, size bounds, and `0o600` atomic cache writes; updates `docs/security/audit-2026-11-30/coverage-ledger.json` and `PENDING.md`.
 
-### [ ] T-UX-01 · Daemon `usage.summary` RPC and `umb usage` CLI
+### [x] 2026-12-06 T-UX-01 · Daemon `usage.summary` RPC and `umb usage` CLI
 - **What:** Aggregate SQLite `usage` rows by `provider` and `(provider, model_id)` over `today`/`7d`/`30d`/`all` (`internal/store/usage.go`), expose `usage.summary` in `internal/api/usage.go` + `cmd/umbrald`, and add `umb usage [--period ...] [--json]` in `cmd/umb/usage.go` (DD-026).
 - **REQ:** REQ-OBS-006
 - **Files:** `internal/store/usage.go`, `internal/store/usage_test.go`, `internal/api/usage.go`, `internal/api/usage_wire_test.go`, `cmd/umb/usage.go`, `cmd/umb/usage_test.go`, `cmd/umbrald/main.go`

@@ -87,6 +87,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdAI(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "limits":
 		return finish(cmdLimits(ctx, args[1:], out, errOut), out, stderr)
+	case "usage":
+		return finish(cmdUsage(ctx, args[1:], out, errOut), out, stderr)
 	case "notify":
 		return finish(cmdNotify(ctx, args[1:], out, errOut), out, stderr)
 	case "policy":
@@ -155,6 +157,8 @@ Usage:
   umb limits [--json]            the frame limit and how close traffic comes to it
   umb limits set --max-message SIZE
                                  raise or lower it for new connections, e.g. 8MiB
+  umb usage [--period today|7d|30d|all] [--json]
+                                 token usage and cost by provider and model (REQ-OBS-006)
   umb notify TITLE --source S [--body B] [--sound none|done|request]
                                  show the user a notification (REQ-NTF-001)
   umb policy explain --tool T --risk R (--mode M | --thread ID) [--tainted] [--] TARGET

@@ -229,6 +229,9 @@ type Config struct {
 	// Remotes is remote.* and the relay to remote hosts' daemons (REQ-RMT-001…003). A nil
 	// value leaves remote.* answering NOT_IMPLEMENTED and relays nothing.
 	Remotes remoteports.Hosts
+	// Usage serves usage.summary over the SQLite usage table (REQ-OBS-006). Nil leaves it
+	// answering NOT_IMPLEMENTED.
+	Usage UsageReader
 	// AgentPeer reports whether a process runs inside one of the agent runtime's terminals.
 	// A connection it names is refused every userOnly method (REQ-ORC-004). Nil checks
 	// nothing.
