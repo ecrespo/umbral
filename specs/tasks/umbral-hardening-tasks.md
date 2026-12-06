@@ -1048,7 +1048,7 @@ its matrix lists commands.
 - **Depends on:** T-UX-01
 - **Done:** `TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006` verifies period switching and per-provider/per-model token and cost display in both TUI and headless Fyne Desktop tests.
 
-### [ ] T-UX-03 · Themes & Custom Accent Colors in `umbral-desktop`
+### [x] 2026-12-06 T-UX-03 · Themes & Custom Accent Colors in `umbral-desktop`
 - **What:** Extend `UmbralTheme` (`cmd/umbral-desktop/fyneapp/theme.go`) with 6 presets (`Umbral Dark`, `Umbral Light`, `High Contrast`, `Nord`, `Solarized Dark`, `Dracula`) plus optional custom hex accent color, persisted under `[desktop]` in `config.toml` via `internal/config/desktop.go` with instant live apply (DD-026).
 - **REQ:** REQ-DSK-006
 - **Files:** `internal/config/desktop.go`, `internal/config/desktop_test.go`, `cmd/umbral-desktop/fyneapp/theme.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`

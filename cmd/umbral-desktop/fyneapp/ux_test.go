@@ -1,10 +1,13 @@
 package fyneapp_test
 
 import (
+	"image/color"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 
 	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
 	"github.com/ecrespo/umbral/internal/desktop"
@@ -59,5 +62,79 @@ func TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006(t *testing.T
 	}
 	if uv.Period() != "today" || len(seenPeriods) == 0 || seenPeriods[len(seenPeriods)-1] != "today" {
 		t.Fatalf("expected period 'today', got %q (seen=%v)", uv.Period(), seenPeriods)
+	}
+}
+
+// TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006 proves all 6 built-in presets
+// and custom hex accent colors apply live to UmbralTheme and round-trip through config.toml.
+func TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006(t *testing.T) {
+	presets := fyneapp.ThemePresetNames()
+	if len(presets) != 6 {
+		t.Fatalf("preset count = %d, want 6 (%v)", len(presets), presets)
+	}
+
+	th := fyneapp.NewUmbralTheme()
+	seenBg := map[color.NRGBA]string{}
+	for _, name := range presets {
+		if err := th.SetPreset(name); err != nil {
+			t.Fatalf("SetPreset(%q): %v", name, err)
+		}
+		if th.PresetName() != name {
+			t.Fatalf("PresetName = %q, want %q", th.PresetName(), name)
+		}
+		bg, ok := th.Color(theme.ColorNameBackground, theme.VariantDark).(color.NRGBA)
+		if !ok {
+			t.Fatalf("preset %q background is not color.NRGBA", name)
+		}
+		if prev, dup := seenBg[bg]; dup {
+			t.Fatalf("preset %q shares identical background with %q", name, prev)
+		}
+		seenBg[bg] = name
+	}
+
+	if err := th.SetPreset("NonExistent"); err == nil {
+		t.Fatal("expected error for unknown theme preset")
+	}
+
+	// Custom accent hex overrides primary color live.
+	if err := th.SetAccentHex("#22AAFF"); err != nil {
+		t.Fatalf("SetAccentHex: %v", err)
+	}
+	wantAccent := color.NRGBA{R: 0x22, G: 0xaa, B: 0xff, A: 0xff}
+	gotPrimary := th.Color(theme.ColorNamePrimary, theme.VariantDark)
+	if gotPrimary != wantAccent {
+		t.Fatalf("primary color = %#v, want %#v", gotPrimary, wantAccent)
+	}
+	if err := th.SetAccentHex("zzzzzz"); err == nil {
+		t.Fatal("expected error for invalid hex accent")
+	}
+
+	// Round-trip persistence in config.toml.
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	saved := desktop.Prefs{
+		Theme:    "Nord",
+		Accent:   "#22AAFF",
+		Language: "en",
+	}
+	if err := desktop.SavePrefsTo(cfgPath, saved); err != nil {
+		t.Fatalf("SavePrefsTo: %v", err)
+	}
+	loaded, err := desktop.LoadPrefsFrom(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadPrefsFrom: %v", err)
+	}
+	if loaded.Theme != "Nord" || loaded.Accent != "#22aaff" {
+		t.Fatalf("loaded prefs = %+v, want Nord / #22aaff", loaded)
+	}
+
+	th2 := fyneapp.NewUmbralTheme()
+	if err := th2.ApplyPrefs(loaded); err != nil {
+		t.Fatalf("ApplyPrefs: %v", err)
+	}
+	if th2.PresetName() != "Nord" || th2.AccentHex() != "#22aaff" {
+		t.Fatalf("reloaded theme = (%q, %q), want (Nord, #22aaff)", th2.PresetName(), th2.AccentHex())
+	}
+	if th2.Color(theme.ColorNamePrimary, theme.VariantDark) != wantAccent {
+		t.Fatalf("reloaded primary color mismatch")
 	}
 }

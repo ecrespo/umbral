@@ -6,6 +6,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/internal/desktop"
 )
 
 // AppID is the desktop application's reverse-DNS identifier matching the `.desktop` file,
@@ -22,9 +24,13 @@ func DefaultWindowSize() fyne.Size {
 	return fyne.NewSize(defaultWindowWidth, defaultWindowHeight)
 }
 
-// ConfigureApp installs Umbral's dark theme and verified branding kit icon on a Fyne app.
+// ConfigureApp installs Umbral's theme (applying persisted `[desktop]` prefs when available)
+// and verified branding kit icon on a Fyne app.
 func ConfigureApp(a fyne.App) *UmbralTheme {
 	th := NewUmbralTheme()
+	if prefs, err := desktop.LoadPrefs(); err == nil {
+		_ = th.ApplyPrefs(prefs)
+	}
 	a.Settings().SetTheme(th)
 	a.SetIcon(AppIcon())
 	return th
