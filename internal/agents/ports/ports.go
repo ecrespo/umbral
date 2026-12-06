@@ -224,6 +224,9 @@ type SendParams struct {
 	// it is ErrThreadBlocked rather than CONFLICT, and it is checked before a repeated
 	// client_msg_id is looked up (REQ-AUT-002).
 	RejectBlocked bool
+	// Tainted marks the user message (and its turn) tainted when attachments arrive from an
+	// untrusted source such as an agent-terminal peer (REQ-SEC-031).
+	Tainted bool
 }
 
 // Status is one consistent reading of a thread for a wait: its state, its attention state

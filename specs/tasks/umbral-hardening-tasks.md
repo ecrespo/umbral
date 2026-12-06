@@ -978,7 +978,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-05
 - **Done:** `TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030` rejects foreign pane spoofing from `agent-terminal` peers with `PERMISSION_DENIED`.
 
-### [ ] T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
+### [x] 2026-12-06 T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
 - **What:** Enforce count/size bounds, refuse daemon state/config or out-of-workspace file refs, and mark turns tainted for `thread.send` attachments sent by `agent-terminal` peers (DD-025, Phase 2).
 - **REQ:** REQ-SEC-031
 - **Files:** `internal/api/threads.go`, `internal/api/peer_scope_test.go`
