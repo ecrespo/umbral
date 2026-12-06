@@ -1079,29 +1079,33 @@ func (v *ThreadsView) renderDetail() {
 	approvals := append([]approvalItem(nil), v.pendingApprovals...)
 	v.mu.RUnlock()
 
-	topObjs := make([]fyne.CanvasObject, 0, len(plan)+10)
-	topObjs = append(topObjs, widget.NewButton("← threads", func() { v.LeaveThread() }))
-
+	topObjs := make([]fyne.CanvasObject, 0, len(plan)+6)
 	title := SanitizeLine(d.Title, 100)
 	if title == "" {
 		title = d.ID
 	}
-	topObjs = append(topObjs, widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	titleLbl := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	titleLbl.Truncation = fyne.TextTruncateEllipsis
+	topObjs = append(topObjs, container.NewBorder(
+		nil, nil,
+		widget.NewButton("← threads", func() { v.LeaveThread() }),
+		nil,
+		titleLbl,
+	))
 
-	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.Model)
+	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
-	topObjs = append(topObjs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
-	if d.CWD != "" {
-		cwdLbl := widget.NewLabel("CWD: " + SanitizeLine(d.CWD, 160))
-		cwdLbl.Wrapping = fyne.TextWrapWord
-		topObjs = append(topObjs, cwdLbl)
-	}
+	metaLbl := widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180))
+	metaLbl.Truncation = fyne.TextTruncateEllipsis
+	topObjs = append(topObjs, metaLbl)
+
 	curMode := d.Mode
 	if curMode == "" {
 		curMode = defaultMode
 	}
+	var modeBox fyne.CanvasObject
 	if curMode == modeAsk || curMode == defaultMode || curMode == modeAutoEdit {
 		modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
 		modeSelect.SetSelected(curMode)
@@ -1110,10 +1114,12 @@ func (v *ThreadsView) renderDetail() {
 				_ = v.SelectMode(chosen)
 			}
 		}
-		topObjs = append(topObjs, container.NewBorder(nil, nil, widget.NewLabel("Mode:"), nil, modeSelect))
+		modeBox = container.NewBorder(nil, nil, widget.NewLabel("Mode:"), nil, modeSelect)
 	}
-	if picker := v.buildModelPicker(); picker != nil {
+	if picker := v.buildCompactDetailControls(modeBox); picker != nil {
 		topObjs = append(topObjs, picker)
+	} else if modeBox != nil {
+		topObjs = append(topObjs, modeBox)
 	}
 
 	// Subagent child links (REQ-HRN-007).
@@ -1245,6 +1251,10 @@ func (v *ThreadsView) updateScrollFollow(pos fyne.Position) {
 }
 
 func (v *ThreadsView) buildModelPicker() fyne.CanvasObject {
+	return v.buildCompactDetailControls(nil)
+}
+
+func (v *ThreadsView) buildCompactDetailControls(modeBox fyne.CanvasObject) fyne.CanvasObject {
 	providers := v.Providers()
 	filtered := v.FilteredModels()
 	v.mu.RLock()
@@ -1291,8 +1301,13 @@ func (v *ThreadsView) buildModelPicker() fyne.CanvasObject {
 	refreshBtn := widget.NewButton("↻", func() {
 		_ = v.RefreshModels(true)
 	})
+	provRow := container.NewBorder(nil, nil, widget.NewLabel("Provider:"), refreshBtn, provSelect)
+	topRow := provRow
+	if modeBox != nil {
+		topRow = container.NewGridWithColumns(2, modeBox, provRow)
+	}
 	return container.NewVBox(
-		container.NewBorder(nil, nil, widget.NewLabel("Provider:"), refreshBtn, provSelect),
+		topRow,
 		container.NewBorder(nil, nil, widget.NewLabel("Model:"), nil, modelSelect),
 	)
 }
