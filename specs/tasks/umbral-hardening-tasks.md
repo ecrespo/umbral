@@ -1027,7 +1027,7 @@ its matrix lists commands.
 - **Depends on:** T-PRV-01
 - **Done:** `TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037` verifies symlink escape rejection, `0o666` permission rejection on Unix, oversized file rejection, and rollback.
 
-### [ ] T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
+### [x] 2026-12-06 T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
 - **What:** Enforce HTTPS + `PQCTLSConfig()`, strip `Authorization` on cross-origin HTTP redirects, bound catalog payload size, sanitize model metadata, and persist catalog caches atomically with `0o600` permissions (DD-025, Phase 3).
 - **REQ:** REQ-SEC-038
 - **Files:** `internal/llmgw/adapters/openrouter/openrouter.go`, `internal/llmgw/adapters/openrouter/openrouter_test.go`
