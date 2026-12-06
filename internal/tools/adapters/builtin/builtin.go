@@ -31,12 +31,15 @@ type Config struct {
 	// ConfigVer lets the agent inspect local config history/diffs and propose validated
 	// user-approved config changes with before/after local snapshots (REQ-CFG-003).
 	ConfigVer ports.ConfigManager
+	// Sandbox executes on-demand sandboxed commands (`run_command` sandbox="on", tainted
+	// escalation, and `sandbox_run`; REQ-SBX-010, REQ-SBX-011, REQ-SBX-013).
+	Sandbox ports.SandboxRunner
 }
 
 // All returns every built-in tool.
 func All(cfg Config) []ports.Tool {
 	tools := []ports.Tool{
-		runCommand{term: cfg.Terminal},
+		runCommand{term: cfg.Terminal, sandbox: cfg.Sandbox},
 		terminalInteract{keys: cfg.Keys},
 		readFile{},
 		writeFile{},
@@ -59,6 +62,9 @@ func All(cfg Config) []ports.Tool {
 			configDiffTool{mgr: cfg.ConfigVer},
 			configProposeTool{mgr: cfg.ConfigVer},
 		)
+	}
+	if cfg.Sandbox != nil {
+		tools = append(tools, sandboxRun{runner: cfg.Sandbox})
 	}
 	return tools
 }
@@ -127,6 +133,7 @@ const (
 	fTitle       = "title"
 	fFile        = "file"
 	fContent     = "content"
+	fCommand     = "command"
 )
 
 // object builds an input schema: an object with these properties, these required, and no

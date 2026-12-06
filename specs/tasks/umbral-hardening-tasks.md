@@ -1090,7 +1090,7 @@ its matrix lists commands.
 - **Depends on:** T-CFG-01
 - **Done:** `TestAgentConfigToolsInspectAndProposeWithSnapshots_REQ_CFG_003` proves read-only history/diff, mandatory approval (`AllowAlways=false`), TOML validation refusal, and pre/post local snapshots.
 
-### [ ] T-SBX-01 · On-demand sandbox mode (`auto|on|off`), taint escalation, and `sandbox_run` tool
+### [x] 2026-12-06 T-SBX-01 · On-demand sandbox mode (`auto|on|off`), taint escalation, and `sandbox_run` tool
 - **What:** Support `[sandbox] mode = "auto"|"enforce"|"off"` and per-call `sandbox: "auto"|"on"|"off"` on `run_command`; automatically escalate tainted turns (`REQ-SEC-006`) to kernel confinement when policy allows; register ephemeral `sandbox_run` built-in tool (`isolation: "kernel"|"vm"`) with fail-closed enforcement (DD-027).
 - **REQ:** REQ-SBX-010, REQ-SBX-011
 - **Files:** `internal/config/acp.go`, `internal/sessions/domain/`, `internal/tools/domain/`, `internal/tools/adapters/builtin/runcommand.go`, `internal/tools/adapters/builtin/sandboxrun.go`, `internal/tools/adapters/builtin/sandboxrun_test.go`

@@ -67,6 +67,8 @@ type agentDeps struct {
 	harnessProfile harnessdomain.Profile
 	// configVer exposes local config history, diff, and mediated config_propose_change (REQ-CFG-003).
 	configVer toolsports.ConfigManager
+	// sandbox executes on-demand and taint-escalated sandboxed commands (REQ-SBX-010..013).
+	sandbox toolsports.SandboxRunner
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -85,6 +87,7 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Plans:     runtimePlanUpdater{rt: &rtRef},
 		Subagents: runtimeSubagentRunner{rt: &rtRef},
 		ConfigVer: d.configVer,
+		Sandbox:   d.sandbox,
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog

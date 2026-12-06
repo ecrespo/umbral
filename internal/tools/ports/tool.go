@@ -121,3 +121,30 @@ type ConfigManager interface {
 	Diff(ctx context.Context, from, to string) (ConfigDiffInfo, error)
 	ProposeChange(ctx context.Context, file, content, message string) (ConfigProposeResult, error)
 }
+
+// SandboxRunRequest configures an on-demand or taint-escalated sandboxed command execution
+// (REQ-SBX-010, REQ-SBX-011, REQ-SBX-013).
+type SandboxRunRequest struct {
+	Command        string
+	WorkDir        string
+	Isolation      string // "kernel" (default) or "vm" (QEMU MicroVM)
+	AllowNetwork   bool
+	Ephemeral      bool
+	TimeoutSeconds int
+}
+
+// SandboxRunResult returns bounded output, exit code, and enforcement mechanism from a
+// sandboxed command execution.
+type SandboxRunResult struct {
+	ExitCode  int
+	Output    string
+	Mechanism string
+	Confined  bool
+}
+
+// SandboxRunner executes a command inside an isolated kernel or VM sandbox on demand.
+type SandboxRunner interface {
+	RunSandboxed(ctx context.Context, req SandboxRunRequest) (SandboxRunResult, error)
+	CanConfineKernel() bool
+	CanConfineVM() bool
+}
