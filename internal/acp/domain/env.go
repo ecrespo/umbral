@@ -97,6 +97,11 @@ func EnvironmentWithExtra(daemon []string, iso Isolation, m Manifest, refs, extr
 	for name, value := range extra {
 		env[name] = value
 	}
+	// Never expose daemon IPC socket, auth token, or runtime directory environment variables
+	// to confined agents (REQ-SEC-026 / T-HRD-43).
+	for _, scrub := range []string{"XDG_RUNTIME_DIR", "UMBRAL_SOCKET", "UMBRAL_SOCKET_PATH", "UMBRAL_TOKEN", "UMBRAL_HANDOFF_SOCKET"} {
+		delete(env, scrub)
+	}
 	out := make([]string, 0, len(env))
 	for name, value := range env {
 		out = append(out, name+"="+value)

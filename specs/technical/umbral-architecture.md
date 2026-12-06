@@ -672,6 +672,23 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Hybrid classical + PQC combiners guarantee security even if either the classical or post-quantum primitive is later broken, with zero cgo and full cross-platform portability (Linux/macOS/Windows).
 - **Consequence:** Existing `Ed25519` trust seeds (`umbral-rules-2026a`) continue verifying unchanged; operators can rotate smoothly to `rulesign keygen --pqc` keys at any time.
 
+#### DD-024 · Protected State/Credential Write Floor, Live PTY CWD & Desktop CWD/Mode Controls (`2026-12-home-cwd-and-state-floor`)
+- **Decision:**
+  1. `cmd/umbrald` populates `Policy.ProtectedWrites` (`REQ-SEC-025`, `T-HRD-42`) with the symlink-resolved paths of `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral` (sockets/token), `$HOME/.ssh`, and `$HOME/.gnupg`, ensuring working inside `$HOME` never auto-approves writes into daemon state or user credentials.
+  2. On Linux, `sessions.Service.LiveCWD` falls back to `/proc/<pid>/cwd` for running PTY shells so `workspaces.Service` snapshots reflect the shell's live working directory even when custom prompts suppress OSC 7.
+  3. `internal/context/domain/templates/system.tmpl` explicitly distinguishes Umbral's built-in tools from external MCP server path restrictions.
+  4. `umbral-desktop` exposes editable `CWD` inputs (with `~/` expansion) on workspace/thread creation, displays thread `CWD`, and allows selecting/updating thread mode (`ask` / `normal` / `auto-edit`) via `thread.update`.
+- **Rationale:** Enables productive agent workflows in `$HOME` subdirectories (e.g. `~/books`) without weakening daemon state or credential isolation.
+- **Consequence:** `T-HRD-42` closes Security Audit Pass 2 deferred surface #2 while eliminating stale-CWD and MCP-vs-builtin confusion in desktop sessions.
+
+#### DD-025 · Security Audit Pass 2 — Defense-in-Depth Hardening (`2026-12-security-audit-pass2`)
+- **Decision:** Close the remaining 13 deferred surfaces from `docs/security/audit-2026-11-30/coverage-ledger.json` in three prioritized phases (`REQ-SEC-026` … `REQ-SEC-038`, `T-HRD-43` … `T-HRD-55`):
+  - **Phase 1 (High):** Runtime socket/token exclusion from confined sandbox profiles and child env scrubbing (`REQ-SEC-026`), Git control-file write floor in `security/domain` (`REQ-SEC-027`), defensive `git -c` flags in `worktrees/adapters/gitcli` (`REQ-SEC-028`), and refusal of `full-auto` on non-worktree hosted ACP threads (`REQ-SEC-029`).
+  - **Phase 2 (Medium):** Owning-pane peer binding on `pane.report_*` / `notification.show` / `agent.explain` (`REQ-SEC-030`), `agent-terminal` `thread.send` attachment bounds & tainting (`REQ-SEC-031`), `env`/`cwd` injection validation across session/workspace/plugin RPCs (`REQ-SEC-032`), canonical sanitized MCP tool-call summaries (`REQ-SEC-033`), delimited/sanitized block & `run_command` context (`REQ-SEC-034`), and ANSI/bidi sanitization in `umb` CLI output (`REQ-SEC-035`).
+  - **Phase 3 (Low):** Windows named-pipe owner-only SDDL + SID check + ConPTY handle isolation (`REQ-SEC-036`), strict size/symlink/permission checks & atomic rollback in `config.reload` (`REQ-SEC-037`), and OpenRouter HTTPS/PQCTLS/redirect/cache hardening (`REQ-SEC-038`).
+- **Rationale:** Every deferred surface from the initial audit becomes covered by deterministic regression tests across Linux, macOS, and Windows.
+- **Consequence:** Closes the 2026-11-30 security audit `coverage-ledger.json` with 0 remaining `deferred` entries.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -2797,3 +2814,5 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.128 | 2026-12-04 | E. Crespo (assisted draft) | Approved SDD package `2026-12-loop-harness-evals` (phases H1–H4): adds DD-018 (Composable Agent Harness & Four-Loop Stack), DD-019 (Local-First Trajectory Store & Go `agentevals` Engine), and §5.2 dependency boundaries for `harness`, `traces`, `evals`, and `triggers` |
 | 1.129 | 2026-12-05 | E. Crespo (assisted draft) | Approved SDD package `2026-12-f3-platform` (Phase F3 Platform): adds DD-020 (Background Agents Queue & Worktree Isolation), DD-021 (MCP Server & ACP Server), DD-022 (Pure-Go `wazero` WASM Plugin Sandbox), and §5.2 boundaries for `background`, `mcpserver`, `acpserver`, and `wasm` |
 | 1.130 | 2026-12-05 | E. Crespo (assisted draft) | Approved delta `2026-12-post-quantum-crypto` (`T-PQC-01` … `T-PQC-04`): adds DD-023 (hybrid TLS `X25519MLKEM768`, hybrid `Ed25519 + ML-DSA-65` FIPS 204 offline signatures, `sha256:`/`sha3-256:`/`sha3-512:` algorithm-agile digests, and `X25519 + ML-KEM-768` + AES-256-GCM sealed envelope) and `.go-arch-lint.yml` `mldsa65` allowance for `security-domain` |
+| 1.131 | 2026-12-05 | E. Crespo (assisted draft) | Approved delta `2026-12-home-cwd-and-state-floor` (`T-HRD-42`): adds DD-024 (protected-write floor for daemon data/runtime and `$HOME/.ssh`/`$HOME/.gnupg`, Linux `/proc/<pid>/cwd` live PTY fallback, native-vs-MCP prompt clarity, and Desktop CWD + thread mode controls) |
+| 1.132 | 2026-12-06 | E. Crespo (assisted draft) | Approved delta `2026-12-security-audit-pass2` (`T-HRD-43` … `T-HRD-55`): adds DD-025 covering all remaining 13 deferred surfaces of the 2026-11-30 security audit in High, Medium, and Low phases |

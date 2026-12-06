@@ -166,6 +166,10 @@ type Policy struct {
 // floor, not a pattern, so no rule document may use the name and none can remove it.
 const UmbralConfig = "umbral_config"
 
+// GitControlFile is the destructive step's detail for a WriteFS targeting Git control files
+// (.git/* internals, worktree .git pointers, or .gitmodules — REQ-SEC-027, T-HRD-44).
+const GitControlFile = "git_control_file"
+
 // Decide applies delta `2026-09-policy-precedence` over DD-006, highest first:
 //
 //  0. exposure: a tool the mode does not show the model is denied as `not_exposed` —
@@ -208,6 +212,9 @@ func (p Policy) Decide(action Action, mode Mode, rules []Rule, tainted bool) Dec
 				destructive, isDestructive = UmbralConfig, true
 				break
 			}
+		}
+		if !isDestructive && isGitControlWrite(action.Target, action.Cwd) {
+			destructive, isDestructive = GitControlFile, true
 		}
 	}
 	add(StepDestructive, isDestructive, destructive)
@@ -397,6 +404,27 @@ func WithinWriteRoot(a Action) bool { return withinWriteRoot(a) }
 // foldCase is whether this system's default filesystem ignores case, as macOS's and Windows'
 // do: there a target spelt in another case is the same file.
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// isGitControlWrite reports whether a WriteFS target touches `.git` internals (including
+// `.git/config`, `.git/hooks/*`, `.git/HEAD`, `.git/info/*`, a worktree `.git` pointer file)
+// or `.gitmodules` (REQ-SEC-027 / T-HRD-44). Normal repository files such as `.gitignore` and
+// `.github/*` are unaffected.
+func isGitControlWrite(target, cwd string) bool {
+	if target == "" {
+		return false
+	}
+	resolved := target
+	if !filepath.IsAbs(resolved) && cwd != "" {
+		resolved = filepath.Join(cwd, resolved)
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(resolved))
+	for seg := range strings.SplitSeq(cleaned, "/") {
+		if strings.EqualFold(seg, ".git") || strings.EqualFold(seg, ".gitmodules") {
+			return true
+		}
+	}
+	return false
+}
 
 // protectedWrite says target, placed against cwd when relative, lies in dir. A relative target
 // with no cwd to place it — policy.explain without a thread — is in no directory: it is never

@@ -153,12 +153,23 @@ func (s *Service) runAgent(ctx context.Context, live *liveSession, run *agentRun
 			return result, ctx.Err()
 		case <-budget.C:
 			// The block has not closed. The run stays on the PTY, abandoned, until it does or
-			// the shell prompts again, so its block is never taken for the next run's.
+			// the shell prompts again, so its block is never taken for the next run's. If no
+			// block ever opened (e.g. an unclosed quote left the shell at PS2 > or a line
+			// exceeded the canonical input buffer), send Ctrl-C so the shell drops the stuck
+			// line and emits a fresh prompt instead of wedging the thread in ErrAgentBusy.
+			sendCtrlC := false
 			live.mu.Lock()
 			if live.agent == run {
 				run.abandoned = true
+				if run.blockID == "" {
+					sendCtrlC = true
+				}
 			}
 			live.mu.Unlock()
+			if sendCtrlC {
+				live.interrupted.Store(true)
+				_, _ = live.pty.Write([]byte{0x03})
+			}
 			s.cfg.Logger.Warn("a cancelled agent command did not close its block in time",
 				"session_id", sessionID, "after", time.Since(cancelled))
 			return domain.AgentRun{}, ctx.Err()

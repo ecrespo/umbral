@@ -250,3 +250,63 @@ func TestAHostedAgentWithoutAWorktreeWritesNothingInGit_REQ_SBX_001(t *testing.T
 		t.Errorf("a thread in its own worktree: %v, want a profile", err)
 	}
 }
+
+func TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026(t *testing.T) {
+	t.Parallel()
+
+	runtimeDir := "/run/user/1000/umbral"
+	dataDir := "/home/u/.local/share/umbral"
+	base := domain.Agent{
+		WorkDir:   "/home/u/work",
+		Root:      "/run/user/1000/umbral/acp-thr_1",
+		Protected: []string{dataDir, runtimeDir},
+	}
+
+	// Valid profile denies reading the daemon's runtime directory (umbral.sock, handoff.sock, token).
+	prof, err := domain.AgentProfile(base)
+	if err != nil {
+		t.Fatalf("valid AgentProfile() error: %v", err)
+	}
+	foundRuntimeDeny := false
+	for _, d := range prof.DenyRead {
+		if d == runtimeDir {
+			foundRuntimeDeny = true
+		}
+	}
+	if !foundRuntimeDeny {
+		t.Fatalf("DenyRead = %v, want %q excluded", prof.DenyRead, runtimeDir)
+	}
+
+	// Extra write reaching runtime dir, umbral.sock, or token MUST be refused.
+	for _, badExtra := range []string{
+		runtimeDir,
+		runtimeDir + "/umbral.sock",
+		runtimeDir + "/handoff.sock",
+		runtimeDir + "/token",
+		"/run/user/1000",
+	} {
+		a := base
+		a.Extra = []string{badExtra}
+		if _, err := domain.AgentProfile(a); !errors.Is(err, domain.ErrProfile) {
+			t.Errorf("Extra=%q: err=%v, want ErrProfile", badExtra, err)
+		}
+	}
+
+	// Isolation root equal to or enclosing runtimeDir MUST be refused.
+	for _, badRoot := range []string{runtimeDir, "/run/user/1000"} {
+		a := base
+		a.Root = badRoot
+		if _, err := domain.AgentProfile(a); !errors.Is(err, domain.ErrProfile) {
+			t.Errorf("Root=%q: err=%v, want ErrProfile", badRoot, err)
+		}
+	}
+
+	// Read entry pointing at daemon token or socket MUST be refused.
+	for _, badRead := range []string{runtimeDir, runtimeDir + "/token", runtimeDir + "/umbral.sock"} {
+		a := base
+		a.Read = []string{badRead}
+		if _, err := domain.AgentProfile(a); !errors.Is(err, domain.ErrProfile) {
+			t.Errorf("Read=%q: err=%v, want ErrProfile", badRead, err)
+		}
+	}
+}

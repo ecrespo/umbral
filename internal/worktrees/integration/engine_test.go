@@ -800,22 +800,29 @@ func TestAMergeOfWorkAlreadyOnTheBranchIsEmpty_REQ_WT_004(t *testing.T) {
 }
 
 // TestAFailedCreateLeavesNothing_REQ_WT_001: a `worktree add` that fails part way — here a
-// post-checkout hook — leaves no directory and no branch behind, so a retry can succeed.
+// pre-existing blocking file at the target path (hooks are disabled by REQ-SEC-028) — leaves
+// no directory and no branch behind, so a retry can succeed.
 func TestAFailedCreateLeavesNothing_REQ_WT_001(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	hook := filepath.Join(f.repo, ".git/hooks/post-checkout")
-	f.write(f.repo, ".git/hooks/post-checkout", "#!/bin/sh\nexit 1\n")
-	if err := os.Chmod(hook, 0o755); err != nil {
+	commonDir, err := filepath.EvalSymlinks(filepath.Join(f.repo, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(f.data, domain.RepoID(commonDir), "thr_a")
+	if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocker, []byte("block"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Create(t.Context(), worktrees.CreateRequest{ThreadID: "thr_a", Cwd: f.repo}); err == nil {
-		t.Fatal("Create succeeded past a failing post-checkout hook")
+		t.Fatal("Create succeeded past a blocking file at the worktree target path")
 	}
 	if out := f.git(f.repo, "branch", "--list", "umbral/thr_a"); out != "" {
 		t.Errorf("branch left behind: %q", out)
 	}
-	if err := os.Remove(hook); err != nil {
+	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
 	f.create("thr_a")

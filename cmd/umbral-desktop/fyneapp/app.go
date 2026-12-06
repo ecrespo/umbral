@@ -121,7 +121,11 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	trv := NewTracesView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
+	tv.SetHomeDir(homeDir)
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
+	tv.SetOnApprovalChange(func() {
+		_ = av.Refresh()
+	})
 	ws.SetOnWorkspaceFocus(func(wsID string) {
 		_ = tv.Refresh(wsID)
 	})
@@ -132,14 +136,22 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		switch method {
 		case "thread.delta":
 			tv.HandleDelta(params)
+		case "thread.tool_call":
+			tv.HandleToolCall(params)
 		case "thread.plan_updated":
 			tv.HandlePlanUpdated(params)
-		case "thread.attention_changed", "thread.turn_finished":
+		case "thread.turn_finished":
+			tv.HandleTurnFinished(params)
+			if tv.ActiveThreadID() == "" {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+			}
+		case "thread.attention_changed":
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}
 		case "approval.requested":
 			_ = av.Refresh()
+			tv.HandleApprovalRequested(params)
 		case "mcp.server_state":
 			mv.HandleServerState(params)
 		case "skill.changed":
@@ -184,8 +196,12 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	sideTabs.OnSelected = func(ti *container.TabItem) {
 		switch {
 		case ti.Text == "Threads":
-			_ = tv.Refresh(ws.FocusedWorkspaceID())
-			_ = tv.RefreshModels(false)
+			if tv.ActiveThreadID() != "" {
+				tv.RefreshApprovals()
+			} else {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+				_ = tv.RefreshModels(false)
+			}
 		case ti == approvalsTab:
 			_ = av.Refresh()
 		case ti == worktreesTab:

@@ -104,7 +104,10 @@ func TestSystemPromptCarriesRulesAndGit_REQ_CTX_003(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/repo/svc", "closest rule", "root rule", "Branch: main", " M a.go", "a.go | 2 +-"} {
+	for _, want := range []string{
+		"/repo/svc", "closest rule", "root rule", "Branch: main", " M a.go", "a.go | 2 +-",
+		"do NOT restrict built-in tools",
+	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("system prompt lacks %q:\n%s", want, out)
 		}

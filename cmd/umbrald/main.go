@@ -135,10 +135,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return exitConfig
 	}
 
-	// The rule set in force (REQ-SEC-010): the built-in rules with the override directory on
-	// top. An invalid file is warned about and skipped; it never stops the daemon or empties
-	// the set.
-	activeRules := loadRules(logger, settingsPath)
+	// The rule set in force (REQ-SEC-010, REQ-SEC-025): the built-in rules with the override
+	// directory on top, and protected write floor covering config, runtime, and home secrets.
+	activeRules := loadRules(logger, settingsPath, filepath.Dir(socket))
 	redact := func(s string) string { return activeRules.Redact(s).Text }
 
 	// The providers, with the same rule: a models file the schema refuses stops the daemon.
@@ -248,6 +247,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 			return exitCantCreate
 		}
 	}
+	// Protect the resolved database state paths (umbral.db, skills, plugins, artifacts —
+	// REQ-SEC-025 / T-HRD-42) in every mode without blocking thread-owned worktrees.
+	activeRules.AddProtected(protectedDataPaths(*dbPath)...)
 	var dbLock *config.InstanceLock
 	if took != nil {
 		dbLock = took.dbLock

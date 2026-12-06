@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	"github.com/ecrespo/umbral/internal/bus"
@@ -27,12 +28,70 @@ func rulesDir(settingsPath string) string {
 // directory's valid files on top (T-F1-29). The agent runtime, policy.explain and every
 // redaction read the one value returned, so they cannot disagree.
 //
-// The directory holding config.toml — its models.toml and the overrides beside it — is
-// protected: a write into it asks in every mode (T-HRD-27), matched on the resolved path every
-// turn decides on, so it is resolved here too, through its nearest existing ancestor.
-func loadRules(logger *slog.Logger, settingsPath string) *rules.Active {
-	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)),
-		resolvedAbove(filepath.Dir(settingsPath)))
+// Protected directories (T-HRD-27, T-HRD-42, REQ-SEC-025): Umbral's config, data, and runtime
+// directories plus the user's ~/.ssh and ~/.gnupg directories always require approval for
+// WriteFS in every mode (including auto-edit and full-auto when WriteRoot is $HOME).
+func loadRules(logger *slog.Logger, settingsPath string, extraProtected ...string) *rules.Active {
+	homeDir, _ := os.UserHomeDir()
+	dirs := protectedWriteDirs(settingsPath, "", "", homeDir, extraProtected...)
+	return rules.NewActive(rules.LoadDir(logger.With(slog.String("module", "rules")), rulesDir(settingsPath)), dirs...)
+}
+
+// protectedDataPaths returns the resolved daemon state paths inside the data directory
+// (`umbral.db` and its SQLite sidecars, lockfile, `skills/`, `plugins/`, `artifacts/`, `rules/`).
+// It intentionally leaves `$XDG_DATA_HOME/umbral/worktrees/` unblocked so a thread whose own
+// WriteRoot is a daemon-managed worktree can still write inside that worktree (REQ-WT-002).
+func protectedDataPaths(dbPath string) []string {
+	if dbPath == "" {
+		return nil
+	}
+	resDB := resolvedAbove(dbPath)
+	dataDir := filepath.Dir(resDB)
+	return []string{
+		resDB,
+		resDB + "-wal",
+		resDB + "-shm",
+		resDB + "-journal",
+		resDB + config.DatabaseLockSuffix,
+		filepath.Join(dataDir, "skills"),
+		filepath.Join(dataDir, "plugins"),
+		filepath.Join(dataDir, "artifacts"),
+		filepath.Join(dataDir, "rules"),
+	}
+}
+
+// protectedWriteDirs returns the symlink-resolved, deduplicated list of paths protected
+// by REQ-SEC-025's hard write floor.
+func protectedWriteDirs(settingsPath, dbPath, socketPath, homeDir string, extra ...string) []string {
+	raw := make([]string, 0, 12+len(extra))
+	if settingsPath != "" {
+		raw = append(raw, filepath.Dir(settingsPath))
+	}
+	if dbPath != "" {
+		raw = append(raw, protectedDataPaths(dbPath)...)
+	}
+	if socketPath != "" {
+		raw = append(raw, filepath.Dir(socketPath))
+	}
+	if homeDir != "" {
+		raw = append(raw, filepath.Join(homeDir, ".ssh"), filepath.Join(homeDir, ".gnupg"))
+	}
+	raw = append(raw, extra...)
+
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		if p == "" {
+			continue
+		}
+		res := resolvedAbove(p)
+		if _, ok := seen[res]; ok {
+			continue
+		}
+		seen[res] = struct{}{}
+		out = append(out, res)
+	}
+	return out
 }
 
 // resolvedAbove is path with its nearest existing ancestor's links resolved, the rest joined
