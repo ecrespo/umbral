@@ -64,9 +64,12 @@ func handlePaneReportState(ctx context.Context, c *conn, raw json.RawMessage) (a
 	if err := decode(raw, &p, "pane.report_state"); err != nil {
 		return nil, err
 	}
+	if err := c.allowAgentPane(p.PaneID); err != nil {
+		return nil, err
+	}
 	if err := svc.ReportState(ctx, intdomain.Report{
-		PaneID: p.PaneID, Source: p.Source, Agent: p.Agent, State: intdomain.State(p.State),
-		Message: p.Message, Seq: p.Seq,
+		PaneID: p.PaneID, Source: sanitizePeerText(p.Source), Agent: sanitizePeerText(p.Agent), State: intdomain.State(p.State),
+		Message: sanitizePeerText(p.Message), Seq: p.Seq,
 	}); err != nil {
 		return nil, err
 	}
@@ -82,7 +85,10 @@ func handlePaneReleaseState(ctx context.Context, c *conn, raw json.RawMessage) (
 	if err := decode(raw, &p, "pane.release_state"); err != nil {
 		return nil, err
 	}
-	if err := svc.ReleaseState(ctx, p.PaneID, p.Source); err != nil {
+	if err := c.allowAgentPane(p.PaneID); err != nil {
+		return nil, err
+	}
+	if err := svc.ReleaseState(ctx, p.PaneID, sanitizePeerText(p.Source)); err != nil {
 		return nil, err
 	}
 	return emptyResult{}, nil
@@ -111,6 +117,9 @@ func handlePaneReportMetadata(ctx context.Context, c *conn, raw json.RawMessage)
 	if err := decode(raw, &p, "pane.report_metadata"); err != nil {
 		return nil, err
 	}
+	if err := c.allowAgentPane(p.PaneID); err != nil {
+		return nil, err
+	}
 	var sent map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &sent); err != nil {
 		return nil, ValidationError("params must be an object")
@@ -119,9 +128,9 @@ func handlePaneReportMetadata(ctx context.Context, c *conn, raw json.RawMessage)
 	_, nameSent := sent["display_name"]
 	null := func(member string) bool { v, ok := sent[member]; return ok && string(v) == "null" }
 	if err := svc.ReportMetadata(ctx, intdomain.MetadataFields{
-		PaneID: p.PaneID, Source: p.Source,
-		Title: p.Title, TitleSent: titleSent, DisplayName: p.DisplayName, DisplayNameSent: nameSent,
-		StateLabels: p.StateLabels, Tokens: p.Tokens, TTLMillis: p.TTLMillis, Seq: p.Seq,
+		PaneID: p.PaneID, Source: sanitizePeerText(p.Source),
+		Title: sanitizeStringPtr(p.Title), TitleSent: titleSent, DisplayName: sanitizeStringPtr(p.DisplayName), DisplayNameSent: nameSent,
+		StateLabels: sanitizeStringPtrMap(p.StateLabels), Tokens: sanitizeStringPtrMap(p.Tokens), TTLMillis: p.TTLMillis, Seq: p.Seq,
 		StateLabelsNull: null("state_labels"), TokensNull: null("tokens"),
 	}); err != nil {
 		return nil, err

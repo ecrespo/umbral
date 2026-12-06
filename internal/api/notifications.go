@@ -58,8 +58,12 @@ func handleNotificationShow(ctx context.Context, c *conn, raw json.RawMessage) (
 	if err := decode(raw, &p, "notification.show"); err != nil {
 		return nil, err
 	}
+	source := sanitizePeerText(p.Source)
+	if err := c.allowAgentNotification(source); err != nil {
+		return nil, err
+	}
 	res, err := svc.Show(ctx, ntfdomain.Request{
-		Title: p.Title, Body: p.Body, Source: p.Source, Sound: ntfdomain.Sound(p.Sound),
+		Title: sanitizePeerText(p.Title), Body: sanitizePeerText(p.Body), Source: source, Sound: ntfdomain.Sound(p.Sound),
 	})
 	if err != nil {
 		return nil, err

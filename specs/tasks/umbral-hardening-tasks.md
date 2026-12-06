@@ -971,7 +971,7 @@ its matrix lists commands.
 - **Depends on:** T-HRD-30
 - **Done:** `TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029` proves hosted ACP threads without a worktree reject `full-auto` and stay mediated.
 
-### [ ] T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
+### [x] 2026-12-06 T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
 - **What:** Bind `agent-terminal` peers calling `pane.report_state`, `pane.release_state`, `pane.report_metadata`, `notification.show`, and `agent.explain` strictly to their own owning pane/session and sanitize reported strings (DD-025, Phase 2).
 - **REQ:** REQ-SEC-030
 - **Files:** `internal/api/integrations.go`, `internal/api/peer_scope_test.go`
