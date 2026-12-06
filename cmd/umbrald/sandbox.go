@@ -16,6 +16,7 @@ import (
 	"github.com/ecrespo/umbral/internal/api"
 	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/sandbox/adapters/landlock"
+	"github.com/ecrespo/umbral/internal/sandbox/adapters/qemu"
 	"github.com/ecrespo/umbral/internal/sandbox/adapters/seatbelt"
 	"github.com/ecrespo/umbral/internal/sandbox/adapters/winjob"
 	sandboxdomain "github.com/ecrespo/umbral/internal/sandbox/domain"
@@ -67,6 +68,21 @@ func platformSandbox(helper string) sandboxports.Sandbox {
 	default:
 		return landlock.New(helper)
 	}
+}
+
+// newQEMUSandbox builds the optional cross-OS QEMU MicroVM runner from `[sandbox.qemu]`
+// (REQ-SBX-013, DD-027). When guest images or QEMU are not configured, Available() is false
+// and `sandbox_run` with `isolation="vm"` fails closed.
+func newQEMUSandbox(cfg config.SandboxQEMU, protected []string) *qemu.Runner {
+	return qemu.New(qemu.Config{
+		Binary:    cfg.Binary,
+		Kernel:    cfg.Kernel,
+		Initrd:    cfg.Initrd,
+		Accel:     cfg.Accel,
+		MemoryMB:  cfg.MemoryMB,
+		CPUs:      cfg.CPUs,
+		Protected: protected,
+	})
 }
 
 // offSandbox is `[sandbox] mode = "off"`: nothing is confined, and the status says the user

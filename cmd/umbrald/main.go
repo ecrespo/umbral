@@ -603,7 +603,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,
 		configVer:      newConfigToolAdapter(configVer, providers),
-		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), nil),
+		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), newQEMUSandbox(settings.Sandbox.QEMU, confiner.protected)),
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,

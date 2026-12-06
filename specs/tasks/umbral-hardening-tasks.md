@@ -1104,7 +1104,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012` passes and `GOOS=windows go build ./internal/sandbox/...` succeeds cleanly.
 
-### [ ] T-SBX-03 · Cross-OS QEMU MicroVM sandbox adapter (Linux KVM, macOS HVF, Windows WHPX)
+### [x] 2026-12-06 T-SBX-03 · Cross-OS QEMU MicroVM sandbox adapter (Linux KVM, macOS HVF, Windows WHPX)
 - **What:** Implement pure-Go `internal/sandbox/adapters/qemu` configurable via `[sandbox.qemu]` (`binary`, `kernel`, `initrd`, `memory_mb`, `cpus`, `accel = "auto"|"kvm"|"hvf"|"whpx"|"tcg"`), enforcing `-net none`, `-nodefaults`, scoped `virtio-9p` workdir only (refusing protected daemon directories and host `$HOME`), and wiring `isolation = "vm"` in `sandbox_run` with fail-closed behavior when unavailable (DD-027).
 - **REQ:** REQ-SBX-013
 - **Files:** `internal/config/acp.go`, `internal/sandbox/adapters/qemu/`, `internal/tools/adapters/builtin/sandboxrun.go`, `cmd/umbrald/main.go`
