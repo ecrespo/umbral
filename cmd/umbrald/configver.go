@@ -15,6 +15,7 @@ import (
 	cfgverdomain "github.com/ecrespo/umbral/internal/configver/domain"
 	"github.com/ecrespo/umbral/internal/security/adapters/rules"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
+	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
 
 // newConfigVersioning builds Umbral's strictly local Git configuration versioning service
@@ -166,5 +167,63 @@ func (a *configVerAPI) Rollback(ctx context.Context, revision string) (api.Confi
 		Revision:     toAPIRevision(res.Revision),
 		RolledBackTo: revision,
 		Config:       view,
+	}, nil
+}
+
+// configToolAdapter exposes strictly local config versioning to Umbral's built-in agent tools
+// (`config_history`, `config_diff`, `config_propose_change`, REQ-CFG-003).
+type configToolAdapter struct {
+	svc       *configver.Service
+	providers *providerConfig
+}
+
+func newConfigToolAdapter(svc *configver.Service, providers *providerConfig) toolsports.ConfigManager {
+	if svc == nil {
+		return nil
+	}
+	return &configToolAdapter{svc: svc, providers: providers}
+}
+
+func (a *configToolAdapter) ConfigDir() string { return a.svc.Dir() }
+
+func (a *configToolAdapter) History(ctx context.Context, limit int) ([]toolsports.ConfigRevisionInfo, error) {
+	revs, err := a.svc.History(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]toolsports.ConfigRevisionInfo, 0, len(revs))
+	for _, r := range revs {
+		out = append(out, toolsports.ConfigRevisionInfo{
+			Hash:        r.Hash,
+			ShortHash:   r.ShortHash,
+			Message:     r.Message,
+			Author:      r.Author,
+			TimestampMs: r.TimestampMs,
+			Files:       r.Files,
+		})
+	}
+	return out, nil
+}
+
+func (a *configToolAdapter) Diff(ctx context.Context, from, to string) (toolsports.ConfigDiffInfo, error) {
+	d, err := a.svc.Diff(ctx, from, to)
+	if err != nil {
+		return toolsports.ConfigDiffInfo{}, err
+	}
+	return toolsports.ConfigDiffInfo{From: d.From, To: d.To, Diff: d.Diff}, nil
+}
+
+func (a *configToolAdapter) ProposeChange(ctx context.Context, file, content, message string) (toolsports.ConfigProposeResult, error) {
+	before, after, err := a.svc.ProposeChange(ctx, file, content, message, "umbral-agent")
+	if err != nil {
+		return toolsports.ConfigProposeResult{}, err
+	}
+	if a.providers != nil {
+		_, _ = a.providers.Reload(ctx)
+	}
+	return toolsports.ConfigProposeResult{
+		File:           file,
+		BeforeRevision: before,
+		AfterRevision:  after,
 	}, nil
 }

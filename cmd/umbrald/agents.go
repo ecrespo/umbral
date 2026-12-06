@@ -65,6 +65,8 @@ type agentDeps struct {
 	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
 	harness        harnessports.Runner
 	harnessProfile harnessdomain.Profile
+	// configVer exposes local config history, diff, and mediated config_propose_change (REQ-CFG-003).
+	configVer toolsports.ConfigManager
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -82,6 +84,7 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Keys:      d.keys,
 		Plans:     runtimePlanUpdater{rt: &rtRef},
 		Subagents: runtimeSubagentRunner{rt: &rtRef},
+		ConfigVer: d.configVer,
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog

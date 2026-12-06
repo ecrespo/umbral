@@ -602,6 +602,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		worktrees:      runtimeWorktrees{svc: worktreeEngine},
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,
+		configVer:      newConfigToolAdapter(configVer, providers),
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,

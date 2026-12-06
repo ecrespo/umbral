@@ -1083,7 +1083,7 @@ its matrix lists commands.
 - **Depends on:** T-CFG-01
 - **Done:** `TestConfigVersioningRPCAndUserOnlyRollback_REQ_CFG_002` verifies all 4 RPCs, `PERMISSION_DENIED` on `config.rollback` from agent terminals, `umb config`, and `task schema`.
 
-### [ ] T-CFG-03 · Agent built-in `config_history`, `config_diff`, and `config_propose_change` tools
+### [x] 2026-12-06 T-CFG-03 · Agent built-in `config_history`, `config_diff`, and `config_propose_change` tools
 - **What:** Register read-only `config_history` and `config_diff` (`RiskReadFS`) and mediated `config_propose_change` (`RiskWriteFS`, routed through `security.Decide()` with `AllowAlways=false` under `UmbralConfig`, validating TOML and recording pre/post local Git snapshots) in `internal/tools/adapters/builtin/` (DD-027).
 - **REQ:** REQ-CFG-003
 - **Files:** `internal/tools/ports/ports.go`, `internal/tools/adapters/builtin/configver.go`, `internal/tools/adapters/builtin/configver_test.go`, `cmd/umbrald/main.go`

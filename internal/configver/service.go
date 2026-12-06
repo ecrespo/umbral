@@ -23,6 +23,7 @@ const (
 	maxConfigScanBytes = 1 << 20
 	configFileMode     = fs.FileMode(0o600)
 	configDirMode      = fs.FileMode(0o700)
+	gitIgnoreFile      = ".gitignore"
 )
 
 // Validator validates a candidate set of allowlisted configuration files before Rollback writes
@@ -145,7 +146,7 @@ func (s *Service) Rollback(ctx context.Context, revision, author string) (domain
 		return domain.SnapshotResult{}, err
 	}
 	for _, rel := range current {
-		if rel == ".gitignore" {
+		if rel == gitIgnoreFile {
 			continue
 		}
 		if _, existsAtRev := files[rel]; !existsAtRev {
@@ -172,6 +173,56 @@ func (s *Service) Rollback(ctx context.Context, revision, author string) (domain
 		short = short[:8]
 	}
 	return s.snapshotLocked(ctx, fmt.Sprintf("rollback: restore %s", short), author)
+}
+
+// ProposeChange validates content against allowlist, active redactor (zero secrets), and the
+// TOML Validator, records a "before" local snapshot if needed, writes the file atomically
+// (`0o600`), and records an "after" local snapshot (REQ-CFG-003).
+func (s *Service) ProposeChange(ctx context.Context, relPath, content, message, author string) (beforeRev, afterRev string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.repo == nil {
+		return "", "", errors.New("configver: repository adapter not configured")
+	}
+	if !domain.IsAllowlisted(relPath) || relPath == gitIgnoreFile {
+		return "", "", fmt.Errorf("%w: %s", domain.ErrNotAllowlisted, relPath)
+	}
+	if len(content) > maxConfigScanBytes {
+		return "", "", fmt.Errorf("configver: %s exceeds %d bytes", relPath, maxConfigScanBytes)
+	}
+	if err := domain.CheckNoSecrets(relPath, content, s.redactor()); err != nil {
+		return "", "", err
+	}
+	if s.validate != nil {
+		if err := s.validate(map[string][]byte{relPath: []byte(content)}); err != nil {
+			return "", "", err
+		}
+	}
+
+	// Capture a "before" local snapshot so the user can always roll back to pre-change state.
+	beforeSnap, err := s.snapshotLocked(ctx, "pre-change: before "+relPath, author)
+	if err != nil {
+		return "", "", err
+	}
+	beforeRev = beforeSnap.Revision.ShortHash
+
+	full := filepath.Join(s.dir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(full), configDirMode); err != nil {
+		return "", "", fmt.Errorf("configver: mkdir for %s: %w", relPath, err)
+	}
+	if err := writeFileAtomically(full, []byte(content), configFileMode); err != nil {
+		return "", "", err
+	}
+
+	commitMsg := strings.TrimSpace(message)
+	if commitMsg == "" {
+		commitMsg = "agent: update " + relPath
+	}
+	afterSnap, err := s.snapshotLocked(ctx, commitMsg, author)
+	if err != nil {
+		return "", "", err
+	}
+	return beforeRev, afterSnap.Revision.ShortHash, nil
 }
 
 func (s *Service) snapshotLocked(ctx context.Context, message, author string) (domain.SnapshotResult, error) {
@@ -212,7 +263,7 @@ func (s *Service) snapshotLocked(ctx context.Context, message, author string) (d
 
 func (s *Service) scanAllowlisted() ([]string, error) {
 	var out []string
-	for _, top := range []string{".gitignore", "config.toml", "models.toml"} {
+	for _, top := range []string{gitIgnoreFile, "config.toml", "models.toml"} {
 		full := filepath.Join(s.dir, top)
 		info, err := os.Lstat(full)
 		if errors.Is(err, os.ErrNotExist) {

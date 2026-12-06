@@ -28,6 +28,9 @@ type Config struct {
 	Plans ports.PlanUpdater
 	// Subagents executes scoped child threads for delegate_subagent (REQ-HRN-007).
 	Subagents ports.SubagentRunner
+	// ConfigVer lets the agent inspect local config history/diffs and propose validated
+	// user-approved config changes with before/after local snapshots (REQ-CFG-003).
+	ConfigVer ports.ConfigManager
 }
 
 // All returns every built-in tool.
@@ -49,6 +52,13 @@ func All(cfg Config) []ports.Tool {
 	}
 	if cfg.Subagents != nil {
 		tools = append(tools, delegateSubagent{runner: cfg.Subagents})
+	}
+	if cfg.ConfigVer != nil {
+		tools = append(tools,
+			configHistoryTool{mgr: cfg.ConfigVer},
+			configDiffTool{mgr: cfg.ConfigVer},
+			configProposeTool{mgr: cfg.ConfigVer},
+		)
 	}
 	return tools
 }
@@ -115,6 +125,8 @@ const (
 	fPath        = "path"
 	fPattern     = "pattern"
 	fTitle       = "title"
+	fFile        = "file"
+	fContent     = "content"
 )
 
 // object builds an input schema: an object with these properties, these required, and no
