@@ -24,6 +24,9 @@ const (
 	paramThreadID   = "thread_id"
 	planStatusDone  = "done"
 	providerAll     = "all"
+	defaultMode     = "normal"
+	modeAsk         = "ask"
+	modeAutoEdit    = "auto-edit"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -34,6 +37,7 @@ type ThreadDetail struct {
 	AttentionState   string             `json:"attention_state"`
 	Mode             string             `json:"mode"`
 	Model            string             `json:"model"`
+	CWD              string             `json:"cwd"`
 	Agent            string             `json:"agent"`
 	Sandbox          string             `json:"sandbox"`
 	EgressVisibility string             `json:"egress_visibility"`
@@ -85,11 +89,14 @@ type ThreadsView struct {
 	messages       []ThreadMessage
 	confinement    string
 	cwdProvider    func() string
+	homeDir        string
 
-	// Provider → Model picker state (parity with TUI `alt+m`).
+	// Provider → Model picker & thread creation defaults (DD-024).
 	models           []desktop.ModelView
 	selectedProvider string
 	activeModel      string
+	activeMode       string
+	customCWD        string
 
 	// Prompt history navigation (parity with TUI ↑/↓).
 	promptHistory []string
@@ -116,6 +123,13 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 func (v *ThreadsView) SetCWDProvider(fn func() string) {
 	v.mu.Lock()
 	v.cwdProvider = fn
+	v.mu.Unlock()
+}
+
+// SetHomeDir records the user's home directory for expanding "~/" paths in the CWD entry.
+func (v *ThreadsView) SetHomeDir(dir string) {
+	v.mu.Lock()
+	v.homeDir = dir
 	v.mu.Unlock()
 }
 
@@ -168,6 +182,128 @@ func (v *ThreadsView) ActiveModel() string {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	return v.activeModel
+}
+
+// ActiveMode returns the currently selected permission mode (defaulting to "normal").
+func (v *ThreadsView) ActiveMode() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.activeMode == "" {
+		return defaultMode
+	}
+	return v.activeMode
+}
+
+// ActiveCWD returns the active thread's CWD, or the resolved default CWD for new threads.
+func (v *ThreadsView) ActiveCWD() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.activeThreadID != "" && v.activeDetail.CWD != "" {
+		return v.activeDetail.CWD
+	}
+	if v.customCWD != "" {
+		return expandHomePath(v.customCWD, v.homeDir)
+	}
+	if v.cwdProvider != nil {
+		if c := v.cwdProvider(); c != "" {
+			return c
+		}
+	}
+	if v.homeDir != "" {
+		return v.homeDir
+	}
+	return "/"
+}
+
+// SelectMode selects the permission mode ("ask", "normal", "auto-edit") for new threads and,
+// if a thread is currently open, updates its mode via `thread.update` (DD-024).
+func (v *ThreadsView) SelectMode(mode string) error {
+	mode = strings.TrimSpace(mode)
+	switch mode {
+	case modeAsk, defaultMode, modeAutoEdit:
+	default:
+		return fmt.Errorf("unsupported thread mode %q", mode)
+	}
+	v.mu.Lock()
+	tid := v.activeThreadID
+	v.mu.Unlock()
+
+	if tid != "" && v.bridge != nil {
+		if err := v.bridge.SetThreadMode(tid, mode); err != nil {
+			if v.status != nil {
+				v.status.SetStatus("switch mode failed: " + SanitizeLine(err.Error(), 120))
+			}
+			return err
+		}
+	}
+
+	v.mu.Lock()
+	v.activeMode = mode
+	if v.activeThreadID == tid && tid != "" {
+		v.activeDetail.Mode = mode
+	}
+	v.mu.Unlock()
+
+	if v.status != nil {
+		v.status.SetStatus("mode: " + mode)
+	}
+	if tid != "" {
+		v.renderDetail()
+	} else {
+		v.renderList()
+	}
+	return nil
+}
+
+// CreateThread creates a new thread with an explicit or default CWD (expanding "~/") and mode,
+// then opens it immediately (DD-024).
+func (v *ThreadsView) CreateThread(cwd, mode string) error {
+	if v.bridge == nil {
+		return nil
+	}
+	v.mu.Lock()
+	wsID := v.workspaceID
+	homeDir := v.homeDir
+	if strings.TrimSpace(cwd) != "" {
+		v.customCWD = strings.TrimSpace(cwd)
+	}
+	if mode != "" {
+		v.activeMode = mode
+	}
+	v.mu.Unlock()
+
+	dir := expandHomePath(cwd, homeDir)
+	if dir == "" {
+		dir = v.ActiveCWD()
+	}
+	chosenMode := mode
+	if chosenMode == "" {
+		chosenMode = v.ActiveMode()
+	}
+
+	params := map[string]string{
+		paramCWD: dir,
+		"mode":   chosenMode,
+	}
+	if wsID != "" {
+		params["workspace"] = wsID
+	}
+	if m := v.ActiveModel(); m != "" {
+		params["model"] = m
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := callJSON(v.bridge, "thread.create", params, &created); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	if created.ID != "" {
+		return v.OpenThread(created.ID)
+	}
+	return nil
 }
 
 // Providers returns the sorted provider IDs available in the loaded model catalog ("all" first).
@@ -453,6 +589,9 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	if detail.Model != "" {
 		v.activeModel = detail.Model
 	}
+	if detail.Mode != "" {
+		v.activeMode = detail.Mode
+	}
 	v.seedPromptHistoryLocked(msgs)
 	v.mu.Unlock()
 
@@ -579,42 +718,39 @@ func (v *ThreadsView) renderList() {
 	wsID := v.workspaceID
 	rows := make([]desktop.ThreadRow, len(v.rows))
 	copy(rows, v.rows)
+	curCWD := v.customCWD
+	if curCWD == "" && v.cwdProvider != nil {
+		curCWD = v.cwdProvider()
+	}
+	if curCWD == "" {
+		curCWD = v.homeDir
+	}
+	curMode := v.activeMode
+	if curMode == "" {
+		curMode = defaultMode
+	}
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(rows)*2+2)
+	objs := make([]fyne.CanvasObject, 0, len(rows)*2+6)
+	cwdEntry := widget.NewEntry()
+	cwdEntry.SetPlaceHolder("working directory (e.g. ~/books)")
+	if curCWD != "" {
+		cwdEntry.SetText(curCWD)
+	}
+	modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
+	modeSelect.SetSelected(curMode)
+	modeSelect.OnChanged = func(chosen string) {
+		v.mu.Lock()
+		v.activeMode = chosen
+		v.mu.Unlock()
+	}
 	newBtn := widget.NewButton("New thread", func() {
-		if v.bridge == nil {
-			return
-		}
-		cwd := "/"
-		v.mu.RLock()
-		if v.cwdProvider != nil {
-			if c := v.cwdProvider(); c != "" {
-				cwd = c
-			}
-		}
-		v.mu.RUnlock()
-		params := map[string]string{paramCWD: cwd}
-		if wsID != "" {
-			params["workspace"] = wsID
-		}
-		if m := v.ActiveModel(); m != "" {
-			params["model"] = m
-		}
-		var created struct {
-			ID string `json:"id"`
-		}
-		if err := callJSON(v.bridge, "thread.create", params, &created); err != nil {
-			if v.status != nil {
-				v.status.ShowError(err)
-			}
-			return
-		}
-		if created.ID != "" {
-			_ = v.OpenThread(created.ID)
-		}
+		_ = v.CreateThread(cwdEntry.Text, modeSelect.Selected)
 	})
-	objs = append(objs, newBtn)
+	objs = append(objs,
+		container.NewBorder(nil, nil, widget.NewLabel("CWD:"), nil, cwdEntry),
+		container.NewBorder(nil, nil, widget.NewLabel("Mode:"), newBtn, modeSelect),
+	)
 	if picker := v.buildModelPicker(); picker != nil {
 		objs = append(objs, picker)
 	}
@@ -671,6 +807,25 @@ func (v *ThreadsView) renderDetail() {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
 	objs = append(objs, widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180)))
+	if d.CWD != "" {
+		cwdLbl := widget.NewLabel("CWD: " + SanitizeLine(d.CWD, 160))
+		cwdLbl.Wrapping = fyne.TextWrapWord
+		objs = append(objs, cwdLbl)
+	}
+	curMode := d.Mode
+	if curMode == "" {
+		curMode = defaultMode
+	}
+	if curMode == modeAsk || curMode == defaultMode || curMode == modeAutoEdit {
+		modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
+		modeSelect.SetSelected(curMode)
+		modeSelect.OnChanged = func(chosen string) {
+			if chosen != "" && chosen != curMode {
+				_ = v.SelectMode(chosen)
+			}
+		}
+		objs = append(objs, container.NewBorder(nil, nil, widget.NewLabel("Mode:"), nil, modeSelect))
+	}
 	if picker := v.buildModelPicker(); picker != nil {
 		objs = append(objs, picker)
 	}

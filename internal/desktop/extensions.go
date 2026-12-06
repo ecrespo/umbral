@@ -110,6 +110,17 @@ func (b *Bridge) SetThreadModel(threadID, model string) error {
 	}, nil)
 }
 
+// SetThreadMode switches the permission mode (`ask`, `normal`, `auto-edit`) on an existing
+// thread (`thread.update`, API §5.22).
+func (b *Bridge) SetThreadMode(threadID, mode string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return b.current().Call(ctx, "thread.update", map[string]any{
+		"thread_id": threadID,
+		"mode":      mode,
+	}, nil)
+}
+
 // AddMcpServer registers a new untrusted MCP server (`mcp.server.add`, API §5.27).
 func (b *Bridge) AddMcpServer(p McpAddParams) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)

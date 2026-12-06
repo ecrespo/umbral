@@ -431,6 +431,17 @@ func (s *Service) ShellPID(id string) (int, bool) {
 	return pid, pid > 0
 }
 
+// LiveCWD reports the live working directory of a running session's shell via OS process
+// inspection (/proc/<pid>/cwd on Linux), providing a fallback when a customized prompt
+// does not emit OSC 7 directory reports (DD-024).
+func (s *Service) LiveCWD(id string) (string, bool) {
+	pid, ok := s.ShellPID(id)
+	if !ok {
+		return "", false
+	}
+	return processCWD(pid)
+}
+
 // AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API
 // refuses a client running inside one what an agent may not ask for its own work (REQ-ORC-004).
 //

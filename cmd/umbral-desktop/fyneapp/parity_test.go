@@ -311,3 +311,69 @@ func TestSkillsViewInspectInstallToggleAndRemove_REQ_SKL_001(t *testing.T) {
 		t.Fatalf("StatusText() = %q, want removed skill git-helper", shell.StatusText())
 	}
 }
+
+func TestDesktopCWDAndThreadModeControls_REQ_AGT_010(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	var wsCWD string
+	var createdParams map[string]string
+	var switchedMode string
+
+	fb := newFakeBridge()
+	fb.handlers["workspace.create"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p map[string]string
+		_ = json.Unmarshal(raw, &p)
+		wsCWD = p["cwd"]
+		return json.RawMessage(`{"workspace":{"id":"w2"}}`), nil
+	}
+	fb.handlers["session.snapshot"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"focused":{"workspace_id":"w2"},"workspaces":[{"id":"w2","label":"books"}]}`), nil
+	}
+	fb.handlers["thread.create"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		_ = json.Unmarshal(raw, &createdParams)
+		return json.RawMessage(`{"id":"thr_books"}`), nil
+	}
+	fb.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_books","title":"Books","state":"idle","mode":"auto-edit","cwd":"/home/tester/books","messages":[]}`), nil
+	}
+	fb.setThreadModeFn = func(tid, mode string) error {
+		switchedMode = tid + ":" + mode
+		return nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	shell.MountWorkspace(w, fb, "/home/tester")
+
+	// Workspace creation expands ~/books against homeDir.
+	if err := shell.WorkspaceView().CreateWorkspace("~/books"); err != nil {
+		t.Fatalf("CreateWorkspace(~/books) error: %v", err)
+	}
+	if wsCWD != "/home/tester/books" {
+		t.Fatalf("workspace.create cwd = %q, want /home/tester/books", wsCWD)
+	}
+
+	// Thread creation expands ~/books, passes mode=auto-edit, and exposes ActiveCWD.
+	tv := shell.ThreadsView()
+	if err := tv.CreateThread("~/books", "auto-edit"); err != nil {
+		t.Fatalf("CreateThread() error: %v", err)
+	}
+	if createdParams["cwd"] != "/home/tester/books" || createdParams["mode"] != "auto-edit" {
+		t.Fatalf("thread.create params = %+v, want cwd=/home/tester/books mode=auto-edit", createdParams)
+	}
+	if got := tv.ActiveCWD(); got != "/home/tester/books" {
+		t.Fatalf("ActiveCWD() = %q, want /home/tester/books", got)
+	}
+
+	// Switching mode on open thread invokes SetThreadMode.
+	if err := tv.SelectMode("normal"); err != nil {
+		t.Fatalf("SelectMode(normal) error: %v", err)
+	}
+	if switchedMode != "thr_books:normal" {
+		t.Fatalf("SetThreadMode = %q, want thr_books:normal", switchedMode)
+	}
+	if got := tv.ActiveMode(); got != "normal" {
+		t.Fatalf("ActiveMode() = %q, want normal", got)
+	}
+}

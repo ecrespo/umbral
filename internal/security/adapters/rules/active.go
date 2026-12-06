@@ -46,10 +46,36 @@ func (a *Active) Rules() domain.RuleSet {
 	return a.current
 }
 
+// AddProtected appends additional protected directories at runtime (e.g. once the final
+// database path is resolved after -db or -takeover, REQ-SEC-025).
+func (a *Active) AddProtected(dirs ...string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		dup := false
+		for _, existing := range a.protected {
+			if existing == d {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			a.protected = append(a.protected, d)
+		}
+	}
+}
+
 // Policy is the engine over the destructive patterns in force, with the protected directories.
 func (a *Active) Policy() domain.Policy {
-	p := a.Rules().Policy()
-	p.ProtectedWrites = a.protected
+	a.mu.RLock()
+	rules := a.current
+	protected := append([]string(nil), a.protected...)
+	a.mu.RUnlock()
+	p := rules.Policy()
+	p.ProtectedWrites = protected
 	return p
 }
 

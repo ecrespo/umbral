@@ -23,6 +23,7 @@ type BridgeClient interface {
 	Models(refresh bool) ([]desktop.ModelView, error)
 	DefaultModel() (string, error)
 	SetThreadModel(threadID, model string) error
+	SetThreadMode(threadID, mode string) error
 	Skills() ([]desktop.SkillView, error)
 	InspectSkill(path string) (desktop.SkillManifestView, error)
 	InstallSkill(path, expectedSHA256 string, replace bool) error

@@ -121,6 +121,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	trv := NewTracesView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
+	tv.SetHomeDir(homeDir)
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
 	ws.SetOnWorkspaceFocus(func(wsID string) {
 		_ = tv.Refresh(wsID)

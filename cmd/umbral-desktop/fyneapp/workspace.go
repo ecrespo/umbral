@@ -3,6 +3,7 @@ package fyneapp
 import (
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -494,18 +495,12 @@ func (v *WorkspaceView) rebuildTree() {
 		items = append(items, addTabBtn, widget.NewSeparator())
 	}
 
+	wsCwdEntry := widget.NewEntry()
+	wsCwdEntry.SetPlaceHolder("cwd (default: " + v.homeDir + ")")
 	addWsBtn := widget.NewButton("+ workspace", func() {
-		if v.bridge == nil {
-			return
-		}
-		cwd := v.focusedCWD()
-		if err := callJSON(v.bridge, "workspace.create", map[string]string{paramCWD: cwd}, nil); err != nil && v.status != nil {
-			v.status.ShowError(err)
-			return
-		}
-		_ = v.Refresh()
+		_ = v.CreateWorkspace(wsCwdEntry.Text)
 	})
-	items = append(items, addWsBtn)
+	items = append(items, wsCwdEntry, addWsBtn)
 
 	v.mu.Lock()
 	v.workspaceSummaries = summaries
@@ -718,6 +713,43 @@ func formatWorkspaceSummary(ws WorkspaceInfo) string {
 		return name + " [" + SanitizeLine(ws.AttentionState, 24) + "]"
 	}
 	return name
+}
+
+// CreateWorkspace creates a new workspace at cwd (expanding leading "~/" against homeDir,
+// falling back to homeDir or focused pane CWD when empty) and refreshes the tree (DD-024).
+func (v *WorkspaceView) CreateWorkspace(cwd string) error {
+	if v.bridge == nil {
+		return nil
+	}
+	dir := expandHomePath(cwd, v.homeDir)
+	if dir == "" {
+		dir = v.homeDir
+		if dir == "" {
+			dir = v.focusedCWD()
+		}
+	}
+	if err := callJSON(v.bridge, "workspace.create", map[string]string{paramCWD: dir}, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.Refresh()
+}
+
+// expandHomePath expands a leading "~", "~/", or "~\\" against homeDir (cross-platform).
+func expandHomePath(raw, homeDir string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" || homeDir == "" {
+		return p
+	}
+	if p == "~" {
+		return homeDir
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		return filepath.Join(homeDir, p[2:])
+	}
+	return p
 }
 
 func hasTab(tabs []TabInfo, id string) bool {
