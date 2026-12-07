@@ -1214,6 +1214,47 @@ its matrix lists commands.
 - **Depends on:** T-BSK-03
 - **Done:** All local gates and 17/17 CI checks pass green.
 
+### [x] 2026-12-07 T-REC-01 · Recordings migration `0018`, SQLite store, and crash recovery
+- **What:** Add forward-only SQLite migration `0018_recordings.sql` (`recordings` table), `PrefixRecording = "rec"` in `internal/store/ids.go`, `internal/recordings/{domain,ports,adapters/recstore}` with CRUD and startup orphan finalization (`FinalizeOrphans`), and register the module in `.go-arch-lint.yml` (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-005
+- **Files:** `internal/store/migrations/0018_recordings.sql`, `internal/store/ids.go`, `internal/recordings/domain/recording.go`, `internal/recordings/ports/ports.go`, `internal/recordings/adapters/recstore/recstore.go`, `internal/recordings/adapters/recstore/recstore_test.go`, `.go-arch-lint.yml`
+- **Done:** `TestRecordingsStoreCRUDAndOrphanFinalization_REQ_REC_005` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-02 · Non-blocking bus recorder, asciicast v2 + agent JSONL writers, and streaming redaction
+- **What:** Implement `internal/recordings/service.go` subscribing to `bus.Bus` (PTY output/resize/exit + agent delta/tool/approval/block/turn events), writing `0600` asciicast v2 `.cast` with agent markers (`"m"`) and `.agent.jsonl`, scrubbing chunks via a 512-byte sliding-window ANSI-aware redactor, defaulting `capture_input=false`, and enforcing `max_bytes_per_recording` auto-stop (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-002, REQ-REC-005
+- **Files:** `internal/recordings/domain/redactor.go`, `internal/recordings/domain/format.go`, `internal/recordings/service.go`, `internal/recordings/service_test.go`
+- **Depends on:** T-REC-01
+- **Done:** `TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001` and `TestRecordingStreamingRedactionAndSizeCap_REQ_REC_002` pass with `-race`.
+
+### [x] 2026-12-07 T-REC-03 · Open-format exporters (`cast`, `markdown`, `jsonl`, `.tar.gz` `bundle`)
+- **What:** Implement redacted exporters for asciicast v2, chronological Markdown transcript, agent JSONL, and `.tar.gz` bundle with SHA-256 `manifest.json` (DD-031).
+- **REQ:** REQ-REC-003
+- **Files:** `internal/recordings/domain/export.go`, `internal/recordings/export.go`, `internal/recordings/export_test.go`
+- **Depends on:** T-REC-02
+- **Done:** `TestRecordingExportCastMarkdownJSONLBundle_REQ_REC_003` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-04 · `recording.*` JSON-RPC API, daemon wiring, and `umb record` CLI
+- **What:** Expose `recording.start|stop|pause|resume|list|get|export|delete` (`userOnly` on mutating/export methods) and `recording.state_changed` notification in `internal/api/recordings.go`, wire into `cmd/umbrald`, and add `umb record` CLI (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-002, REQ-REC-003
+- **Files:** `internal/api/recordings.go`, `internal/api/server.go`, `internal/api/recordings_test.go`, `cmd/umbrald/recordings.go`, `cmd/umbrald/main.go`, `cmd/umb/record.go`, `cmd/umb/main.go`, `cmd/umb/record_test.go`
+- **Depends on:** T-REC-03
+- **Done:** `TestRecordingRPCUserOnlyAndCLI_REQ_REC_003`, `task specs`, `task schema`, and `task arch` pass.
+
+### [x] 2026-12-07 T-REC-05 · Desktop live `● REC` button and Recordings manager dialog
+- **What:** Add typed `*desktop.Bridge` recording methods (`RecordingStart|Stop|Pause|Resume|List|Get|Export|Delete`), top-bar live `● REC` / `■ Stop` button with elapsed timer, and localized (`en`/`es`) Recordings manager dialog in `cmd/umbral-desktop/fyneapp` (DD-031).
+- **REQ:** REQ-REC-004
+- **Files:** `internal/desktop/recordings.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/recordings.go`, `cmd/umbral-desktop/fyneapp/recordings_test.go`, `cmd/umbral-desktop/fyneapp/status.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`
+- **Depends on:** T-REC-04
+- **Done:** `TestDesktopRecordingToggleAndManager_REQ_REC_004` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-06 · TUI `alt+r` / `/record` controls and live `[● REC]` indicator
+- **What:** Wire `recording.*` into `internal/tui/ports` and `internal/tui/adapters/daemon`, add `alt+r` / `/record start|stop|pause|resume|status` and live `[● REC MM:SS]` header badge in `internal/tui/recording.go` (DD-031).
+- **REQ:** REQ-REC-004
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/recording.go`, `internal/tui/recording_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-REC-04
+- **Done:** `TestTUIRecordingShortcutAndBadge_REQ_REC_004` passes with `-race`.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1268,6 +1309,11 @@ its matrix lists commands.
 | REQ-SKL-008 | T-BSK-02, T-BSK-04 | TestBuiltinSkillsOverlayToggleAndTaint_REQ_SKL_008 |
 | REQ-SKL-009 | T-BSK-03, T-BSK-04 | TestUmbSkillExportBuiltinsAndSlashSkill_REQ_SKL_009 |
 | REQ-SKL-010 | T-BSK-01, T-BSK-04 | TestEmbeddedUmbralBaseSkillsValidateCleanly_REQ_SKL_010 |
+| REQ-REC-001 | T-REC-01, T-REC-02, T-REC-04 | TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001 |
+| REQ-REC-002 | T-REC-02, T-REC-04 | TestRecordingStreamingRedactionAndSizeCap_REQ_REC_002 |
+| REQ-REC-003 | T-REC-03, T-REC-04 | TestRecordingExportCastMarkdownJSONLBundle_REQ_REC_003, TestRecordingRPCUserOnlyAndCLI_REQ_REC_003 |
+| REQ-REC-004 | T-REC-05, T-REC-06 | TestDesktopRecordingToggleAndManager_REQ_REC_004, TestTUIRecordingShortcutAndBadge_REQ_REC_004 |
+| REQ-REC-005 | T-REC-01, T-REC-02 | TestRecordingsStoreCRUDAndOrphanFinalization_REQ_REC_005 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

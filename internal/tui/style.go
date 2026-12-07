@@ -156,6 +156,9 @@ func (m *Model) renderStyledTabBar() string {
 	if m.agent.open {
 		right.WriteString(bgBar + fgGold + "agent " + sgrReset)
 	}
+	if badge := m.recordingBadgeText(); badge != "" {
+		right.WriteString(bgBar + sgrBold + fgRed + badge + " " + sgrReset)
+	}
 	if m.disconnected {
 		right.WriteString(bgBar + sgrBold + fgRed + "○ disconnected " + sgrReset)
 	} else {

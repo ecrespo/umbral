@@ -102,6 +102,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openAgentOverlay(m.openAboutView)
 		}
 
+	case keyAltR:
+		return m, m.toggleRecordingCmd()
+
 	case "alt+a":
 		// Only where there is a block to attach: elsewhere it is the shell's ESC a.
 		if m.showBlocks {

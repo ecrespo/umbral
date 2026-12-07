@@ -56,6 +56,8 @@ type StatusBar struct {
 	brand        *widget.Label
 	brandTrigger *brandTrigger
 	status       *widget.Label
+	recBtn       *widget.Button
+	recListBtn   *widget.Button
 	version      *widget.Label
 	root         fyne.CanvasObject
 }
@@ -73,8 +75,16 @@ func NewStatusBar(version string) *StatusBar {
 	brand := widget.NewLabelWithStyle("Umbral", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	trigger := newBrandTrigger(logo, brand)
 	status := widget.NewLabel("connecting…")
+
+	recBtn := widget.NewButton("● REC", nil)
+	recBtn.Importance = widget.LowImportance
+	recBtn.Hide()
+	recListBtn := widget.NewButton("Recordings", nil)
+	recListBtn.Importance = widget.LowImportance
+	recListBtn.Hide()
+
 	ver := widget.NewLabel(version)
-	row := container.NewHBox(sidebarBtn, trigger, widget.NewSeparator(), status, layout.NewSpacer(), ver)
+	row := container.NewHBox(sidebarBtn, trigger, widget.NewSeparator(), status, layout.NewSpacer(), recBtn, recListBtn, ver)
 	root := container.NewVBox(row, widget.NewSeparator())
 	return &StatusBar{
 		sidebarBtn:   sidebarBtn,
@@ -82,8 +92,44 @@ func NewStatusBar(version string) *StatusBar {
 		brand:        brand,
 		brandTrigger: trigger,
 		status:       status,
+		recBtn:       recBtn,
+		recListBtn:   recListBtn,
 		version:      ver,
 		root:         root,
+	}
+}
+
+// BindRecording wires the top-bar recording toggle and manager buttons (REQ-REC-004).
+func (s *StatusBar) BindRecording(onToggle, onList func()) {
+	if s.recBtn != nil {
+		s.recBtn.OnTapped = onToggle
+		s.recBtn.Show()
+	}
+	if s.recListBtn != nil {
+		s.recListBtn.OnTapped = onList
+		s.recListBtn.Show()
+	}
+}
+
+// RecordingButton returns the top-bar REC/Stop button (REQ-REC-004).
+func (s *StatusBar) RecordingButton() *widget.Button { return s.recBtn }
+
+// RecordingsListButton returns the top-bar Recordings manager button (REQ-REC-004).
+func (s *StatusBar) RecordingsListButton() *widget.Button { return s.recListBtn }
+
+// SetRecordingState updates the top-bar recording indicator label and visual emphasis.
+func (s *StatusBar) SetRecordingState(active bool, label, listLabel string) {
+	if s.recBtn != nil {
+		s.recBtn.SetText(label)
+		if active {
+			s.recBtn.Importance = widget.DangerImportance
+		} else {
+			s.recBtn.Importance = widget.LowImportance
+		}
+		s.recBtn.Refresh()
+	}
+	if s.recListBtn != nil && listLabel != "" {
+		s.recListBtn.SetText(listLabel)
 	}
 }
 

@@ -111,6 +111,8 @@ components:
   acpserver-service: { in: internal/acpserver }
   # Strictly local Git config versioning (T-CFG-01, DD-027).
   configver-service: { in: internal/configver }
+  # Terminal & agent session recording (T-REC-01..06, DD-031).
+  recordings-service: { in: internal/recordings }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -257,6 +259,10 @@ components:
   configver-domain:      { in: internal/configver/domain }
   configver-ports:       { in: internal/configver/ports }
   configver-adapters:    { in: internal/configver/adapters/** }
+  # Terminal & agent session recording (T-REC-01..06, DD-031).
+  recordings-domain:     { in: internal/recordings/domain }
+  recordings-ports:      { in: internal/recordings/ports }
+  recordings-adapters:   { in: internal/recordings/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -632,6 +638,9 @@ deps:
       # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
       - evals-ports
       - evals-domain
+      # recording.* (T-REC-04, DD-031): terminal & agent session recording.
+      - recordings-ports
+      - recordings-domain
       # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
       - triggers-ports
       - triggers-domain
@@ -896,6 +905,11 @@ deps:
       - configver-ports
       - configver-adapters
       - configver-domain
+      # Terminal & agent session recording (T-REC-01..06, DD-031).
+      - recordings-service
+      - recordings-ports
+      - recordings-adapters
+      - recordings-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1384,4 +1398,33 @@ deps:
       - configver-service
       - configver-ports
       - configver-domain
+      - security-domain
+
+  # --- Terminal & agent session recording (T-REC-01..06, DD-031) --------------
+  recordings-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - recordings-domain
+      - security-domain
+  recordings-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - recordings-domain
+  recordings-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - store
+      - recordings-ports
+      - recordings-domain
+  recordings-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - recordings-ports
+      - recordings-domain
+      - sessions-ports
+      - sessions-domain
+      - agents-ports
+      - agents-domain
       - security-domain

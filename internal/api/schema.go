@@ -214,6 +214,7 @@ var notificationShapes = map[string]any{
 	"workspace.closed":          Workspace{},
 	"workspace.focused":         Workspace{},
 	"workspace.context_changed": workspaceContextChangedPayload{},
+	"recording.state_changed":   recordingStateChangedPayload{},
 	"tab.created":               Tab{},
 	"tab.closed":                Tab{},
 	"tab.focused":               Tab{},

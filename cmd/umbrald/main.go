@@ -561,6 +561,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return exitCantCreate
 	}
 
+	// Synchronized terminal & agent session recording (T-REC-01..04, DD-031).
+	recService, err := newRecordings(ctx, db, eventBus, activeRules.Redact, logger)
+	if err != nil {
+		logger.Error("cannot build the recordings service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	defer recService.Close(ctx)
+
 	// The worktree engine (T-F2-02), its missing worktrees marked before the runtime can run a
 	// turn in one (REQ-WT-006).
 	worktreeEngine := newWorktrees(ctx, db, time.Duration(settings.WorktreeCommitTimeoutS)*time.Second, logger)
@@ -769,6 +777,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Blocks:           blockReader,
 		Workspaces:       workspaceService,
 		WorkspaceContext: newWorkspaceContextAPI(db, settingsPath, *dbPath, socket),
+		Recordings:       recService,
 		Integrations:     paneStates,
 		Notifications:    notifications,
 		Agents:           detector,

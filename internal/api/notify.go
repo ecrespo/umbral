@@ -12,6 +12,7 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
+	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 
@@ -70,6 +71,7 @@ var dispatchedKinds = []bus.Kind{
 	agentsports.KindThreadPlanUpdated,
 	ctxports.KindSkillChanged,
 	plgports.KindPluginChanged,
+	recports.KindRecordingStateChanged,
 	mcpports.KindServerState,
 	intports.KindPaneStateChanged,
 	secports.KindRuleUpdateRejected,
@@ -191,6 +193,17 @@ func toNotification(event bus.Event) (string, any) {
 		return "skill.changed", skillChangedPayload{Name: e.Name, Change: e.Change}
 	case plgports.PluginChanged:
 		return "plugin.changed", pluginChangedPayload{Name: e.Name, Change: e.Change}
+	case recports.StateChanged:
+		return "recording.state_changed", recordingStateChangedPayload{
+			RecordingID:  e.RecordingID,
+			State:        string(e.State),
+			Kind:         string(e.Kind),
+			SessionID:    e.SessionID,
+			ThreadID:     e.ThreadID,
+			DurationMS:   e.DurationMS,
+			BytesWritten: e.BytesWritten,
+			Deleted:      e.Deleted,
+		}
 	case agentsports.ThreadStalled:
 		return "thread.stalled", threadStalledPayload{ThreadID: e.ThreadID, TurnID: e.TurnID, IdleMS: e.IdleMS, LastEvent: e.LastEvent}
 	case agentsports.ThreadPlanUpdated:

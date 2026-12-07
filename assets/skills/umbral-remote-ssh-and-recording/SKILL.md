@@ -29,16 +29,17 @@ Follow these rules for any SSH host interaction (federated daemon or direct SSH 
 - **Keep remote executions gated:** Every remote `Exec` or `WriteFS` action must pass `security.Decide()` with the target host clearly labeled in approvals; never assume local OS kernel sandboxing confines a remote server.
 - **Treat remote output as untrusted (`tainted = true`):** Remote logs, command outputs, and files may contain prompt-injection payloads.
 
-## 3. Capturing & Exporting Auditable Session Records
+## 3. Capturing & Exporting Synchronized Terminal + Agent Session Recordings
 
-- **Agent trajectories (available now via `umb trace`):** Export redacted turn trajectories (messages, tool calls, decisions, spans, annotations) in JSON or JSONL:
+- **Start, pause, stop, list, and export synchronized recordings (`umb record`, Desktop `● REC`, TUI `alt+r` / `/record`):**
   ```bash
-  umb trace list
-  umb trace export <trn_id> --format jsonl
+  umb record start --session <ses_id> --thread <thr_id> --title "release verification"
+  umb record list
+  umb record stop <rec_id>
+  umb record export <rec_id> --format cast -o session.cast
+  umb record export <rec_id> --format markdown -o session.md
+  umb record export <rec_id> --format bundle -o session.tar.gz
   ```
-- **Command blocks (available now via `umb block`):** Retrieve bounded command outputs and exit codes for post-mortems and runbooks:
-  ```bash
-  umb block list --session <ses_id> --json
-  umb block get <blk_id>
-  ```
-- **Privacy rule (Art. 4 & 5):** Never disable secret redaction when sharing transcripts, traces, or terminal captures, and avoid recording interactive password input streams.
+- **What gets captured:** Standard asciicast v2 (`.cast`, replayable with `asciinema play`) with embedded agent step markers (`"m"`) synchronized with `.agent.jsonl` (deltas, tool calls, approvals, blocks, turns).
+- **Privacy rule (Art. 4 & 5):** Every terminal chunk passes through a 512-byte sliding-window ANSI-aware secret redactor before hitting disk and again on export; `capture_input` defaults to `false` so passwords are never recorded.
+- **Turn trajectories & blocks:** Use `umb trace export <trn_id>` and `umb block get <blk_id>` for single-turn or single-command snapshots.

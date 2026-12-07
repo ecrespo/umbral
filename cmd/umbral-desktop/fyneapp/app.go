@@ -46,6 +46,12 @@ type Shell struct {
 	aboutDialog    dialog.Dialog
 	aboutContent   fyne.CanvasObject
 	aboutOpen      bool
+	recBridge      BridgeClient
+	recHomeDir     string
+	activeRecID    string
+	activeRecStart int64
+	recDialog      dialog.Dialog
+	recDialogOpen  bool
 	theme          *UmbralTheme
 	i18n           *Translator
 	prefs          desktop.Prefs
@@ -265,6 +271,12 @@ func NewShellWindow(a fyne.App, version string) (fyne.Window, *Shell) {
 
 // MountWorkspace wires the 3-column workspace shell (sidebar | split panes | side panel) to bridge.
 func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir string) {
+	s.recBridge = bridge
+	s.recHomeDir = homeDir
+	if s.status != nil {
+		s.status.BindRecording(func() { _ = s.ToggleRecording() }, s.ShowRecordingsDialog)
+		s.syncRecordingChrome()
+	}
 	ws := NewWorkspaceView(bridge, s.status, homeDir)
 	tv := NewThreadsView(bridge, s.status)
 	av := NewApprovalsView(bridge, s.status)
@@ -317,6 +329,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = sv.Refresh()
 		case "workspace.context_changed":
 			tv.HandleWorkspaceContextChanged(params)
+		case "recording.state_changed":
+			s.HandleRecordingStateChanged(params)
 		}
 	})
 
