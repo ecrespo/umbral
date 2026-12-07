@@ -1132,7 +1132,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-02
 - **Done:** `TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011` proves approved folders allow writes in `auto-edit`, unapproved folders still ask, protected/`.git` paths always ask, and `run_command(cwd=...)` operates across multiple repos in one thread.
 
-### [ ] T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
+### [x] 2026-12-06 T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
 - **What:** Gather bounded `<workspace_roots>` metadata (path, write-approval badge, git branch/dirty status, detected `go.mod`/`package.json`/`pyproject.toml`/`Cargo.toml`) and workspace-attached files into turn context (DD-028).
 - **REQ:** REQ-CTX-006
 - **Files:** `internal/context/domain/`, `internal/context/adapters/local/`, `internal/agents/turn.go`

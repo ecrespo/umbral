@@ -339,6 +339,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 			return err
 		}
 	}
+	t.gatherWorkspacePromptContext(ctx, &in)
 	t.system, err = ctxdomain.RenderSystem(in)
 	return err
 }
