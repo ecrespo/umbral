@@ -134,6 +134,12 @@ type agentPanel struct {
 	extensions *extensionsView
 	// usage is the open Token Usage & Cost overlay (alt+u), nil when closed (usage.go).
 	usage *usageView
+	// contextPicker is the open Add Context overlay (ctrl+a), nil when closed (context_picker.go).
+	contextPicker *contextPickerView
+	// workspaceContext holds persistent folders, files, and images attached to the focused workspace.
+	workspaceContext []ports.WorkspaceContextItem
+	// pendingAttachments holds per-message file, image, or block attachments queued via ctrl+a.
+	pendingAttachments []ports.Attachment
 }
 
 type outgoing struct {
@@ -334,8 +340,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.usage != nil {
 		return m.handleUsageKey(msg)
 	}
+	if a.contextPicker != nil {
+		return m.handleContextPickerKey(msg)
+	}
 
 	switch key {
+	case keyCtrlA:
+		return m.openContextPicker()
 	case keyAltE:
 		return m.openExtensionsView()
 	case keyAltM:
@@ -382,7 +393,7 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			a.cursor++
 		}
 		return nil
-	case "home", "ctrl+a":
+	case "home":
 		a.cursor = 0
 		return nil
 	case "end", "ctrl+e":
@@ -527,7 +538,12 @@ func (m *Model) sendInput() tea.Cmd {
 		m.status = "a turn is running: wait for it, or ctrl+c to stop it"
 		return nil
 	}
-	out := outgoing{text: text, attachments: parseAttachments(text)}
+	atts := parseAttachments(text)
+	if len(a.pendingAttachments) > 0 {
+		atts = append(atts, a.pendingAttachments...)
+		a.pendingAttachments = nil
+	}
+	out := outgoing{text: text, attachments: atts}
 	if len(a.promptHistory) == 0 || a.promptHistory[len(a.promptHistory)-1] != text {
 		a.promptHistory = append(a.promptHistory, text)
 	}
@@ -547,6 +563,14 @@ func (m *Model) sendInput() tea.Cmd {
 	cwd := ""
 	if p := m.focusedPane(); p != nil {
 		cwd = p.cwd
+	}
+	if cwd == "" {
+		for _, it := range a.workspaceContext {
+			if it.Kind == ctxPickKindFolder && it.Path != "" {
+				cwd = it.Path
+				break
+			}
+		}
 	}
 	return m.createThreadCmd(cwd, a.workspace)
 }
@@ -950,7 +974,9 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 		return m.loadThreadsCmd()
 
 	case ports.EventAttentionChanged, ports.EventWorkspaceFocused:
-		return m.loadThreadsCmd()
+		return tea.Batch(m.loadThreadsCmd(), m.loadWorkspaceContextCmd())
+	case ports.EventWorkspaceContextChanged:
+		return m.loadWorkspaceContextCmd()
 
 	case ports.EventTurnFinished:
 		// A turn that ended leaves nothing of its own to answer: a cancel expires what was
@@ -1254,6 +1280,9 @@ func (m *Model) renderAgentPanel(height int) []string {
 		keys = wrap(hint, width)
 	}
 	input := []string{strings.Repeat("─", width)}
+	if chips := m.contextChipLines(width); len(chips) > 0 {
+		input = append(input, chips...)
+	}
 	if a.mode {
 		a.clampCursor()
 		line := "> " + string(a.input)
@@ -1308,6 +1337,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderExtensionsLines(width, room)
 	case a.usage != nil:
 		body = m.renderUsageLines(width, room)
+	case a.contextPicker != nil:
+		body = m.renderContextPickerLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

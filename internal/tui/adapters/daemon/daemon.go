@@ -892,6 +892,11 @@ func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 	return list, nil
 }
 
+const (
+	paramPath        = "path"
+	paramWorkspaceID = "workspace_id"
+)
+
 // InspectSkill inspects a local skill package before installation (`skill.inspect`, API Spec §5.42).
 func (d *Daemon) InspectSkill(ctx context.Context, path string) (ports.SkillManifest, error) {
 	var out struct {
@@ -904,7 +909,7 @@ func (d *Daemon) InspectSkill(ctx context.Context, path string) (ports.SkillMani
 			Path string `json:"path"`
 		} `json:"files"`
 	}
-	if err := d.current().Call(ctx, "skill.inspect", map[string]any{"path": path}, &out); err != nil {
+	if err := d.current().Call(ctx, "skill.inspect", map[string]any{paramPath: path}, &out); err != nil {
 		return ports.SkillManifest{}, err
 	}
 	files := make([]string, 0, len(out.Files))
@@ -924,7 +929,7 @@ func (d *Daemon) InspectSkill(ctx context.Context, path string) (ports.SkillMani
 // InstallSkill installs an inspected skill pinned to expectedSHA256 (`skill.install`, API Spec §5.42).
 func (d *Daemon) InstallSkill(ctx context.Context, path, expectedSHA256 string, replace bool) error {
 	params := map[string]any{
-		"path":            path,
+		paramPath:         path,
 		"expected_sha256": expectedSHA256,
 	}
 	if replace {
@@ -1246,6 +1251,9 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 		// again either way.
 		return ports.Event{Kind: ports.EventWorkspaceFocused}, true
 
+	case "workspace.context_changed":
+		return ports.Event{Kind: ports.EventWorkspaceContextChanged}, true
+
 	case "skill.changed":
 		return ports.Event{Kind: ports.EventSkillChanged}, true
 
@@ -1280,3 +1288,110 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 
 // epochMS converts the API's UTC epoch milliseconds (Art. 6) into a time.
 func epochMS(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
+
+type wireWorkspaceContextItem struct {
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
+	Kind          string `json:"kind"`
+	Path          string `json:"path"`
+	Label         string `json:"label"`
+	MimeType      string `json:"mime_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+	WriteApproved bool   `json:"write_approved"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+func (w wireWorkspaceContextItem) toPort() ports.WorkspaceContextItem {
+	return ports.WorkspaceContextItem{
+		ID:            w.ID,
+		WorkspaceID:   w.WorkspaceID,
+		Kind:          w.Kind,
+		Path:          w.Path,
+		Label:         w.Label,
+		MimeType:      w.MimeType,
+		SizeBytes:     w.SizeBytes,
+		WriteApproved: w.WriteApproved,
+		CreatedAt:     w.CreatedAt,
+	}
+}
+
+// WorkspaceContextList implements ports.WorkspaceContextManager.
+func (d *Daemon) WorkspaceContextList(ctx context.Context, workspaceID string) ([]ports.WorkspaceContextItem, error) {
+	var out struct {
+		Items []wireWorkspaceContextItem `json:"items"`
+	}
+	if err := d.current().Call(ctx, "workspace.context.list", map[string]any{paramWorkspaceID: workspaceID}, &out); err != nil {
+		return nil, notImplementedIsEmpty(err)
+	}
+	res := make([]ports.WorkspaceContextItem, len(out.Items))
+	for i, it := range out.Items {
+		res[i] = it.toPort()
+	}
+	return res, nil
+}
+
+// WorkspaceContextAdd implements ports.WorkspaceContextManager.
+func (d *Daemon) WorkspaceContextAdd(ctx context.Context, workspaceID, kind, path, label string, writeApproved bool) (ports.WorkspaceContextItem, error) {
+	params := map[string]any{
+		paramWorkspaceID: workspaceID,
+		"kind":           kind,
+		paramPath:        path,
+	}
+	if label != "" {
+		params["label"] = label
+	}
+	if writeApproved {
+		params["write_approved"] = true
+	}
+	var out struct {
+		Item wireWorkspaceContextItem `json:"item"`
+	}
+	if err := d.current().Call(ctx, "workspace.context.add", params, &out); err != nil {
+		return ports.WorkspaceContextItem{}, err
+	}
+	return out.Item.toPort(), nil
+}
+
+// WorkspaceContextRemove implements ports.WorkspaceContextManager.
+func (d *Daemon) WorkspaceContextRemove(ctx context.Context, workspaceID, id string) (bool, error) {
+	var out struct {
+		Removed bool `json:"removed"`
+	}
+	if err := d.current().Call(ctx, "workspace.context.remove", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+	}, &out); err != nil {
+		return false, err
+	}
+	return out.Removed, nil
+}
+
+// WorkspaceContextClear implements ports.WorkspaceContextManager.
+func (d *Daemon) WorkspaceContextClear(ctx context.Context, workspaceID, kind string) (int, error) {
+	params := map[string]any{paramWorkspaceID: workspaceID}
+	if kind != "" {
+		params["kind"] = kind
+	}
+	var out struct {
+		RemovedCount int `json:"removed_count"`
+	}
+	if err := d.current().Call(ctx, "workspace.context.clear", params, &out); err != nil {
+		return 0, err
+	}
+	return out.RemovedCount, nil
+}
+
+// WorkspaceContextSetWriteApproved implements ports.WorkspaceContextManager.
+func (d *Daemon) WorkspaceContextSetWriteApproved(ctx context.Context, workspaceID, id string, approved bool) (ports.WorkspaceContextItem, error) {
+	var out struct {
+		Item wireWorkspaceContextItem `json:"item"`
+	}
+	if err := d.current().Call(ctx, "workspace.context.set_write_approved", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+		"write_approved": approved,
+	}, &out); err != nil {
+		return ports.WorkspaceContextItem{}, err
+	}
+	return out.Item.toPort(), nil
+}
