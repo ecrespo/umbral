@@ -544,6 +544,28 @@ type WorkspaceContextManager interface {
 	WorkspaceContextSetWriteApproved(ctx context.Context, workspaceID, id string, approved bool) (WorkspaceContextItem, error)
 }
 
+// Recording describes a terminal/agent session recording (`recording.*`, REQ-REC-004).
+type Recording struct {
+	ID             string
+	Kind           string
+	SessionID      string
+	ThreadID       string
+	Title          string
+	State          string
+	DurationMS     int64
+	BytesWritten   int64
+	RedactionCount int64
+}
+
+// RecordingManager is an optional daemon port for session recording controls in the TUI (REQ-REC-004).
+type RecordingManager interface {
+	RecordingStart(ctx context.Context, sessionID, threadID, workspaceID, title string) (Recording, error)
+	RecordingStop(ctx context.Context, recordingID string) (Recording, error)
+	RecordingPause(ctx context.Context, recordingID string) (Recording, error)
+	RecordingResume(ctx context.Context, recordingID string) (Recording, error)
+	RecordingList(ctx context.Context) ([]Recording, error)
+}
+
 // TraceDetail is the full trace inspected in the TUI.
 type TraceDetail struct {
 	Turn        TraceTurn

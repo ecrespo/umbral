@@ -1906,6 +1906,19 @@ A newly added `folder` defaults to `write_approved: false` (read-only) so the us
 - `workspace.context.clear` params: `{workspace_id, kind?}` (`userOnly`). **Result:** `{removed_count: int}`. Emits `workspace.context_changed`.
 - `workspace.context.set_write_approved` params: `{workspace_id, id, write_approved}` (`userOnly`, valid only for `kind == "folder"`). **Result:** `{item: WorkspaceContextItem}`. Emits `workspace.context_changed`.
 
+### 5.56 `recording.start`, `recording.stop`, `recording.pause`, `recording.resume`, `recording.list`, `recording.get`, `recording.export`, `recording.delete` — REQ-REC-001, REQ-REC-002, REQ-REC-003, REQ-REC-005
+
+Controls synchronized terminal (asciicast v2 `.cast`) and agent (`.agent.jsonl`) session recordings (`recordings` table, migration `0018`, delta `2026-12-session-recording`). `cli`, `tui`, and `desktop` may call all eight methods; the six mutating/export methods (`start`, `stop`, `pause`, `resume`, `export`, `delete`) are `userOnly` (§2).
+
+- `recording.start` params: `{kind?, session_id?, thread_id?, workspace_id?, title?, cols?, rows?, capture_input?}` (`userOnly`; `kind` defaults to `"combined"` when both `session_id` and `thread_id` are set, else `"terminal"` or `"agent"`; `capture_input` defaults to `false`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.stop` params: `{recording_id}` (`userOnly`). Flushes buffers and finalizes duration. **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.pause` params: `{recording_id}` (`userOnly`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.resume` params: `{recording_id}` (`userOnly`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.list` params: `{state?, session_id?, thread_id?, limit?}`. **Result:** `{items: [Recording]}`.
+- `recording.get` params: `{recording_id}`. **Result:** `{recording: Recording}`.
+- `recording.export` params: `{recording_id, format, output_path?}` (`userOnly`; `format` is `"cast"`, `"markdown"`, `"jsonl"`, or `"bundle"`). Redacts content on export; returns inline `content` for text formats when `output_path` is empty, or writes atomically to `output_path` and returns `output_path`, `bytes`, and `sha256`. **Result:** `{recording_id, format, output_path?, content?, bytes, sha256}`.
+- `recording.delete` params: `{recording_id}` (`userOnly`). Removes the DB row and on-disk `.cast`/`.agent.jsonl` files. **Result:** `{deleted: bool}`. Emits `recording.state_changed`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1930,6 +1943,7 @@ A newly added `folder` defaults to `write_approved: false` (read-only) so the us
 | `remote.state_changed` | `{name, state, last_error}`: a remote host's link changed (§5.44) | REQ-RMT-002 |
 | `workspace.created` / `.updated` / `.closed` / `.focused` | `Workspace` | REQ-WS-001, REQ-WS-006 |
 | `workspace.context_changed` | `{workspace_id, action, item?, id?, removed_count?}` — emitted whenever workspace-level folders, files, or images are added, removed, cleared, or have `write_approved` toggled (§5.55) | REQ-WS-009, REQ-WS-010 |
+| `recording.state_changed` | `{recording_id, state, kind, session_id?, thread_id?, duration_ms, bytes_written}` — emitted when a session recording starts, pauses, resumes, stops, auto-stops at size cap, or is deleted (§5.56) | REQ-REC-001, REQ-REC-004 |
 | `tab.created` / `.closed` / `.focused` | `Tab` | REQ-WS-001 |
 | `pane.created` / `.updated` / `.closed` / `.focused` | `Pane` — `.updated` also after a written `pane.report_metadata` (§5.32) and when `detected_agent` changes (§5.39) | REQ-WS-003, REQ-INT-004, REQ-XAG-001 |
 | `pane.moved` | `{pane, previous_pane_id, previous_workspace_id, layout}` | REQ-WS-007 |

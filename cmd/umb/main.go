@@ -129,6 +129,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdBackground(ctx, args[1:], out, errOut), out, stderr)
 	case "acp":
 		return finish(cmdACP(ctx, args[1:], stdin, out, errOut), out, stderr)
+	case "record":
+		return finish(cmdRecord(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "about":
@@ -161,6 +163,8 @@ Usage:
                                  raise or lower it for new connections, e.g. 8MiB
   umb usage [--period today|7d|30d|all] [--json]
   umb about [--json]             application metadata, license, copyright and contact (REQ-CLI-011)
+  umb record start|stop|list|export
+                                 record terminal & agent sessions with secret redaction (REQ-REC-001)
                                  token usage and cost by provider and model (REQ-OBS-006)
   umb notify TITLE --source S [--body B] [--sound none|done|request]
                                  show the user a notification (REQ-NTF-001)

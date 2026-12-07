@@ -49,6 +49,8 @@ type fakeBridge struct {
 	cfgRollbackFn     func(string) error
 	wsCtxItems        []desktop.WorkspaceContextItemView
 	wsCtxSeq          int
+	recItems          []desktop.RecordingView
+	recSeq            int
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -456,6 +458,91 @@ func (f *fakeBridge) WorkspaceContextSetWriteApproved(workspaceID, id string, ap
 		}
 	}
 	return desktop.WorkspaceContextItemView{}, fmt.Errorf("not found: %s", id)
+}
+
+func (f *fakeBridge) RecordingStart(sessionID, threadID, workspaceID, title string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recSeq++
+	r := desktop.RecordingView{
+		ID:          fmt.Sprintf("rec_fake_%d", f.recSeq),
+		Kind:        "combined",
+		SessionID:   sessionID,
+		ThreadID:    threadID,
+		WorkspaceID: workspaceID,
+		Title:       title,
+		State:       "recording",
+		DurationMS:  1200,
+	}
+	f.recItems = append(f.recItems, r)
+	return r, nil
+}
+
+func (f *fakeBridge) RecordingStop(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "stopped"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingPause(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "paused"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingResume(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "recording"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingList() ([]desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.RecordingView, len(f.recItems))
+	copy(out, f.recItems)
+	return out, nil
+}
+
+func (f *fakeBridge) RecordingExport(recordingID, format, outputPath string) (desktop.RecordingExportView, error) {
+	return desktop.RecordingExportView{
+		RecordingID: recordingID,
+		Format:      format,
+		OutputPath:  outputPath,
+		Content:     "# recording\n",
+		Bytes:       12,
+		SHA256:      "abc",
+	}, nil
+}
+
+func (f *fakeBridge) RecordingDelete(recordingID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems = append(f.recItems[:i], f.recItems[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("not found: %s", recordingID)
 }
 
 func (f *fakeBridge) callCount(method string) int {

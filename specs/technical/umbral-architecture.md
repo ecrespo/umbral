@@ -724,6 +724,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Gives Umbral's own agent out-of-the-box procedural mastery of Umbral's CLI, multi-root workspaces, safety/worktrees/sandbox, MCP/ACP/WASM/triggers/evals, and remote SSH/recording workflows, while shipping portable standard `SKILL.md` packages usable by external agents (Antigravity, Claude Code, Codex, OpenCode) with zero SQLite migrations and tamper-proof embedded storage.
 - **Consequence:** Zero SQLite schema migrations; optional `origin` field added to API §4 `Skill` (`omitempty`, backward-compatible).
 
+#### DD-031 · Terminal & Agent Session Recording (`2026-12-session-recording`)
+- **Decision:** Add hexagonal module `internal/recordings/{domain,ports,adapters/recstore}` + `internal/recordings/service.go` (registered in `.go-arch-lint.yml`) backed by forward-only SQLite migration `0018_recordings.sql` (`recordings` table, `rec_` ULID prefix) and `0600` files under `$XDG_DATA_HOME/umbral/recordings/`. Capture PTY output/resize/exit and agent delta/tool/approval/block/turn events through a buffered `bus.Bus` subscription (never blocking PTY I/O). Write standard asciicast v2 (`.cast`) with agent step markers (`"m"`) alongside correlated `.agent.jsonl` timelines. Run every chunk through a 512-byte sliding-window ANSI-aware streaming redactor before writing to disk and again on export; keep `capture_input = false` by default and auto-stop cleanly at `max_bytes_per_recording` (100 MiB default). Export open formats (`cast`, `markdown`, `jsonl`, `.tar.gz` `bundle` with SHA-256 manifest) via `userOnly` `recording.*` JSON-RPC methods, `umb record`, Fyne Desktop `● REC`, and TUI `alt+r` / `/record`.
+- **Rationale:** Provides reproducible, lock-in-free recordings of both terminal sessions and agent reasoning/tool execution for debugging, demos, post-mortems, and audits while preserving Art. 4/5 secret redaction and non-blocking terminal latency.
+- **Consequence:** Additive migration `0018_recordings.sql`; crash recovery at daemon startup finalizes any orphaned `recording`/`paused` rows.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure

@@ -53,6 +53,13 @@ type BridgeClient interface {
 	WorkspaceContextRemove(workspaceID, id string) (bool, error)
 	WorkspaceContextClear(workspaceID, kind string) (int, error)
 	WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (desktop.WorkspaceContextItemView, error)
+	RecordingStart(sessionID, threadID, workspaceID, title string) (desktop.RecordingView, error)
+	RecordingStop(recordingID string) (desktop.RecordingView, error)
+	RecordingPause(recordingID string) (desktop.RecordingView, error)
+	RecordingResume(recordingID string) (desktop.RecordingView, error)
+	RecordingList() ([]desktop.RecordingView, error)
+	RecordingExport(recordingID, format, outputPath string) (desktop.RecordingExportView, error)
+	RecordingDelete(recordingID string) error
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

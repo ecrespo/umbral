@@ -292,6 +292,16 @@ Delta `2026-12-about-and-appinfo` (`T-ABT-01`, `T-ABT-02`).
 - **REQ-TUI-007** · MUST · event — WHEN the user presses `alt+i` or submits `/about` in `umbral-tui`, THE SYSTEM SHALL open an About overlay sourced from `internal/appinfo` displaying the Umbral banner, version/commit, copyright, `Apache-2.0` license, developer, and contact links, dismissible via `Esc` or `q`.
 - **REQ-CLI-011** · MUST · event — WHEN the user runs `umb about [--json]`, THE SYSTEM SHALL print canonical application metadata (name, version, commit, copyright, license, developer, contact, repository) from `internal/appinfo` in human-readable text or JSON without changing `umb version`'s single-line version output contract.
 
+### 6.17 Terminal & agent session recording (REC) — Hardening
+
+Delta `2026-12-session-recording` (`T-REC-01` … `T-REC-06`).
+
+- **REQ-REC-001** · MUST · event — WHEN the user starts a session recording (`recording.start`, Desktop `REC`, TUI `alt+r`, or `umb record start`), THE SYSTEM SHALL persist a `rec_`-prefixed row in `recordings` (migration `0018`) and capture timestamped PTY output/resize/marker frames into an asciicast v2 (`.cast`, mode `0600`) file and/or correlated agent turn/tool/approval/block events into `.agent.jsonl` via non-blocking bus subscription without stalling PTY rendering.
+- **REQ-REC-002** · MUST · ubiquitous — THE SYSTEM SHALL scrub every recorded terminal chunk (with chunk-boundary overlap and ANSI SGR awareness) and every agent timeline event through the active `security.Redactor` before writing to disk and on export, SHALL default `capture_input` to `false` so interactive passwords are never recorded, SHALL enforce `max_bytes_per_recording` (default 100 MiB) with clean auto-stop, and SHALL mark all mutating `recording.*` RPCs as `userOnly` (Art. 4, 5, 7).
+- **REQ-REC-003** · MUST · event — WHEN the user exports a recording (`recording.export` or `umb record export`), THE SYSTEM SHALL produce valid `cast` (asciicast v2), `markdown` (chronological agent + terminal summary), `jsonl`, or `.tar.gz` `bundle` (including `.cast`, `.agent.jsonl`, `transcript.md`, and SHA-256 `manifest.json`) output verified free of raw secrets (Art. 8).
+- **REQ-REC-004** · MUST · event — WHEN a recording is active, `umbral-desktop` and `umbral-tui` SHALL display a live recording indicator with elapsed duration and provide start/stop/pause/resume/list/export/delete controls backed by typed daemon ports (`userOnly: true`).
+- **REQ-REC-005** · MUST · unwanted — IF `umbrald` restarts or a recorded terminal session exits while a recording is active or paused, THEN THE SYSTEM SHALL cleanly finalize the recording (`state = stopped`, `ended_at`, `duration_ms`) and flush open buffers so no recording stays stuck in `recording` state or leaves truncated JSONL/cast lines.
+
 ## 7. Non-functional requirements
 
 | ID | Requirement | Target |

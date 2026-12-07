@@ -210,6 +210,10 @@ func (s *Server) registry() map[string]method {
 		m.available = hasWorkspaceContext
 		table[name] = m
 	}
+	for name, m := range recordingMethods() {
+		m.available = hasRecordings
+		table[name] = m
+	}
 	return table
 }
 

@@ -17,6 +17,7 @@ import (
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 	ntfports "github.com/ecrespo/umbral/internal/notify/ports"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
+	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
@@ -175,6 +176,8 @@ type Config struct {
 	// WorkspaceContext serves workspace.context.list|add|remove|clear|set_write_approved
 	// for persistent multi-root folders, files, and images (REQ-WS-009, REQ-WS-010).
 	WorkspaceContext WorkspaceContextService
+	// Recordings serves recording.start|stop|pause|resume|list|get|export|delete (DD-031).
+	Recordings recports.Service
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService

@@ -352,6 +352,8 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case keyAltI:
 		return m.openAboutView()
+	case keyAltR:
+		return m.toggleRecordingCmd()
 	case keyCtrlA:
 		return m.openContextPicker()
 	case keyAltE:
@@ -545,6 +547,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openAboutView()
+	}
+	if text == "/record" || strings.HasPrefix(text, "/record ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleRecordSlashCommand(strings.TrimPrefix(text, "/record"))
 	}
 	if rest, ok := strings.CutPrefix(text, "/skill "); ok {
 		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)

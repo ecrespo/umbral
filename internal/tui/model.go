@@ -80,6 +80,10 @@ type Model struct {
 	// empty one.
 	disconnected bool
 
+	// activeRecID / activeRecState track live session recording state (recording.go, REQ-REC-004).
+	activeRecID    string
+	activeRecState string
+
 	quitting bool
 }
 
@@ -299,6 +303,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case usageLoadedMsg:
 		m.usageLoaded(msg)
+	case recordingUpdatedMsg:
+		m.recordingUpdated(msg)
 		return m, nil
 
 	case wsContextLoadedMsg:
@@ -725,7 +731,7 @@ func (m *Model) renderStatus() string {
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "f2/ctrl+space agent · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · alt+i about · " +
+	return "f2/ctrl+space agent · alt+r rec · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · alt+i about · " +
 		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
 }
 
