@@ -14,6 +14,7 @@ import (
 	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	"github.com/ecrespo/umbral/internal/config"
+	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	wtdomain "github.com/ecrespo/umbral/internal/worktrees/domain"
 
@@ -475,8 +476,15 @@ type sendAttachment struct {
 	Truncated bool    `json:"truncated" api:"optional"`
 }
 
-// kindStdin is the one attachment kind that carries its data (REQ-CLI-001).
-const kindStdin = "stdin"
+// kindStdin and kindImage are the attachment kinds that may carry inline data_b64.
+const (
+	kindStdin = "stdin"
+	kindImage = "image"
+
+	issueUnsupported = "unsupported"
+	issueTooLarge    = "too_large"
+	issueInvalid     = "invalid"
+)
 
 type sendParams struct {
 	ThreadID    string           `json:"thread_id"`
@@ -589,12 +597,54 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 	}
 	refs := make([]agentsports.AttachmentRef, 0, len(in))
 	stdin := false
+	imageCount := 0
+	var imageTotalBytes int64
 	for i, a := range in {
 		field := fmt.Sprintf("attachments[%d]", i)
+		if a.Kind == kindImage {
+			imageCount++
+			if imageCount > ctxdomain.MaxTurnImages {
+				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d images", ctxdomain.MaxTurnImages),
+					ErrorField{Field: field, Issue: "too_many"})
+			}
+			if a.Truncated {
+				return nil, ValidationError("an image attachment cannot be truncated", ErrorField{Field: field, Issue: issueUnsupported})
+			}
+			if a.DataB64 != nil {
+				if base64.StdEncoding.DecodedLen(len(*a.DataB64)) > ctxdomain.MaxImageBytes+2 {
+					return nil, ValidationError(fmt.Sprintf("image is over %d bytes", ctxdomain.MaxImageBytes),
+						ErrorField{Field: field, Issue: issueTooLarge})
+				}
+				data, err := base64.StdEncoding.DecodeString(*a.DataB64)
+				if err != nil {
+					return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
+				}
+				mime, err := ctxdomain.SniffImageMIME(data)
+				if err != nil {
+					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: "unsupported_image"})
+				}
+				imageTotalBytes += int64(len(data))
+				if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
+					return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+						ErrorField{Field: field, Issue: issueTooLarge})
+				}
+				refLabel := a.Ref
+				if refLabel == "" {
+					refLabel = "image"
+				}
+				refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: refLabel, Data: data, MimeType: mime})
+				continue
+			}
+			if a.Ref == "" {
+				return nil, ValidationError("an image attachment needs ref or data_b64", ErrorField{Field: field, Issue: issueUnsupported})
+			}
+			refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: a.Ref})
+			continue
+		}
 		if a.Kind != kindStdin {
 			if a.DataB64 != nil || a.Truncated || a.Ref == "" {
-				return nil, ValidationError("only a stdin attachment carries data; any other needs a ref",
-					ErrorField{Field: field, Issue: "unsupported"})
+				return nil, ValidationError("only stdin and image attachments carry data; any other needs a ref",
+					ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
 			continue
@@ -603,17 +653,17 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 		case stdin:
 			return nil, ValidationError("a message has at most one stdin attachment", ErrorField{Field: field, Issue: "duplicate"})
 		case a.DataB64 == nil || a.Ref != "":
-			return nil, ValidationError("a stdin attachment carries data_b64 and no ref", ErrorField{Field: field, Issue: "unsupported"})
+			return nil, ValidationError("a stdin attachment carries data_b64 and no ref", ErrorField{Field: field, Issue: issueUnsupported})
 		case base64.StdEncoding.DecodedLen(len(*a.DataB64)) > stdinLimit+2:
 			// Refused before decoding: a frame can hold 64 MiB.
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: "too_large"})
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: issueTooLarge})
 		}
 		data, err := base64.StdEncoding.DecodeString(*a.DataB64)
 		if err != nil {
-			return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: "invalid"})
+			return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
 		}
 		if len(data) > stdinLimit {
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: "too_large"})
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: issueTooLarge})
 		}
 		if data == nil {
 			data = []byte{}
@@ -630,7 +680,7 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, threadID string, refs []agentsports.AttachmentRef) error {
 	needsFS := false
 	for _, r := range refs {
-		if r.Kind == "file" || r.Kind == "dir" {
+		if r.Kind == "file" || r.Kind == "dir" || (r.Kind == kindImage && len(r.Data) == 0) {
 			needsFS = true
 			break
 		}
@@ -648,7 +698,7 @@ func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, thre
 	realCWD := resolveAboveSymlinks(th.Cwd)
 	protected := agentProtectedAttachmentDirs()
 	for _, r := range refs {
-		if r.Kind != "file" && r.Kind != "dir" {
+		if r.Kind != "file" && r.Kind != "dir" && (r.Kind != kindImage || len(r.Data) > 0) {
 			continue
 		}
 		if strings.ContainsRune(r.Ref, '\x00') {

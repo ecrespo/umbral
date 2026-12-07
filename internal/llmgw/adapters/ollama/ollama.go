@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,6 +163,7 @@ func (p *Provider) numCtx(model string) any {
 type chatMessage struct {
 	Role      string         `json:"role"`
 	Content   string         `json:"content"`
+	Images    []string       `json:"images,omitempty"`
 	Thinking  string         `json:"thinking,omitempty"`
 	ToolCalls []chatToolCall `json:"tool_calls,omitempty"`
 	ToolName  string         `json:"tool_name,omitempty"`
@@ -223,6 +225,12 @@ func (p *Provider) request(req domain.Request) (chatRequest, error) {
 	}
 	for _, m := range req.Messages {
 		cm := chatMessage{Role: string(m.Role), Content: m.Text}
+		if len(m.Images) > 0 {
+			cm.Images = make([]string, len(m.Images))
+			for i, img := range m.Images {
+				cm.Images[i] = base64.StdEncoding.EncodeToString(img.Data)
+			}
+		}
 		if m.Role == domain.RoleTool {
 			cm.ToolName = m.ToolName
 		}

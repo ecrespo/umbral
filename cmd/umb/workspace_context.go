@@ -9,6 +9,7 @@ import (
 
 const (
 	keyWorkspaceID = "workspace_id"
+	keyKind        = "kind"
 	wctxKindFolder = "folder"
 )
 
@@ -132,7 +133,7 @@ func cmdWorkspaceContextAdd(ctx context.Context, args []string, stdout, stderr *
 
 	params := map[string]any{
 		keyWorkspaceID: pos[0],
-		"kind":         strings.TrimSpace(pos[1]),
+		keyKind:        strings.TrimSpace(pos[1]),
 		"path":         absPath,
 	}
 	if *label != "" {
@@ -223,7 +224,7 @@ func cmdWorkspaceContextClear(ctx context.Context, args []string, stdout, stderr
 
 	params := map[string]any{keyWorkspaceID: pos[0]}
 	if *kind != "" {
-		params["kind"] = *kind
+		params[keyKind] = *kind
 	}
 
 	c, code := connect(ctx, f.options(), stderr)

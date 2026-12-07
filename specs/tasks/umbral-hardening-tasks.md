@@ -1139,14 +1139,14 @@ its matrix lists commands.
 - **Depends on:** T-MW-03
 - **Done:** `TestWorkspaceRootsContextManifestGathering_REQ_CTX_006` verifies multi-repo manifest generation, git branch detection, ecosystem detection, and redaction/bounds.
 
-### [ ] T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
+### [x] 2026-12-06 T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
 - **What:** Add `KindImage` to `context/domain` and `api/threads.go` (`thread.send` `attachments[]`), validating magic bytes (`image/png`, `image/jpeg`, `image/webp`, `image/gif`; rejecting SVG/unsupported binaries), enforcing <= 10 MiB/image and <= 4 images/turn bounds (DD-028).
 - **REQ:** REQ-CTX-007
 - **Files:** `internal/context/domain/attachment.go`, `internal/context/adapters/local/local.go`, `internal/api/threads.go`
 - **Depends on:** T-MW-02
 - **Done:** `TestImageAttachmentValidationAndBounds_REQ_CTX_007` verifies PNG/JPEG/WebP/GIF acceptance, SVG/oversized/count-overflow rejection, and symlink safety.
 
-### [ ] T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
+### [x] 2026-12-06 T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
 - **What:** Add `Images []ImagePart` on `llmgw/domain.Message`, encode as `fantasy.FilePart` in `fantasyconv.go` (Anthropic, OpenAI, Google, xAI, OpenRouter) and `images[]` in `ollama`, set `Request.Vision = true`, enforce `router.offline` and `no_vision` refusal, and add `--folder`/`--file`/`--image` flags to `umb ai` (DD-028).
 - **REQ:** REQ-LLM-011
 - **Files:** `internal/llmgw/domain/stream.go`, `internal/llmgw/adapters/fantasyconv/fantasyconv.go`, `internal/llmgw/adapters/ollama/ollama.go`, `internal/agents/turn.go`, `cmd/umb/ai.go`
