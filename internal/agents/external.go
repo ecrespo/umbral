@@ -23,6 +23,9 @@ func (t *turnRun) runExternal(ctx context.Context) domain.StopReason {
 		return t.stopFor(ctx, storageErr(err))
 	}
 	t.cwd, t.writeRoot, t.mode = place.Cwd, place.WriteRoot, place.Mode
+	if err := t.loadWorkspaceContext(ctx); err != nil {
+		return t.stopFor(ctx, storageErr(err))
+	}
 	// The rules decide the agent's requests as they decide Umbral's own tools (REQ-ACP-003).
 	if t.rules, err = t.r.cfg.Store.Rules(ctx, t.thread.ID); err != nil {
 		return t.stopFor(ctx, storageErr(err))
@@ -209,7 +212,7 @@ func (s *externalSink) env(cwd string) toolsdomain.Env {
 	} else if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(s.t.cwd, cwd)
 	}
-	return toolsdomain.Env{ThreadID: s.t.thread.ID, Cwd: cwd, WriteRoot: s.t.writeRoot}
+	return toolsdomain.Env{ThreadID: s.t.thread.ID, Cwd: cwd, WriteRoot: s.t.writeRoot, WriteRoots: s.t.writeRoots}
 }
 
 // action is the policy's view of one target of a hosted call, under the row's tool name, so a
@@ -275,7 +278,10 @@ func (s *externalSink) decide(actions []secdomain.Action, noTarget bool) decided
 func (s *externalSink) permissionActions(tool string, ec ports.ExternalToolCall) (actions []secdomain.Action, covers []string, noTarget bool, err error) {
 	env := s.env("")
 	direct := func(risk secdomain.Risk, target string) secdomain.Action {
-		return secdomain.Action{ThreadID: s.t.thread.ID, Tool: tool, Risk: risk, Target: target, Cwd: env.Cwd, WriteRoot: env.WriteRoot}
+		return secdomain.Action{
+			ThreadID: s.t.thread.ID, Tool: tool, Risk: risk, Target: target,
+			Cwd: env.Cwd, WriteRoot: env.WriteRoot, WriteRoots: env.WriteRoots,
+		}
 	}
 	title := strings.TrimSpace(ec.Title)
 	switch ec.Kind {
@@ -509,7 +515,7 @@ func (s *externalSink) requestDecision(ctx context.Context, tool string, op port
 		if d.Verdict == secdomain.VerdictAllow && op.Script {
 			d = secdomain.Decision{Verdict: secdomain.VerdictAsk, Reason: reasonScript}
 		}
-		if d.Verdict == secdomain.VerdictAllow && !secdomain.WithinWriteRoot(secdomain.Action{Target: a.Cwd, WriteRoot: a.WriteRoot}) {
+		if d.Verdict == secdomain.VerdictAllow && !secdomain.WithinWriteRoot(secdomain.Action{Target: a.Cwd, WriteRoot: a.WriteRoot, WriteRoots: a.WriteRoots}) {
 			// REQ-ACP-005: a terminal outside the write root asks, whatever allowed the line.
 			d = secdomain.Decision{Verdict: secdomain.VerdictAsk, Reason: secdomain.ReasonOutsideWriteRoot}
 		}

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,6 +43,7 @@ type runCommand struct {
 
 type runInput struct {
 	Command        string `json:"command"`
+	Cwd            string `json:"cwd"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	Sandbox        string `json:"sandbox"`
 }
@@ -49,10 +53,12 @@ func (runCommand) Spec() domain.Spec {
 		Name: "run_command",
 		Description: "Run one shell command line in this thread's terminal and return its exit code and output " +
 			"(the last 64 KiB). The shell keeps its state between calls, the working directory included. " +
-			"One line only: join steps with && or ;. Set sandbox=\"on\" to require kernel confinement on demand.",
+			"One line only: join steps with && or ;. Pass cwd to run inside an attached workspace folder. " +
+			"Set sandbox=\"on\" to require kernel confinement on demand.",
 		Risk: secdomain.RiskExec,
 		InputSchema: object([]string{fCommand}, map[string]any{
 			fCommand: nonEmpty("The command line."),
+			"cwd":    str("Optional working directory to execute the command in (e.g., an attached workspace repository folder)."),
 			"timeout_seconds": map[string]any{
 				kType: tInteger, kMinimum: 1, kMaximum: runMaxTimeout,
 				kDescription: "Stop the command after this many seconds; 120 by default.",
@@ -65,14 +71,50 @@ func (runCommand) Spec() domain.Spec {
 	}
 }
 
+func effectiveRunCwd(env domain.Env, requested string) (string, error) {
+	req := strings.TrimSpace(requested)
+	if req == "" {
+		return realPath(env.Cwd), nil
+	}
+	if strings.ContainsAny(req, "\r\n\x00") {
+		return "", fmt.Errorf("%w: cwd contains control characters", domain.ErrInvalidInput)
+	}
+	p := req
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(env.Cwd, p)
+	}
+	res, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", fmt.Errorf("%w: cwd %q does not exist", domain.ErrInvalidInput, requested)
+	}
+	info, err := os.Stat(res)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: cwd %q is not a directory", domain.ErrInvalidInput, requested)
+	}
+	return filepath.Clean(res), nil
+}
+
+func wrapCommandWithCwd(cwd, cmd string) string {
+	if runtime.GOOS == "windows" {
+		quoted := strings.ReplaceAll(cwd, "'", "''")
+		return fmt.Sprintf("Set-Location -LiteralPath '%s'; %s", quoted, cmd)
+	}
+	quoted := "'" + strings.ReplaceAll(cwd, "'", `'\''`) + "'"
+	return fmt.Sprintf("cd -- %s && %s", quoted, cmd)
+}
+
 func (runCommand) Action(env domain.Env, input json.RawMessage) (secdomain.Action, error) {
 	var in runInput
 	if err := decode(input, &in); err != nil {
 		return secdomain.Action{}, err
 	}
+	cwd, err := effectiveRunCwd(env, in.Cwd)
+	if err != nil {
+		return secdomain.Action{}, err
+	}
 	return secdomain.Action{
 		ThreadID: env.ThreadID, Tool: "run_command", Risk: secdomain.RiskExec, Target: in.Command,
-		Cwd: realPath(env.Cwd), WriteRoot: realPath(env.WriteRoot),
+		Cwd: cwd, WriteRoot: realPath(env.WriteRoot), WriteRoots: realPaths(env.WriteRoots),
 	}, nil
 }
 
@@ -85,6 +127,10 @@ func (runCommand) Summary(input json.RawMessage) string {
 func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in runInput
 	if err := decode(input, &in); err != nil {
+		return domain.Result{}, err
+	}
+	cwd, err := effectiveRunCwd(env, in.Cwd)
+	if err != nil {
 		return domain.Result{}, err
 	}
 	mode := strings.TrimSpace(in.Sandbox)
@@ -103,7 +149,7 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 		}
 		res, err := r.sandbox.RunSandboxed(ctx, ports.SandboxRunRequest{
 			Command:        in.Command,
-			WorkDir:        env.Cwd,
+			WorkDir:        cwd,
 			Isolation:      isolationKernel,
 			Ephemeral:      false,
 			TimeoutSeconds: timeoutS,
@@ -126,7 +172,11 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	runCtx, cancel := context.WithTimeout(fullAuto(ctx, env), timeout)
 	defer cancel()
 
-	run, err := r.term.RunForThread(runCtx, env.ThreadID, env.Cwd, in.Command)
+	cmdLine := in.Command
+	if strings.TrimSpace(in.Cwd) != "" {
+		cmdLine = wrapCommandWithCwd(cwd, in.Command)
+	}
+	run, err := r.term.RunForThread(runCtx, env.ThreadID, cwd, cmdLine)
 	timedOut := err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 	if err != nil && !timedOut {
 		return domain.Result{}, err

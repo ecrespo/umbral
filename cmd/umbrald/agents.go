@@ -99,18 +99,19 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		return nil, nil, err
 	}
 	rt, err := agents.New(ctx, agents.Config{
-		Store:   st,
-		Models:  routerModels{router: d.gateway.router},
-		Tools:   tools,
-		Bus:     d.bus,
-		Context: local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
-		NewID:   store.NewID,
-		Metrics: d.metrics,
-		Tracer:  d.tracer,
-		Logger:  d.logger,
-		IsRepo:  isRepo,
-		Policy:  d.policy,
-		Skills:  catalog,
+		Store:            st,
+		Models:           routerModels{router: d.gateway.router},
+		Tools:            tools,
+		Bus:              d.bus,
+		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
+		WorkspaceContext: storeWorkspaceContextReader{db: d.db},
+		NewID:            store.NewID,
+		Metrics:          d.metrics,
+		Tracer:           d.tracer,
+		Logger:           d.logger,
+		IsRepo:           isRepo,
+		Policy:           d.policy,
+		Skills:           catalog,
 
 		Worktrees: d.worktrees,
 		Agents:    d.agents,
@@ -131,6 +132,33 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 
 type runtimePlanUpdater struct {
 	rt *atomic.Pointer[agents.Runtime]
+}
+
+type storeWorkspaceContextReader struct {
+	db *store.Store
+}
+
+func (r storeWorkspaceContextReader) ListWorkspaceContext(ctx context.Context, workspaceID string) ([]agentsports.WorkspaceContextItem, error) {
+	if r.db == nil || workspaceID == "" {
+		return nil, nil
+	}
+	items, err := r.db.ListWorkspaceContext(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agentsports.WorkspaceContextItem, len(items))
+	for i, it := range items {
+		out[i] = agentsports.WorkspaceContextItem{
+			ID:            it.ID,
+			Kind:          it.Kind,
+			Path:          it.Path,
+			Label:         it.Label,
+			MimeType:      it.MimeType,
+			Bytes:         it.Bytes,
+			WriteApproved: it.WriteApproved,
+		}
+	}
+	return out, nil
 }
 
 func (u runtimePlanUpdater) UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error {

@@ -12,6 +12,7 @@ var templateFS embed.FS
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"trim":   strings.TrimRight,
 	"escape": escapeEntry,
+	"join":   strings.Join,
 }).ParseFS(templateFS, "templates/*.tmpl"))
 
 // entryEscaper writes a catalog entry's ampersands and angle brackets as entities, so a skill's
@@ -30,6 +31,10 @@ type SystemInput struct {
 	Git *GitContext
 	// Skills is the catalog of enabled skills (REQ-SKL-004).
 	Skills []CatalogEntry
+	// WorkspaceRoots lists multi-root folders attached to the thread's workspace (REQ-CTX-006).
+	WorkspaceRoots []WorkspaceRoot
+	// WorkspaceFiles lists bounded files persistently attached to the workspace (REQ-CTX-006).
+	WorkspaceFiles []Attachment
 }
 
 // RenderSystem assembles the system prompt: the thread's cwd and mode, its rules files, the

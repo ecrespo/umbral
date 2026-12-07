@@ -46,3 +46,22 @@ git diff --stat:
 {{if .DiffStat}}{{trim .DiffStat "\n"}}{{else}}(no unstaged changes){{end}}
 {{- end}}
 {{- end}}
+{{- if .WorkspaceRoots}}
+
+# Workspace roots
+Additional folders/repositories attached to this workspace. You may read from any root, and edit files or pass `cwd` to `run_command` targeting any root; roots marked `write-approved` are writable in auto-edit/full-auto mode, while `read-only` roots require user approval before writes.
+
+<workspace_roots>
+{{- range .WorkspaceRoots}}
+- {{escape .Label}} ({{if .WriteApproved}}write-approved{{else}}read-only{{end}}) path={{escape .Path}}{{if .Branch}} branch={{escape .Branch}}{{if .Dirty}} dirty=true{{end}}{{end}}{{if .Ecosystems}} ecosystems={{join .Ecosystems ","}}{{end}}
+{{- end}}
+</workspace_roots>
+{{- end}}
+{{- if .WorkspaceFiles}}
+
+# Workspace attached files
+{{- range .WorkspaceFiles}}
+
+{{.Render}}
+{{- end}}
+{{- end}}

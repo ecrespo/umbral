@@ -31,6 +31,9 @@ type Env struct {
 	ThreadID  string
 	Cwd       string
 	WriteRoot string
+	// WriteRoots holds additional explicitly write-approved workspace folder roots
+	// (REQ-WS-011). Only folders with write_approved=true are populated here.
+	WriteRoots []string
 	// FullAuto says the turn that makes this call decides under `full-auto`, as it read once
 	// at its start. A tool that runs commands tells the terminal, which confines the shell
 	// where a sandbox enforces (REQ-SBX-006): what the policy let run unasked and what the

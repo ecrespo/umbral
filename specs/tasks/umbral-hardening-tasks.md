@@ -1125,14 +1125,14 @@ its matrix lists commands.
 - **Depends on:** T-MW-01
 - **Done:** `TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010` passes with `-race` and `task schema` validates all 5 methods + notification.
 
-### [ ] T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
+### [x] 2026-12-06 T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
 - **What:** Extend `security/domain.Action` and `tools/domain.Env` with `WriteRoots []string` populated ONLY from `write_approved = true` workspace folders (plus thread CWD/worktree); keep `ProtectedWrites` and `GitControlFile` floors inviolable; allow `run_command` to accept optional `cwd` targeting any attached root (DD-028).
 - **REQ:** REQ-WS-011
 - **Files:** `internal/security/domain/policy.go`, `internal/tools/domain/tool.go`, `internal/tools/adapters/builtin/runcommand.go`, `internal/agents/turn.go`
 - **Depends on:** T-MW-02
 - **Done:** `TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011` proves approved folders allow writes in `auto-edit`, unapproved folders still ask, protected/`.git` paths always ask, and `run_command(cwd=...)` operates across multiple repos in one thread.
 
-### [ ] T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
+### [x] 2026-12-06 T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
 - **What:** Gather bounded `<workspace_roots>` metadata (path, write-approval badge, git branch/dirty status, detected `go.mod`/`package.json`/`pyproject.toml`/`Cargo.toml`) and workspace-attached files into turn context (DD-028).
 - **REQ:** REQ-CTX-006
 - **Files:** `internal/context/domain/`, `internal/context/adapters/local/`, `internal/agents/turn.go`

@@ -45,9 +45,12 @@ type turnRun struct {
 	// prompt is the user's message as persisted: what a hosted agent is sent.
 	prompt string
 	// cwd and writeRoot are where the turn runs, read once as it starts: the thread's own, or
-	// its active worktree's (REQ-WT-002).
-	cwd       string
-	writeRoot string
+	// its active worktree's (REQ-WT-002). writeRoots holds additional workspace folders with
+	// explicit 1-by-1 write_approved=true (REQ-WS-011).
+	cwd            string
+	writeRoot      string
+	writeRoots     []string
+	workspaceItems []ports.WorkspaceContextItem
 	// mode is the mode the turn decides under, read with them (REQ-ORC-004).
 	mode    secdomain.Mode
 	rules   []secdomain.Rule
@@ -302,6 +305,9 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		return storageErr(err)
 	}
 	t.cwd, t.writeRoot, t.mode = place.Cwd, place.WriteRoot, place.Mode
+	if err := t.loadWorkspaceContext(ctx); err != nil {
+		return storageErr(err)
+	}
 	rules, err := cfg.Store.Rules(ctx, t.thread.ID)
 	if err != nil {
 		return storageErr(err)
@@ -333,6 +339,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 			return err
 		}
 	}
+	t.gatherWorkspacePromptContext(ctx, &in)
 	t.system, err = ctxdomain.RenderSystem(in)
 	return err
 }
@@ -635,7 +642,10 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 		return nil
 	}
 
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted}
+	env := toolsdomain.Env{
+		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
+		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+	}
 	cfg := t.r.cfg
 	policy := cfg.Policy()
 
@@ -782,7 +792,10 @@ func (t *turnRun) runTool(ctx context.Context, c domain.ToolCall) error {
 // callTool runs one tool call: classify, record, decide, ask if it must, invoke.
 func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	cfg := t.r.cfg
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted}
+	env := toolsdomain.Env{
+		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
+		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+	}
 	call := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
 
 	var action secdomain.Action
