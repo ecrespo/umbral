@@ -125,6 +125,14 @@ type ThreadsView struct {
 	pendingApprovals []approvalItem
 	onApprovalChange func()
 
+	// Multi-root workspace context & Antigravity-style `+ Add Context` composer (REQ-DSK-009).
+	win                fyne.Window
+	i18n               *Translator
+	workspaceContext   []desktop.WorkspaceContextItemView
+	pendingAttachments []PendingAttachment
+	chipsBox           *fyne.Container
+	addContextBtn      *widget.Button
+
 	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
 	chatFollowBottom bool
 
@@ -167,6 +175,10 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry = widget.NewMultiLineEntry()
 	v.promptEntry.SetPlaceHolder("Message the agent")
 	v.promptEntry.SetMinRowsVisible(2)
+	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
+	v.addContextBtn = widget.NewButton("+ Add Context", func() {
+		v.showAddContextMenu()
+	})
 	prevBtn := widget.NewButton("↑ Prev", func() {
 		v.promptEntry.SetText(v.HistoryPrev(v.promptEntry.Text))
 	})
@@ -186,8 +198,9 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	composerBody := container.NewVBox(
 		v.approvalBox,
 		widget.NewSeparator(),
+		v.chipsBox,
 		v.promptEntry,
-		container.NewHBox(sendBtn, cancelBtn, prevBtn, nextBtn),
+		container.NewHBox(v.addContextBtn, sendBtn, cancelBtn, prevBtn, nextBtn),
 	)
 	v.detailBottom = container.NewStack(composerBg, composerBody)
 	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
@@ -301,6 +314,11 @@ func (v *ThreadsView) ActiveCWD() string {
 	}
 	if v.customCWD != "" {
 		return expandHomePath(v.customCWD, v.homeDir)
+	}
+	for _, it := range v.workspaceContext {
+		if it.Kind == ctxKindFolder && it.Path != "" {
+			return it.Path
+		}
 	}
 	if v.cwdProvider != nil {
 		if c := v.cwdProvider(); c != "" {
@@ -609,6 +627,8 @@ func (v *ThreadsView) Refresh(workspaceID string) error {
 	active := v.activeThreadID
 	v.mu.Unlock()
 
+	_ = v.refreshWorkspaceContext(workspaceID)
+
 	if active != "" {
 		return v.OpenThread(active)
 	}
@@ -745,17 +765,31 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if v.bridge == nil {
 		return nil
 	}
-	if err := callJSON(v.bridge, "thread.send", map[string]any{
+	v.mu.RLock()
+	pending := make([]PendingAttachment, len(v.pendingAttachments))
+	copy(pending, v.pendingAttachments)
+	v.mu.RUnlock()
+
+	params := map[string]any{
 		paramThreadID:   threadID,
 		"text":          text,
 		"client_msg_id": newClientMsgID(),
-	}, nil); err != nil {
+	}
+	if len(pending) > 0 {
+		atts := make([]map[string]any, 0, len(pending))
+		for _, a := range pending {
+			atts = append(atts, map[string]any{"kind": a.Kind, "ref": a.Ref})
+		}
+		params["attachments"] = atts
+	}
+	if err := callJSON(v.bridge, "thread.send", params, nil); err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
 		return err
 	}
 	v.mu.Lock()
+	v.pendingAttachments = nil
 	v.recordPromptLocked(text)
 	if v.activeThreadID == threadID {
 		v.activeDetail.State = "running"
@@ -766,6 +800,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		})
 	}
 	v.mu.Unlock()
+	v.renderContextChips()
 	v.renderDetail()
 	return nil
 }

@@ -1153,7 +1153,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-05
 - **Done:** `TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_010` proves image part encoding across Fantasy + Ollama, automatic `Request.Vision = true` routing, and clear refusal on non-vision models.
 
-### [ ] T-MW-07 · `umbral-desktop` Antigravity-style `+ Add Context` composer, native pickers, 1-by-1 folder approval & chips
+### [x] 2026-12-07 T-MW-07 · `umbral-desktop` Antigravity-style `+ Add Context` composer, native pickers, 1-by-1 folder approval & chips
 - **What:** Add typed `*desktop.Bridge` methods (`WorkspaceContextList|Add|Remove|Clear|SetWriteApproved` + image/file/folder attachments on `thread.send`), add `+ Add Context` menu (`Files`, `Folder`, `Images`, `@ Mentions`, `/ Actions`) with native Fyne file/folder dialogs, explicit 1-by-1 write-approval confirmation per folder, removable chips (`×`), live `workspace.context_changed` updates, and `en`/`es` i18n (DD-028).
 - **REQ:** REQ-DSK-009
 - **Files:** `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
