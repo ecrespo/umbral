@@ -19,6 +19,7 @@ import (
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
 	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
+	sshports "github.com/ecrespo/umbral/internal/ssh/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	bgports "github.com/ecrespo/umbral/internal/background/ports"
@@ -178,6 +179,8 @@ type Config struct {
 	WorkspaceContext WorkspaceContextService
 	// Recordings serves recording.start|stop|pause|resume|list|get|export|delete (DD-031).
 	Recordings recports.Service
+	// SSH serves ssh.host.list|discover|add|remove|test|trust_fingerprint (DD-032).
+	SSH sshports.Service
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService

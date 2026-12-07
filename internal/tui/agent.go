@@ -138,6 +138,9 @@ type agentPanel struct {
 	contextPicker *contextPickerView
 	// about is the open About overlay (alt+i / /about), nil when closed (about.go, REQ-TUI-007).
 	about *aboutView
+	// sshTarget is the open Execution Target selector overlay (alt+h, REQ-TUI-008).
+	sshTarget       *sshTargetView
+	executionTarget string
 	// workspaceContext holds persistent folders, files, and images attached to the focused workspace.
 	workspaceContext []ports.WorkspaceContextItem
 	// pendingAttachments holds per-message file, image, or block attachments queued via ctrl+a.
@@ -348,8 +351,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.about != nil {
 		return m.handleAboutKey(msg)
 	}
+	if a.sshTarget != nil {
+		return m.handleTargetSelectorKey(msg)
+	}
 
 	switch key {
+	case keyAltH:
+		return m.openTargetSelectorView()
 	case keyAltI:
 		return m.openAboutView()
 	case keyAltR:
@@ -547,6 +555,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openAboutView()
+	}
+	if text == "/target" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openTargetSelectorView()
 	}
 	if text == "/record" || strings.HasPrefix(text, "/record ") {
 		a.clearInput()
@@ -1289,7 +1302,13 @@ func (m *Model) renderAgentPanel(height int) []string {
 	var approval, diff, keys []string
 	if len(a.approvals) > 0 {
 		apr := a.approvals[0]
-		line := fmt.Sprintf("approve %s (%s): %s", apr.Tool, apr.Risk, apr.Summary)
+		prefix := ""
+		if strings.HasPrefix(apr.Reason, "[SSH:") {
+			if idx := strings.Index(apr.Reason, "]"); idx > 0 {
+				prefix = apr.Reason[:idx+1] + " "
+			}
+		}
+		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, apr.Risk, apr.Summary)
 		if apr.ThreadID != a.threadID {
 			line += " · " + apr.ThreadID
 		}
@@ -1309,6 +1328,9 @@ func (m *Model) renderAgentPanel(height int) []string {
 		keys = wrap(hint, width)
 	}
 	input := []string{strings.Repeat("─", width)}
+	if badge := m.ExecutionTargetBadge(); badge != "" {
+		input = append(input, truncate("target: "+badge+" · alt+h switch", width))
+	}
 	if chips := m.contextChipLines(width); len(chips) > 0 {
 		input = append(input, chips...)
 	}
@@ -1370,6 +1392,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderContextPickerLines(width, room)
 	case a.about != nil:
 		body = m.renderAboutLines(width, room)
+	case a.sshTarget != nil:
+		body = m.renderTargetSelectorLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

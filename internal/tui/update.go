@@ -102,6 +102,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openAgentOverlay(m.openAboutView)
 		}
 
+	case keyAltH:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openTargetSelectorView)
+		}
+
 	case keyAltR:
 		return m, m.toggleRecordingCmd()
 

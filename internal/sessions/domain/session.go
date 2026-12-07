@@ -103,17 +103,26 @@ func (s Size) Validate() error {
 
 // Session is one PTY session, as stored (Data Model §2.1) and as published (API Spec §4).
 type Session struct {
-	ID            string
-	Shell         string
-	CWD           string
-	Size          Size
-	State         State
-	Integration   Integration
-	InputOwner    InputOwner
-	OwnerThreadID string
-	ExitCode      *int
-	CreatedAt     time.Time
-	ExitedAt      *time.Time
+	ID              string
+	Shell           string
+	CWD             string
+	Size            Size
+	State           State
+	Integration     Integration
+	InputOwner      InputOwner
+	OwnerThreadID   string
+	ExecutionTarget string
+	ExitCode        *int
+	CreatedAt       time.Time
+	ExitedAt        *time.Time
+}
+
+// EffectiveExecutionTarget returns the canonical execution target ("local" when unset).
+func (s Session) EffectiveExecutionTarget() string {
+	if strings.TrimSpace(s.ExecutionTarget) == "" {
+		return "local"
+	}
+	return s.ExecutionTarget
 }
 
 // CanAcceptInputFrom reports whether a writer may type into this session, and why not.
@@ -189,6 +198,8 @@ type CreateParams struct {
 	// it as if a user had typed it. The distinction is the whole difference between
 	// restoring a screen and replaying a session.
 	ReplayScreen []byte
+	// ExecutionTarget selects where the session runs ("local" default or "ssh:<name>", DD-032).
+	ExecutionTarget string
 }
 
 // MaxCommandArgs caps a pane's launch argv. The API sets no number; one is set here because
@@ -221,6 +232,11 @@ func (p CreateParams) Validate() error {
 	}
 	if p.OwnerThreadID != "" && !strings.HasPrefix(p.OwnerThreadID, "thr_") {
 		return fmt.Errorf("%w: owner thread %q is not a thread id", ErrValidation, p.OwnerThreadID)
+	}
+	if p.ExecutionTarget != "" && p.ExecutionTarget != "local" {
+		if !strings.HasPrefix(p.ExecutionTarget, "ssh:") || len(p.ExecutionTarget) <= len("ssh:") {
+			return fmt.Errorf("%w: execution_target %q must be 'local' or 'ssh:<name>'", ErrValidation, p.ExecutionTarget)
+		}
 	}
 	return nil
 }

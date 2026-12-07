@@ -214,6 +214,10 @@ func (s *Server) registry() map[string]method {
 		m.available = hasRecordings
 		table[name] = m
 	}
+	for name, m := range sshMethods() {
+		m.available = hasSSH
+		table[name] = m
+	}
 	return table
 }
 

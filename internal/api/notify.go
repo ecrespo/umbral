@@ -15,6 +15,7 @@ import (
 	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
+	sshports "github.com/ecrespo/umbral/internal/ssh/ports"
 
 	"github.com/ecrespo/umbral/internal/bus"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
@@ -203,6 +204,13 @@ func toNotification(event bus.Event) (string, any) {
 			DurationMS:   e.DurationMS,
 			BytesWritten: e.BytesWritten,
 			Deleted:      e.Deleted,
+		}
+	case sshports.HostStateChanged:
+		return "ssh.host_state_changed", sshHostStateChangedPayload{
+			Name:        e.Name,
+			State:       e.State,
+			Fingerprint: e.Fingerprint,
+			LastError:   e.LastError,
 		}
 	case agentsports.ThreadStalled:
 		return "thread.stalled", threadStalledPayload{ThreadID: e.ThreadID, TurnID: e.TurnID, IdleMS: e.IdleMS, LastEvent: e.LastEvent}

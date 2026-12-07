@@ -69,6 +69,8 @@ type agentDeps struct {
 	configVer toolsports.ConfigManager
 	// sandbox executes on-demand and taint-escalated sandboxed commands (REQ-SBX-010..013).
 	sandbox toolsports.SandboxRunner
+	// targetExec routes agent tools to direct SSH targets (DD-032, REQ-RMT-006).
+	targetExec toolsports.TargetExecutor
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -81,13 +83,14 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	}
 	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
-		Fetch:     builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
-		Terminal:  d.terminal,
-		Keys:      d.keys,
-		Plans:     runtimePlanUpdater{rt: &rtRef},
-		Subagents: runtimeSubagentRunner{rt: &rtRef},
-		ConfigVer: d.configVer,
-		Sandbox:   d.sandbox,
+		Fetch:      builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
+		Terminal:   d.terminal,
+		Keys:       d.keys,
+		Plans:      runtimePlanUpdater{rt: &rtRef},
+		Subagents:  runtimeSubagentRunner{rt: &rtRef},
+		ConfigVer:  d.configVer,
+		Sandbox:    d.sandbox,
+		TargetExec: d.targetExec,
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog

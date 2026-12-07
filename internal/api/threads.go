@@ -56,9 +56,10 @@ type Thread struct {
 	// Umbral's own thread while it is in `full-auto`: `confined` or `unconfined`. Null for
 	// Umbral's own thread in any other mode, which the sandbox does not cover (REQ-SBX-003,
 	// REQ-SBX-006).
-	Sandbox        *string                 `json:"sandbox"`
-	ParentThreadID *string                 `json:"parent_thread_id,omitempty"`
-	Plan           []agentsdomain.PlanStep `json:"plan,omitempty"`
+	Sandbox         *string                 `json:"sandbox"`
+	ParentThreadID  *string                 `json:"parent_thread_id,omitempty"`
+	Plan            []agentsdomain.PlanStep `json:"plan,omitempty"`
+	ExecutionTarget string                  `json:"execution_target,omitempty"`
 }
 
 // The values of a Thread's `sandbox`.
@@ -92,6 +93,7 @@ func toWireThread(t agentsdomain.Thread) Thread {
 		WorkspaceID: emptyAsNull(t.WorkspaceID), WorktreeID: emptyAsNull(t.WorktreeID),
 		Agent: emptyAsNull(t.Agent), EgressVisibility: t.WireEgress(),
 		ParentThreadID: emptyAsNull(t.ParentThreadID), Plan: t.Plan,
+		ExecutionTarget: t.EffectiveExecutionTarget(),
 	}
 }
 
@@ -365,6 +367,8 @@ type createThreadParams struct {
 	Worktree  bool   `json:"worktree" api:"optional"`
 	// Agent hosts the thread in an `[[acp.agents]]` entry (REQ-ACP-001).
 	Agent string `json:"agent" api:"optional"`
+	// ExecutionTarget selects where agent tools execute ("local" or "ssh:<name>", DD-032).
+	ExecutionTarget string `json:"execution_target" api:"optional"`
 }
 
 func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -376,7 +380,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if err := decode(raw, &p, "thread.create"); err != nil {
 		return nil, err
 	}
-	if p.CWD == "" {
+	if p.CWD == "" && !strings.HasPrefix(p.ExecutionTarget, "ssh:") {
 		return nil, ValidationError("cwd is required", ErrorField{Field: "cwd", Issue: requiredTag})
 	}
 	if p.Worktree && !hasWorktrees(c.server.cfg) {
@@ -391,6 +395,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		Mode: secdomain.Mode(p.Mode), Model: p.Model, ModelClass: p.ModelClass, Cwd: p.CWD, Title: p.Title,
 		Ephemeral: p.Ephemeral, MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens,
 		Workspace: p.Workspace, Worktree: p.Worktree, Agent: p.Agent,
+		ExecutionTarget: p.ExecutionTarget,
 	})
 	if err != nil {
 		return nil, err

@@ -1054,6 +1054,31 @@ CREATE TABLE recordings (
 CREATE INDEX idx_recordings_started_at ON recordings(started_at DESC);
 ```
 
+### 2.22 `ssh_hosts` & execution target columns (Migration `0019_ssh_targets.sql`, Stage 4d)
+
+Direct SSH host definitions and additive `execution_target` columns (`local` or `ssh:<name>`) on `threads` and `sessions` (`REQ-RMT-004`…`009`, `DD-032`). Never stores plaintext passwords or private key contents — only optional key file paths and verified SHA-256 host-key fingerprints.
+
+```sql
+-- migration 0019 (T-SSH-01)
+CREATE TABLE ssh_hosts (
+  id                     TEXT PRIMARY KEY CHECK (id LIKE 'ssh\_%' ESCAPE '\'),
+  name                   TEXT NOT NULL UNIQUE,
+  hostname               TEXT NOT NULL,
+  port                   INTEGER NOT NULL DEFAULT 22 CHECK (port BETWEEN 1 AND 65535),
+  username               TEXT NOT NULL DEFAULT '',
+  identity_file          TEXT NOT NULL DEFAULT '',
+  remote_cwd             TEXT NOT NULL DEFAULT '',
+  mode                   TEXT NOT NULL DEFAULT 'direct' CHECK (mode IN ('direct','daemon')),
+  known_host_fingerprint TEXT NOT NULL DEFAULT '',
+  created_at             INTEGER NOT NULL,
+  last_connected_at      INTEGER
+);
+CREATE INDEX idx_ssh_hosts_name ON ssh_hosts(name ASC);
+
+ALTER TABLE threads ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE sessions ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1147,6 +1172,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0016_background_jobs.sql` | F3a | `background_jobs` (§2.19): persistent queue of worktree-isolated background agent jobs |
 | `0017_workspace_context.sql` | Stage 3d | `workspace_context` (§2.20): multi-root workspace folders, files, and images with 1-by-1 `write_approved` |
 | `0018_recordings.sql` | Stage 4c | `recordings` (§2.21): terminal asciicast v2 and correlated agent session recordings |
+| `0019_ssh_targets.sql` | Stage 4d | `ssh_hosts`, `threads.execution_target`, `sessions.execution_target` (§2.22): direct SSH hosts and execution targets |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those

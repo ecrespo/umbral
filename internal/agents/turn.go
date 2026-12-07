@@ -648,6 +648,7 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 	env := toolsdomain.Env{
 		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
 		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+		ExecutionTarget: t.thread.EffectiveExecutionTarget(),
 	}
 	cfg := t.r.cfg
 	policy := cfg.Policy()
@@ -798,6 +799,7 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	env := toolsdomain.Env{
 		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
 		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+		ExecutionTarget: t.thread.EffectiveExecutionTarget(),
 	}
 	call := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
 

@@ -75,6 +75,7 @@ func (v *ThreadsView) ApplyLabels(tr *Translator) {
 			btn.SetText(label)
 		})
 	}
+	v.refreshTargetButton()
 }
 
 // AddContextMenuLabels returns the localized Antigravity-style `+ Add Context` menu options

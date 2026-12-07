@@ -34,7 +34,7 @@ func New(st *store.Store) (*Store, error) {
 const threadColumns = `id, title, mode, COALESCE(model, ''), model_class, cwd, state, attention_state,
 	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at,
 	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile,
-	COALESCE(parent_thread_id, ''), plan_json, harness_profile`
+	COALESCE(parent_thread_id, ''), plan_json, harness_profile, execution_target`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -44,7 +44,7 @@ func scanThread(row scanner) (domain.Thread, error) {
 	err := row.Scan(&t.ID, &t.Title, &mode, &t.Model, &t.ModelClass, &t.Cwd, &state, &t.AttentionState,
 		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt,
 		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile,
-		&t.ParentThreadID, &planRaw, &t.HarnessProfile)
+		&t.ParentThreadID, &planRaw, &t.HarnessProfile, &t.ExecutionTarget)
 	t.Mode, t.State = secdomain.Mode(mode), domain.State(state)
 	if planRaw != "" {
 		_ = json.Unmarshal([]byte(planRaw), &t.Plan)
@@ -64,14 +64,15 @@ func (s *Store) CreateThread(ctx context.Context, t domain.Thread) error {
 	if profile == "" {
 		profile = "default"
 	}
+	execTarget := t.EffectiveExecutionTarget()
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO threads(id, title, mode, model, model_class, cwd, state, attention_state, ephemeral,
 		                    max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at, workspace_id,
-		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile, execution_target)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.Title, string(t.Mode), nullable(t.Model), t.ModelClass, t.Cwd, string(t.State), t.AttentionState,
 		t.Ephemeral, t.MaxSteps, t.BudgetTokens, t.CreatedAt, t.UpdatedAt, nullable(t.WorkspaceID),
-		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile)
+		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile, execTarget)
 	if err != nil {
 		return fmt.Errorf("threadstore: create thread: %w", err)
 	}

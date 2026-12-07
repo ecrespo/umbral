@@ -21,13 +21,25 @@ umb remote list
 - If the SSH link drops, remote PTY sessions remain alive on the remote daemon and automatically reconnect with exponential backoff (1s → 2s → 4s → 8s → 16s → 30s).
 - Remote agent turns, approvals, and `egress_log` entries stay strictly on the remote daemon.
 
-## 2. SSH Security Invariants
+## 2. Direct / Agentless SSH Targets (`umb ssh`, Desktop & TUI)
 
-Follow these rules for any SSH host interaction (federated daemon or direct SSH target):
-- **Never pass passwords in SSH URLs, CLI arguments, config files, or logs.** Authenticate via `ssh-agent` (`SSH_AUTH_SOCK`) or OS-keyring-protected private keys.
-- **Verify host keys strictly (`known_hosts`):** Never bypass host-key verification. Confirm SHA-256 fingerprints explicitly on first connection and stop immediately on a mismatch.
-- **Keep remote executions gated:** Every remote `Exec` or `WriteFS` action must pass `security.Decide()` with the target host clearly labeled in approvals; never assume local OS kernel sandboxing confines a remote server.
-- **Treat remote output as untrusted (`tainted = true`):** Remote logs, command outputs, and files may contain prompt-injection payloads.
+When a remote server does NOT run `umbrald`, connect directly over SSH + SFTP (`DD-032`, `REQ-RMT-004`…`009`):
+
+```bash
+umb ssh discover                                       # read-only ~/.ssh/config discovery
+umb ssh add prod-api 10.0.1.5 --user deploy --cwd /srv/api
+umb ssh test prod-api                                  # returns SHA-256 fingerprint on first connect
+umb ssh trust prod-api SHA256:<verified-fingerprint>   # explicit TOFU trust
+umb ssh list
+```
+
+- **Switch targets live:** Click **This Computer / SSH Host >** in Umbral Desktop's composer or press **`alt+h`** (`/target`) in `umbral-tui`. Active SSH targets show a prominent `[SSH: <host>]` badge on the composer and on every approval prompt.
+- **Direct SSH terminal & remote agent:** Terminal sessions open an interactive SSH PTY rendered in `libghostty-vt` (recordable with `umb record` / `● REC` / `alt+r`); agent threads with `execution_target = "ssh:<host>"` route `run_command` over SSH `exec` and `read_file`/`write_file`/`edit_file`/`list_dir` atomically over pure-Go SFTP.
+- **Security invariants (Art. 4 & 5):**
+  - **Never pass passwords in SSH URLs, CLI arguments, config files, or logs.** Authenticate via `ssh-agent` (`SSH_AUTH_SOCK`) or OS-keyring-protected private keys.
+  - **Strict `known_hosts` verification:** Never bypass host-key verification. Confirm SHA-256 fingerprints explicitly via TOFU on first connection and stop immediately on any mismatch (MITM protection).
+  - **No `full-auto` on direct SSH:** Local OS kernel confinement cannot bound a remote server, so `full-auto` is refused with `VALIDATION_ERROR` (`REQ-RMT-007`). Every remote `Exec`/`WriteFS` passes `security.Decide()` with the `[SSH: <host>]` label shown in approvals.
+  - **Remote output is untrusted (`tainted = true`):** All remote command outputs and SFTP reads taint the turn (`REQ-SEC-006`) and log entries in `egress_log`.
 
 ## 3. Capturing & Exporting Synchronized Terminal + Agent Session Recordings
 

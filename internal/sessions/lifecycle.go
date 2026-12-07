@@ -265,12 +265,12 @@ func (r *replyTarget) write(data []byte) {
 // persistCreate writes the session row before the PTY is announced (DD-007).
 func (s *Service) persistCreate(ctx context.Context, session domain.Session) error {
 	_, err := s.cfg.Store.DB().ExecContext(ctx, `
-		INSERT INTO sessions(id, shell, cwd, cols, rows, state, integration, input_owner, owner_thread_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO sessions(id, shell, cwd, cols, rows, state, integration, input_owner, owner_thread_id, created_at, execution_target)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID, session.Shell, session.CWD,
 		session.Size.Cols, session.Size.Rows,
 		string(session.State), string(session.Integration), string(session.InputOwner),
-		nullable(session.OwnerThreadID), session.CreatedAt.UTC().UnixMilli())
+		nullable(session.OwnerThreadID), session.CreatedAt.UTC().UnixMilli(), session.EffectiveExecutionTarget())
 	if err != nil {
 		return fmt.Errorf("sessions: persist %s: %w", session.ID, err)
 	}
@@ -430,7 +430,7 @@ func scanSession(row rowScanner) (domain.Session, error) {
 	)
 
 	err := row.Scan(&session.ID, &session.Shell, &session.CWD, &cols, &rows,
-		&state, &integration, &inputOwner, &owner, &exitCode, &createdAtMillis, &exitedAtMillisValue)
+		&state, &integration, &inputOwner, &owner, &exitCode, &createdAtMillis, &exitedAtMillisValue, &session.ExecutionTarget)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Session{}, fmt.Errorf("%w: %s", domain.ErrNotFound, session.ID)

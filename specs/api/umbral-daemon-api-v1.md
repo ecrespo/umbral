@@ -1919,6 +1919,17 @@ Controls synchronized terminal (asciicast v2 `.cast`) and agent (`.agent.jsonl`)
 - `recording.export` params: `{recording_id, format, output_path?}` (`userOnly`; `format` is `"cast"`, `"markdown"`, `"jsonl"`, or `"bundle"`). Redacts content on export; returns inline `content` for text formats when `output_path` is empty, or writes atomically to `output_path` and returns `output_path`, `bytes`, and `sha256`. **Result:** `{recording_id, format, output_path?, content?, bytes, sha256}`.
 - `recording.delete` params: `{recording_id}` (`userOnly`). Removes the DB row and on-disk `.cast`/`.agent.jsonl` files. **Result:** `{deleted: bool}`. Emits `recording.state_changed`.
 
+### 5.57 `ssh.host.list`, `ssh.host.discover`, `ssh.host.add`, `ssh.host.remove`, `ssh.host.test`, `ssh.host.trust_fingerprint` — REQ-RMT-004, REQ-RMT-005, REQ-RMT-006, REQ-RMT-007, REQ-RMT-008, REQ-RMT-009
+
+Manages direct SSH execution targets (`ssh_hosts` table, migration `0019`, delta `2026-12-execution-target-and-ssh-agent`). `cli`, `tui`, and `desktop` may call all six methods; the four mutating/network-probing methods (`add`, `remove`, `test`, `trust_fingerprint`) are `userOnly` (§2). `thread.create` (§5.19) and `session.create` (§5.3) also accept an optional `execution_target` (`"local"` default, or `"ssh:<name>"`), persisted on the thread/session; enabling `full-auto` on an `ssh:<name>` thread is refused with `VALIDATION_ERROR` (REQ-RMT-007).
+
+- `ssh.host.list` params: `{}`. **Result:** `{hosts: [SSHHost]}`.
+- `ssh.host.discover` params: `{}`. Reads `~/.ssh/config` read-only and returns candidate hosts not yet imported or matching existing entries. **Result:** `{hosts: [SSHHost]}`.
+- `ssh.host.add` params: `{name, hostname, port?, username?, identity_file?, remote_cwd?, mode?}` (`userOnly`; validates name/hostname/port/username/cwd strictly and rejects passwords). **Result:** `{host: SSHHost}`. Emits `ssh.host_state_changed`.
+- `ssh.host.remove` params: `{name}` (`userOnly`). Closes any pooled connection and removes the host row. **Result:** `{removed: bool}`. Emits `ssh.host_state_changed`.
+- `ssh.host.test` params: `{name}` (`userOnly`). Performs an authenticated SSH handshake verifying `known_hosts`; returns `{ok, fingerprint, unknown_host_key?, host_key_mismatch?, message}` so clients can prompt explicit SHA-256 TOFU confirmation when `unknown_host_key` is true. **Result:** `{name, ok, fingerprint?, unknown_host_key?, host_key_mismatch?, message}`. Emits `ssh.host_state_changed`.
+- `ssh.host.trust_fingerprint` params: `{name, fingerprint}` (`userOnly`). Verifies the presented SHA-256 host key matches `fingerprint` (explicit user TOFU confirmation), persists it to `known_hosts` and `ssh_hosts.known_host_fingerprint`. **Result:** `{host: SSHHost}`. Emits `ssh.host_state_changed`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1944,6 +1955,7 @@ Controls synchronized terminal (asciicast v2 `.cast`) and agent (`.agent.jsonl`)
 | `workspace.created` / `.updated` / `.closed` / `.focused` | `Workspace` | REQ-WS-001, REQ-WS-006 |
 | `workspace.context_changed` | `{workspace_id, action, item?, id?, removed_count?}` — emitted whenever workspace-level folders, files, or images are added, removed, cleared, or have `write_approved` toggled (§5.55) | REQ-WS-009, REQ-WS-010 |
 | `recording.state_changed` | `{recording_id, state, kind, session_id?, thread_id?, duration_ms, bytes_written}` — emitted when a session recording starts, pauses, resumes, stops, auto-stops at size cap, or is deleted (§5.56) | REQ-REC-001, REQ-REC-004 |
+| `ssh.host_state_changed` | `{name, state, fingerprint?, last_error?}` — emitted when a direct SSH host is added, removed, trusted, tested, connected, or disconnected (§5.57) | REQ-RMT-004, REQ-RMT-008 |
 | `tab.created` / `.closed` / `.focused` | `Tab` | REQ-WS-001 |
 | `pane.created` / `.updated` / `.closed` / `.focused` | `Pane` — `.updated` also after a written `pane.report_metadata` (§5.32) and when `detected_agent` changes (§5.39) | REQ-WS-003, REQ-INT-004, REQ-XAG-001 |
 | `pane.moved` | `{pane, previous_pane_id, previous_workspace_id, layout}` | REQ-WS-007 |

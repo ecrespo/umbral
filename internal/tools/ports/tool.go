@@ -157,3 +157,30 @@ type SandboxRunner interface {
 	CanConfineKernel() bool
 	CanConfineVM() bool
 }
+
+// TargetCommandResult holds bounded output and exit status from a remote command execution
+// (DD-032, REQ-RMT-006).
+type TargetCommandResult struct {
+	ExitCode  int
+	Output    string
+	Truncated bool
+}
+
+// TargetDirEntry describes one remote directory entry returned over SFTP.
+type TargetDirEntry struct {
+	Name  string
+	IsDir bool
+	Size  int64
+}
+
+// TargetExecutor executes shell, file, and search operations against a non-local
+// ExecutionTarget (such as "ssh:<name>", DD-032, REQ-RMT-006). Every call is gated by
+// security.Decide() before reaching TargetExecutor, and remote outputs are marked Tainted.
+type TargetExecutor interface {
+	RunCommand(ctx context.Context, target, cwd, command string, timeoutSeconds int) (TargetCommandResult, error)
+	ReadFile(ctx context.Context, target, path string, maxBytes int64) ([]byte, bool, error)
+	WriteFile(ctx context.Context, target, path string, data []byte) error
+	ListDir(ctx context.Context, target, path string, maxEntries int) ([]TargetDirEntry, error)
+	Grep(ctx context.Context, target, cwd, pattern, path string, maxMatches int) (string, error)
+	Glob(ctx context.Context, target, cwd, pattern string, maxMatches int) ([]string, error)
+}

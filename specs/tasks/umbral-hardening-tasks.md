@@ -1255,6 +1255,62 @@ its matrix lists commands.
 - **Depends on:** T-REC-04
 - **Done:** `TestTUIRecordingShortcutAndBadge_REQ_REC_004` passes with `-race`.
 
+### [x] 2026-12-07 T-SSH-01 · SQLite migration `0019_ssh_targets.sql`, `ExecutionTarget` domain & `ssh_hosts` store
+- **What:** Add `0019_ssh_targets.sql` (`ssh_hosts`, `threads.execution_target`, `sessions.execution_target`), `PrefixSSHHost = "ssh"`, `internal/ssh/domain` (`ExecutionTarget`, host/user/port/cwd validation, SHA-256 fingerprint helpers), `internal/ssh/ports`, `internal/ssh/adapters/sshstore`, and `internal/ssh/adapters/sshconfig` (read-only `~/.ssh/config` discovery) (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-009
+- **Files:** `internal/store/migrations/0019_ssh_targets.sql`, `internal/store/ids.go`, `internal/ssh/domain/*`, `internal/ssh/ports/*`, `internal/ssh/adapters/sshstore/*`, `internal/ssh/adapters/sshconfig/*`, `.go-arch-lint.yml`
+- **Depends on:** T-REC-06
+- **Done:** `TestSSHHostValidationStoreAndConfigDiscovery_REQ_RMT_004` and `TestExecutionTargetValueObject_REQ_RMT_009` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-02 · Strict `known_hosts` TOFU SSH client pool & `SSHPTY` adapter
+- **What:** Build `internal/ssh/adapters/sshclient` (`ssh-agent` + keyring private-key auth, strict `known_hosts` SHA-256 TOFU confirmation and MITM mismatch rejection, never `InsecureIgnoreHostKey`) and `internal/ssh/adapters/sshpty` implementing `sessions/ports.PTY` for `libghostty-vt` rendering, resize, signals, and recording (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-005
+- **Files:** `internal/ssh/adapters/sshclient/*`, `internal/ssh/adapters/sshpty/*`, `internal/ssh/service.go`, `internal/sessions/*`
+- **Depends on:** T-SSH-01
+- **Done:** `TestSSHStrictKnownHostsTOFUAndMITMRejection_REQ_RMT_004` and `TestSSHPTYInteractiveResizeAndSignal_REQ_RMT_005` pass against an in-memory Go SSH test server with `-race`.
+
+### [x] 2026-12-07 T-SSH-03 · `tools/ports.TargetExecutor` (`SSHExecutor` over SSH Exec + SFTP) & remote security enforcement
+- **What:** Add `tools/ports.TargetExecutor` and implement `SSHExecutor` over SSH `exec` (bounded output + timeout + POSIX-safe `cd`) and pure-Go `github.com/pkg/sftp` (`read_file`, `write_file`, `edit_file`, `list_dir`, bounded `grep`/`glob`). Wire into `internal/tools/adapters/builtin` and `internal/agents`: gate every remote call through `security.Decide()` + destructive floor + `[SSH: <host>]` approval badge, mark results `Tainted: true`, record `egress_log`, and refuse `full-auto` on `ssh_direct` threads with `VALIDATION_ERROR` (DD-032).
+- **REQ:** REQ-RMT-006, REQ-RMT-007
+- **Files:** `internal/tools/domain/tool.go`, `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/*`, `internal/ssh/executor.go`, `internal/agents/*`
+- **Depends on:** T-SSH-02
+- **Done:** `TestSSHAgentToolsSecurityTaintAndEgress_REQ_RMT_006` and `TestSSHDirectThreadRefusesFullAuto_REQ_RMT_007` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-04 · JSON-RPC `ssh.host.*` API & daemon wiring (`execution_target` on `thread.create` / `session.create`)
+- **What:** Implement `ssh.host.list|discover|add|remove|test|trust_fingerprint` (`userOnly` on writes/test/trust), `ssh.host_state_changed` notification, and optional `execution_target` on `thread.create` and `session.create`, wired in `cmd/umbrald` (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-005, REQ-RMT-006, REQ-RMT-007
+- **Files:** `internal/api/ssh.go`, `internal/api/ssh_test.go`, `internal/api/threads.go`, `internal/api/sessions.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/ssh.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-SSH-03
+- **Done:** `TestSSHRPCUserOnlyAndExecutionTarget_REQ_RMT_004` and `task schema` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-05 · `umb ssh` CLI (`list`, `discover`, `add`, `remove`, `test`, `trust`)
+- **What:** Add `umb ssh` subcommands supporting human and `--json` output (DD-032).
+- **REQ:** REQ-RMT-004
+- **Files:** `cmd/umb/ssh.go`, `cmd/umb/ssh_test.go`, `cmd/umb/main.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestUmbSSHCommands_REQ_RMT_004` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-06 · Desktop Antigravity-style `This Computer` / `SSH Host` target selector & TOFU dialog
+- **What:** Add `internal/desktop/ssh.go` and composer target selector (`This Computer` / `SSH Host >`, saved + `~/.ssh/config` hosts, `+ Add SSH Host…`, SHA-256 TOFU fingerprint confirmation, `[SSH: host]` badge in composer & approvals, localized `en`/`es`) in `cmd/umbral-desktop/fyneapp` (DD-032).
+- **REQ:** REQ-RMT-008, REQ-DSK-011
+- **Files:** `internal/desktop/ssh.go`, `cmd/umbral-desktop/fyneapp/ssh_target.go`, `cmd/umbral-desktop/fyneapp/ssh_target_test.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/approvals.go`, `cmd/umbral-desktop/fyneapp/i18n.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-07 · TUI `alt+h` execution target selector & `[SSH: host]` badges
+- **What:** Add `SSHHostManager` in `internal/tui/ports` and `internal/tui/adapters/daemon`, interactive `alt+h` target selector overlay (`This Computer` vs SSH hosts, add/test/trust), and `[SSH: host]` badge in composer & approvals in `internal/tui/ssh_target.go` (DD-032).
+- **REQ:** REQ-RMT-008, REQ-TUI-008
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/ssh.go`, `internal/tui/ssh_target.go`, `internal/tui/ssh_target_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-08 · Update `umbral-remote-ssh-and-recording` built-in skill & E2E SSH + Recording verification
+- **What:** Update `assets/skills/umbral-remote-ssh-and-recording/SKILL.md` with live `umb ssh` / `alt+h` / `SSH Host` workflows and run an end-to-end test combining an SSH target session with session recording and remote agent tool execution (DD-032).
+- **REQ:** REQ-RMT-005, REQ-RMT-006, REQ-RMT-008
+- **Files:** `assets/skills/umbral-remote-ssh-and-recording/SKILL.md`, `internal/ssh/service_test.go`
+- **Depends on:** T-SSH-05, T-SSH-06, T-SSH-07
+- **Done:** `TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008` passes with `-race` and all gates green.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1314,6 +1370,14 @@ its matrix lists commands.
 | REQ-REC-003 | T-REC-03, T-REC-04 | TestRecordingExportCastMarkdownJSONLBundle_REQ_REC_003, TestRecordingRPCUserOnlyAndCLI_REQ_REC_003 |
 | REQ-REC-004 | T-REC-05, T-REC-06 | TestDesktopRecordingToggleAndManager_REQ_REC_004, TestTUIRecordingShortcutAndBadge_REQ_REC_004 |
 | REQ-REC-005 | T-REC-01, T-REC-02 | TestRecordingsStoreCRUDAndOrphanFinalization_REQ_REC_005 |
+| REQ-RMT-004 | T-SSH-01, T-SSH-02, T-SSH-04, T-SSH-05 | TestSSHHostValidationStoreAndConfigDiscovery_REQ_RMT_004, TestSSHStrictKnownHostsTOFUAndMITMRejection_REQ_RMT_004, TestSSHRPCUserOnlyAndExecutionTarget_REQ_RMT_004, TestUmbSSHCommands_REQ_RMT_004 |
+| REQ-RMT-005 | T-SSH-02, T-SSH-04, T-SSH-08 | TestSSHPTYInteractiveResizeAndSignal_REQ_RMT_005 |
+| REQ-RMT-006 | T-SSH-03, T-SSH-04, T-SSH-08 | TestSSHAgentToolsSecurityTaintAndEgress_REQ_RMT_006 |
+| REQ-RMT-007 | T-SSH-03, T-SSH-04 | TestSSHDirectThreadRefusesFullAuto_REQ_RMT_007 |
+| REQ-RMT-008 | T-SSH-06, T-SSH-07, T-SSH-08 | TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008 |
+| REQ-RMT-009 | T-SSH-01 | TestExecutionTargetValueObject_REQ_RMT_009 |
+| REQ-DSK-011 | T-SSH-06 | TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011 |
+| REQ-TUI-008 | T-SSH-07 | TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
