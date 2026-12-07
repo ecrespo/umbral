@@ -1139,7 +1139,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-03
 - **Done:** `TestWorkspaceRootsContextManifestGathering_REQ_CTX_006` verifies multi-repo manifest generation, git branch detection, ecosystem detection, and redaction/bounds.
 
-### [ ] T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
+### [x] 2026-12-06 T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
 - **What:** Add `KindImage` to `context/domain` and `api/threads.go` (`thread.send` `attachments[]`), validating magic bytes (`image/png`, `image/jpeg`, `image/webp`, `image/gif`; rejecting SVG/unsupported binaries), enforcing <= 10 MiB/image and <= 4 images/turn bounds (DD-028).
 - **REQ:** REQ-CTX-007
 - **Files:** `internal/context/domain/attachment.go`, `internal/context/adapters/local/local.go`, `internal/api/threads.go`

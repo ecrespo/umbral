@@ -207,8 +207,10 @@ const MaxStdinBytes = 1 << 20
 type AttachmentRef struct {
 	Kind string
 	Ref  string
-	// Data is a `stdin` attachment's content, never nil for one: what `umb ai` read.
+	// Data is an inline attachment's content (`stdin` or inline `image`).
 	Data []byte
+	// MimeType is the magic-byte-validated MIME type for an inline `image` attachment (REQ-CTX-007).
+	MimeType string
 	// Truncated says the client stopped reading stdin at MaxStdinBytes, so more followed
 	// that nobody read.
 	Truncated bool

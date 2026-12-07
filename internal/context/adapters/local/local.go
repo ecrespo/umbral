@@ -125,6 +125,32 @@ func readHead(path string) ([]byte, int64, error) {
 	return head, max(info.Size(), int64(len(head))), nil
 }
 
+func readImageFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // user-requested image attachment
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > domain.MaxImageBytes {
+		return nil, fmt.Errorf("%s exceeds %d MiB image limit", path, domain.MaxImageBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, domain.MaxImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > domain.MaxImageBytes {
+		return nil, fmt.Errorf("%s exceeds %d MiB image limit", path, domain.MaxImageBytes>>20)
+	}
+	return data, nil
+}
+
 // Attach reads one attachment.
 func (l *Local) Attach(ctx context.Context, cwd string, ref domain.Ref) (domain.Attachment, error) {
 	switch ref.Kind {
@@ -150,6 +176,16 @@ func (l *Local) Attach(ctx context.Context, cwd string, ref domain.Ref) (domain.
 		}
 		text := []byte(blockText(b))
 		return domain.NewAttachment(ref.Kind, ref.Ref, text, int64(len(text))), nil
+	case domain.KindImage:
+		data, err := readImageFile(resolve(cwd, ref.Ref))
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: image %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		att, err := domain.NewImageAttachment(ref.Ref, data)
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: image %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		return att, nil
 	default:
 		return domain.Attachment{}, fmt.Errorf("%w: kind %q", domain.ErrUnknownAttachment, ref.Kind)
 	}

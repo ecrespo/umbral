@@ -649,6 +649,13 @@ func (r *Runtime) attach(ctx context.Context, cwd string, ref ports.AttachmentRe
 	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindStdin {
 		return ctxdomain.NewStdinAttachment(ref.Data, ref.Truncated), nil
 	}
+	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindImage && len(ref.Data) > 0 {
+		a, err := ctxdomain.NewImageAttachment(ref.Ref, ref.Data)
+		if err != nil {
+			return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+		}
+		return a, nil
+	}
 	if r.cfg.Context == nil {
 		return ctxdomain.Attachment{}, fmt.Errorf("%w: attachments are not available", domain.ErrValidation)
 	}
