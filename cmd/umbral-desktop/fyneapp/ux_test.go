@@ -1,6 +1,7 @@
 package fyneapp_test
 
 import (
+	"encoding/json"
 	"image/color"
 	"path/filepath"
 	"strings"
@@ -259,5 +260,112 @@ func TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008(t *testing.T
 	}
 	if reloadedPrefs.SidebarCollapsed {
 		t.Fatal("expected persisted SidebarCollapsed = false after expanding")
+	}
+}
+
+// TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009 verifies the Antigravity-style
+// `+ Add Context` menu options (en/es), attaching multiple workspace repository folders
+// with explicit 1-by-1 write approval, toggling [RO]/[RW], removing chips, queueing file
+// and image message attachments, and submitting them cleanly on thread.send.
+func TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+
+	bridge := newFakeBridge()
+	var capturedSend map[string]any
+	bridge.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_1","title":"Multi-Repo","state":"idle","mode":"auto-edit","cwd":"/repos/api","messages":[]}`), nil
+	}
+	bridge.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	bridge.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"approvals":[]}`), nil
+	}
+	bridge.handlers["thread.send"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		_ = json.Unmarshal(raw, &capturedSend)
+		return json.RawMessage(`{"turn_id":"trn_1","message_id":"msg_1"}`), nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(app, "0.1.0-test")
+	shell.MountWorkspace(w, bridge, t.TempDir())
+	tv := shell.ThreadsView()
+
+	// 1. Verify Antigravity-style `+ Add Context` menu labels in EN and ES.
+	enLabels := tv.AddContextMenuLabels()
+	if len(enLabels) != 5 || enLabels[0] != "Files" || !strings.Contains(enLabels[1], "Folder") || enLabels[2] != "Images" {
+		t.Fatalf("EN menu labels = %v", enLabels)
+	}
+	shell.Translator().SetLanguage("es")
+	tv.ApplyLabels(shell.Translator())
+	esLabels := tv.AddContextMenuLabels()
+	if len(esLabels) != 5 || esLabels[0] != "Archivos" || !strings.Contains(esLabels[1], "Carpeta") || esLabels[2] != "Imágenes" {
+		t.Fatalf("ES menu labels = %v", esLabels)
+	}
+
+	// 2. Focus workspace w1 and attach 2 folders with 1-by-1 explicit approval choices.
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh(w1): %v", err)
+	}
+	repoA, err := tv.AttachWorkspaceFolder("/repos/api-service", true)
+	if err != nil {
+		t.Fatalf("AttachWorkspaceFolder(api-service): %v", err)
+	}
+	if !repoA.WriteApproved {
+		t.Fatalf("repoA.WriteApproved = false, want true after 1-by-1 approval")
+	}
+	repoB, err := tv.AttachWorkspaceFolder("/repos/web-client", false)
+	if err != nil {
+		t.Fatalf("AttachWorkspaceFolder(web-client): %v", err)
+	}
+	if repoB.WriteApproved {
+		t.Fatalf("repoB.WriteApproved = true, want false when kept read-only")
+	}
+	if got := tv.WorkspaceContextItems(); len(got) != 2 {
+		t.Fatalf("workspace context items = %d, want 2", len(got))
+	}
+
+	// 3. Toggle [RO] -> [RW] on repoB chip and remove repoA chip.
+	if err := tv.ToggleFolderWriteApproved(repoB.ID); err != nil {
+		t.Fatalf("ToggleFolderWriteApproved: %v", err)
+	}
+	var repoBUpdated desktop.WorkspaceContextItemView
+	for _, it := range tv.WorkspaceContextItems() {
+		if it.ID == repoB.ID {
+			repoBUpdated = it
+		}
+	}
+	if !repoBUpdated.WriteApproved {
+		t.Fatal("expected repoB to become WriteApproved=true after toggle")
+	}
+	if err := tv.RemoveWorkspaceContext(repoA.ID); err != nil {
+		t.Fatalf("RemoveWorkspaceContext: %v", err)
+	}
+	if got := tv.WorkspaceContextItems(); len(got) != 1 || got[0].ID != repoB.ID {
+		t.Fatalf("remaining workspace context = %+v, want only repoB", got)
+	}
+
+	// 4. Open thread, queue per-message file + image attachments, send prompt, and verify wire payload.
+	if err := tv.OpenThread("thr_1"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	if err := tv.AddPendingAttachment("file", "/repos/web-client/package.json"); err != nil {
+		t.Fatalf("AddPendingAttachment(file): %v", err)
+	}
+	if err := tv.AddPendingAttachment("image", "/tmp/screenshot.png"); err != nil {
+		t.Fatalf("AddPendingAttachment(image): %v", err)
+	}
+	if len(tv.PendingAttachments()) != 2 {
+		t.Fatalf("pending attachments = %d, want 2", len(tv.PendingAttachments()))
+	}
+	if err := tv.SendPrompt("Update packages across all attached repos and check the UI screenshot"); err != nil {
+		t.Fatalf("SendPrompt: %v", err)
+	}
+	if len(tv.PendingAttachments()) != 0 {
+		t.Fatalf("pending attachments were not cleared after send: %+v", tv.PendingAttachments())
+	}
+	rawAtts, ok := capturedSend["attachments"].([]any)
+	if !ok || len(rawAtts) != 2 {
+		t.Fatalf("thread.send attachments = %#v, want 2 (file + image)", capturedSend["attachments"])
 	}
 }

@@ -268,6 +268,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	uv := NewUsageView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
+	tv.SetWindow(w)
+	tv.SetTranslator(s.i18n)
 	tv.SetHomeDir(homeDir)
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
 	tv.SetOnApprovalChange(func() {
@@ -303,6 +305,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			mv.HandleServerState(params)
 		case "skill.changed":
 			_ = sv.Refresh()
+		case "workspace.context_changed":
+			tv.HandleWorkspaceContextChanged(params)
 		}
 	})
 
@@ -491,6 +495,9 @@ func (s *Shell) applyLabels() {
 	}
 	if s.settingsTab != nil {
 		s.settingsTab.Text = s.i18n.T("tab.settings")
+	}
+	if s.threads != nil {
+		s.threads.ApplyLabels(s.i18n)
 	}
 	if s.usage != nil {
 		s.usage.ApplyLabels(s.i18n)

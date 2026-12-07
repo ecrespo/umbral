@@ -2,6 +2,7 @@ package fyneapp_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,8 @@ type fakeBridge struct {
 	cfgHistoryFn      func(int) ([]desktop.ConfigRevisionView, error)
 	cfgSnapshotFn     func(string) (desktop.ConfigRevisionView, bool, error)
 	cfgRollbackFn     func(string) error
+	wsCtxItems        []desktop.WorkspaceContextItemView
+	wsCtxSeq          int
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -385,6 +388,74 @@ func (f *fakeBridge) ConfigRollback(revision string) error {
 		return nil
 	}
 	return fn(revision)
+}
+
+func (f *fakeBridge) WorkspaceContextList(workspaceID string) ([]desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.WorkspaceContextItemView, 0, len(f.wsCtxItems))
+	for _, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wsCtxSeq++
+	it := desktop.WorkspaceContextItemView{
+		ID:            fmt.Sprintf("wctx_%02d", f.wsCtxSeq),
+		WorkspaceID:   workspaceID,
+		Kind:          kind,
+		Path:          path,
+		Label:         label,
+		WriteApproved: kind == "folder" && writeApproved,
+	}
+	f.wsCtxItems = append(f.wsCtxItems, it)
+	return it, nil
+}
+
+func (f *fakeBridge) WorkspaceContextRemove(workspaceID, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && it.ID == id {
+			f.wsCtxItems = append(f.wsCtxItems[:i], f.wsCtxItems[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeBridge) WorkspaceContextClear(workspaceID, kind string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := make([]desktop.WorkspaceContextItemView, 0, len(f.wsCtxItems))
+	removed := 0
+	for _, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && (kind == "" || it.Kind == kind) {
+			removed++
+			continue
+		}
+		kept = append(kept, it)
+	}
+	f.wsCtxItems = kept
+	return removed, nil
+}
+
+func (f *fakeBridge) WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && it.ID == id {
+			f.wsCtxItems[i].WriteApproved = approved
+			return f.wsCtxItems[i], nil
+		}
+	}
+	return desktop.WorkspaceContextItemView{}, fmt.Errorf("not found: %s", id)
 }
 
 func (f *fakeBridge) callCount(method string) int {

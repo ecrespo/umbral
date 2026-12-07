@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+const (
+	paramPath        = "path"
+	paramWorkspaceID = "workspace_id"
+)
+
 // ModelView is one discovered model entry returned by `model.list` (API Spec §5.26).
 type ModelView struct {
 	ID            string `json:"id"`
@@ -195,7 +200,7 @@ func (b *Bridge) InspectSkill(path string) (SkillManifestView, error) {
 			Path string `json:"path"`
 		} `json:"files"`
 	}
-	if err := b.current().Call(ctx, "skill.inspect", map[string]any{"path": path}, &out); err != nil {
+	if err := b.current().Call(ctx, "skill.inspect", map[string]any{paramPath: path}, &out); err != nil {
 		return SkillManifestView{}, err
 	}
 	files := make([]string, 0, len(out.Files))
@@ -220,7 +225,7 @@ func (b *Bridge) InstallSkill(path, expectedSHA256 string, replace bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	params := map[string]any{
-		"path":            path,
+		paramPath:         path,
 		"expected_sha256": expectedSHA256,
 	}
 	if replace {
@@ -353,4 +358,118 @@ func (b *Bridge) ConfigRollback(revision string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	return b.current().Call(ctx, "config.rollback", map[string]any{"revision": revision}, nil)
+}
+
+// WorkspaceContextItemView is one persistent folder, file, or image attached to a workspace
+// (`workspace.context.*`, API §5.55, REQ-WS-009, REQ-DSK-009).
+type WorkspaceContextItemView struct {
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
+	Kind          string `json:"kind"`
+	Path          string `json:"path"`
+	Label         string `json:"label"`
+	MimeType      string `json:"mime_type,omitempty"`
+	SizeBytes     int64  `json:"size_bytes"`
+	WriteApproved bool   `json:"write_approved"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+func sanitizeWorkspaceContextItem(it WorkspaceContextItemView) WorkspaceContextItemView {
+	it.ID = printable(it.ID)
+	it.WorkspaceID = printable(it.WorkspaceID)
+	it.Kind = printable(it.Kind)
+	it.Path = printable(it.Path)
+	it.Label = printable(it.Label)
+	it.MimeType = printable(it.MimeType)
+	return it
+}
+
+// WorkspaceContextList lists persistent folders, files, and images attached to workspaceID.
+func (b *Bridge) WorkspaceContextList(workspaceID string) ([]WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Items []WorkspaceContextItemView `json:"items"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.list", map[string]any{paramWorkspaceID: workspaceID}, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Items {
+		out.Items[i] = sanitizeWorkspaceContextItem(out.Items[i])
+	}
+	return out.Items, nil
+}
+
+// WorkspaceContextAdd attaches a folder, file, or image to workspaceID (folders default to read-only).
+func (b *Bridge) WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	params := map[string]any{
+		paramWorkspaceID: workspaceID,
+		"kind":           kind,
+		paramPath:        path,
+	}
+	if label != "" {
+		params["label"] = label
+	}
+	if writeApproved {
+		params["write_approved"] = true
+	}
+	var out struct {
+		Item WorkspaceContextItemView `json:"item"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.add", params, &out); err != nil {
+		return WorkspaceContextItemView{}, err
+	}
+	return sanitizeWorkspaceContextItem(out.Item), nil
+}
+
+// WorkspaceContextRemove removes one persistent context item from workspaceID.
+func (b *Bridge) WorkspaceContextRemove(workspaceID, id string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Removed bool `json:"removed"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.remove", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+	}, &out); err != nil {
+		return false, err
+	}
+	return out.Removed, nil
+}
+
+// WorkspaceContextClear clears persistent context items of workspaceID (optionally filtered by kind).
+func (b *Bridge) WorkspaceContextClear(workspaceID, kind string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	params := map[string]any{paramWorkspaceID: workspaceID}
+	if kind != "" {
+		params["kind"] = kind
+	}
+	var out struct {
+		RemovedCount int `json:"removed_count"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.clear", params, &out); err != nil {
+		return 0, err
+	}
+	return out.RemovedCount, nil
+}
+
+// WorkspaceContextSetWriteApproved toggles explicit 1-by-1 write approval on an attached folder.
+func (b *Bridge) WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Item WorkspaceContextItemView `json:"item"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.set_write_approved", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+		"write_approved": approved,
+	}, &out); err != nil {
+		return WorkspaceContextItemView{}, err
+	}
+	return sanitizeWorkspaceContextItem(out.Item), nil
 }

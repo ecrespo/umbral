@@ -48,6 +48,11 @@ type BridgeClient interface {
 	ConfigHistory(limit int) ([]desktop.ConfigRevisionView, error)
 	ConfigSnapshot(message string) (desktop.ConfigRevisionView, bool, error)
 	ConfigRollback(revision string) error
+	WorkspaceContextList(workspaceID string) ([]desktop.WorkspaceContextItemView, error)
+	WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (desktop.WorkspaceContextItemView, error)
+	WorkspaceContextRemove(workspaceID, id string) (bool, error)
+	WorkspaceContextClear(workspaceID, kind string) (int, error)
+	WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (desktop.WorkspaceContextItemView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {
