@@ -1,5 +1,5 @@
-# Dependabot keeps what the build pulls in current, one pull request per update, against
-# `develop` — where every change lands before it reaches `main`.
+# Dependabot keeps what the build pulls in current against `develop` — where every change
+# lands before it reaches `main`.
 #
 # The Go tools the gate installs (gofumpt, govulncheck, golangci-lint, go-arch-lint) are not
 # in a manifest Dependabot reads: they are pinned in .github/workflows/ci.yml's env block and
@@ -7,10 +7,17 @@
 #
 # libghostty's Go bindings and the ghostty commit in scripts/build_libghostty.sh move
 # together, never alone, so Dependabot does not propose the bindings.
+#
+# Root `/` and `/cmd/umbral-desktop` share one grouped `gomod` ecosystem entry via
+# `directories` because `cmd/umbral-desktop/go.mod` uses `replace github.com/ecrespo/umbral => ../..`:
+# updating root `go.mod` alone can bump shared indirect dependencies (MVS) and leave
+# `cmd/umbral-desktop/go.mod` out of sync.
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories:
+      - /
+      - /cmd/umbral-desktop
     target-branch: develop
     schedule:
       interval: weekly
@@ -24,27 +31,32 @@ updates:
       golang-x:
         patterns:
           - golang.org/x/*
-
-  - package-ecosystem: gomod
-    directory: /cmd/umbral-desktop
-    target-branch: develop
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    ignore:
-      - dependency-name: go.mitchellh.com/libghostty
+      go-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: develop
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: npm
     directory: /tools
     target-branch: develop
     schedule:
       interval: monthly
+    groups:
+      tools-npm:
+        patterns:
+          - "*"
 
   - package-ecosystem: docker
     directory: /packaging/desktop
