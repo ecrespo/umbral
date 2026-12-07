@@ -68,6 +68,7 @@ func (m *Model) openContextPicker() tea.Cmd {
 	m.agent.models = nil
 	m.agent.extensions = nil
 	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.contextPicker = &contextPickerView{loading: true}
 	return m.loadWorkspaceContextCmd()
 }

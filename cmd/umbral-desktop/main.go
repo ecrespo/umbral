@@ -27,7 +27,7 @@ import (
 var version = "0.0.0-dev"
 
 func main() {
-	if err := run(version); err != nil {
+	if err := run(desktop.ResolveVersion(version)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

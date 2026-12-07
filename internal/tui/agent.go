@@ -136,6 +136,8 @@ type agentPanel struct {
 	usage *usageView
 	// contextPicker is the open Add Context overlay (ctrl+a), nil when closed (context_picker.go).
 	contextPicker *contextPickerView
+	// about is the open About overlay (alt+i / /about), nil when closed (about.go, REQ-TUI-007).
+	about *aboutView
 	// workspaceContext holds persistent folders, files, and images attached to the focused workspace.
 	workspaceContext []ports.WorkspaceContextItem
 	// pendingAttachments holds per-message file, image, or block attachments queued via ctrl+a.
@@ -343,8 +345,13 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.contextPicker != nil {
 		return m.handleContextPickerKey(msg)
 	}
+	if a.about != nil {
+		return m.handleAboutKey(msg)
+	}
 
 	switch key {
+	case keyAltI:
+		return m.openAboutView()
 	case keyCtrlA:
 		return m.openContextPicker()
 	case keyAltE:
@@ -533,6 +540,11 @@ func (m *Model) sendInput() tea.Cmd {
 	text := strings.TrimSpace(string(a.input))
 	if text == "" {
 		return nil
+	}
+	if text == "/about" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openAboutView()
 	}
 	if a.running || a.queued != nil {
 		m.status = "a turn is running: wait for it, or ctrl+c to stop it"
@@ -1339,6 +1351,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderUsageLines(width, room)
 	case a.contextPicker != nil:
 		body = m.renderContextPickerLines(width, room)
+	case a.about != nil:
+		body = m.renderAboutLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

@@ -33,6 +33,7 @@ func (m *Model) openUsageView() tea.Cmd {
 	m.agent.traces = nil
 	m.agent.models = nil
 	m.agent.extensions = nil
+	m.agent.about = nil
 	m.agent.usage = &usageView{periodIdx: 2, loading: true} // default: 30d
 	return m.loadUsageCmd(usagePeriods[2])
 }

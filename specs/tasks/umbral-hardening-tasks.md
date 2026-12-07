@@ -1174,6 +1174,19 @@ its matrix lists commands.
 - **Depends on:** T-MW-07, T-MW-08
 - **Done:** `TestMultiRepoWorkspaceEndToEnd_REQ_WS_011` passes with `-race`, all 17 CI checks pass, and local binaries are rebuilt cleanly.
 
+### [x] 2026-12-07 T-ABT-01 · Canonical `internal/appinfo` metadata, `internal/desktop/about.go` façade, and `umb about` CLI
+- **What:** Create stdlib-only leaf `internal/appinfo` (version/commit resolution, copyright, `Apache-2.0` license, developer, contact, repo/issues URLs, text & JSON formatting), register it in `.go-arch-lint.yml`, expose façade `internal/desktop/about.go`, add `umb about [--json]` without breaking `umb version`, and align Flatpak metainfo `<project_license>` to `Apache-2.0` (DD-029).
+- **REQ:** REQ-CLI-011
+- **Files:** `internal/appinfo/appinfo.go`, `internal/appinfo/appinfo_test.go`, `internal/desktop/about.go`, `.go-arch-lint.yml`, `cmd/umb/about.go`, `cmd/umb/main.go`, `cmd/umb/about_test.go`, `packaging/flatpak/io.github.ecrespo.Umbral.metainfo.xml`
+- **Done:** `TestUmbAboutCommand_REQ_CLI_011`, `task specs`, and `task arch` pass.
+
+### [x] 2026-12-07 T-ABT-02 · Desktop clickable logo About dialog and TUI `alt+i` / `/about` overlay
+- **What:** Make the Umbral brand logo and title in `cmd/umbral-desktop/fyneapp/status.go` clickable to open a localized (`en`/`es`) About dialog (`about.go`, `i18n.go`, `app.go`) with copy-diagnostics action, and add the `alt+i` / `/about` About overlay in `internal/tui/about.go` (DD-029).
+- **REQ:** REQ-DSK-010, REQ-TUI-007
+- **Files:** `cmd/umbral-desktop/fyneapp/status.go`, `cmd/umbral-desktop/fyneapp/about.go`, `cmd/umbral-desktop/fyneapp/about_test.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/main.go`, `internal/tui/about.go`, `internal/tui/about_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-ABT-01
+- **Done:** `TestDesktopAboutDialogOnLogoClick_REQ_DSK_010` and `TestTUIAboutOverlay_REQ_TUI_007` pass with `-race`.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1222,6 +1235,9 @@ its matrix lists commands.
 | REQ-LLM-011 | T-MW-06, T-MW-09 | TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_011 |
 | REQ-DSK-009 | T-MW-07, T-MW-09 | TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009 |
 | REQ-TUI-006 | T-MW-08, T-MW-09 | TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_006 |
+| REQ-CLI-011 | T-ABT-01 | TestUmbAboutCommand_REQ_CLI_011 |
+| REQ-DSK-010 | T-ABT-02 | TestDesktopAboutDialogOnLogoClick_REQ_DSK_010 |
+| REQ-TUI-007 | T-ABT-02 | TestTUIAboutOverlay_REQ_TUI_007 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
