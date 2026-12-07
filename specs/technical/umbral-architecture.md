@@ -714,6 +714,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Enables multi-repository workflows (such as updating dependencies and validating builds across multiple repos in separate directories in one thread) and multimodal visual debugging without locking workspaces to a single CWD or weakening Umbral's per-root security boundaries.
 - **Consequence:** Additive migration `0017_workspace_context.sql`; zero breaking changes to existing single-CWD workspaces or threads.
 
+#### DD-029 · Canonical Application Metadata & About Surfaces (`2026-12-about-and-appinfo`)
+- **Decision:** Introduce a pure stdlib leaf package `internal/appinfo` (registered in `.go-arch-lint.yml` with zero project or vendor dependencies) as the single source of truth for application identity, version/commit resolution (`debug.ReadBuildInfo()` fallback), copyright (`Copyright © 2026 Ernesto Crespo`), license (`Apache-2.0`), developer (`Ernesto Crespo`), contact email (`ecrespo@gmail.com`), and repository/issues URLs. Expose it to `cmd/umbral-desktop` through `internal/desktop/about.go` so `scripts/desktop_imports.sh` remains unchanged. Wire it into `umbral-desktop` (clickable logo/brand in `StatusBar` opening a localized `en`/`es` About dialog, `REQ-DSK-010`), `umbral-tui` (`alt+i` and `/about` overlay, `REQ-TUI-007`), and `umb about [--json]` (`REQ-CLI-011`).
+- **Rationale:** Guarantees that Desktop, TUI, CLI, and packaging descriptors never drift on version, license, copyright, or contact details, and keeps About views 100% offline-capable (Art. 4).
+- **Consequence:** Zero SQLite migrations and zero JSON-RPC wire changes; Flatpak metainfo `<project_license>` is aligned to `Apache-2.0`.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure

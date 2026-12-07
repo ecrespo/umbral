@@ -136,6 +136,9 @@ components:
   # worktree engine, the tools and the API read one diff the same way without reaching each
   # other. A domain may use it, as it would the standard library.
   hunks:  { in: internal/hunks }
+  # Canonical application metadata (name, version/commit, copyright, license, developer, contact).
+  # A leaf with the standard library only (DD-029).
+  appinfo: { in: internal/appinfo }
   # The environment and the no-remote guards every `git` the daemon runs starts with
   # (T-HRD-28). A leaf with the standard library only, so the context adapter and the worktree
   # engine build it the same way without reaching each other.
@@ -659,6 +662,7 @@ deps:
   desktop:
     anyVendorDeps: false
     mayDependOn:
+      - appinfo
       - client
       - config
       - desktop-ports
@@ -666,6 +670,7 @@ deps:
   tui:
     anyVendorDeps: true
     mayDependOn:
+      - appinfo
       - client
       - tui-ports
       - sessions-domain
@@ -761,6 +766,7 @@ deps:
     anyVendorDeps: true
     mayDependOn:
       - api
+      - appinfo
       - bus
       - obs
       - store

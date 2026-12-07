@@ -284,6 +284,14 @@ Delta `2026-12-multi-root-workspaces-and-multimodal-context` (`T-MW-01` … `T-M
 - **REQ-DSK-009** · MUST · event — WHEN the user opens the `+` ("Add Context") control in `umbral-desktop`'s thread composer, THE SYSTEM SHALL present options to attach Files, Folders (Repositories), Images, Mentions (`@`), and Quick Actions (`/`) using native file/folder pickers, SHALL prompt for explicit 1-by-1 write approval whenever a folder is added, and SHALL display active workspace folders and pending message attachments as removable chips (`×`) above the prompt without locking the user to a single fixed CWD.
 - **REQ-TUI-006** · MUST · event — WHEN the user presses `ctrl+a` (Add Context) in `umbral-tui`'s agent panel, THE SYSTEM SHALL open an interactive context attachment overlay allowing the user to add/remove workspace Folders (with explicit 1-by-1 write approval), Files, Images, and Blocks, SHALL render attached workspace roots and pending message attachments as a visible chip strip above the prompt input, and SHALL send attached files/folders/images cleanly on `Enter`.
 
+### 6.16 Application metadata & About views (ABT) — Hardening
+
+Delta `2026-12-about-and-appinfo` (`T-ABT-01`, `T-ABT-02`).
+
+- **REQ-DSK-010** · MUST · event — WHEN the user clicks the Umbral brand logo or brand label in the top `StatusBar` of `umbral-desktop`, THE SYSTEM SHALL display a localized (`en`/`es`) About dialog sourced from `internal/appinfo` (via `internal/desktop`) showing the application icon, name, resolved version/commit, copyright (`Copyright © 2026 Ernesto Crespo`), license (`Apache-2.0`), developer (`Ernesto Crespo`), clickable contact and repository links (`ecrespo@gmail.com`, `https://github.com/ecrespo/umbral`), and a copy-diagnostics action, without requiring network access.
+- **REQ-TUI-007** · MUST · event — WHEN the user presses `alt+i` or submits `/about` in `umbral-tui`, THE SYSTEM SHALL open an About overlay sourced from `internal/appinfo` displaying the Umbral banner, version/commit, copyright, `Apache-2.0` license, developer, and contact links, dismissible via `Esc` or `q`.
+- **REQ-CLI-011** · MUST · event — WHEN the user runs `umb about [--json]`, THE SYSTEM SHALL print canonical application metadata (name, version, commit, copyright, license, developer, contact, repository) from `internal/appinfo` in human-readable text or JSON without changing `umb version`'s single-line version output contract.
+
 ## 7. Non-functional requirements
 
 | ID | Requirement | Target |

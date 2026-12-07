@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
@@ -17,18 +18,49 @@ const (
 	sidebarExpandGlyph           = "»"
 )
 
-// StatusBar renders the top chrome bar (sidebar toggle, brand logo, live status/notice/reconnect
-// line, and version).
-type StatusBar struct {
-	sidebarBtn *widget.Button
-	logo       *canvas.Image
-	brand      *widget.Label
-	status     *widget.Label
-	version    *widget.Label
-	root       fyne.CanvasObject
+// brandTrigger wraps the Umbral logo and brand label in a clickable widget so
+// clicking the logo opens the About dialog (REQ-DSK-010).
+type brandTrigger struct {
+	widget.BaseWidget
+	content  fyne.CanvasObject
+	onTapped func()
 }
 
-// NewStatusBar builds the top bar displaying the Umbral logo, version, and connection status.
+func newBrandTrigger(logo *canvas.Image, brand *widget.Label) *brandTrigger {
+	b := &brandTrigger{
+		content: container.NewHBox(logo, brand),
+	}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *brandTrigger) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.content)
+}
+
+func (b *brandTrigger) Tapped(*fyne.PointEvent) {
+	if b.onTapped != nil {
+		b.onTapped()
+	}
+}
+
+func (b *brandTrigger) Cursor() fynedesktop.Cursor {
+	return fynedesktop.PointerCursor
+}
+
+// StatusBar renders the top chrome bar (sidebar toggle, clickable brand logo, live status/notice/reconnect
+// line, and version).
+type StatusBar struct {
+	sidebarBtn   *widget.Button
+	logo         *canvas.Image
+	brand        *widget.Label
+	brandTrigger *brandTrigger
+	status       *widget.Label
+	version      *widget.Label
+	root         fyne.CanvasObject
+}
+
+// NewStatusBar builds the top bar displaying the clickable Umbral logo, version, and connection status.
 func NewStatusBar(version string) *StatusBar {
 	sidebarBtn := widget.NewButton(sidebarCollapseGlyph, nil)
 	sidebarBtn.Importance = widget.LowImportance
@@ -39,19 +71,31 @@ func NewStatusBar(version string) *StatusBar {
 	logo.SetMinSize(fyne.NewSize(statusLogoSize, statusLogoSize))
 
 	brand := widget.NewLabelWithStyle("Umbral", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	trigger := newBrandTrigger(logo, brand)
 	status := widget.NewLabel("connecting…")
 	ver := widget.NewLabel(version)
-	row := container.NewHBox(sidebarBtn, logo, brand, widget.NewSeparator(), status, layout.NewSpacer(), ver)
+	row := container.NewHBox(sidebarBtn, trigger, widget.NewSeparator(), status, layout.NewSpacer(), ver)
 	root := container.NewVBox(row, widget.NewSeparator())
 	return &StatusBar{
-		sidebarBtn: sidebarBtn,
-		logo:       logo,
-		brand:      brand,
-		status:     status,
-		version:    ver,
-		root:       root,
+		sidebarBtn:   sidebarBtn,
+		logo:         logo,
+		brand:        brand,
+		brandTrigger: trigger,
+		status:       status,
+		version:      ver,
+		root:         root,
 	}
 }
+
+// BindAbout wires the click handler for the top-bar brand logo (REQ-DSK-010).
+func (s *StatusBar) BindAbout(onAbout func()) {
+	if s.brandTrigger != nil {
+		s.brandTrigger.onTapped = onAbout
+	}
+}
+
+// BrandTrigger returns the clickable brand logo widget in the top bar (REQ-DSK-010).
+func (s *StatusBar) BrandTrigger() fyne.Tappable { return s.brandTrigger }
 
 // SidebarButton returns the left-rail collapse/expand button in the top bar (REQ-DSK-008).
 func (s *StatusBar) SidebarButton() *widget.Button { return s.sidebarBtn }

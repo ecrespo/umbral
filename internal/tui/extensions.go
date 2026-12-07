@@ -72,6 +72,7 @@ func (m *Model) openExtensionsView() tea.Cmd {
 	m.agent.traces = nil
 	m.agent.models = nil
 	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.extensions = &extensionsView{tab: extTabMCP}
 	return m.loadExtensionsCmd()
 }

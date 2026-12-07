@@ -5,6 +5,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
@@ -40,6 +41,11 @@ func ConfigureApp(a fyne.App) *UmbralTheme {
 // Shell holds the top-level chrome and primary views of the Umbral desktop window.
 type Shell struct {
 	app            fyne.App
+	window         fyne.Window
+	aboutVersion   string
+	aboutDialog    dialog.Dialog
+	aboutContent   fyne.CanvasObject
+	aboutOpen      bool
 	theme          *UmbralTheme
 	i18n           *Translator
 	prefs          desktop.Prefs
@@ -242,15 +248,19 @@ func NewShellWindow(a fyne.App, version string) (fyne.Window, *Shell) {
 	root := container.NewBorder(status.Object(), nil, nil, nil, body)
 	w.SetContent(root)
 
-	return w, &Shell{
-		app:       a,
-		theme:     th,
-		i18n:      tr,
-		prefs:     prefs,
-		savePrefs: desktop.SavePrefs,
-		status:    status,
-		root:      root,
+	shell := &Shell{
+		app:          a,
+		window:       w,
+		aboutVersion: version,
+		theme:        th,
+		i18n:         tr,
+		prefs:        prefs,
+		savePrefs:    desktop.SavePrefs,
+		status:       status,
+		root:         root,
 	}
+	status.BindAbout(shell.ShowAboutDialog)
+	return w, shell
 }
 
 // MountWorkspace wires the 3-column workspace shell (sidebar | split panes | side panel) to bridge.

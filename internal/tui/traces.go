@@ -41,6 +41,7 @@ func (m *Model) openTracesView() tea.Cmd {
 	m.agent.providers = nil
 	m.agent.models = nil
 	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.extensions = nil
 	m.agent.traces = &tracesView{loading: true}
 	return m.loadTracesCmd()
