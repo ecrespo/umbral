@@ -206,6 +206,10 @@ func (s *Server) registry() map[string]method {
 		m.capability = capabilityBackground
 		table[name] = m
 	}
+	for name, m := range workspaceContextMethods() {
+		m.available = hasWorkspaceContext
+		table[name] = m
+	}
 	return table
 }
 

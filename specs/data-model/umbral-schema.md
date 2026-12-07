@@ -1004,6 +1004,27 @@ CREATE TABLE background_jobs (
 CREATE INDEX idx_background_jobs_status ON background_jobs(status, created_at ASC);
 ```
 
+### 2.20 `workspace_context` (Migration `0017_workspace_context.sql`, Stage 3d)
+
+Persistent multi-root workspace context items — folders (repositories), files, and images — attached to a workspace so threads are not locked to a single fixed `cwd`, with explicit 1-by-1 `write_approved` authorization per folder (`REQ-WS-009`, `REQ-WS-010`, `REQ-WS-011`, `DD-028`).
+
+```sql
+-- migration 0017 (T-MW-01)
+CREATE TABLE workspace_context (
+  id             TEXT PRIMARY KEY CHECK (id LIKE 'wctx\_%' ESCAPE '\'),
+  workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind IN ('folder', 'file', 'image')),
+  path           TEXT NOT NULL,
+  label          TEXT NOT NULL DEFAULT '',
+  mime_type      TEXT NOT NULL DEFAULT '',
+  bytes          INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+  write_approved INTEGER NOT NULL DEFAULT 0 CHECK (write_approved IN (0, 1)),
+  created_at     INTEGER NOT NULL,
+  UNIQUE(workspace_id, kind, path)
+);
+CREATE INDEX idx_workspace_context_ws ON workspace_context(workspace_id, created_at ASC);
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
