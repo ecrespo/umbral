@@ -113,6 +113,8 @@ components:
   configver-service: { in: internal/configver }
   # Terminal & agent session recording (T-REC-01..06, DD-031).
   recordings-service: { in: internal/recordings }
+  # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+  ssh-service: { in: internal/ssh }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -263,6 +265,10 @@ components:
   recordings-domain:     { in: internal/recordings/domain }
   recordings-ports:      { in: internal/recordings/ports }
   recordings-adapters:   { in: internal/recordings/adapters/** }
+  # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+  ssh-domain:            { in: internal/ssh/domain }
+  ssh-ports:             { in: internal/ssh/ports }
+  ssh-adapters:          { in: internal/ssh/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -641,6 +647,9 @@ deps:
       # recording.* (T-REC-04, DD-031): terminal & agent session recording.
       - recordings-ports
       - recordings-domain
+      # ssh.host.* (T-SSH-04, DD-032): direct SSH targets and host-key trust.
+      - ssh-ports
+      - ssh-domain
       # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
       - triggers-ports
       - triggers-domain
@@ -910,6 +919,11 @@ deps:
       - recordings-ports
       - recordings-adapters
       - recordings-domain
+      # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+      - ssh-service
+      - ssh-ports
+      - ssh-adapters
+      - ssh-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1427,4 +1441,44 @@ deps:
       - sessions-domain
       - agents-ports
       - agents-domain
+      - security-domain
+
+  # --- Direct SSH targets, PTY, and remote agent executor (T-SSH-01..08, DD-032) ---
+  ssh-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - ssh-domain
+  ssh-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - tools-ports
+      - tools-domain
+  ssh-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - store
+      - ssh-ports
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - security-ports
+      - security-domain
+      - llmgw-domain
+      - tools-ports
+      - tools-domain
+  ssh-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - ssh-ports
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - tools-ports
+      - tools-domain
+      - llmgw-domain
       - security-domain

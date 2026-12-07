@@ -55,6 +55,8 @@ import (
 	"github.com/ecrespo/umbral/internal/sessions/adapters/pty"
 	"github.com/ecrespo/umbral/internal/sessions/adapters/shellinteg"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
+	sshsvc "github.com/ecrespo/umbral/internal/ssh"
+	sshdomain "github.com/ecrespo/umbral/internal/ssh/domain"
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/workspaces"
 	"github.com/ecrespo/umbral/internal/workspaces/adapters/treestore"
@@ -339,11 +341,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// Filled in once the sandbox, the thread store and the worktree engine exist (T-HRD-17).
 	shells := &shellConfiner{}
+	var sshRef atomic.Pointer[sshsvc.Service]
 	sessionService, err := sessions.New(sessions.Config{
-		Confiner:  shells,
-		Store:     db,
-		Bus:       eventBus,
-		NewPTY:    pty.Open,
+		Confiner: shells,
+		Store:    db,
+		Bus:      eventBus,
+		NewPTY:   pty.Open,
+		OpenRemotePTY: func(rctx context.Context, rawTarget string, cols, rows uint16, env map[string]string) (sessports.PTY, error) {
+			svc := sshRef.Load()
+			if svc == nil {
+				return nil, sshdomain.ErrUnavailable
+			}
+			target, err := sshdomain.ParseExecutionTarget(rawTarget)
+			if err != nil {
+				return nil, err
+			}
+			return svc.OpenPTY(rctx, target, cols, rows, env)
+		},
 		NewEmu:    ghostty.NewEmulator,
 		Bootstrap: shellinteg.Adapter{Dir: filepath.Dir(socket)},
 		Blocks:    blocks,
@@ -569,6 +583,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	defer recService.Close(ctx)
 
+	// Direct SSH hosts, interactive SSH PTY, and remote TargetExecutor (T-SSH-01..04, DD-032).
+	sshService, err := newSSHService(db, eventBus, providers.keyring, egress)
+	if err != nil {
+		logger.Error("cannot build the ssh service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	defer func() { _ = sshService.Close() }()
+	sshRef.Store(sshService)
+
 	// The worktree engine (T-F2-02), its missing worktrees marked before the runtime can run a
 	// turn in one (REQ-WT-006).
 	worktreeEngine := newWorktrees(ctx, db, time.Duration(settings.WorktreeCommitTimeoutS)*time.Second, logger)
@@ -612,6 +635,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		harnessProfile: settings.Harness,
 		configVer:      newConfigToolAdapter(configVer, providers),
 		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), newQEMUSandbox(settings.Sandbox.QEMU, confiner.protected)),
+		targetExec:     sshService,
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
@@ -778,6 +802,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Workspaces:       workspaceService,
 		WorkspaceContext: newWorkspaceContextAPI(db, settingsPath, *dbPath, socket),
 		Recordings:       recService,
+		SSH:              sshService,
 		Integrations:     paneStates,
 		Notifications:    notifications,
 		Agents:           detector,

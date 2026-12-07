@@ -39,6 +39,7 @@ const (
 type runCommand struct {
 	term    sessionsports.AgentTerminal
 	sandbox ports.SandboxRunner
+	remote  ports.TargetExecutor
 }
 
 type runInput struct {
@@ -73,6 +74,12 @@ func (runCommand) Spec() domain.Spec {
 
 func effectiveRunCwd(env domain.Env, requested string) (string, error) {
 	req := strings.TrimSpace(requested)
+	if env.IsRemote() {
+		if strings.ContainsAny(req, "\r\n\x00") {
+			return "", fmt.Errorf("%w: cwd contains control characters", domain.ErrInvalidInput)
+		}
+		return resolve(env, req), nil
+	}
 	if req == "" {
 		return realPath(env.Cwd), nil
 	}
@@ -136,6 +143,31 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	mode := strings.TrimSpace(in.Sandbox)
 	if mode == "" {
 		mode = sandboxModeAuto
+	}
+	if env.IsRemote() {
+		if mode == sandboxModeOn {
+			return domain.Result{}, errors.New("run_command: sandbox=\"on\" requires local OS confinement and is unavailable on remote SSH targets")
+		}
+		if r.remote == nil {
+			return domain.Result{}, errors.New("run_command: remote SSH target executor is not configured")
+		}
+		timeoutS := int(runDefaultTimeout.Seconds())
+		if in.TimeoutSeconds > 0 {
+			timeoutS = in.TimeoutSeconds
+		}
+		res, err := r.remote.RunCommand(ctx, env.ExecutionTarget, cwd, in.Command, timeoutS)
+		if err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		text := fmt.Sprintf("[remote %s] exit %d\n%s", env.ExecutionTarget, res.ExitCode, res.Output)
+		if res.Truncated {
+			text += "\n[output truncated]"
+		}
+		return domain.Result{
+			Summary: fmt.Sprintf("[%s] exit %d: %s", env.ExecutionTarget, res.ExitCode, in.Command),
+			Text:    text,
+			Tainted: true,
+		}, nil
 	}
 	// On-demand sandbox ("on") fails closed if unavailable (REQ-SBX-010).
 	// Auto mode escalates tainted turns to kernel confinement where available (REQ-SBX-011).

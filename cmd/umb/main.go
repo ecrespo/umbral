@@ -131,6 +131,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdACP(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "record":
 		return finish(cmdRecord(ctx, args[1:], out, errOut), out, stderr)
+	case "ssh":
+		return finish(cmdSSH(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "about":

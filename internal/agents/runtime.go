@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -236,12 +237,17 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		return domain.Thread{}, err
 	}
 	now := r.now()
+	cwd := p.Cwd
+	if !strings.HasPrefix(p.ExecutionTarget, "ssh:") {
+		cwd = filepath.Clean(p.Cwd)
+	}
 	t := domain.Thread{
 		ID: r.cfg.NewID(prefixThread), Title: p.Title, Mode: p.Mode, Model: p.Model, ModelClass: p.ModelClass,
-		Cwd: filepath.Clean(p.Cwd), State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
+		Cwd: cwd, State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
 		MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: p.Workspace, EgressVisibility: domain.EgressObserved,
 		ParentThreadID: p.ParentThreadID, HarnessProfile: p.HarnessProfile,
+		ExecutionTarget: p.ExecutionTarget,
 	}
 	if p.Worktree && r.cfg.Worktrees == nil {
 		return domain.Thread{}, fmt.Errorf("%w: worktrees are not available", domain.ErrValidation)
@@ -463,10 +469,14 @@ func (r *Runtime) Update(ctx context.Context, id string, p domain.UpdateParams) 
 		return domain.Thread{}, err
 	}
 	if p.Mode != nil && *p.Mode == secdomain.ModeFullAuto {
-		// REQ-ORC-004: full-auto only inside an active worktree. Active also checks the worktree
-		// is still on disk; the store checks the row again in the write that sets the flag.
-		if _, err := r.cfg.Store.Thread(ctx, id); err != nil {
+		// REQ-ORC-004 & REQ-RMT-007: full-auto only inside an active local worktree; direct SSH
+		// threads are strictly refused because local OS sandbox confinement cannot bound a remote host.
+		existing, err := r.cfg.Store.Thread(ctx, id)
+		if err != nil {
 			return domain.Thread{}, err
+		}
+		if existing.IsSSHDirect() {
+			return domain.Thread{}, fmt.Errorf("%w: full-auto is refused on direct SSH target %s because OS sandbox confinement cannot bound a remote host", domain.ErrValidation, existing.ExecutionTarget)
 		}
 		active := false
 		if r.cfg.Worktrees != nil {

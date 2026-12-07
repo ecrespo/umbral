@@ -60,6 +60,12 @@ type BridgeClient interface {
 	RecordingList() ([]desktop.RecordingView, error)
 	RecordingExport(recordingID, format, outputPath string) (desktop.RecordingExportView, error)
 	RecordingDelete(recordingID string) error
+	SSHHostList() ([]desktop.SSHHostView, error)
+	SSHHostDiscover() ([]desktop.SSHHostView, error)
+	SSHHostAdd(p desktop.SSHHostAddParams) (desktop.SSHHostView, error)
+	SSHHostRemove(name string) (bool, error)
+	SSHHostTest(name string) (desktop.SSHHostTestView, error)
+	SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

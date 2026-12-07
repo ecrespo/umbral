@@ -127,13 +127,18 @@ func (r *Registry) Specs() []domain.Spec {
 	return out
 }
 
-// checkEnv refuses an environment whose paths are not absolute.
+// checkEnv refuses an environment whose paths are not absolute. Remote SSH targets use POSIX
+// absolute paths (leading '/'), even when Umbral itself runs on Windows (DD-032).
 func checkEnv(env domain.Env) error {
-	if !filepath.IsAbs(env.Cwd) || (env.WriteRoot != "" && !filepath.IsAbs(env.WriteRoot)) {
+	isAbs := filepath.IsAbs
+	if env.IsRemote() {
+		isAbs = func(p string) bool { return strings.HasPrefix(p, "/") }
+	}
+	if !isAbs(env.Cwd) || (env.WriteRoot != "" && !isAbs(env.WriteRoot)) {
 		return fmt.Errorf("%w: cwd %q, write root %q", domain.ErrInvalidEnv, env.Cwd, env.WriteRoot)
 	}
 	for _, r := range env.WriteRoots {
-		if r != "" && !filepath.IsAbs(r) {
+		if r != "" && !isAbs(r) {
 			return fmt.Errorf("%w: write roots entry %q must be absolute", domain.ErrInvalidEnv, r)
 		}
 	}

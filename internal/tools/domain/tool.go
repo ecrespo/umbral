@@ -49,6 +49,15 @@ type Env struct {
 	// ProgramInput is the grant's action's: its Target is keys to a program, not a shell
 	// line (terminal_interact).
 	ProgramInput bool
+	// ExecutionTarget selects where file, search, and shell tools execute: "" or "local"
+	// runs on this machine, while "ssh:<name>" routes through TargetExecutor on that direct
+	// SSH host (DD-032, REQ-RMT-006).
+	ExecutionTarget string
+}
+
+// IsRemote reports whether the tool call targets a remote execution host rather than local.
+func (e Env) IsRemote() bool {
+	return e.ExecutionTarget != "" && e.ExecutionTarget != "local"
 }
 
 // Result is what a tool returns to the model. Summary is the one line `tool_calls.

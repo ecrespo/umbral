@@ -307,6 +307,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.recordingUpdated(msg)
 		return m, nil
 
+	case sshHostsLoadedMsg:
+		m.sshHostsLoaded(msg)
+		return m, nil
+
+	case sshHostTestedMsg:
+		m.sshHostTested(msg)
+		return m, nil
+
+	case sshHostTrustedMsg:
+		return m, m.sshHostTrusted(msg)
+
 	case wsContextLoadedMsg:
 		m.wsContextLoaded(msg)
 		return m, nil
@@ -436,7 +447,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil {
 			return nil
 		}
 		agentX := rightX + 1

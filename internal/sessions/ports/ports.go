@@ -142,6 +142,10 @@ const (
 // interface because there is exactly one thing to do with it.
 type PTYFactory func(spec PTYSpec) (PTY, error)
 
+// RemotePTYOpener opens an interactive SSH PTY for a non-local execution_target such as
+// "ssh:<name>" (DD-032, REQ-RMT-005). Wired in cmd/umbrald so sessions never imports internal/ssh.
+type RemotePTYOpener func(ctx context.Context, target string, cols, rows uint16, env map[string]string) (PTY, error)
+
 // PTYAdopter takes over a PTY another daemon started, from its master and its child's pid
 // (REQ-HND-001).
 type PTYAdopter func(master *os.File, pid int) (PTY, error)

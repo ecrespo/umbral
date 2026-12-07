@@ -132,6 +132,11 @@ type ThreadsView struct {
 	pendingAttachments []PendingAttachment
 	chipsBox           *fyne.Container
 	addContextBtn      *widget.Button
+	// Execution target selector (`This Computer` vs `SSH Host`, DD-032, REQ-DSK-011).
+	executionTarget string
+	sshHosts        []desktop.SSHHostView
+	sshDiscovered   []desktop.SSHHostView
+	targetBtn       *widget.Button
 
 	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
 	chatFollowBottom bool
@@ -176,6 +181,10 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry.SetPlaceHolder("Message the agent")
 	v.promptEntry.SetMinRowsVisible(2)
 	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
+	v.executionTarget = executionTargetLocal
+	v.targetBtn = widget.NewButton("This Computer ▾", func() {
+		v.showTargetSelectorDialog()
+	})
 	v.addContextBtn = widget.NewButton("+ Add Context", func() {
 		v.showAddContextMenu()
 	})
@@ -200,7 +209,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		widget.NewSeparator(),
 		v.chipsBox,
 		v.promptEntry,
-		container.NewHBox(v.addContextBtn, sendBtn, cancelBtn, prevBtn, nextBtn),
+		container.NewHBox(v.targetBtn, v.addContextBtn, sendBtn, cancelBtn, prevBtn, nextBtn),
 	)
 	v.detailBottom = container.NewStack(composerBg, composerBody)
 	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
@@ -397,9 +406,14 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 		chosenMode = v.ActiveMode()
 	}
 
+	target := v.ExecutionTarget()
+	if strings.HasPrefix(target, "ssh:") {
+		dir = v.remoteCWDForTarget(target)
+	}
 	params := map[string]string{
-		paramCWD: dir,
-		"mode":   chosenMode,
+		paramCWD:           dir,
+		"mode":             chosenMode,
+		"execution_target": target,
 	}
 	if wsID != "" {
 		params["workspace"] = wsID

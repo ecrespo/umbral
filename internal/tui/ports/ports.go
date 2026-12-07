@@ -566,6 +566,40 @@ type RecordingManager interface {
 	RecordingList(ctx context.Context) ([]Recording, error)
 }
 
+// SSHHost describes a saved or ~/.ssh/config discovered SSH host (`ssh.host.*`, REQ-TUI-008).
+type SSHHost struct {
+	ID                   string
+	Name                 string
+	Hostname             string
+	Port                 int
+	Username             string
+	IdentityFile         string
+	RemoteCWD            string
+	Mode                 string
+	KnownHostFingerprint string
+	Source               string
+	State                string
+}
+
+// SSHTestResult describes the result of testing an SSH host (including SHA-256 TOFU prompts).
+type SSHTestResult struct {
+	Name            string
+	OK              bool
+	Fingerprint     string
+	UnknownHostKey  bool
+	HostKeyMismatch bool
+	Message         string
+}
+
+// SSHHostManager is an optional daemon port for the TUI `alt+h` execution target selector (REQ-TUI-008).
+type SSHHostManager interface {
+	SSHHostList(ctx context.Context) ([]SSHHost, error)
+	SSHHostDiscover(ctx context.Context) ([]SSHHost, error)
+	SSHHostAdd(ctx context.Context, host SSHHost) (SSHHost, error)
+	SSHHostTest(ctx context.Context, name string) (SSHTestResult, error)
+	SSHHostTrustFingerprint(ctx context.Context, name, fingerprint string) (SSHHost, error)
+}
+
 // TraceDetail is the full trace inspected in the TUI.
 type TraceDetail struct {
 	Turn        TraceTurn

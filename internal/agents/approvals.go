@@ -19,9 +19,13 @@ const prefixApproval = "apr"
 // turn waits for approval.respond. A turn cancelled meanwhile leaves the approval expired.
 func (t *turnRun) awaitApproval(ctx context.Context, c domain.ToolCall, action secdomain.Action, decision secdomain.Decision, diff string) (approved bool, accepted []string, err error) {
 	r := t.r
+	reason := decision.Reason
+	if badge := t.thread.TargetBadge(); badge != "" {
+		reason = badge + " " + reason
+	}
 	a := domain.Approval{
 		ID: r.cfg.NewID(prefixApproval), ThreadID: t.thread.ID, ToolCallID: c.ID, Tool: c.Tool, Risk: c.Risk,
-		Reason: decision.Reason, Summary: action.Target, Diff: diff, State: domain.ApprovalPending, CreatedAt: r.now(),
+		Reason: reason, Summary: action.Target, Diff: diff, State: domain.ApprovalPending, CreatedAt: r.now(),
 	}
 	answer := make(chan domain.Approval, 1)
 	r.mu.Lock()
@@ -159,7 +163,7 @@ func acceptable(a domain.Approval, ids []string) error {
 // than the call the user saw; and a compound command line would never match again, since the
 // rules read it one command at a time (delta `2026-09-policy-precedence`).
 func rememberable(a domain.Approval) bool {
-	if a.Reason == secdomain.ReasonDestructive || strings.ContainsAny(a.Summary, "*?") {
+	if strings.HasPrefix(a.Reason, "[SSH:") || a.Reason == secdomain.ReasonDestructive || strings.ContainsAny(a.Summary, "*?") {
 		return false
 	}
 	return a.Risk != string(secdomain.RiskExec) || len(secdomain.CommandParts(a.Summary)) == 1

@@ -51,6 +51,8 @@ type fakeBridge struct {
 	wsCtxSeq          int
 	recItems          []desktop.RecordingView
 	recSeq            int
+	sshHosts          map[string]desktop.SSHHostView
+	sshDiscovered     []desktop.SSHHostView
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -543,6 +545,83 @@ func (f *fakeBridge) RecordingDelete(recordingID string) error {
 		}
 	}
 	return fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) SSHHostList() ([]desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.SSHHostView, 0, len(f.sshHosts))
+	for _, h := range f.sshHosts {
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) SSHHostDiscover() ([]desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]desktop.SSHHostView(nil), f.sshDiscovered...), nil
+}
+
+func (f *fakeBridge) SSHHostAdd(p desktop.SSHHostAddParams) (desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sshHosts == nil {
+		f.sshHosts = map[string]desktop.SSHHostView{}
+	}
+	port := p.Port
+	if port == 0 {
+		port = 22
+	}
+	h := desktop.SSHHostView{
+		ID:        "ssh_fake_" + p.Name,
+		Name:      p.Name,
+		Hostname:  p.Hostname,
+		Port:      port,
+		Username:  p.Username,
+		RemoteCWD: p.RemoteCWD,
+		Mode:      "direct",
+		Source:    "saved",
+		State:     "disconnected",
+	}
+	f.sshHosts[h.Name] = h
+	return h, nil
+}
+
+func (f *fakeBridge) SSHHostRemove(name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.sshHosts[name]
+	delete(f.sshHosts, name)
+	return ok, nil
+}
+
+func (f *fakeBridge) SSHHostTest(name string) (desktop.SSHHostTestView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.sshHosts[name]
+	if !ok {
+		return desktop.SSHHostTestView{Name: name, OK: false, Message: "not found"}, nil
+	}
+	if h.KnownHostFingerprint == "" {
+		return desktop.SSHHostTestView{
+			Name:           name,
+			OK:             false,
+			Fingerprint:    "SHA256:0123456789abcdef0123456789abcdef0123456789a",
+			UnknownHostKey: true,
+			Message:        "unknown host key",
+		}, nil
+	}
+	return desktop.SSHHostTestView{Name: name, OK: true, Fingerprint: h.KnownHostFingerprint, Message: "connected"}, nil
+}
+
+func (f *fakeBridge) SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := f.sshHosts[name]
+	h.KnownHostFingerprint = fingerprint
+	f.sshHosts[name] = h
+	return h, nil
 }
 
 func (f *fakeBridge) callCount(method string) int {
