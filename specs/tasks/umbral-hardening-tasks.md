@@ -1146,7 +1146,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-02
 - **Done:** `TestImageAttachmentValidationAndBounds_REQ_CTX_007` verifies PNG/JPEG/WebP/GIF acceptance, SVG/oversized/count-overflow rejection, and symlink safety.
 
-### [ ] T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
+### [x] 2026-12-06 T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
 - **What:** Add `Images []ImagePart` on `llmgw/domain.Message`, encode as `fantasy.FilePart` in `fantasyconv.go` (Anthropic, OpenAI, Google, xAI, OpenRouter) and `images[]` in `ollama`, set `Request.Vision = true`, enforce `router.offline` and `no_vision` refusal, and add `--folder`/`--file`/`--image` flags to `umb ai` (DD-028).
 - **REQ:** REQ-LLM-011
 - **Files:** `internal/llmgw/domain/stream.go`, `internal/llmgw/adapters/fantasyconv/fantasyconv.go`, `internal/llmgw/adapters/ollama/ollama.go`, `internal/agents/turn.go`, `cmd/umb/ai.go`

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 )
 
 const (
@@ -109,4 +110,60 @@ func detectDirEcosystems(dir string) []string {
 		names = append(names, e.Name())
 	}
 	return ctxdomain.DetectEcosystems(names)
+}
+
+// attachTurnImages merges per-message images and persistent workspace-level images (bounded
+// to MaxTurnImages and MaxTurnImageTotalBytes), attaches them to the current turn's user
+// message in t.history, and sets t.vision = true so llmgw routes to a vision-capable model
+// (REQ-CTX-007, REQ-LLM-011).
+func (t *turnRun) attachTurnImages(ctx context.Context) {
+	imgs := make([]llm.ImagePart, 0, len(t.turnImages))
+	var totalBytes int64
+	for _, img := range t.turnImages {
+		if len(imgs) >= ctxdomain.MaxTurnImages {
+			break
+		}
+		if totalBytes+int64(len(img.Data)) > ctxdomain.MaxTurnImageTotalBytes {
+			break
+		}
+		imgs = append(imgs, img)
+		totalBytes += int64(len(img.Data))
+	}
+	if t.r.cfg.Context != nil {
+		for _, it := range t.workspaceItems {
+			if it.Kind != wsCtxKindImage || len(imgs) >= ctxdomain.MaxTurnImages {
+				continue
+			}
+			att, err := t.r.cfg.Context.Attach(ctx, filepath.Dir(it.Path), ctxdomain.Ref{
+				Kind: ctxdomain.KindImage,
+				Ref:  it.Path,
+			})
+			if err != nil || len(att.ImageData) == 0 {
+				continue
+			}
+			if totalBytes+int64(len(att.ImageData)) > ctxdomain.MaxTurnImageTotalBytes {
+				break
+			}
+			label := it.Label
+			if label == "" {
+				label = filepath.Base(it.Path)
+			}
+			imgs = append(imgs, llm.ImagePart{
+				Filename:  label,
+				MediaType: att.MimeType,
+				Data:      att.ImageData,
+			})
+			totalBytes += int64(len(att.ImageData))
+		}
+	}
+	if len(imgs) == 0 {
+		return
+	}
+	for i := len(t.history) - 1; i >= 0; i-- {
+		if t.history[i].Role == llm.RoleUser {
+			t.history[i].Images = imgs
+			t.vision = true
+			return
+		}
+	}
 }

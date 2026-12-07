@@ -80,6 +80,8 @@ type turnRun struct {
 	system      string
 	summary     string
 	history     []llm.Message
+	turnImages  []llm.ImagePart
+	vision      bool
 	lastAnswer  string
 	htc         *harnessdomain.TurnContext
 	abortReason domain.StopReason
@@ -89,16 +91,16 @@ type turnRun struct {
 // answers without asking for one or a limit stops it (REQ-AGT-008).
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
-func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64) {
-	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, slot)
+func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
 	return stop, ended
 }
 
-func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
-	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content}
+	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images}
 	stop := t.run(ctx)
 
 	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
@@ -324,6 +326,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	if err := t.loadHistory(ctx); err != nil {
 		return storageErr(err)
 	}
+	t.attachTurnImages(ctx)
 	in := ctxdomain.SystemInput{Cwd: t.cwd, Mode: string(t.mode)}
 	if cfg.Context != nil {
 		if in.Rules, err = cfg.Context.Rules(ctx, t.cwd); err != nil {
@@ -405,7 +408,7 @@ func toolMessage(c domain.ToolCall) llm.Message {
 // chunk persisted, then published — and returns the tool calls the model asked for.
 func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 	cfg := t.r.cfg
-	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools})
+	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools, Vision: t.vision})
 	if err != nil {
 		return nil, err
 	}
