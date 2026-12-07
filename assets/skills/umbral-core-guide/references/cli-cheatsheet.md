@@ -1,0 +1,32 @@
+# Umbral CLI (`umb`) Cheatsheet
+
+## Exit Codes (`sysexits.h`)
+- `0`: command succeeded
+- `1`: validation error, policy refusal, wait timeout, or daemon error
+- `69` (`EX_UNAVAILABLE`): `umbrald` could not be reached or autostarted within 3s
+
+Pass `--json` to any supported subcommand for stable machine-readable output.
+
+## Command Families
+
+| Family | Purpose | Key Examples |
+|---|---|---|
+| `status` | Daemon health, providers, sandbox, MCP | `umb status --json` |
+| `about` / `version` | App metadata & bare version | `umb about --json`, `umb version` |
+| `workspace` / `tab` / `pane` / `layout` | Workspace tree & portable layouts | `umb workspace create`, `umb pane split w1:t1`, `umb layout export w1:t1 --json` |
+| `workspace context` | Multi-root folders, files, images & 1-by-1 write approval | `umb workspace context add w1 --folder /repo`, `umb workspace context approve w1 <id>` |
+| `block` | Command block history & FTS5 search | `umb block last`, `umb block get <blk_id>`, `umb block search "<query>"` |
+| `ai` | One-shot read-only prompt (supports `--folder`, `--file`, `--image`) | `umb ai "summarize" --file README.md --image ui.png` |
+| `thread` / `wait` | Scriptable agent turns & trajectory fork | `umb thread create`, `umb thread send <id> "..." --wait`, `umb thread fork <id> --step 2` |
+| `worktree` | Git worktree isolation & review | `umb worktree list`, `umb worktree diff <wt_id>`, `umb worktree merge <wt_id>` |
+| `auth` / `provider` / `model` | Keyring/OAuth auth, provider tests & model routing | `umb auth status`, `umb auth login gemini`, `umb model list`, `umb model route` |
+| `policy` / `rules` | Explain decisions & manage signed rule bundles | `umb policy explain`, `umb rules status` |
+| `skill` | Inspect, install, toggle & export Agent Skills | `umb skill list`, `umb skill export-builtins ~/.agents/skills` |
+| `mcp` / `acp` | MCP client/server & ACP external agents | `umb mcp trust <name>`, `umb mcp serve`, `umb acp serve` |
+| `plugin` | Declarative & pure-Go WASM plugins | `umb plugin list`, `umb plugin install <path>` |
+| `config` | Live reload & strictly local Git history | `umb config reload`, `umb config log`, `umb config rollback <rev>` |
+| `trace` / `eval` | Local trajectory inspection & agentevals grading | `umb trace list`, `umb trace export <id>`, `umb eval run <dataset>` |
+| `trigger` / `bg` | Opt-in event triggers & background worktree jobs | `umb trigger list`, `umb bg submit ...`, `umb bg list` |
+| `remote` | Federated remote daemons over SSH | `umb remote add prod ssh://user@host`, `umb remote list` |
+| `usage` / `limits` | Token/cost breakdown & RPC frame limits | `umb usage --period 7d`, `umb limits --json` |
+| `api` | Live JSON Schema of daemon protocol | `umb api schema --json` |

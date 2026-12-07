@@ -419,7 +419,7 @@ func (v *ThreadsView) showActionsMenu() {
 			v.promptEntry.SetText(prefix)
 		})
 	}
-	menu := fyne.NewMenu("/ Actions",
+	items := []*fyne.MenuItem{
 		fyne.NewMenuItem("/update-deps — Update dependencies across attached repos", func() {
 			setPrompt("Update dependencies across all attached workspace repositories, adapt any breaking API changes, and verify all tests pass.")
 		}),
@@ -432,7 +432,26 @@ func (v *ThreadsView) showActionsMenu() {
 		fyne.NewMenuItem("/clear-context — Clear queued message attachments", func() {
 			v.ClearPendingAttachments()
 		}),
-	)
+	}
+	if v.bridge != nil {
+		if skills, err := v.bridge.Skills(); err == nil {
+			var skillItems []*fyne.MenuItem
+			for _, sk := range skills {
+				if !sk.Enabled {
+					continue
+				}
+				skName := sk.Name
+				skillItems = append(skillItems, fyne.NewMenuItem("/skill "+SanitizeLine(skName, 40), func() {
+					setPrompt("Load the skill `" + skName + "` using `skill_load` and apply its guidance to this request: ")
+				}))
+			}
+			if len(skillItems) > 0 {
+				items = append(items, fyne.NewMenuItemSeparator())
+				items = append(items, skillItems...)
+			}
+		}
+	}
+	menu := fyne.NewMenu("/ Actions", items...)
 	pos := fyne.NewPos(16, 16)
 	if btn != nil {
 		pos = fyne.CurrentApp().Driver().AbsolutePositionForObject(btn)

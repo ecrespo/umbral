@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
+	builtinskills "github.com/ecrespo/umbral/assets/skills"
 	"github.com/ecrespo/umbral/internal/bus"
 	"github.com/ecrespo/umbral/internal/context/adapters/skills"
 	"github.com/ecrespo/umbral/internal/store"
@@ -15,7 +16,7 @@ import (
 // before any client can install, so an interrupted install from the last run is settled first.
 func newSkills(ctx context.Context, db *store.Store, b *bus.Bus, logger *slog.Logger) (*skills.Service, error) {
 	svc, err := skills.New(skills.Config{
-		DB: db, Dir: filepath.Join(filepath.Dir(db.Path()), "skills"), Bus: b,
+		DB: db, Dir: filepath.Join(filepath.Dir(db.Path()), "skills"), Builtins: builtinskills.FS, Bus: b,
 		NewID: func() string { return store.NewID(store.PrefixSkill) }, Logger: logger,
 	})
 	if err != nil {

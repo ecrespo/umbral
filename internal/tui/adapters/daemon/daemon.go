@@ -874,6 +874,7 @@ func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 			Name        string  `json:"name"`
 			Description string  `json:"description"`
 			Version     *string `json:"version"`
+			Origin      string  `json:"origin"`
 			SHA256      string  `json:"sha256"`
 			Enabled     bool    `json:"enabled"`
 		} `json:"items"`
@@ -883,7 +884,7 @@ func (d *Daemon) Skills(ctx context.Context) ([]ports.Skill, error) {
 	}
 	list := make([]ports.Skill, 0, len(out.Items))
 	for _, s := range out.Items {
-		sk := ports.Skill{Name: s.Name, Description: s.Description, SHA256: s.SHA256, Enabled: s.Enabled}
+		sk := ports.Skill{Name: s.Name, Description: s.Description, Origin: s.Origin, SHA256: s.SHA256, Enabled: s.Enabled}
 		if s.Version != nil {
 			sk.Version = *s.Version
 		}

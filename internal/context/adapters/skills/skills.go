@@ -8,9 +8,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,16 +38,21 @@ const (
 type Config struct {
 	DB *store.Store
 	// Dir is the skills directory, `skills/` beside the database.
-	Dir    string
-	Bus    *bus.Bus
-	NewID  func() string
-	Now    func() time.Time
-	Logger *slog.Logger
+	Dir string
+	// Builtins optionally provides an immutable fs.FS of first-party embedded Umbral base
+	// skills (each top-level directory containing SKILL.md, REQ-SKL-008). Built-in skills are
+	// served directly from memory and never copied onto writable disk.
+	Builtins fs.FS
+	Bus      *bus.Bus
+	NewID    func() string
+	Now      func() time.Time
+	Logger   *slog.Logger
 }
 
 // Service implements ports.Skills.
 type Service struct {
-	cfg Config
+	cfg      Config
+	builtins map[string]domain.Bundle
 	// mu serialises every change, so a name is never installed twice at once and the
 	// 64-enabled limit is read and written as one step.
 	mu sync.Mutex
@@ -72,7 +79,48 @@ func New(cfg Config) (*Service, error) {
 	if err := claim(cfg.Dir); err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg}, nil
+	builtins, err := loadBuiltins(cfg.Builtins)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{cfg: cfg, builtins: builtins}, nil
+}
+
+func loadBuiltins(fsys fs.FS) (map[string]domain.Bundle, error) {
+	out := map[string]domain.Bundle{}
+	if fsys == nil {
+		return out, nil
+	}
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, fmt.Errorf("skills: read embedded builtins: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		b, err := ReadBundleFS(fsys, e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("skills: invalid embedded built-in %q: %w", e.Name(), err)
+		}
+		out[b.Name] = b
+	}
+	return out, nil
+}
+
+func builtinSkillRecord(b domain.Bundle, enabled bool) domain.Skill {
+	return domain.Skill{
+		ID:          "skl_builtin_" + b.Name,
+		Name:        b.Name,
+		Description: b.Description,
+		Version:     b.Version,
+		Origin:      domain.SkillOriginBuiltin,
+		Source:      domain.SkillSourceBuiltin,
+		SHA256:      b.SHA256,
+		SizeBytes:   b.SizeBytes,
+		Enabled:     enabled,
+		InstalledAt: 0,
+	}
 }
 
 // claim makes dir the store: created with the owner marker, or adopted when it exists empty.
@@ -179,16 +227,19 @@ func (s *Service) Install(ctx context.Context, p domain.InstallParams) (domain.S
 	defer s.mu.Unlock()
 
 	existing, err := s.get(ctx, s.cfg.DB.DB(), b.Name)
-	exists := err == nil
+	exists := err == nil && existing.Source != domain.SkillSourceBuiltin
+	hasBuiltinRow := err == nil && existing.Source == domain.SkillSourceBuiltin
 	if err != nil && !errors.Is(err, domain.ErrSkillNotFound) {
 		return domain.Skill{}, err
 	}
-	if exists && !p.Replace {
+	_, isBuiltin := s.builtins[b.Name]
+	if (exists || isBuiltin) && !p.Replace {
 		return domain.Skill{}, fmt.Errorf("%w: a skill named %q is installed; pass replace to overwrite it", domain.ErrSkillConflict, b.Name)
 	}
 
 	sk := domain.Skill{
-		ID: s.cfg.NewID(), Name: b.Name, Description: b.Description, Version: b.Version, Source: p.Path,
+		ID: s.cfg.NewID(), Name: b.Name, Description: b.Description, Version: b.Version,
+		Origin: domain.SkillOriginUser, Source: p.Path,
 		SHA256: b.SHA256, SizeBytes: b.SizeBytes, Enabled: true, InstalledAt: s.cfg.Now().UnixMilli(),
 	}
 	staging := s.path(stagingPrefix + sk.ID)
@@ -202,6 +253,11 @@ func (s *Service) Install(ctx context.Context, p domain.InstallParams) (domain.S
 		sk.ID, sk.Enabled = existing.ID, existing.Enabled
 		err = s.replace(ctx, staging, sk)
 	} else {
+		if hasBuiltinRow {
+			if _, delErr := s.cfg.DB.DB().ExecContext(ctx, `DELETE FROM skills WHERE name = ? AND source = ?`, b.Name, domain.SkillSourceBuiltin); delErr != nil {
+				return domain.Skill{}, fmt.Errorf("skills: clear builtin toggle for %s: %w", b.Name, delErr)
+			}
+		}
 		err = s.insert(ctx, staging, &sk)
 	}
 	if err != nil {
@@ -225,9 +281,10 @@ func (s *Service) insert(ctx context.Context, staging string, sk *domain.Skill) 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var enabled int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM skills WHERE enabled = 1`).Scan(&enabled); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM skills WHERE enabled = 1 AND source != ?`, domain.SkillSourceBuiltin).Scan(&enabled); err != nil {
 		return fmt.Errorf("skills: count the enabled skills: %w", err)
 	}
+	enabled += s.enabledBuiltinsCountLocked(ctx, tx)
 	sk.Enabled = enabled < domain.MaxEnabledSkills
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO skills(id, name, description, version, source, sha256, size_bytes, enabled, installed_at)
@@ -273,22 +330,46 @@ func (s *Service) replace(ctx context.Context, staging string, sk domain.Skill) 
 	return nil
 }
 
-// List implements ports.Skills.
+// List implements ports.Skills, merging locally installed user skills with compile-time
+// embedded built-in Umbral skills (REQ-SKL-008).
 func (s *Service) List(ctx context.Context) ([]domain.Skill, error) {
 	rows, err := s.cfg.DB.DB().QueryContext(ctx, `SELECT `+columns+` FROM skills ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("skills: list: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []domain.Skill{}
+	userByName := make(map[string]domain.Skill)
+	builtinEnabled := make(map[string]bool)
 	for rows.Next() {
 		sk, err := scan(rows)
 		if err != nil {
 			return nil, err
 		}
+		if sk.Source == domain.SkillSourceBuiltin {
+			builtinEnabled[sk.Name] = sk.Enabled
+			continue
+		}
+		userByName[sk.Name] = sk
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]domain.Skill, 0, len(userByName)+len(s.builtins))
+	for _, sk := range userByName {
 		out = append(out, sk)
 	}
-	return out, rows.Err()
+	for name, b := range s.builtins {
+		if _, shadowed := userByName[name]; shadowed {
+			continue
+		}
+		enabled := true
+		if ov, ok := builtinEnabled[name]; ok {
+			enabled = ov
+		}
+		out = append(out, builtinSkillRecord(b, enabled))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // Catalog implements ports.SkillCatalog: the enabled skills, by name, as each turn's prompt
@@ -303,69 +384,105 @@ func (s *Service) Catalog(ctx context.Context) ([]domain.CatalogEntry, error) {
 }
 
 // ReadSkill implements the tools module's SkillReader: an enabled skill's SKILL.md, or one
-// file of its stored bundle (REQ-SKL-004). The stored copy is read once, as install read the
-// bundle — regular files and directories only, no link followed — and checked against the
-// digest installed; the entry is served from that same read, so nothing changed after install
-// and nothing changed between the check and the use reaches the agent (REQ-SKL-005, delta
-// `2026-10-hrd02-open-questions` Q3).
+// file of its stored bundle (REQ-SKL-004).
 func (s *Service) ReadSkill(ctx context.Context, name, file string) ([]byte, error) {
+	data, _, err := s.ReadSkillWithOrigin(ctx, name, file)
+	return data, err
+}
+
+// ReadSkillWithOrigin implements tools/ports.SkillOriginReader (DD-030, REQ-SKL-008):
+// user-installed skills are read from disk, digest-verified, and tagged Origin="user";
+// compile-time embedded built-in skills are served directly from memory and tagged Origin="builtin".
+func (s *Service) ReadSkillWithOrigin(ctx context.Context, name, file string) ([]byte, string, error) {
 	// Under the lock that serialises changes, so a reinstall in progress is not mistaken for an
 	// edited copy.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sk, err := s.get(ctx, s.cfg.DB.DB(), name)
-	if err != nil {
-		return nil, err
-	}
-	if !sk.Enabled {
-		return nil, fmt.Errorf("%w: skill %s is disabled", domain.ErrSkillNotFound, name)
-	}
 	if file == "" {
 		file = domain.SkillFileName
 	}
 	entry, err := domain.CleanEntry(file)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if entry == "" {
 		entry = domain.SkillFileName // `.` is the bundle's root
 	}
-	built, err := readDir(s.path(sk.Name))
-	var b domain.Bundle
-	if err == nil {
-		b, err = built.Finish()
+
+	sk, err := s.get(ctx, s.cfg.DB.DB(), name)
+	if err == nil && sk.Source != domain.SkillSourceBuiltin {
+		if !sk.Enabled {
+			return nil, "", fmt.Errorf("%w: skill %s is disabled", domain.ErrSkillNotFound, name)
+		}
+		built, readErr := readDir(s.path(sk.Name))
+		var b domain.Bundle
+		if readErr == nil {
+			b, readErr = built.Finish()
+		}
+		if readErr != nil {
+			s.cfg.Logger.WarnContext(ctx, "the stored copy of a skill does not read as a bundle", slog.String("skill", sk.Name), slog.Any("error", readErr))
+			return nil, "", fmt.Errorf("%w: the stored copy of skill %s cannot be read as a bundle; reinstall it", domain.ErrSkillValidation, name)
+		}
+		if b.SHA256 != sk.SHA256 {
+			return nil, "", fmt.Errorf("%w: the stored copy of skill %s changed after it was installed; reinstall it", domain.ErrSkillValidation, name)
+		}
+		data, ok := b.Contents[entry]
+		if !ok {
+			return nil, "", fmt.Errorf("%w: skill %s has no file %s", domain.ErrSkillValidation, name, entry)
+		}
+		return data, domain.SkillOriginUser, nil
 	}
-	if err != nil {
-		// The detail names paths under the data directory; it goes to the log, not to the model.
-		s.cfg.Logger.WarnContext(ctx, "the stored copy of a skill does not read as a bundle", slog.String("skill", sk.Name), slog.Any("error", err))
-		return nil, fmt.Errorf("%w: the stored copy of skill %s cannot be read as a bundle; reinstall it", domain.ErrSkillValidation, name)
+	if err != nil && !errors.Is(err, domain.ErrSkillNotFound) {
+		return nil, "", err
 	}
-	if b.SHA256 != sk.SHA256 {
-		return nil, fmt.Errorf("%w: the stored copy of skill %s changed after it was installed; reinstall it", domain.ErrSkillValidation, name)
-	}
-	data, ok := b.Contents[entry]
+
+	b, ok := s.builtins[name]
 	if !ok {
-		// `2026-09-skills-cli` decision 5: a file that is not there is VALIDATION_ERROR.
-		return nil, fmt.Errorf("%w: skill %s has no file %s", domain.ErrSkillValidation, name, entry)
+		return nil, "", fmt.Errorf("%w: %q", domain.ErrSkillNotFound, name)
 	}
-	return data, nil
+	if err == nil && !sk.Enabled {
+		return nil, "", fmt.Errorf("%w: skill %s is disabled", domain.ErrSkillNotFound, name)
+	}
+	data, exists := b.Contents[entry]
+	if !exists {
+		return nil, "", fmt.Errorf("%w: skill %s has no file %s", domain.ErrSkillValidation, name, entry)
+	}
+	return data, domain.SkillOriginBuiltin, nil
 }
 
 // Get implements ports.Skills.
 func (s *Service) Get(ctx context.Context, name string, withBody bool) (domain.Skill, string, error) {
 	sk, err := s.get(ctx, s.cfg.DB.DB(), name)
-	if err != nil || !withBody {
-		return sk, "", err
+	if err == nil && sk.Source != domain.SkillSourceBuiltin {
+		if !withBody {
+			return sk, "", nil
+		}
+		md, readErr := os.ReadFile(filepath.Join(s.path(sk.Name), domain.SkillFileName)) // #nosec G304 -- a validated name under the store
+		if readErr != nil {
+			return domain.Skill{}, "", fmt.Errorf("skills: read %s: %w", sk.Name, readErr)
+		}
+		_, body, parseErr := domain.ParseFrontMatter(string(md))
+		if parseErr != nil {
+			return domain.Skill{}, "", fmt.Errorf("skills: stored %s no longer parses: %w", sk.Name, parseErr)
+		}
+		return sk, body, nil
 	}
-	md, err := os.ReadFile(filepath.Join(s.path(sk.Name), domain.SkillFileName)) // #nosec G304 -- a validated name under the store
-	if err != nil {
-		return domain.Skill{}, "", fmt.Errorf("skills: read %s: %w", sk.Name, err)
+	if err != nil && !errors.Is(err, domain.ErrSkillNotFound) {
+		return domain.Skill{}, "", err
 	}
-	_, body, err := domain.ParseFrontMatter(string(md))
-	if err != nil {
-		return domain.Skill{}, "", fmt.Errorf("skills: stored %s no longer parses: %w", sk.Name, err)
+	b, ok := s.builtins[name]
+	if !ok {
+		return domain.Skill{}, "", fmt.Errorf("%w: %q", domain.ErrSkillNotFound, name)
 	}
-	return sk, body, nil
+	enabled := true
+	if err == nil {
+		enabled = sk.Enabled
+	}
+	rec := builtinSkillRecord(b, enabled)
+	if !withBody {
+		return rec, "", nil
+	}
+	return rec, b.Body, nil
 }
 
 // SetEnabled implements ports.Skills.
@@ -373,25 +490,53 @@ func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool) (do
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sk, err := s.get(ctx, s.cfg.DB.DB(), name)
-	if err != nil {
+	if err != nil && !errors.Is(err, domain.ErrSkillNotFound) {
 		return domain.Skill{}, err
 	}
-	if sk.Enabled == enabled {
-		return sk, nil
+
+	isUserRow := err == nil && sk.Source != domain.SkillSourceBuiltin
+	b, isBuiltin := s.builtins[name]
+	if !isUserRow && !isBuiltin {
+		return domain.Skill{}, fmt.Errorf("%w: %q", domain.ErrSkillNotFound, name)
 	}
+
+	curEnabled := true
+	if err == nil {
+		curEnabled = sk.Enabled
+	}
+	if curEnabled == enabled {
+		if isUserRow {
+			return sk, nil
+		}
+		return builtinSkillRecord(b, enabled), nil
+	}
+
 	if enabled {
-		var n int
-		if err := s.cfg.DB.DB().QueryRowContext(ctx, `SELECT count(*) FROM skills WHERE enabled = 1`).Scan(&n); err != nil {
-			return domain.Skill{}, fmt.Errorf("skills: count the enabled skills: %w", err)
+		n, countErr := s.totalEnabledLocked(ctx, s.cfg.DB.DB())
+		if countErr != nil {
+			return domain.Skill{}, countErr
 		}
 		if n >= domain.MaxEnabledSkills {
 			return domain.Skill{}, fmt.Errorf("%w: %d skills are enabled, the most allowed; disable one first", domain.ErrSkillValidation, domain.MaxEnabledSkills)
 		}
 	}
-	if _, err := s.cfg.DB.DB().ExecContext(ctx, `UPDATE skills SET enabled = ? WHERE id = ?`, enabled, sk.ID); err != nil {
-		return domain.Skill{}, fmt.Errorf("skills: update %s: %w", name, err)
+
+	if isUserRow {
+		if _, err := s.cfg.DB.DB().ExecContext(ctx, `UPDATE skills SET enabled = ? WHERE id = ?`, enabled, sk.ID); err != nil {
+			return domain.Skill{}, fmt.Errorf("skills: update %s: %w", name, err)
+		}
+		sk.Enabled = enabled
+	} else {
+		rec := builtinSkillRecord(b, enabled)
+		if _, err := s.cfg.DB.DB().ExecContext(ctx,
+			`INSERT INTO skills(id, name, description, version, source, sha256, size_bytes, enabled, installed_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled, description = excluded.description, version = excluded.version, sha256 = excluded.sha256, size_bytes = excluded.size_bytes`,
+			rec.ID, rec.Name, rec.Description, nullable(rec.Version), rec.Source, rec.SHA256, rec.SizeBytes, rec.Enabled, rec.InstalledAt); err != nil {
+			return domain.Skill{}, fmt.Errorf("skills: persist builtin toggle %s: %w", name, err)
+		}
+		sk = rec
 	}
-	sk.Enabled = enabled
 	change := domain.SkillDisabled
 	if enabled {
 		change = domain.SkillEnabled
@@ -401,13 +546,19 @@ func (s *Service) SetEnabled(ctx context.Context, name string, enabled bool) (do
 }
 
 // Remove implements ports.Skills: the row first, so a crash leaves only a directory Recover
-// removes.
+// removes. Unshadowed built-in skills cannot be removed (REQ-SKL-008).
 func (s *Service) Remove(ctx context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sk, err := s.get(ctx, s.cfg.DB.DB(), name)
-	if err != nil {
+	if err != nil && !errors.Is(err, domain.ErrSkillNotFound) {
 		return err
+	}
+	if err != nil || sk.Source == domain.SkillSourceBuiltin {
+		if _, ok := s.builtins[name]; ok {
+			return fmt.Errorf("%w: built-in skill %q cannot be removed; disable it instead", domain.ErrSkillValidation, name)
+		}
+		return fmt.Errorf("%w: %q", domain.ErrSkillNotFound, name)
 	}
 	if _, err := s.cfg.DB.DB().ExecContext(ctx, `DELETE FROM skills WHERE id = ?`, sk.ID); err != nil {
 		return fmt.Errorf("skills: remove %s: %w", name, err)
@@ -417,6 +568,48 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 	}
 	s.publish(sk.Name, domain.SkillRemoved)
 	return nil
+}
+
+type queryRunner interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *Service) enabledBuiltinsCountLocked(ctx context.Context, q queryRunner) int {
+	if len(s.builtins) == 0 {
+		return 0
+	}
+	rows, err := q.QueryContext(ctx, `SELECT name, source, enabled FROM skills`)
+	if err != nil {
+		return len(s.builtins)
+	}
+	defer func() { _ = rows.Close() }()
+	shadowedOrDisabled := map[string]bool{}
+	for rows.Next() {
+		var name, source string
+		var enabled bool
+		if scanErr := rows.Scan(&name, &source, &enabled); scanErr != nil {
+			continue
+		}
+		if _, isBuiltin := s.builtins[name]; !isBuiltin {
+			continue
+		}
+		if source != domain.SkillSourceBuiltin || !enabled {
+			shadowedOrDisabled[name] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return len(s.builtins)
+	}
+	return len(s.builtins) - len(shadowedOrDisabled)
+}
+
+func (s *Service) totalEnabledLocked(ctx context.Context, q queryRunner) (int, error) {
+	var userEnabled int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM skills WHERE enabled = 1 AND source != ?`, domain.SkillSourceBuiltin).Scan(&userEnabled); err != nil {
+		return 0, fmt.Errorf("skills: count the enabled skills: %w", err)
+	}
+	return userEnabled + s.enabledBuiltinsCountLocked(ctx, q), nil
 }
 
 func (s *Service) publish(name, change string) {
@@ -429,7 +622,7 @@ func (s *Service) path(name string) string { return filepath.Join(s.cfg.Dir, nam
 
 // names maps every recorded skill to the digest of its stored copy.
 func (s *Service) names(ctx context.Context) (map[string]string, error) {
-	rows, err := s.cfg.DB.DB().QueryContext(ctx, `SELECT name, sha256 FROM skills`)
+	rows, err := s.cfg.DB.DB().QueryContext(ctx, `SELECT name, sha256 FROM skills WHERE source != ?`, domain.SkillSourceBuiltin)
 	if err != nil {
 		return nil, fmt.Errorf("skills: read the names: %w", err)
 	}
@@ -471,6 +664,11 @@ func scan(r scanner) (domain.Skill, error) {
 		return domain.Skill{}, fmt.Errorf("skills: read a skill: %w", err)
 	}
 	sk.Version = version.String
+	if sk.Source == domain.SkillSourceBuiltin {
+		sk.Origin = domain.SkillOriginBuiltin
+	} else {
+		sk.Origin = domain.SkillOriginUser
+	}
 	return sk, nil
 }
 

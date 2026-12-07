@@ -37,6 +37,8 @@ components:
   # shell holds the integration bootstrap scripts and the embed directive that reaches
   # them. It is a leaf: no package dependencies, so no module can hide logic in it.
   shellscripts: { in: shell }
+  # First-party embedded Umbral base skills (DD-030, REQ-SKL-008..010). Leaf embed package.
+  builtinskills: { in: assets/skills }
 
   # --- packaging checks ---------------------------------------------------------
   # packaging/desktop holds only the test of the Windows resource objects generated from the
@@ -428,6 +430,10 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - sessions-domain
+  builtinskills:
+    anyVendorDeps: false
+    mayDependOn:
+      - context-domain
 
   sessions-adapters:
     anyVendorDeps: true
@@ -492,6 +498,8 @@ deps:
       - security-domain
       # Git's environment and no-remote guards, shared with the worktree engine (T-HRD-28).
       - gitenv
+      # First-party embedded Umbral base skills (DD-030).
+      - builtinskills
   security-adapters:
     anyVendorDeps: true
     mayDependOn:
@@ -791,6 +799,7 @@ deps:
       - notify-service
       - security-service
       - shellscripts
+      - builtinskills
       - sessions-ports
       - sessions-adapters
       - workspaces-ports

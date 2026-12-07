@@ -291,6 +291,7 @@ type Skill struct {
 	Name        string
 	Description string
 	Version     string
+	Origin      string
 	SHA256      string
 	Enabled     bool
 }

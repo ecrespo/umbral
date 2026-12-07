@@ -153,13 +153,19 @@ command = "hello"
 func skillNames(t *testing.T, s *client.Stream) []string {
 	t.Helper()
 	var skills struct {
-		Items []struct{ Name string } `json:"items"`
+		Items []struct {
+			Name   string `json:"name"`
+			Origin string `json:"origin"`
+		} `json:"items"`
 	}
 	if err := s.Call(t.Context(), "skill.list", map[string]any{}, &skills); err != nil {
 		t.Fatal(err)
 	}
 	names := make([]string, 0, len(skills.Items))
 	for _, sk := range skills.Items {
+		if sk.Origin == "builtin" {
+			continue
+		}
 		names = append(names, sk.Name)
 	}
 	return names

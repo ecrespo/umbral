@@ -34,6 +34,7 @@ type SkillView struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
+	Origin      string `json:"origin,omitempty"`
 	SHA256      string `json:"sha256"`
 	Enabled     bool   `json:"enabled"`
 }
@@ -163,6 +164,7 @@ func (b *Bridge) Skills() ([]SkillView, error) {
 			Name        string  `json:"name"`
 			Description string  `json:"description"`
 			Version     *string `json:"version"`
+			Origin      string  `json:"origin"`
 			SHA256      string  `json:"sha256"`
 			Enabled     bool    `json:"enabled"`
 		} `json:"items"`
@@ -175,6 +177,7 @@ func (b *Bridge) Skills() ([]SkillView, error) {
 		sv := SkillView{
 			Name:        printable(s.Name),
 			Description: printable(s.Description),
+			Origin:      printable(s.Origin),
 			SHA256:      printable(s.SHA256),
 			Enabled:     s.Enabled,
 		}
