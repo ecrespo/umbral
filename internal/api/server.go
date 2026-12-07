@@ -172,6 +172,9 @@ type Config struct {
 	// and pane.* methods answering METHOD_NOT_FOUND, which is what the daemon does before
 	// T-F0-14 is wired in.
 	Workspaces wsports.Workspaces
+	// WorkspaceContext serves workspace.context.list|add|remove|clear|set_write_approved
+	// for persistent multi-root folders, files, and images (REQ-WS-009, REQ-WS-010).
+	WorkspaceContext WorkspaceContextService
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService

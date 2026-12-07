@@ -1118,7 +1118,7 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestWorkspaceContextCRUDAndCascade_REQ_WS_009` passes with `-race`, verifying CRUD, default `write_approved=false`, explicit 1-by-1 approval toggle, uniqueness, and `ON DELETE CASCADE`; `task specs` validates migration 0017 DDL.
 
-### [ ] T-MW-02 · `workspace.context.*` JSON-RPC (§5.55), protected-path refusal, and `umb workspace context` CLI
+### [x] 2026-12-06 T-MW-02 · `workspace.context.*` JSON-RPC (§5.55), protected-path refusal, and `umb workspace context` CLI
 - **What:** Expose `workspace.context.list|add|remove|clear|set_write_approved` (`userOnly` writes) and `workspace.context_changed` notification in `internal/api/workspace_context.go`, enforcing `REQ-SEC-025` protected-path refusal and non-existent path rejection, plus `umb workspace context ls|add|rm|clear|approve` CLI (DD-028).
 - **REQ:** REQ-WS-009, REQ-WS-010
 - **Files:** `internal/api/workspace_context.go`, `internal/api/workspace_context_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/workspace_context.go`, `cmd/umb/workspace_context.go`

@@ -209,6 +209,9 @@ const fromKey = "\x00from"
 
 // cmdTree runs one command of a tree family: `umb <family> <subcommand> [args] [flags]`.
 func cmdTree(ctx context.Context, family string, args []string, stdout, stderr *printer) int {
+	if family == famWorkspace && len(args) > 0 && args[0] == "context" {
+		return cmdWorkspaceContext(ctx, args[1:], stdout, stderr)
+	}
 	commands := treeFamilies()[family]
 	if len(args) == 0 {
 		stderr.printf("umb %s: expected a subcommand\n\n", family)
