@@ -1167,7 +1167,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-06
 - **Done:** `TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_005` verifies `ctrl+a` attaching/approving multiple folders, files, and images, rendering the chip strip, and sending multimodal prompts.
 
-### [ ] T-MW-09 · Cross-OS verification & multi-repo end-to-end integration test
+### [x] 2026-12-07 T-MW-09 · Cross-OS verification & multi-repo end-to-end integration test
 - **What:** Add end-to-end daemon test exercising a single thread across 3 separate repositories (with selective 1-by-1 write approval) + image attachment + cross-OS build verification (`linux`, `darwin`, `windows`) and local binary rebuild (DD-028).
 - **REQ:** REQ-WS-011, REQ-LLM-011, REQ-TUI-006, REQ-DSK-009
 - **Files:** `cmd/umbrald/multiroot_e2e_test.go`
