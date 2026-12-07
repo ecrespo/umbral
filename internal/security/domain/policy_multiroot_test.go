@@ -2,6 +2,7 @@ package domain
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -78,8 +79,10 @@ func TestMultiRootPolicyWriteRootsAndFloors_REQ_WS_011(t *testing.T) {
 		t.Fatalf("write to protected dir: %+v, want ask/destructive AllowAlways=false", dProt)
 	}
 
-	// full-auto Exec inside approved WriteRoots is allowed; outside asks outside_write_root.
-	dExecOK := p.Decide(Action{
+	// full-auto Exec inside approved WriteRoots is allowed on POSIX; outside asks outside_write_root.
+	// On Windows (REQ-WIN-001 decision 14), every Exec asks at StepDestructive, while
+	// cwdWithinWriteRoot still distinguishes approved vs unapproved roots.
+	actExecOK := Action{
 		ThreadID:   "thr_1",
 		Tool:       "run_command",
 		Risk:       RiskExec,
@@ -87,12 +90,8 @@ func TestMultiRootPolicyWriteRootsAndFloors_REQ_WS_011(t *testing.T) {
 		Cwd:        repoB,
 		WriteRoot:  repoA,
 		WriteRoots: []string{repoB},
-	}, ModeFullAuto, nil, false)
-	if dExecOK.Verdict != VerdictAllow {
-		t.Fatalf("full-auto exec in approved repoB: verdict=%s reason=%s, want allow", dExecOK.Verdict, dExecOK.Reason)
 	}
-
-	dExecAsk := p.Decide(Action{
+	actExecRO := Action{
 		ThreadID:   "thr_1",
 		Tool:       "run_command",
 		Risk:       RiskExec,
@@ -100,9 +99,26 @@ func TestMultiRootPolicyWriteRootsAndFloors_REQ_WS_011(t *testing.T) {
 		Cwd:        repoRO,
 		WriteRoot:  repoA,
 		WriteRoots: []string{repoB},
-	}, ModeFullAuto, nil, false)
-	if dExecAsk.Verdict != VerdictAsk || dExecAsk.Reason != ReasonOutsideWriteRoot {
-		t.Fatalf("full-auto exec in unapproved repoRO: verdict=%s reason=%s, want ask/outside_write_root", dExecAsk.Verdict, dExecAsk.Reason)
+	}
+	if !cwdWithinWriteRoot(actExecOK) {
+		t.Fatal("cwdWithinWriteRoot(approved repoB) = false, want true")
+	}
+	if cwdWithinWriteRoot(actExecRO) {
+		t.Fatal("cwdWithinWriteRoot(unapproved repoRO) = true, want false")
+	}
+	dExecOK := p.Decide(actExecOK, ModeFullAuto, nil, false)
+	dExecAsk := p.Decide(actExecRO, ModeFullAuto, nil, false)
+	if runtime.GOOS == "windows" {
+		if dExecOK.Verdict != VerdictAsk || dExecOK.Step != StepDestructive {
+			t.Fatalf("windows full-auto exec: verdict=%s step=%s, want ask/destructive (REQ-WIN-001)", dExecOK.Verdict, dExecOK.Step)
+		}
+	} else {
+		if dExecOK.Verdict != VerdictAllow {
+			t.Fatalf("full-auto exec in approved repoB: verdict=%s reason=%s, want allow", dExecOK.Verdict, dExecOK.Reason)
+		}
+		if dExecAsk.Verdict != VerdictAsk || dExecAsk.Reason != ReasonOutsideWriteRoot {
+			t.Fatalf("full-auto exec in unapproved repoRO: verdict=%s reason=%s, want ask/outside_write_root", dExecAsk.Verdict, dExecAsk.Reason)
+		}
 	}
 
 	// Action.Equal detects WriteRoots differences.

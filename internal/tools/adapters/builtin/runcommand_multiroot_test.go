@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011(t *testing.T) {
 	term := &captureAgentTerminal{}
 	rc := runCommand{term: term}
 
-	// 1. run_command targeting approved repoB resolves Action.Cwd to repoB and is allowed in full-auto.
+	// 1. run_command targeting approved repoB resolves Action.Cwd to repoB and is allowed in full-auto (on POSIX; Windows always asks at StepDestructive per REQ-WIN-001).
 	actB, err := rc.Action(env, in(map[string]any{"command": "go test ./...", "cwd": repoB}))
 	if err != nil {
 		t.Fatalf("runCommand.Action(repoB): %v", err)
@@ -64,16 +65,16 @@ func TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011(t *testing.T) {
 	if actB.Cwd != realPath(repoB) {
 		t.Fatalf("actB.Cwd = %q, want %q", actB.Cwd, realPath(repoB))
 	}
-	if dec := secdomain.Decide(actB, secdomain.ModeFullAuto, nil, false); dec.Verdict != secdomain.VerdictAllow {
+	if dec := secdomain.Decide(actB, secdomain.ModeFullAuto, nil, false); runtime.GOOS != "windows" && dec.Verdict != secdomain.VerdictAllow {
 		t.Fatalf("full-auto decision for approved repoB = %+v, want allow", dec)
 	}
 
-	// 2. run_command targeting unapproved repoRO still asks outside_write_root in full-auto.
+	// 2. run_command targeting unapproved repoRO still asks outside_write_root in full-auto (on POSIX).
 	actRO, err := rc.Action(env, in(map[string]any{"command": "go test ./...", "cwd": repoRO}))
 	if err != nil {
 		t.Fatalf("runCommand.Action(repoRO): %v", err)
 	}
-	if dec := secdomain.Decide(actRO, secdomain.ModeFullAuto, nil, false); dec.Verdict != secdomain.VerdictAsk || dec.Reason != secdomain.ReasonOutsideWriteRoot {
+	if dec := secdomain.Decide(actRO, secdomain.ModeFullAuto, nil, false); runtime.GOOS != "windows" && (dec.Verdict != secdomain.VerdictAsk || dec.Reason != secdomain.ReasonOutsideWriteRoot) {
 		t.Fatalf("full-auto decision for unapproved repoRO = %+v, want ask/outside_write_root", dec)
 	}
 
