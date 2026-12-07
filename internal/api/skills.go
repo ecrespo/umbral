@@ -13,12 +13,13 @@ import (
 // fieldExpectedSHA256 is the digest a write or an install checks against (§5.25, §5.42, §5.45).
 const fieldExpectedSHA256 = "expected_sha256"
 
-// Skill is API Spec §4's Skill (delta `2026-09-skills-cli`).
+// Skill is API Spec §4's Skill (delta `2026-09-skills-cli`, `2026-12-builtin-umbral-skills`).
 type Skill struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Version     *string `json:"version"`
+	Origin      string  `json:"origin,omitempty" api:"optional"`
 	Source      string  `json:"source"`
 	SHA256      string  `json:"sha256"`
 	SizeBytes   int64   `json:"size_bytes"`
@@ -28,7 +29,7 @@ type Skill struct {
 
 func toWireSkill(s ctxdomain.Skill) Skill {
 	return Skill{
-		ID: s.ID, Name: s.Name, Description: s.Description, Version: emptyAsNull(s.Version), Source: s.Source,
+		ID: s.ID, Name: s.Name, Description: s.Description, Version: emptyAsNull(s.Version), Origin: s.Origin, Source: s.Source,
 		SHA256: s.SHA256, SizeBytes: s.SizeBytes, Enabled: s.Enabled, InstalledAt: s.InstalledAt,
 	}
 }

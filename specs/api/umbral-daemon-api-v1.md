@@ -552,7 +552,8 @@ method and the ordering that produced it, so one handed to a different method is
 ```
 - `name`: 1–64 of `[a-z0-9-]`, not starting with `-`; unique, and how methods address a skill
 - `version`: `null` when the front matter has none
-- `source`: the path it was installed from, for display only — the stored copy is what is used
+- `origin` (optional): `"builtin"` for compile-time embedded first-party Umbral base skills or `"user"` for locally installed bundles (DD-030)
+- `source`: the path it was installed from (or `"builtin:umbral"`), for display only — the stored or embedded copy is what is used
 - `sha256`: the bundle's digest (§5.42)
 
 ### Plugin

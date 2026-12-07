@@ -1187,6 +1187,33 @@ its matrix lists commands.
 - **Depends on:** T-ABT-01
 - **Done:** `TestDesktopAboutDialogOnLogoClick_REQ_DSK_010` and `TestTUIAboutOverlay_REQ_TUI_007` pass with `-race`.
 
+### [x] 2026-12-07 T-BSK-01 · Embedded `assets/skills` catalog of 5 first-party Umbral base skills
+- **What:** Create leaf embed package `assets/skills` (`builtinskills` in `.go-arch-lint.yml`) containing 5 curated Agent Skills (`umbral-core-guide` + `references/`, `umbral-multiroot-workflows`, `umbral-safety-sandbox-worktrees`, `umbral-platform-extensibility`, `umbral-remote-ssh-and-recording`) and automated bundle validation tests (DD-030).
+- **REQ:** REQ-SKL-010
+- **Files:** `assets/skills/skills.go`, `assets/skills/umbral-core-guide/**`, `assets/skills/umbral-multiroot-workflows/SKILL.md`, `assets/skills/umbral-safety-sandbox-worktrees/SKILL.md`, `assets/skills/umbral-platform-extensibility/SKILL.md`, `assets/skills/umbral-remote-ssh-and-recording/SKILL.md`, `internal/context/adapters/skills/builtins_test.go`, `.go-arch-lint.yml`
+- **Done:** `TestEmbeddedUmbralBaseSkillsValidateCleanly_REQ_SKL_010` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-02 · Built-in skills overlay engine, SQLite toggle persistence, and `skill_load` origin tainting
+- **What:** Add `Origin` (`builtin`|`user`) to `context/domain.Skill` and `api.Skill`, add `ReadBundleFS` and immutable embedded overlay in `internal/context/adapters/skills`, wire `builtinskills.FS` in `cmd/umbrald`, and add `tools/ports.SkillOriginReader` so `skill_load` sets `Tainted: false` strictly for embedded built-ins and `Tainted: true` for user skills (DD-030).
+- **REQ:** REQ-SKL-008
+- **Files:** `internal/context/domain/skill.go`, `internal/context/adapters/skills/bundle.go`, `internal/context/adapters/skills/skills.go`, `internal/context/adapters/skills/builtins_test.go`, `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/skill.go`, `internal/tools/adapters/builtin/skill_test.go`, `internal/api/skills.go`, `cmd/umbrald/skills.go`
+- **Depends on:** T-BSK-01
+- **Done:** `TestBuiltinSkillsOverlayToggleAndTaint_REQ_SKL_008` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-03 · Offline `umb skill export-builtins` CLI and Desktop/TUI `/skill` + `[builtin]` UX
+- **What:** Add `umb skill export-builtins <dir> [--force] [--json]` exporting standard `SKILL.md` bundles offline, display `[builtin]` badge in `umb skill list`, Desktop `Skills` tab (hiding `Remove` on unshadowed built-ins), and TUI `alt+e`, and support `/skill <name>` quick actions in Desktop `/ Actions` and TUI composer (DD-030).
+- **REQ:** REQ-SKL-009
+- **Files:** `cmd/umb/skill.go`, `cmd/umb/skill_export_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/skills.go`, `cmd/umbral-desktop/fyneapp/context_composer.go`, `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/extensions.go`, `internal/tui/agent.go`, `internal/tui/skill_slash_test.go`
+- **Depends on:** T-BSK-02
+- **Done:** `TestUmbSkillExportBuiltinsAndSlashSkill_REQ_SKL_009` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-04 · API spec update and full Stage 4b verification
+- **What:** Document optional `origin` field on `Skill` in `specs/api/umbral-daemon-api-v1.md` §4, verify `task specs`, `task schema`, `task arch`, `go test -race`, and `golangci-lint` across root and `cmd/umbral-desktop` (DD-030).
+- **REQ:** REQ-SKL-008, REQ-SKL-009, REQ-SKL-010
+- **Files:** `specs/api/umbral-daemon-api-v1.md`, `specs/tasks/umbral-hardening-tasks.md`
+- **Depends on:** T-BSK-03
+- **Done:** All local gates and 17/17 CI checks pass green.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1238,6 +1265,9 @@ its matrix lists commands.
 | REQ-CLI-011 | T-ABT-01 | TestUmbAboutCommand_REQ_CLI_011 |
 | REQ-DSK-010 | T-ABT-02 | TestDesktopAboutDialogOnLogoClick_REQ_DSK_010 |
 | REQ-TUI-007 | T-ABT-02 | TestTUIAboutOverlay_REQ_TUI_007 |
+| REQ-SKL-008 | T-BSK-02, T-BSK-04 | TestBuiltinSkillsOverlayToggleAndTaint_REQ_SKL_008 |
+| REQ-SKL-009 | T-BSK-03, T-BSK-04 | TestUmbSkillExportBuiltinsAndSlashSkill_REQ_SKL_009 |
+| REQ-SKL-010 | T-BSK-01, T-BSK-04 | TestEmbeddedUmbralBaseSkillsValidateCleanly_REQ_SKL_010 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

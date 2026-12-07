@@ -112,6 +112,9 @@ func (v *SkillsView) buildSkillRow(sk desktop.SkillView) fyne.CanvasObject {
 		toggleLabel = "Disable"
 	}
 	title := fmt.Sprintf("%s %s", badge, SanitizeLine(sk.Name, 0))
+	if sk.Origin == "builtin" {
+		title += " [builtin]"
+	}
 	if sk.Version != "" {
 		title += " v" + SanitizeLine(sk.Version, 0)
 	}
@@ -121,10 +124,15 @@ func (v *SkillsView) buildSkillRow(sk desktop.SkillView) fyne.CanvasObject {
 	toggleBtn := widget.NewButton(toggleLabel, func() {
 		_ = v.SetEnabled(name, !sk.Enabled)
 	})
-	removeBtn := widget.NewButton("Remove", func() {
-		_ = v.Remove(name)
-	})
-	actions := container.NewHBox(toggleBtn, removeBtn)
+	var actions fyne.CanvasObject
+	if sk.Origin == "builtin" {
+		actions = container.NewHBox(toggleBtn)
+	} else {
+		removeBtn := widget.NewButton("Remove", func() {
+			_ = v.Remove(name)
+		})
+		actions = container.NewHBox(toggleBtn, removeBtn)
+	}
 
 	row := container.NewVBox(container.NewBorder(nil, nil, nil, actions, titleLbl))
 	if sk.Description != "" {

@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	skillInstall = "install"
-	skillList    = "list"
-	skillShow    = "show"
-	skillEnable  = "enable"
-	skillDisable = "disable"
-	skillRemove  = "remove"
+	skillInstall        = "install"
+	skillList           = "list"
+	skillShow           = "show"
+	skillEnable         = "enable"
+	skillDisable        = "disable"
+	skillRemove         = "remove"
+	skillExportBuiltins = "export-builtins"
 )
 
 type skillInfo struct {
@@ -29,6 +30,7 @@ type skillInfo struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Version     *string `json:"version"`
+	Origin      string  `json:"origin,omitempty"`
 	Source      string  `json:"source"`
 	SHA256      string  `json:"sha256"`
 	SizeBytes   int64   `json:"size_bytes"`
@@ -66,7 +68,7 @@ var stdinIsTerminal = func(r io.Reader) bool {
 // skill.* method, except install, which inspects first, shows the manifest and its digest,
 // and installs that digest only once the user confirmed it.
 func cmdSkill(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *printer) int {
-	const usageText = "umb skill: install PATH [--yes] [--replace] | list | show NAME [--body] | enable NAME | disable NAME | remove NAME"
+	const usageText = "umb skill: install PATH [--yes] [--replace] | list | show NAME [--body] | enable NAME | disable NAME | remove NAME | export-builtins DIR [--force]"
 	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
@@ -79,11 +81,20 @@ func cmdSkill(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	yes := fs.Bool("yes", false, "install without asking")
 	replace := fs.Bool("replace", false, "replace an installed skill of the same name")
 	body := fs.Bool("body", false, "print SKILL.md's body too")
+	force := fs.Bool("force", false, "overwrite existing exported built-in skill directories")
 	pos, more, err := parseInterleaved(fs, args[1:])
 	if err != nil {
 		return exitFailure
 	}
 	pos = append(pos, more...)
+
+	if name == skillExportBuiltins {
+		if len(pos) != 1 {
+			stderr.println(usageText)
+			return exitFailure
+		}
+		return exportBuiltinSkills(pos[0], *force, f.asJSON, stdout, stderr)
+	}
 
 	var params map[string]any
 	method := map[string]string{
@@ -169,7 +180,11 @@ func cmdSkill(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 			stdout.println("no skills installed")
 		}
 		for _, s := range out.Items {
-			stdout.printf("%s  %s  %s  %s\n", printable(s.Name), versionOf(s.Version), enabledWord(s.Enabled), printable(firstLine(s.Description, 72)))
+			tag := ""
+			if s.Origin == ctxdomain.SkillOriginBuiltin {
+				tag = " [builtin]"
+			}
+			stdout.printf("%s%s  %s  %s  %s\n", printable(s.Name), tag, versionOf(s.Version), enabledWord(s.Enabled), printable(firstLine(s.Description, 72)))
 		}
 	case skillShow:
 		var out struct {

@@ -719,6 +719,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Guarantees that Desktop, TUI, CLI, and packaging descriptors never drift on version, license, copyright, or contact details, and keeps About views 100% offline-capable (Art. 4).
 - **Consequence:** Zero SQLite migrations and zero JSON-RPC wire changes; Flatpak metainfo `<project_license>` is aligned to `Apache-2.0`.
 
+#### DD-030 · Embedded First-Party Base Skills & External Agent Export (`2026-12-builtin-umbral-skills`)
+- **Decision:** Embed curated first-party Umbral base skills in a leaf `assets/skills` package (`builtinskills` in `.go-arch-lint.yml`, using `go:embed all:*` just like `shell/shell.go`) and serve them as an immutable in-memory overlay inside `internal/context/adapters/skills.Service` with `Origin: "builtin"` (`Source: "builtin:umbral"`). Persist user enable/disable toggles in the existing `skills` table (`source = "builtin:umbral"`, ignored by on-disk `Recover()`), allow explicit user shadowing via `skill.install --replace`, and refuse `skill.remove` on unshadowed built-ins. Introduce `tools/ports.SkillOriginReader` so `skill_load` returns `Tainted: false` strictly for compile-time embedded built-ins and `Tainted: true` for all user-installed skills, while every tool remains gated by `security.Decide()`. Provide offline `umb skill export-builtins <dest>` and `/skill <name>` composer shortcuts in Desktop and TUI.
+- **Rationale:** Gives Umbral's own agent out-of-the-box procedural mastery of Umbral's CLI, multi-root workspaces, safety/worktrees/sandbox, MCP/ACP/WASM/triggers/evals, and remote SSH/recording workflows, while shipping portable standard `SKILL.md` packages usable by external agents (Antigravity, Claude Code, Codex, OpenCode) with zero SQLite migrations and tamper-proof embedded storage.
+- **Consequence:** Zero SQLite schema migrations; optional `origin` field added to API §4 `Skill` (`omitempty`, backward-compatible).
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure

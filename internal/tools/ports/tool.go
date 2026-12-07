@@ -60,6 +60,15 @@ type SkillReader interface {
 	ReadSkill(ctx context.Context, name, file string) ([]byte, error)
 }
 
+// SkillOriginReader is an optional extension of SkillReader that also reports the skill's
+// origin ("builtin" for compile-time embedded first-party skills, "user" for user-installed
+// bundles) so skill_load can keep third-party skills tainted while treating embedded first-party
+// product docs as untainted (DD-030, REQ-SKL-008).
+type SkillOriginReader interface {
+	SkillReader
+	ReadSkillWithOrigin(ctx context.Context, name, file string) (data []byte, origin string, err error)
+}
+
 // PlanUpdater persists a thread's structured plan checklist from the built-in `plan_update`
 // tool (REQ-HRN-006).
 type PlanUpdater interface {

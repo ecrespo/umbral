@@ -546,6 +546,16 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openAboutView()
 	}
+	if rest, ok := strings.CutPrefix(text, "/skill "); ok {
+		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)
+		if len(parts) > 0 && parts[0] != "" {
+			if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
+				text = fmt.Sprintf("Load skill `%s` via `skill_load` and apply it to: %s", parts[0], strings.TrimSpace(parts[1]))
+			} else {
+				text = fmt.Sprintf("Load skill `%s` via `skill_load` and summarize how to use it for this workspace.", parts[0])
+			}
+		}
+	}
 	if a.running || a.queued != nil {
 		m.status = "a turn is running: wait for it, or ctrl+c to stop it"
 		return nil
