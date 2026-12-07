@@ -3,6 +3,7 @@ package domain
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -86,11 +87,26 @@ type Action struct {
 	Cwd string
 	// WriteRoot is the thread's write boundary (see WriteRoot); empty means none.
 	WriteRoot string
+	// WriteRoots holds additional explicitly write-approved workspace folder roots
+	// (REQ-WS-011). Unapproved attached folders are never included here.
+	WriteRoots []string
 	// ProgramInput marks an Exec target that is keys typed to a program other than the
 	// shell, written as ProgramText and ProgramKey build it: it is matched line by line, as
 	// text and through the shell parser, since the shell reads what the program leaves unread
 	// (delta `2026-10-terminal-interact`).
 	ProgramInput bool
+}
+
+// Equal reports whether two Actions are identical across all scalar fields and WriteRoots.
+func (a Action) Equal(b Action) bool {
+	return a.ThreadID == b.ThreadID &&
+		a.Tool == b.Tool &&
+		a.Risk == b.Risk &&
+		a.Target == b.Target &&
+		a.Cwd == b.Cwd &&
+		a.WriteRoot == b.WriteRoot &&
+		a.ProgramInput == b.ProgramInput &&
+		slices.Equal(a.WriteRoots, b.WriteRoots)
 }
 
 // Rule is a persisted decision or a configured one (`policy_rules`, Data Model §2.9).
@@ -448,23 +464,48 @@ func protectedWrite(target, cwd, dir string, fold bool) bool {
 }
 
 func withinWriteRoot(a Action) bool {
-	if a.WriteRoot == "" {
+	if a.WriteRoot == "" && len(a.WriteRoots) == 0 {
 		return false
 	}
-	root := filepath.Clean(a.WriteRoot)
 	target := a.Target
 	if !filepath.IsAbs(target) {
 		base := a.Cwd
 		if base == "" {
-			base = root
+			base = a.WriteRoot
+		}
+		if base == "" && len(a.WriteRoots) > 0 {
+			base = a.WriteRoots[0]
+		}
+		if base == "" {
+			return false
 		}
 		target = filepath.Join(base, target)
 	}
-	rel, err := filepath.Rel(root, filepath.Clean(target))
-	if err != nil {
-		return false
+	cleanedTarget := filepath.Clean(target)
+	checkRoot := func(raw string) bool {
+		if raw == "" {
+			return false
+		}
+		root := filepath.Clean(raw)
+		t, r := cleanedTarget, root
+		if foldCase {
+			t, r = strings.ToLower(t), strings.ToLower(r)
+		}
+		rel, err := filepath.Rel(r, t)
+		if err != nil {
+			return false
+		}
+		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	if checkRoot(a.WriteRoot) {
+		return true
+	}
+	for _, extra := range a.WriteRoots {
+		if checkRoot(extra) {
+			return true
+		}
+	}
+	return false
 }
 
 // cwdWithinWriteRoot reports whether a command starts inside the write root: its cwd, resolved

@@ -165,7 +165,8 @@ func (readFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (d
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	data, err := readBounded(anchorRoot(env, path), path)
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -235,10 +236,46 @@ func (writeFile) Action(env domain.Env, input json.RawMessage) (secdomain.Action
 	return writeAction(env, "write_file", in.Path), nil
 }
 
+func anchorRoot(env domain.Env, target string) string {
+	match := func(raw string) string {
+		if raw == "" {
+			return ""
+		}
+		real := realPath(raw)
+		if rel, err := filepath.Rel(real, target); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return real
+		}
+		return ""
+	}
+	if r := match(env.WriteRoot); r != "" {
+		return r
+	}
+	for _, extra := range env.WriteRoots {
+		if r := match(extra); r != "" {
+			return r
+		}
+	}
+	return env.WriteRoot
+}
+
+func realPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			out = append(out, realPath(p))
+		}
+	}
+	return out
+}
+
 func writeAction(env domain.Env, tool, path string) secdomain.Action {
 	return secdomain.Action{
 		ThreadID: env.ThreadID, Tool: tool, Risk: secdomain.RiskWriteFS,
 		Target: target(env, path), Cwd: realPath(env.Cwd), WriteRoot: realPath(env.WriteRoot),
+		WriteRoots: realPaths(env.WriteRoots),
 	}
 }
 
@@ -253,7 +290,8 @@ func (writeFile) Preview(_ context.Context, env domain.Env, input json.RawMessag
 	if err := decode(input, &in); err != nil {
 		return "", err
 	}
-	old, err := current(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	old, err := current(anchorRoot(env, path), path)
 	if err != nil {
 		return "", err
 	}
@@ -267,7 +305,8 @@ func (w writeFile) Run(ctx context.Context, env domain.Env, input json.RawMessag
 	}
 	var in writeInput
 	_ = json.Unmarshal(input, &in)
-	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(in.Content)); err != nil {
+	path := decided(env, in.Path)
+	if err := replace(anchorRoot(env, path), path, []byte(in.Content)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: fmt.Sprintf("wrote %s (%d bytes)", in.Path, len(in.Content)), Text: d}, nil
@@ -279,7 +318,8 @@ func (writeFile) RunHunks(_ context.Context, env domain.Env, input json.RawMessa
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	old, err := current(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	old, err := current(anchorRoot(env, path), path)
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -309,7 +349,8 @@ func writeHunks(env domain.Env, path, old, updated string, keep map[string]bool)
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if err := replace(env.WriteRoot, decided(env, path), []byte(content)); err != nil {
+	targetPath := decided(env, path)
+	if err := replace(anchorRoot(env, targetPath), targetPath, []byte(content)); err != nil {
 		return domain.Result{}, err
 	}
 	var rejected strings.Builder
@@ -366,7 +407,8 @@ func (editFile) Summary(input json.RawMessage) string {
 
 // edited is the file's content after the edit, or why the edit cannot be made.
 func (editFile) edited(env domain.Env, in editInput) (old, updated string, err error) {
-	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	data, err := readBounded(anchorRoot(env, path), path)
 	if err != nil {
 		return "", "", err
 	}
@@ -417,7 +459,8 @@ func (e editFile) Run(_ context.Context, env domain.Env, input json.RawMessage) 
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(updated)); err != nil {
+	targetPath := decided(env, in.Path)
+	if err := replace(anchorRoot(env, targetPath), targetPath, []byte(updated)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: "edited " + in.Path, Text: diff(in.Path, old, updated)}, nil

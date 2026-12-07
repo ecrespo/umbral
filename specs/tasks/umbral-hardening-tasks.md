@@ -1125,7 +1125,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-01
 - **Done:** `TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010` passes with `-race` and `task schema` validates all 5 methods + notification.
 
-### [ ] T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
+### [x] 2026-12-06 T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
 - **What:** Extend `security/domain.Action` and `tools/domain.Env` with `WriteRoots []string` populated ONLY from `write_approved = true` workspace folders (plus thread CWD/worktree); keep `ProtectedWrites` and `GitControlFile` floors inviolable; allow `run_command` to accept optional `cwd` targeting any attached root (DD-028).
 - **REQ:** REQ-WS-011
 - **Files:** `internal/security/domain/policy.go`, `internal/tools/domain/tool.go`, `internal/tools/adapters/builtin/runcommand.go`, `internal/agents/turn.go`

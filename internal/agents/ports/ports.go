@@ -214,6 +214,24 @@ type AttachmentRef struct {
 	Truncated bool
 }
 
+// WorkspaceContextItem is one persistent folder, file, or image attached to a workspace
+// (REQ-WS-009, REQ-WS-011, REQ-CTX-006).
+type WorkspaceContextItem struct {
+	ID            string
+	Kind          string
+	Path          string
+	Label         string
+	MimeType      string
+	Bytes         int64
+	WriteApproved bool
+}
+
+// WorkspaceContextReader loads persistent workspace-level folders, files, and images for a
+// thread's workspace at turn start (REQ-WS-011, REQ-CTX-006).
+type WorkspaceContextReader interface {
+	ListWorkspaceContext(ctx context.Context, workspaceID string) ([]WorkspaceContextItem, error)
+}
+
 // SendParams is thread.send's input (API §5.20).
 type SendParams struct {
 	ThreadID    string

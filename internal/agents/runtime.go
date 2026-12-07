@@ -38,6 +38,9 @@ type Config struct {
 	Bus    ports.Publisher
 	// Context reads rules files, git state and attachments; nil sends none of them.
 	Context ctxports.Gatherer
+	// WorkspaceContext reads persistent multi-root folders, files, and images attached to a
+	// thread's workspace (REQ-WS-011, REQ-CTX-006). Nil disables multi-root expansion.
+	WorkspaceContext ports.WorkspaceContextReader
 	// Skills is the catalog of enabled skills each turn's prompt lists (REQ-SKL-004); nil
 	// lists none.
 	Skills ctxports.SkillCatalog
