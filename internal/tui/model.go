@@ -301,6 +301,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.usageLoaded(msg)
 		return m, nil
 
+	case wsContextLoadedMsg:
+		m.wsContextLoaded(msg)
+		return m, nil
+
+	case wsContextAddedMsg:
+		return m, m.wsContextAdded(msg)
+
+	case wsContextMutatedMsg:
+		return m, m.wsContextMutated(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil

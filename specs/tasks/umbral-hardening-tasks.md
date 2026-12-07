@@ -1160,7 +1160,7 @@ its matrix lists commands.
 - **Depends on:** T-MW-06
 - **Done:** `TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009` verifies attaching multiple folders (with 1-by-1 write approval), files, and images, rendering/removing chips, and sending multimodal messages.
 
-### [ ] T-MW-08 · `umbral-tui` interactive `ctrl+a` Add Context overlay & multi-root chip strip
+### [x] 2026-12-07 T-MW-08 · `umbral-tui` interactive `ctrl+a` Add Context overlay & multi-root chip strip
 - **What:** Wire `workspace.context.*` and multimodal attachments into `internal/tui/ports` and `internal/tui/adapters/daemon`, add interactive `ctrl+a` Add Context modal (Folders with 1-by-1 write approval toggle, Files, Images, Blocks) and visible chip strip above the composer input (DD-028).
 - **REQ:** REQ-TUI-006
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/context_picker.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/context_picker_test.go`

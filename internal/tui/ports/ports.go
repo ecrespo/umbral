@@ -394,6 +394,8 @@ const (
 	// lists its threads again on either.
 	EventAttentionChanged
 	EventWorkspaceFocused
+	// EventWorkspaceContextChanged reports `workspace.context_changed` (REQ-WS-009, REQ-TUI-006).
+	EventWorkspaceContextChanged
 	// EventBlockSuggestion is a local model's one line for a failed block
 	// (`block.suggestion`, REQ-AAI-001): BlockID and SessionID, and Text.
 	EventBlockSuggestion
@@ -515,6 +517,30 @@ type UsageSummary struct {
 // UsageReader is an optional daemon port serving usage.summary (REQ-OBS-006).
 type UsageReader interface {
 	UsageSummary(ctx context.Context, period string) (UsageSummary, error)
+}
+
+// WorkspaceContextItem is one persistent folder, file, or image attached to a workspace
+// (`workspace.context.*`, REQ-WS-009, REQ-TUI-006).
+type WorkspaceContextItem struct {
+	ID            string
+	WorkspaceID   string
+	Kind          string
+	Path          string
+	Label         string
+	MimeType      string
+	SizeBytes     int64
+	WriteApproved bool
+	CreatedAt     int64
+}
+
+// WorkspaceContextManager is an optional daemon port serving `workspace.context.*`
+// (REQ-WS-009, REQ-TUI-006).
+type WorkspaceContextManager interface {
+	WorkspaceContextList(ctx context.Context, workspaceID string) ([]WorkspaceContextItem, error)
+	WorkspaceContextAdd(ctx context.Context, workspaceID, kind, path, label string, writeApproved bool) (WorkspaceContextItem, error)
+	WorkspaceContextRemove(ctx context.Context, workspaceID, id string) (bool, error)
+	WorkspaceContextClear(ctx context.Context, workspaceID, kind string) (int, error)
+	WorkspaceContextSetWriteApproved(ctx context.Context, workspaceID, id string, approved bool) (WorkspaceContextItem, error)
 }
 
 // TraceDetail is the full trace inspected in the TUI.
