@@ -170,8 +170,10 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `background.submit`, `background.list`, `background.get`, `background.pause`, `background.resume`, `background.cancel`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
-`tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
-(`BASH_ENV`, say) would run outside the agent's terminal. Reads stay open.
+`tab.create`, `workspace.create`, `layout.apply`, and the workspace-context mutation methods
+`workspace.context.add`, `workspace.context.remove`, `workspace.context.clear`,
+`workspace.context.set_write_approved` (REQ-WS-010) — since its command, shell, environment
+(`BASH_ENV`, say), or attached write root would escape the agent's terminal. Reads stay open.
 
 - This holds in every mode: an `umb skill install`, `umb mcp add` or `umb worktree merge` the
   user approved in an agent's turn now fails there, and the user runs it in their own pane.
@@ -1891,6 +1893,18 @@ Strictly local Git versioning of allowlisted Umbral configuration files (`config
 - `config.snapshot` params: `{message?}`. **Result:** `{revision, created}` where `created` is `false` if there were no allowlisted config changes since `HEAD`.
 - `config.rollback` params: `{revision}` (`userOnly`, commit hash). Restores allowlisted files from `revision` atomically after validation, records a local rollback snapshot commit, and reloads live configuration. **Result:** `{revision, rolled_back_to, config: ConfigView}`.
 
+### 5.55 `workspace.context.list`, `workspace.context.add`, `workspace.context.remove`, `workspace.context.clear`, `workspace.context.set_write_approved` — REQ-WS-009, REQ-WS-010
+
+Manages multi-root folders, files, and images persisted on a workspace (`workspace_context` table, delta `2026-12-multi-root-workspaces-and-multimodal-context`). `cli`, `tui`, and `desktop` may call all five methods; the four mutating methods (`add`, `remove`, `clear`, `set_write_approved`) are `userOnly` (§2).
+
+A newly added `folder` defaults to `write_approved: false` (read-only) so the user explicitly approves write permission 1-by-1 via `workspace.context.set_write_approved` (or by passing `write_approved: true` only after an interactive confirmation prompt). Paths are canonicalized and validated against protected system directories (`/`, Umbral config/data/runtime, `~/.ssh`, `~/.gnupg`); files and images are checked for existence and size/MIME constraints.
+
+- `workspace.context.list` params: `{workspace_id}`. **Result:** `{items: [WorkspaceContextItem]}` where `WorkspaceContextItem` has `{id, workspace_id, kind, path, label, mime_type?, size_bytes, write_approved, created_at}` and `kind` is `"folder"`, `"file"`, or `"image"`.
+- `workspace.context.add` params: `{workspace_id, kind, path, label?, write_approved?}` (`userOnly`). **Result:** `{item: WorkspaceContextItem}`. Emits `workspace.context_changed`.
+- `workspace.context.remove` params: `{workspace_id, id}` (`userOnly`). **Result:** `{removed: bool}`. Emits `workspace.context_changed`.
+- `workspace.context.clear` params: `{workspace_id, kind?}` (`userOnly`). **Result:** `{removed_count: int}`. Emits `workspace.context_changed`.
+- `workspace.context.set_write_approved` params: `{workspace_id, id, write_approved}` (`userOnly`, valid only for `kind == "folder"`). **Result:** `{item: WorkspaceContextItem}`. Emits `workspace.context_changed`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1914,6 +1928,7 @@ Strictly local Git versioning of allowlisted Umbral configuration files (`config
 | `mcp.server_state` | `{name, state, last_error}` | REQ-MCP-003 |
 | `remote.state_changed` | `{name, state, last_error}`: a remote host's link changed (§5.44) | REQ-RMT-002 |
 | `workspace.created` / `.updated` / `.closed` / `.focused` | `Workspace` | REQ-WS-001, REQ-WS-006 |
+| `workspace.context_changed` | `{workspace_id, action, item?, id?, removed_count?}` — emitted whenever workspace-level folders, files, or images are added, removed, cleared, or have `write_approved` toggled (§5.55) | REQ-WS-009, REQ-WS-010 |
 | `tab.created` / `.closed` / `.focused` | `Tab` | REQ-WS-001 |
 | `pane.created` / `.updated` / `.closed` / `.focused` | `Pane` — `.updated` also after a written `pane.report_metadata` (§5.32) and when `detected_agent` changes (§5.39) | REQ-WS-003, REQ-INT-004, REQ-XAG-001 |
 | `pane.moved` | `{pane, previous_pane_id, previous_workspace_id, layout}` | REQ-WS-007 |

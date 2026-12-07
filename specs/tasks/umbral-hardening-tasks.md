@@ -1111,6 +1111,69 @@ its matrix lists commands.
 - **Depends on:** T-SBX-01
 - **Done:** `TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013` verifies Linux/macOS/Windows accel selection, `-net none`, protected-path rejection, fail-closed missing binary/image handling, and live KVM probe when available.
 
+### [x] 2026-12-06 T-MW-01 · Multi-root workspace context migration `0017` and SQLite store CRUD
+- **What:** Add forward-only SQLite migration `0017_workspace_context.sql` (`workspace_context` with `folder|file|image` and 1-by-1 `write_approved` defaulting to `0`) and store methods in `internal/store/workspace_context.go` (DD-028).
+- **REQ:** REQ-WS-009
+- **Files:** `internal/store/migrations/0017_workspace_context.sql`, `internal/store/workspace_context.go`, `internal/store/workspace_context_test.go`
+- **Depends on:** —
+- **Done:** `TestWorkspaceContextCRUDAndCascade_REQ_WS_009` passes with `-race`, verifying CRUD, default `write_approved=false`, explicit 1-by-1 approval toggle, uniqueness, and `ON DELETE CASCADE`; `task specs` validates migration 0017 DDL.
+
+### [ ] T-MW-02 · `workspace.context.*` JSON-RPC (§5.55), protected-path refusal, and `umb workspace context` CLI
+- **What:** Expose `workspace.context.list|add|remove|clear|set_write_approved` (`userOnly` writes) and `workspace.context_changed` notification in `internal/api/workspace_context.go`, enforcing `REQ-SEC-025` protected-path refusal and non-existent path rejection, plus `umb workspace context ls|add|rm|clear|approve` CLI (DD-028).
+- **REQ:** REQ-WS-009, REQ-WS-010
+- **Files:** `internal/api/workspace_context.go`, `internal/api/workspace_context_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/workspace_context.go`, `cmd/umb/workspace_context.go`
+- **Depends on:** T-MW-01
+- **Done:** `TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010` passes with `-race` and `task schema` validates all 5 methods + notification.
+
+### [ ] T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
+- **What:** Extend `security/domain.Action` and `tools/domain.Env` with `WriteRoots []string` populated ONLY from `write_approved = true` workspace folders (plus thread CWD/worktree); keep `ProtectedWrites` and `GitControlFile` floors inviolable; allow `run_command` to accept optional `cwd` targeting any attached root (DD-028).
+- **REQ:** REQ-WS-011
+- **Files:** `internal/security/domain/policy.go`, `internal/tools/domain/tool.go`, `internal/tools/adapters/builtin/runcommand.go`, `internal/agents/turn.go`
+- **Depends on:** T-MW-02
+- **Done:** `TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011` proves approved folders allow writes in `auto-edit`, unapproved folders still ask, protected/`.git` paths always ask, and `run_command(cwd=...)` operates across multiple repos in one thread.
+
+### [ ] T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
+- **What:** Gather bounded `<workspace_roots>` metadata (path, write-approval badge, git branch/dirty status, detected `go.mod`/`package.json`/`pyproject.toml`/`Cargo.toml`) and workspace-attached files into turn context (DD-028).
+- **REQ:** REQ-CTX-006
+- **Files:** `internal/context/domain/`, `internal/context/adapters/local/`, `internal/agents/turn.go`
+- **Depends on:** T-MW-03
+- **Done:** `TestWorkspaceRootsContextManifestGathering_REQ_CTX_006` verifies multi-repo manifest generation, git branch detection, ecosystem detection, and redaction/bounds.
+
+### [ ] T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
+- **What:** Add `KindImage` to `context/domain` and `api/threads.go` (`thread.send` `attachments[]`), validating magic bytes (`image/png`, `image/jpeg`, `image/webp`, `image/gif`; rejecting SVG/unsupported binaries), enforcing <= 10 MiB/image and <= 4 images/turn bounds (DD-028).
+- **REQ:** REQ-CTX-007
+- **Files:** `internal/context/domain/attachment.go`, `internal/context/adapters/local/local.go`, `internal/api/threads.go`
+- **Depends on:** T-MW-02
+- **Done:** `TestImageAttachmentValidationAndBounds_REQ_CTX_007` verifies PNG/JPEG/WebP/GIF acceptance, SVG/oversized/count-overflow rejection, and symlink safety.
+
+### [ ] T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
+- **What:** Add `Images []ImagePart` on `llmgw/domain.Message`, encode as `fantasy.FilePart` in `fantasyconv.go` (Anthropic, OpenAI, Google, xAI, OpenRouter) and `images[]` in `ollama`, set `Request.Vision = true`, enforce `router.offline` and `no_vision` refusal, and add `--folder`/`--file`/`--image` flags to `umb ai` (DD-028).
+- **REQ:** REQ-LLM-011
+- **Files:** `internal/llmgw/domain/stream.go`, `internal/llmgw/adapters/fantasyconv/fantasyconv.go`, `internal/llmgw/adapters/ollama/ollama.go`, `internal/agents/turn.go`, `cmd/umb/ai.go`
+- **Depends on:** T-MW-05
+- **Done:** `TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_010` proves image part encoding across Fantasy + Ollama, automatic `Request.Vision = true` routing, and clear refusal on non-vision models.
+
+### [ ] T-MW-07 · `umbral-desktop` Antigravity-style `+ Add Context` composer, native pickers, 1-by-1 folder approval & chips
+- **What:** Add typed `*desktop.Bridge` methods (`WorkspaceContextList|Add|Remove|Clear|SetWriteApproved` + image/file/folder attachments on `thread.send`), add `+ Add Context` menu (`Files`, `Folder`, `Images`, `@ Mentions`, `/ Actions`) with native Fyne file/folder dialogs, explicit 1-by-1 write-approval confirmation per folder, removable chips (`×`), live `workspace.context_changed` updates, and `en`/`es` i18n (DD-028).
+- **REQ:** REQ-DSK-009
+- **Files:** `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-MW-06
+- **Done:** `TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009` verifies attaching multiple folders (with 1-by-1 write approval), files, and images, rendering/removing chips, and sending multimodal messages.
+
+### [ ] T-MW-08 · `umbral-tui` interactive `ctrl+a` Add Context overlay & multi-root chip strip
+- **What:** Wire `workspace.context.*` and multimodal attachments into `internal/tui/ports` and `internal/tui/adapters/daemon`, add interactive `ctrl+a` Add Context modal (Folders with 1-by-1 write approval toggle, Files, Images, Blocks) and visible chip strip above the composer input (DD-028).
+- **REQ:** REQ-TUI-006
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/context_picker.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/context_picker_test.go`
+- **Depends on:** T-MW-06
+- **Done:** `TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_005` verifies `ctrl+a` attaching/approving multiple folders, files, and images, rendering the chip strip, and sending multimodal prompts.
+
+### [ ] T-MW-09 · Cross-OS verification & multi-repo end-to-end integration test
+- **What:** Add end-to-end daemon test exercising a single thread across 3 separate repositories (with selective 1-by-1 write approval) + image attachment + cross-OS build verification (`linux`, `darwin`, `windows`) and local binary rebuild (DD-028).
+- **REQ:** REQ-WS-011, REQ-LLM-011, REQ-TUI-006, REQ-DSK-009
+- **Files:** `cmd/umbrald/multiroot_e2e_test.go`
+- **Depends on:** T-MW-07, T-MW-08
+- **Done:** `TestMultiRepoWorkspaceEndToEnd_REQ_WS_011` passes with `-race`, all 17 CI checks pass, and local binaries are rebuilt cleanly.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1151,6 +1214,14 @@ its matrix lists commands.
 | REQ-SBX-011 | T-SBX-01 | TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011 |
 | REQ-SBX-012 | T-SBX-02 | TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012 |
 | REQ-SBX-013 | T-SBX-03 | TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013 |
+| REQ-WS-009 | T-MW-01, T-MW-02 | TestWorkspaceContextCRUDAndCascade_REQ_WS_009 |
+| REQ-WS-010 | T-MW-02 | TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010 |
+| REQ-WS-011 | T-MW-03, T-MW-09 | TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011, TestMultiRepoWorkspaceEndToEnd_REQ_WS_011 |
+| REQ-CTX-006 | T-MW-04 | TestWorkspaceRootsContextManifestGathering_REQ_CTX_006 |
+| REQ-CTX-007 | T-MW-05 | TestImageAttachmentValidationAndBounds_REQ_CTX_007 |
+| REQ-LLM-011 | T-MW-06, T-MW-09 | TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_011 |
+| REQ-DSK-009 | T-MW-07, T-MW-09 | TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009 |
+| REQ-TUI-006 | T-MW-08, T-MW-09 | TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_006 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

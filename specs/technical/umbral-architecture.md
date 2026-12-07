@@ -705,6 +705,15 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Gives users and Umbral's agent safe, auditable, 1-command rollback of local configuration changes without ever pushing config to GitHub or external remotes, while providing defense-in-depth execution isolation (fast OS kernel confinement + optional hypervisor QEMU MicroVM) across Linux, macOS, and Windows.
 - **Consequence:** Pure-Go `go-git/v5` is strictly isolated in `internal/configver/adapters/gogit` (`.go-arch-lint.yml`); upgrading to `go-git/v6` once GA is a single-adapter swap. Zero SQLite schema migrations.
 
+#### DD-028 · Multi-Root Workspaces, 1-by-1 Folder Write Approval & Multimodal Context (`2026-12-multi-root-workspaces-and-multimodal-context`)
+- **Decision:**
+  1. **Multi-Root Workspace Context (`REQ-WS-009`, `REQ-WS-010`, migration `0017`):** Add `workspace_context` SQLite table storing N attached folders (repositories), files, and images per workspace, served via `workspace.context.list|add|remove|clear|set_write_approved` (`userOnly` writes) and broadcast via `workspace.context_changed`. Every attached folder defaults to `write_approved = false` (read-only) until individually approved 1-by-1 by the user.
+  2. **Multi-Root Policy & Tools (`REQ-WS-011`, `REQ-CTX-006`):** Extend `security/domain.Action` and `tools/domain.Env` with `WriteRoots []string` containing ONLY `write_approved = true` workspace folders (plus the thread's own CWD/worktree), preserving `REQ-SEC-025` (`ProtectedWrites`) and `REQ-SEC-027` (`GitControlFile`) hard floors across every root. Inject a bounded `<workspace_roots>` manifest (git branch/dirty state + detected ecosystems) into turn context and add optional `cwd` to `run_command` targeting any attached workspace root.
+  3. **Multimodal Images (`REQ-CTX-007`, `REQ-LLM-011`):** Add `KindImage` with magic-byte sniffing (`png`/`jpeg`/`webp`/`gif`, rejecting SVG and >10 MiB / >4 images), wire `llmgw/domain.Message.Images` through `fantasy.FilePart` (Anthropic, OpenAI, Google, xAI, OpenRouter) and Ollama `images[]`, auto-setting `Request.Vision = true` and respecting `router.offline`.
+  4. **Antigravity-Style `+ Add Context` UX (`REQ-DSK-009`, `REQ-TUI-006`):** Provide `+` Add Context menu (`Files`, `Folder`, `Images`, `@ Mentions`, `/ Actions`), 1-by-1 folder write approval dialog, and removable context chips in both `umbral-desktop` (Fyne) and `umbral-tui` (`ctrl+a` overlay).
+- **Rationale:** Enables multi-repository workflows (such as updating dependencies and validating builds across multiple repos in separate directories in one thread) and multimodal visual debugging without locking workspaces to a single CWD or weakening Umbral's per-root security boundaries.
+- **Consequence:** Additive migration `0017_workspace_context.sql`; zero breaking changes to existing single-CWD workspaces or threads.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
