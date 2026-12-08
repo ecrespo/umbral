@@ -142,28 +142,28 @@ its matrix lists commands.
 - **Depends on:** T-PKG-07 (and T-PKG-05 for `Assets.car`)
 - **Done:** On `macos-latest` CI runner, `hdiutil verify` passes, mounting the `.dmg` reveals `Umbral.app` and `/Applications` symlink, `plutil -lint` passes on `Info.plist` and the `launchd` plist, bundled `icons.icns` matches `CHECKSUMS.sha256`, `Umbral.app/Contents/MacOS/umb version` matches the tag, and release workflow attests the `.dmg`.
 
-### [ ] T-PKG-16 · Linux `arm64` (`aarch64`) multi-format packages (`.deb`, `.rpm`, `.flatpak`, `.snap`, `.AppImage`, `.tar.gz`)
+### [x] 2026-12-07 T-PKG-16 · Linux `arm64` (`aarch64`) multi-format packages (`.deb`, `.rpm`, `.flatpak`, `.snap`, `.AppImage`, `.tar.gz`)
 - **What:** Parameterize `packaging/rpm/build.sh`, `packaging/flatpak/{build.sh,check.sh,check_selftest.sh}`, `packaging/snap/build.sh`, `snap/snapcraft.yaml`, and `packaging/appimage/{Dockerfile,build.sh,check_selftest.sh}` for native `aarch64`/`arm64` builds (with SHA-256-pinned `appimagetool-aarch64.AppImage` and `runtime-aarch64`) and wire native `ubuntu-24.04-arm` verification in CI (DD-033).
 - **REQ:** REQ-PKG-017, REQ-PKG-010, REQ-PKG-011, REQ-PKG-012, REQ-PKG-013, REQ-PKG-014
 - **Files:** `packaging/rpm/build.sh`, `packaging/flatpak/**`, `packaging/snap/build.sh`, `snap/snapcraft.yaml`, `packaging/appimage/**`, `.github/workflows/ci.yml`
 - **Depends on:** T-PKG-09 … T-PKG-13
 - **Done:** On `ubuntu-24.04-arm`, all 8 Linux `arm64` packages build from Debian 12 baseline binaries, pass every `check.sh`, `check_selftest.sh`, and container smoke test (`deb`, `rpm`, `appimage`).
 
-### [ ] T-PKG-17 · macOS Intel (`amd64`) `.tar.gz` and `.dmg` packages
+### [x] 2026-12-07 T-PKG-17 · macOS Intel (`amd64`) `.tar.gz` and `.dmg` packages
 - **What:** Expand CI `archives` and `macos-dmg` matrices to include `macos-15-intel` so `umbral-<version>-darwin-amd64.tar.gz` and `Umbral-<version>-darwin-amd64.dmg` build and pass `check.sh`, `check_dmg.sh`, `check_selftest.sh`, and `plutil -lint` natively on Intel macOS (DD-033).
 - **REQ:** REQ-PKG-017, REQ-PKG-016, REQ-PKG-006, REQ-PKG-007
 - **Files:** `.github/workflows/ci.yml`
 - **Depends on:** T-PKG-07, T-PKG-15
 - **Done:** On `macos-15-intel`, both `umbral-<version>-darwin-amd64.tar.gz` and `Umbral-<version>-darwin-amd64.dmg` pass all layout, plist, icon checksum, binary version, and mutant checks.
 
-### [ ] T-PKG-18 · Windows `arm64` `.exe` installer and `IMAGE_FILE_MACHINE_ARM64` verification
+### [x] 2026-12-07 T-PKG-18 · Windows `arm64` `.exe` installer and `IMAGE_FILE_MACHINE_ARM64` verification
 - **What:** Parameterize `packaging/desktop/syso_test.go`, `packaging/windows/umbral.iss`, and `packaging/windows/build.ps1` for `-Arch arm64` (`ArchitecturesAllowed=arm64`, `ArchitecturesInstallIn64BitMode=arm64`, `Umbral-<version>-windows-arm64-setup.exe`), and add native `windows-11-arm` CI verification compiling CGo via Zig `aarch64-windows-gnu` (DD-033).
 - **REQ:** REQ-PKG-017, REQ-PKG-015, REQ-PKG-005, REQ-PKG-006
 - **Files:** `packaging/desktop/syso_test.go`, `packaging/windows/**`, `.github/workflows/ci.yml`
 - **Depends on:** T-PKG-14, T-F2-50
 - **Done:** On `windows-11-arm`, all four Windows ARM64 binaries + `ghostty-vt.dll` build natively, `TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005` verifies `IMAGE_FILE_MACHINE_ARM64` + embedded kit icon, and `packaging/windows/check.ps1` passes silent install, `umb.exe status`, and silent uninstall on `Umbral-*-windows-arm64-setup.exe`.
 
-### [ ] T-PKG-19 · Multi-architecture release workflow (22 attested packages across 6 OS×Arch targets)
+### [x] 2026-12-07 T-PKG-19 · Multi-architecture release workflow (22 attested packages across 6 OS×Arch targets)
 - **What:** Expand `.github/workflows/release.yml` `packages` matrix to `[ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]`, keep CycloneDX SBOM generation once on `ubuntu-latest`, widen checksum/attestation/release globs to cover `aarch64`/`arm64`/`amd64` assets, and enforce 22 attested packages in `SHA256SUMS` (DD-033).
 - **REQ:** REQ-PKG-017, REQ-PKG-009
 - **Files:** `.github/workflows/release.yml`
@@ -1552,3 +1552,4 @@ its matrix lists commands.
 | 2026-12-05 | T-PQC-01 … T-PQC-04 | done | Delta `2026-12-post-quantum-crypto` (PRD 1.32 `REQ-SEC-021`…`024`, Tech 1.130 DD-023, `.go-arch-lint.yml` `mldsa65` allowance for `security-domain`). Implemented with TDD: `PQCTLSConfig()` (`X25519MLKEM768` first, wired into `fantasyconv`, `rules/fetch`, `builtin/fetch`, `obs/telemetry`), hybrid `Ed25519 + ML-DSA-65` (FIPS 204 via pure-Go `cloudflare/circl/sign/mldsa/mldsa65`) offline rule-bundle signing/verification with strict AND-combiner and `rulesign keygen --pqc` (100% backward compatible with `Ed25519`), constant-time algorithm-agile `Digest`/`VerifyDigest` (`sha256:`, `sha3-256:`, `sha3-512:`), and pure-Go stdlib `X25519 + ML-KEM-768` + `AES-256-GCM` hybrid sealed envelope (`SealHybrid`/`OpenHybrid`). Verified with `-race`, `golangci-lint` (0 issues), `go-arch-lint check`, and `sdd_check.py`. |
 | 2026-12-05 | T-HRD-42 | done | Delta `2026-12-home-cwd-and-state-floor` (PRD 1.33 `REQ-SEC-025`, Tech 1.131 DD-024): widened `Policy.ProtectedWrites` in `cmd/umbrald` to protect `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral`, `$HOME/.ssh`, and `$HOME/.gnupg` in every mode (`auto-edit`/`full-auto` included); added cross-platform live PTY CWD fallback (`cwd_linux.go` `/proc/<pid>/cwd`, `cwd_darwin.go` `lsof`, `cwd_other.go` OSC fallback) wired into `workspaces.Service.label`; disambiguated built-in tools vs external MCP directory restrictions in `system.tmpl`; added editable CWD (with `~/` expansion) and thread mode (`ask`/`normal`/`auto-edit`) controls in `umbral-desktop`. Verified across Linux, macOS (`GOOS=darwin`), and Windows (`GOOS=windows`) builds, `-race`, `golangci-lint`, `go-arch-lint`, and `sdd_check.py`. |
 | 2026-12-06 | T-HRD-43 … T-HRD-46 | done | Security Audit Pass 2 Phase 1 (High Priority, Delta `2026-12-security-audit-pass2`, PRD 1.34 `REQ-SEC-026`…`029`, Tech 1.132 DD-025): enforced runtime socket/token/env exclusion in `sandbox/domain.AgentProfile` and `acp/domain.EnvironmentWithExtra` (`T-HRD-43`), added `GitControlFile` destructive floor blocking unasked `WriteFS` to `.git/*` and `.gitmodules` in `security/domain` (`T-HRD-44`), hardened `gitcli.AddWorktree`/`Inspect`/`ResolveCommit`/`BranchExists` with `sanitized: true` + `protocol.file.allow=never` + `credential.helper=` after TDD reproduced real hook/smudge/fsmonitor execution (`T-HRD-45`), and verified hosted ACP non-worktree isolation (`T-HRD-46`). All tests pass with `-race`, `golangci-lint` (0 issues), `go-arch-lint`, `sdd_check.py`, and cross-OS Linux/macOS/Windows builds. |
+| 2026-12-07 | T-PKG-16 … T-PKG-19 | done | Delta `2026-12-multiarch-packaging` (PRD 1.35 `REQ-PKG-017`, Tech 1.133 `DD-033`, PR #161 `409f542`, 22/22 CI green across all 6 native OS×Arch runners): parameterized RPM, Flatpak, Snap, AppImage (SHA-256-pinned `appimagetool-aarch64` v1.9.1 & `runtime-aarch64` 20251108), Windows Inno Setup (`-Arch arm64`, `ArchitecturesAllowed=arm64`), and PE icon test (`IMAGE_FILE_MACHINE_ARM64`); verified natively on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm` (using SHA-256-pinned `zig-x86_64-windows-0.16.0` targeting `aarch64-windows-gnu` to avoid `zig-aarch64-windows` segfault), and expanded `.github/workflows/release.yml` to 22 attested packages. |

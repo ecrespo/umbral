@@ -61,7 +61,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Zig, which builds libghostty-vt
-        if: !(runner.os == 'Windows' && runner.arch == 'ARM64')
+        if: runner.os != 'Windows' || runner.arch != 'ARM64'
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
