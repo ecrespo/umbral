@@ -29,6 +29,7 @@ src_repo="$work/src-repo"
 ostree init --repo="$src_repo" --mode=bare-user >/dev/null
 flatpak build-import-bundle "$src_repo" "$bundle" >/dev/null
 ref="$(ostree refs --repo="$src_repo" | head -1)"
+ref_arch="$(printf '%s' "$ref" | cut -d/ -f3)"
 
 failed=0
 mutant() {
@@ -37,8 +38,8 @@ mutant() {
   ostree checkout --repo="$src_repo" --user-mode "$ref" "$work/m"
   ( cd "$work/m" && eval "$edit" )
   ostree init --repo="$work/m-repo" --mode=archive >/dev/null
-  flatpak build-export --disable-sandbox --arch=x86_64 "$work/m-repo" "$work/m" stable >/dev/null
-  flatpak build-bundle --arch=x86_64 "$work/m-repo" "$work/m.flatpak" "$ID" stable >/dev/null
+  flatpak build-export --disable-sandbox --arch="$ref_arch" "$work/m-repo" "$work/m" stable >/dev/null
+  flatpak build-bundle --arch="$ref_arch" "$work/m-repo" "$work/m.flatpak" "$ID" stable >/dev/null
   if "$here/check.sh" "$work/m.flatpak" >/dev/null 2>&1; then
     echo "flatpak selftest: check.sh accepted mutant ($name)" >&2
     failed=1

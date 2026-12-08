@@ -142,6 +142,34 @@ its matrix lists commands.
 - **Depends on:** T-PKG-07 (and T-PKG-05 for `Assets.car`)
 - **Done:** On `macos-latest` CI runner, `hdiutil verify` passes, mounting the `.dmg` reveals `Umbral.app` and `/Applications` symlink, `plutil -lint` passes on `Info.plist` and the `launchd` plist, bundled `icons.icns` matches `CHECKSUMS.sha256`, `Umbral.app/Contents/MacOS/umb version` matches the tag, and release workflow attests the `.dmg`.
 
+### [ ] T-PKG-16 · Linux `arm64` (`aarch64`) multi-format packages (`.deb`, `.rpm`, `.flatpak`, `.snap`, `.AppImage`, `.tar.gz`)
+- **What:** Parameterize `packaging/rpm/build.sh`, `packaging/flatpak/{build.sh,check.sh,check_selftest.sh}`, `packaging/snap/build.sh`, `snap/snapcraft.yaml`, and `packaging/appimage/{Dockerfile,build.sh,check_selftest.sh}` for native `aarch64`/`arm64` builds (with SHA-256-pinned `appimagetool-aarch64.AppImage` and `runtime-aarch64`) and wire native `ubuntu-24.04-arm` verification in CI (DD-033).
+- **REQ:** REQ-PKG-017, REQ-PKG-010, REQ-PKG-011, REQ-PKG-012, REQ-PKG-013, REQ-PKG-014
+- **Files:** `packaging/rpm/build.sh`, `packaging/flatpak/**`, `packaging/snap/build.sh`, `snap/snapcraft.yaml`, `packaging/appimage/**`, `.github/workflows/ci.yml`
+- **Depends on:** T-PKG-09 … T-PKG-13
+- **Done:** On `ubuntu-24.04-arm`, all 8 Linux `arm64` packages build from Debian 12 baseline binaries, pass every `check.sh`, `check_selftest.sh`, and container smoke test (`deb`, `rpm`, `appimage`).
+
+### [ ] T-PKG-17 · macOS Intel (`amd64`) `.tar.gz` and `.dmg` packages
+- **What:** Expand CI `archives` and `macos-dmg` matrices to include `macos-15-intel` so `umbral-<version>-darwin-amd64.tar.gz` and `Umbral-<version>-darwin-amd64.dmg` build and pass `check.sh`, `check_dmg.sh`, `check_selftest.sh`, and `plutil -lint` natively on Intel macOS (DD-033).
+- **REQ:** REQ-PKG-017, REQ-PKG-016, REQ-PKG-006, REQ-PKG-007
+- **Files:** `.github/workflows/ci.yml`
+- **Depends on:** T-PKG-07, T-PKG-15
+- **Done:** On `macos-15-intel`, both `umbral-<version>-darwin-amd64.tar.gz` and `Umbral-<version>-darwin-amd64.dmg` pass all layout, plist, icon checksum, binary version, and mutant checks.
+
+### [ ] T-PKG-18 · Windows `arm64` `.exe` installer and `IMAGE_FILE_MACHINE_ARM64` verification
+- **What:** Parameterize `packaging/desktop/syso_test.go`, `packaging/windows/umbral.iss`, and `packaging/windows/build.ps1` for `-Arch arm64` (`ArchitecturesAllowed=arm64`, `ArchitecturesInstallIn64BitMode=arm64`, `Umbral-<version>-windows-arm64-setup.exe`), and add native `windows-11-arm` CI verification compiling CGo via Zig `aarch64-windows-gnu` (DD-033).
+- **REQ:** REQ-PKG-017, REQ-PKG-015, REQ-PKG-005, REQ-PKG-006
+- **Files:** `packaging/desktop/syso_test.go`, `packaging/windows/**`, `.github/workflows/ci.yml`
+- **Depends on:** T-PKG-14, T-F2-50
+- **Done:** On `windows-11-arm`, all four Windows ARM64 binaries + `ghostty-vt.dll` build natively, `TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005` verifies `IMAGE_FILE_MACHINE_ARM64` + embedded kit icon, and `packaging/windows/check.ps1` passes silent install, `umb.exe status`, and silent uninstall on `Umbral-*-windows-arm64-setup.exe`.
+
+### [ ] T-PKG-19 · Multi-architecture release workflow (22 attested packages across 6 OS×Arch targets)
+- **What:** Expand `.github/workflows/release.yml` `packages` matrix to `[ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]`, keep CycloneDX SBOM generation once on `ubuntu-latest`, widen checksum/attestation/release globs to cover `aarch64`/`arm64`/`amd64` assets, and enforce 22 attested packages in `SHA256SUMS` (DD-033).
+- **REQ:** REQ-PKG-017, REQ-PKG-009
+- **Files:** `.github/workflows/release.yml`
+- **Depends on:** T-PKG-16, T-PKG-17, T-PKG-18
+- **Done:** `scripts/tool_versions_check.sh` and `scripts/tool_versions_selftest.sh` pass, and every target's exact package steps are verified green in CI across all 6 OS×Arch runners.
+
 ### [ ] T-REL-01 · A week of the TUI as the main terminal, before release 0.1
 - **What:** the TUI used for one week as the main terminal without blocking regressions —
   F0's third exit criterion, moved here by delta `2026-09-defer-tui-week` so the week is spent
@@ -1429,6 +1457,7 @@ its matrix lists commands.
 | REQ-PKG-014 | T-PKG-13 | `packaging/appimage/check.sh`, `packaging/appimage/check_selftest.sh`, and `packaging/appimage/smoke.sh` on a clean Linux container without `libffi8` (CI `appimage` job) |
 | REQ-PKG-015 | T-PKG-14 | `packaging/windows/check.ps1` silent install, `umb.exe status`, `REQ-PKG-005` icon verification, and silent uninstall on `windows-latest` (CI `windows-installer` job) |
 | REQ-PKG-016 | T-PKG-15 | `packaging/macos/check_dmg.sh` (`hdiutil verify`, `plutil -lint`, icon checksum match, binary version check) and `check_selftest.sh` on `macos-latest` (CI `macos-dmg` job) |
+| REQ-PKG-017 | T-PKG-16, T-PKG-17, T-PKG-18, T-PKG-19 | Native CI package builds, checkers, selftests, and smoke tests on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm`, plus `TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005` (`IMAGE_FILE_MACHINE_ARM64`) and 22-package release verification |
 
 ## Execution log
 

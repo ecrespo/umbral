@@ -1,4 +1,4 @@
-# Verifies Umbral-*-windows-amd64-setup.exe end-to-end on Windows (T-PKG-14, REQ-PKG-015, REQ-PKG-005):
+# Verifies Umbral-*-windows-<arch>-setup.exe end-to-end on Windows (T-PKG-14, T-PKG-18, REQ-PKG-015, REQ-PKG-017, REQ-PKG-005):
 #   1. Silent per-user install with no elevation.
 #   2. All bundled binaries + ghostty-vt.dll + Start Menu shortcuts + HKCU PATH present.
 #   3. Installed umbral-desktop.exe embeds the kit's .ico byte for byte (REQ-PKG-005).
@@ -54,8 +54,17 @@ try {
 
   Write-Host "windows-check: 3/5 installed umbral-desktop.exe embeds kit icon (REQ-PKG-005)"
   $prevDeskEnv = $env:UMBRAL_DESKTOP_EXE
+  $prevArchEnv = $env:UMBRAL_DESKTOP_ARCH
+  $installerLeaf = Split-Path -Leaf $InstallerAbs
+  $expectedArch = ''
+  if ($installerLeaf -match '-windows-(amd64|arm64)-setup\.exe$') {
+    $expectedArch = $Matches[1]
+  }
   try {
     $env:UMBRAL_DESKTOP_EXE = Join-Path $InstallDir 'umbral-desktop.exe'
+    if ($expectedArch -ne '') {
+      $env:UMBRAL_DESKTOP_ARCH = $expectedArch
+    }
     Push-Location $RepoRoot
     go test ./packaging/desktop/ -run TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 -v
     if ($LASTEXITCODE -ne 0) {
@@ -64,6 +73,7 @@ try {
   } finally {
     Pop-Location
     $env:UMBRAL_DESKTOP_EXE = $prevDeskEnv
+    $env:UMBRAL_DESKTOP_ARCH = $prevArchEnv
   }
 
   Write-Host "windows-check: 4/5 installed umb.exe status against installed umbrald.exe"

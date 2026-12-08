@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds umbral_<version>_amd64.snap (confinement: classic) from pre-built Debian-12-baseline
-# binaries and the verified branding kit (T-PKG-12, REQ-PKG-013).
+# Builds umbral_<version>_<arch>.snap (confinement: classic) from pre-built Debian-12-baseline
+# binaries and the verified branding kit (T-PKG-12, T-PKG-16, REQ-PKG-013, REQ-PKG-017).
 #
 #   packaging/snap/build.sh BIN_DIR VERSION OUT_DIR
 #
@@ -24,7 +24,13 @@ done
 
 snap_ver="${version#v}"
 snap_ver="${snap_ver:0:32}"
-arch="${SNAP_ARCH:-amd64}"
+default_arch="$(uname -m)"
+case "$default_arch" in
+  x86_64|amd64) default_arch="amd64" ;;
+  aarch64|arm64) default_arch="arm64" ;;
+  *) echo "snap build: unsupported architecture '$default_arch'" >&2; exit 1 ;;
+esac
+arch="${SNAP_ARCH:-$default_arch}"
 
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || date +%s)}"
