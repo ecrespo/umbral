@@ -735,6 +735,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Lets users operate both interactive terminals and Umbral's agent on remote Linux/Unix servers without installing `umbrald` remotely, while maintaining strict SSH host-key security, OS-sandbox honesty (no `full-auto` remotely), and a clean path to mobile remote control.
 - **Consequence:** Adds pure-Go `github.com/pkg/sftp` (zero cgo) and additive migration `0019_ssh_targets.sql`; local execution behavior is bit-for-bit unchanged when `execution_target == "local"`.
 
+#### DD-033 · Native Multi-Architecture Packaging Pipeline (`2026-12-multiarch-packaging`)
+- **Decision:** Parameterize every Linux and Windows packaging builder/checker (`packaging/rpm/`, `packaging/flatpak/`, `packaging/snap/`, `snap/snapcraft.yaml`, `packaging/appimage/`, `packaging/windows/`, `packaging/desktop/syso_test.go`) to auto-detect host architecture (`amd64`/`x86_64` vs. `arm64`/`aarch64`), pin SHA-256 digests for `appimagetool-aarch64.AppImage` (`v1.9.1`) and `runtime-aarch64` (`20251108`), and expand `.github/workflows/ci.yml` and `.github/workflows/release.yml` to build and verify natively on 6 GitHub-hosted runners: `ubuntu-latest` (`linux/amd64`), `ubuntu-24.04-arm` (`linux/arm64`), `macos-latest` (`darwin/arm64`), `macos-15-intel` (`darwin/amd64`), `windows-latest` (`windows/amd64`), and `windows-11-arm` (`windows/arm64`). On `windows-11-arm`, CGo compiles via pinned Zig `zig cc -target aarch64-windows-gnu` when no native ARM64 `gcc` is installed, linking `rsrc_windows_arm64.syso` (`IMAGE_FILE_MACHINE_ARM64`) and emitting `Umbral-<version>-windows-arm64-setup.exe` (`ArchitecturesAllowed=arm64`).
+- **Rationale:** Native builds eliminate cross-compilation blind spots and allow every package's smoke test, icon check, and binary version check to execute directly on its target CPU architecture while keeping Sigstore `--deny-self-hosted-runners` attestations intact across all 22 release packages.
+- **Consequence:** Release `SHA256SUMS`, SLSA build provenance, and CycloneDX SBOM attestations expand from 11 to 22 verified packages; CycloneDX SBOM generation stays scoped to `ubuntu-latest` so exactly one `.cdx.json` artifact is produced per tag.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -2344,10 +2349,10 @@ enforces both rules, with `mustCases` pinned to the 20 MUST rows above.
 ## 9. Migration / Rollout Plan
 
 - New project, no data migration.
-- 0.1 distribution (ratified delta `2026-12-distribution-packages`, `REQ-PKG-010` … `REQ-PKG-016`):
-  - **Linux (headless CLI/TUI vs. Desktop split):** Debian & Ubuntu `.deb` (`umbral` + `umbral-desktop`), Fedora `.rpm` (`umbral` + `umbral-desktop`), universal desktop formats (Flatpak `.flatpak`, Snap `.snap` classic, AppImage `.AppImage`), and generic `.tar.gz`;
-  - **macOS (headless CLI/TUI vs. Desktop split):** `arm64` `.tar.gz` (CLI/TUI + daemon + `launchd`) and `.dmg` (`Umbral.app` desktop bundle), attested via Sigstore and unsigned/unnotarized in 0.1;
-  - **Windows 11:** `x86_64` per-user `.exe` installer (attested via Sigstore; Authenticode optional in 0.1);
+- 0.1 distribution (ratified deltas `2026-12-distribution-packages` and `2026-12-multiarch-packaging`, `REQ-PKG-010` … `REQ-PKG-017`):
+  - **Linux `amd64` + `arm64` (headless CLI/TUI vs. Desktop split):** Debian & Ubuntu `.deb` (`umbral` + `umbral-desktop`), Fedora `.rpm` (`umbral` + `umbral-desktop`), universal desktop formats (Flatpak `.flatpak`, Snap `.snap` classic, AppImage `.AppImage`), and generic `.tar.gz` (16 packages total across `amd64` and `arm64`);
+  - **macOS `arm64` + Intel `amd64` (headless CLI/TUI vs. Desktop split):** `.tar.gz` (CLI/TUI + daemon + `launchd`) and `.dmg` (`Umbral.app` desktop bundle) for both Apple Silicon and Intel, attested via Sigstore and unsigned/unnotarized in 0.1 (4 packages total);
+  - **Windows 11 `amd64` + `arm64`:** per-user `.exe` installers (`Umbral-<version>-windows-amd64-setup.exe` and `Umbral-<version>-windows-arm64-setup.exe`, attested via Sigstore; Authenticode optional in 0.1; 2 packages total);
   - `umbrald` as a user service (`systemd --user` / `launchd`).
 - Compatibility: `protocol_version = 1`, N and N-1 supported (API Spec §9).
 
@@ -2862,3 +2867,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.130 | 2026-12-05 | E. Crespo (assisted draft) | Approved delta `2026-12-post-quantum-crypto` (`T-PQC-01` … `T-PQC-04`): adds DD-023 (hybrid TLS `X25519MLKEM768`, hybrid `Ed25519 + ML-DSA-65` FIPS 204 offline signatures, `sha256:`/`sha3-256:`/`sha3-512:` algorithm-agile digests, and `X25519 + ML-KEM-768` + AES-256-GCM sealed envelope) and `.go-arch-lint.yml` `mldsa65` allowance for `security-domain` |
 | 1.131 | 2026-12-05 | E. Crespo (assisted draft) | Approved delta `2026-12-home-cwd-and-state-floor` (`T-HRD-42`): adds DD-024 (protected-write floor for daemon data/runtime and `$HOME/.ssh`/`$HOME/.gnupg`, Linux `/proc/<pid>/cwd` live PTY fallback, native-vs-MCP prompt clarity, and Desktop CWD + thread mode controls) |
 | 1.132 | 2026-12-06 | E. Crespo (assisted draft) | Approved delta `2026-12-security-audit-pass2` (`T-HRD-43` … `T-HRD-55`): adds DD-025 covering all remaining 13 deferred surfaces of the 2026-11-30 security audit in High, Medium, and Low phases |
+| 1.133 | 2026-12-07 | E. Crespo (assisted draft) | Approved delta `2026-12-multiarch-packaging` (`T-PKG-16` … `T-PKG-19`): adds DD-033 and updates §9 for native multi-architecture packaging across Linux `arm64`, macOS Intel `amd64`, and Windows `arm64` (22 attested release packages) |

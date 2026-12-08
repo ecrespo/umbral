@@ -6,9 +6,10 @@
 # presses the button. Before the draft is created the run verifies its own checksums and
 # attestations, so a release never exists without them.
 #
-# What a tag gets:
-#   - the .deb and the Linux and macOS tar.gz, built and checked exactly as the CI workflow's
-#     `deb` and `archives` jobs build and check them;
+# What a tag gets (22 packages across 6 OS×Arch targets, REQ-PKG-009 … REQ-PKG-017):
+#   - Linux amd64 & arm64: split .deb, split .rpm, .flatpak, .snap, .AppImage, and .tar.gz (16);
+#   - macOS arm64 & Intel amd64: .tar.gz and .dmg (4);
+#   - Windows amd64 & arm64: per-user .exe installers (2);
 #   - SHA256SUMS over every package;
 #   - a CycloneDX SBOM of the Go module graph the binaries were built from;
 #   - a Sigstore build-provenance attestation for every package and an SBOM attestation,
@@ -40,7 +41,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
     defaults:
       run:
         shell: bash
@@ -63,9 +64,18 @@ jobs:
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
-      - name: pkg-config on Windows
+      - name: Configure Zig as CGo C/C++ compiler on Windows ARM64
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        run: |
+          echo "CC=zig cc -target aarch64-windows-gnu" >> "$GITHUB_ENV"
+          echo "CXX=zig c++ -target aarch64-windows-gnu" >> "$GITHUB_ENV"
+      - name: pkg-config and Inno Setup 6 on Windows
         if: runner.os == 'Windows'
-        run: choco install -y --no-progress pkgconfiglite --version=0.28.0 --checksum=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type=sha256 --checksum64=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type64=sha256
+        run: |
+          choco install -y --no-progress pkgconfiglite --version=0.28.0 --checksum=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type=sha256 --checksum64=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type64=sha256
+          if ! command -v ISCC.exe >/dev/null 2>&1 && [ ! -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] && [ ! -f "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
+            choco install -y --no-progress innosetup --version=6.4.1
+          fi
       - name: Build libghostty-vt (cgo dependency of the sessions emulator)
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -105,12 +115,12 @@ jobs:
         run: |
           packaging/macos/build_dmg.sh bin "$VERSION" dist
           packaging/macos/check_dmg.sh dist/Umbral-*-darwin-*.dmg
-      - name: The Windows .exe installer, checked (REQ-PKG-015)
+      - name: The Windows .exe installer, checked (REQ-PKG-015, REQ-PKG-017)
         if: runner.os == 'Windows'
         run: |
           mkdir -p dist
           pwsh -File packaging/windows/build.ps1 -BinDir "$(cygpath -w "$PWD/bin")" -Version "$VERSION" -OutDir "$(cygpath -w "$PWD/dist")"
-          setup_exe="$(ls dist/Umbral-*-windows-amd64-setup.exe)"
+          setup_exe="$(ls dist/Umbral-*-windows-*-setup.exe)"
           pwsh -File packaging/windows/check.ps1 -Installer "$(cygpath -w "$setup_exe")"
       - name: The split .deb packages, checked and smoke-tested on Debian and Ubuntu
         if: runner.os == 'Linux'
@@ -145,7 +155,7 @@ jobs:
           packaging/appimage/check.sh dist/*.AppImage
           packaging/appimage/smoke.sh dist/*.AppImage
       - name: The SBOM of the module graph the binaries were built from
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         run: |
           go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@"$CYCLONEDX_GOMOD_VERSION"
           cyclonedx-gomod mod -licenses -json -output "dist/umbral-${VERSION#v}.cdx.json"
@@ -186,7 +196,7 @@ jobs:
         working-directory: dist
         run: |
           ls -l
-          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage Umbral-*-windows-amd64-setup.exe Umbral-*-darwin-*.dmg umbral-*.tar.gz > SHA256SUMS
+          sha256sum umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*.AppImage Umbral-*-windows-*-setup.exe Umbral-*-darwin-*.dmg umbral-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Build provenance for every package
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -198,8 +208,8 @@ jobs:
             dist/umbral-desktop-*.rpm
             dist/io.github.ecrespo.Umbral-*.flatpak
             dist/umbral_*.snap
-            dist/Umbral-*-x86_64.AppImage
-            dist/Umbral-*-windows-amd64-setup.exe
+            dist/Umbral-*.AppImage
+            dist/Umbral-*-windows-*-setup.exe
             dist/Umbral-*-darwin-*.dmg
             dist/umbral-*.tar.gz
       - name: Find the SBOM
@@ -214,8 +224,8 @@ jobs:
             dist/umbral-desktop-*.rpm
             dist/io.github.ecrespo.Umbral-*.flatpak
             dist/umbral_*.snap
-            dist/Umbral-*-x86_64.AppImage
-            dist/Umbral-*-windows-amd64-setup.exe
+            dist/Umbral-*.AppImage
+            dist/Umbral-*-windows-*-setup.exe
             dist/Umbral-*-darwin-*.dmg
             dist/umbral-*.tar.gz
           sbom-path: ${{ env.SBOM }}
@@ -232,9 +242,9 @@ jobs:
           for asset in *; do
             [[ "$asset" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "release: GitHub would rename $asset; SHA256SUMS would not match a download" >&2; exit 1; }
           done
-          packages=(umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*-x86_64.AppImage Umbral-*-windows-amd64-setup.exe Umbral-*-darwin-*.dmg umbral-*.tar.gz)
-          if [ "${#packages[@]}" -ne 11 ] || [ "$(wc -l < SHA256SUMS)" -ne 11 ]; then
-            echo "release: want 11 packages, each in SHA256SUMS; have ${packages[*]}" >&2
+          packages=(umbral_*.deb umbral-desktop_*.deb umbral-[0-9]*.rpm umbral-desktop-*.rpm io.github.ecrespo.Umbral-*.flatpak umbral_*.snap Umbral-*.AppImage Umbral-*-windows-*-setup.exe Umbral-*-darwin-*.dmg umbral-*.tar.gz)
+          if [ "${#packages[@]}" -ne 22 ] || [ "$(wc -l < SHA256SUMS)" -ne 22 ]; then
+            echo "release: want 22 packages, each in SHA256SUMS; have ${packages[*]}" >&2
             exit 1
           fi
           signer="$GITHUB_REPOSITORY/.github/workflows/release.yml"
@@ -255,4 +265,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
             --title "Umbral ${GITHUB_REF_NAME#v}" \
             --notes "Verify a download: \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`." \
-            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm dist/io.github.ecrespo.Umbral-*.flatpak dist/umbral_*.snap dist/Umbral-*-x86_64.AppImage dist/Umbral-*-windows-amd64-setup.exe dist/Umbral-*-darwin-*.dmg dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json
+            dist/umbral_*.deb dist/umbral-desktop_*.deb dist/umbral-[0-9]*.rpm dist/umbral-desktop-*.rpm dist/io.github.ecrespo.Umbral-*.flatpak dist/umbral_*.snap dist/Umbral-*.AppImage dist/Umbral-*-windows-*-setup.exe dist/Umbral-*-darwin-*.dmg dist/umbral-*.tar.gz dist/SHA256SUMS dist/umbral-*.cdx.json

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds a self-contained x86_64 Flatpak bundle (io.github.ecrespo.Umbral-<version>-x86_64.flatpak)
-# from pre-built Debian-12-baseline binaries and the verified branding kit (T-PKG-11, REQ-PKG-012).
+# Builds a self-contained x86_64/aarch64 Flatpak bundle (io.github.ecrespo.Umbral-<version>-<arch>.flatpak)
+# from pre-built Debian-12-baseline binaries and the verified branding kit (T-PKG-11, T-PKG-16, REQ-PKG-012, REQ-PKG-017).
 #
 #   packaging/flatpak/build.sh BIN_DIR VERSION OUT_DIR
 #
@@ -27,6 +27,7 @@ if ! command -v flatpak >/dev/null 2>&1 || ! command -v ostree >/dev/null 2>&1; 
     -v "$bin_abs:/in-bin:ro" \
     -v "$out_abs:/out-flatpak" \
     -e "SOURCE_DATE_EPOCH=$sde" \
+    -e "FLATPAK_ARCH=${FLATPAK_ARCH:-$(uname -m)}" \
     -u "$(id -u):$(id -g)" \
     umbral-flatpak-build \
     /src/packaging/flatpak/build.sh /in-bin "$version" /out-flatpak
@@ -35,7 +36,7 @@ fi
 
 KIT="$root/assets/branding/umbral-icons/linux/share"
 clean_ver="${version#v}"
-arch="${FLATPAK_ARCH:-x86_64}"
+arch="${FLATPAK_ARCH:-$(uname -m)}"
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || date +%s)}"
 

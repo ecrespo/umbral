@@ -56,10 +56,15 @@ ostree init --repo="$repo" --mode=bare-user >/dev/null
 flatpak build-import-bundle "$repo" "$bundle_abs" >/dev/null
 ref="$(ostree refs --repo="$repo" | head -1)"
 [[ -n "$ref" ]] || { echo "flatpak: empty bundle repo" >&2; exit 1; }
+ref_arch="$(printf '%s' "$ref" | cut -d/ -f3)"
+case "$ref_arch" in
+  x86_64|aarch64) ;;
+  *) fail "unexpected bundle architecture '$ref_arch' in ref '$ref'" ;;
+esac
 ostree checkout --repo="$repo" --user-mode "$ref" "$work/app"
 
 meta_ini="$work/app/metadata"
-for line in "name=$ID" "command=umbral-launch" "runtime=org.freedesktop.Platform/x86_64/24.08"; do
+for line in "name=$ID" "command=umbral-launch" "runtime=org.freedesktop.Platform/$ref_arch/24.08"; do
   grep -qxF "$line" "$meta_ini" || fail "bundle metadata lacks $line"
 done
 for perm in "org.freedesktop.Flatpak=talk" "dri" "wayland" "fallback-x11"; do

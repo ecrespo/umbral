@@ -1,14 +1,26 @@
-# Builds Umbral-<version>-windows-amd64-setup.exe using Inno Setup 6 (T-PKG-14, REQ-PKG-015).
+# Builds Umbral-<version>-windows-<arch>-setup.exe using Inno Setup 6 (T-PKG-14, T-PKG-18, REQ-PKG-015, REQ-PKG-017).
 #
-#   pwsh -File packaging/windows/build.ps1 -BinDir <dir> -Version <git-describe> -OutDir <dir>
+#   pwsh -File packaging/windows/build.ps1 -BinDir <dir> -Version <git-describe> -OutDir <dir> [-Arch amd64|arm64]
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$BinDir,
   [Parameter(Mandatory = $true)][string]$Version,
-  [Parameter(Mandatory = $true)][string]$OutDir
+  [Parameter(Mandatory = $true)][string]$OutDir,
+  [string]$Arch = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Arch)) {
+  if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+    $Arch = 'arm64'
+  } else {
+    $Arch = 'amd64'
+  }
+}
+if ($Arch -notin @('amd64', 'arm64')) {
+  throw "windows build: unsupported Arch '$Arch' (want amd64 or arm64)"
+}
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $Here '..\..')).Path
@@ -59,12 +71,12 @@ if (-not $Iscc) {
 }
 
 $IssFile = Join-Path $Here 'umbral.iss'
-& $Iscc "/DAppVersion=$CleanVer" "/DBinDir=$BinAbs" "/DOutDir=$OutAbs" "/DRepoRoot=$RepoRoot" $IssFile
+& $Iscc "/DAppVersion=$CleanVer" "/DAppArch=$Arch" "/DBinDir=$BinAbs" "/DOutDir=$OutAbs" "/DRepoRoot=$RepoRoot" $IssFile
 if ($LASTEXITCODE -ne 0) {
   throw "windows build: ISCC.exe exited with code $LASTEXITCODE"
 }
 
-$Installer = Join-Path $OutAbs "Umbral-$CleanVer-windows-amd64-setup.exe"
+$Installer = Join-Path $OutAbs "Umbral-$CleanVer-windows-$Arch-setup.exe"
 if (-not (Test-Path $Installer)) {
   throw "windows build: expected installer not created at $Installer"
 }
