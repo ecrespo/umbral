@@ -46,10 +46,12 @@ git -C "$src/ghostty" fetch -q --depth 1 https://github.com/ghostty-org/ghostty 
 git -C "$src/ghostty" checkout -q FETCH_HEAD
 
 echo "libghostty-vt: building with $(zig version) into $PREFIX"
-# GHOSTTY_ZIG_FLAGS adds build options: Windows passes -Dsimd=false (delta
-# `2026-10-windows-port`, decision 1).
+# Always build for the target architecture's baseline CPU (-Dcpu=baseline) rather than the
+# build host's native microarchitecture, so cached CI builds and distributed release binaries
+# never emit host-only instructions (such as AVX-512) that crash with SIGILL / 0xc000001d on
+# other CPUs. GHOSTTY_ZIG_FLAGS adds platform build options (e.g. Windows -Dsimd=false).
 # shellcheck disable=SC2086 # the flags are words
-( cd "$src/ghostty" && zig build -Demit-lib-vt ${GHOSTTY_ZIG_FLAGS:-} --prefix "$PREFIX" )
+( cd "$src/ghostty" && zig build -Demit-lib-vt -Dcpu=baseline ${GHOSTTY_ZIG_FLAGS:-} --prefix "$PREFIX" )
 
 if [[ ! -f "$PC" ]]; then
   echo "libghostty-vt: the build finished but $PC is missing" >&2
