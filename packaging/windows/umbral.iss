@@ -1,9 +1,17 @@
-; Umbral Windows x86_64 Per-User Installer (T-PKG-14, REQ-PKG-015, REQ-PKG-005, ADR-0003).
+; Umbral Windows x86_64 / ARM64 Per-User Installer (T-PKG-14, T-PKG-18, REQ-PKG-015, REQ-PKG-017, REQ-PKG-005, ADR-0003).
 ; Bundles umbrald.exe, umb.exe, umbral-tui.exe, umbral-desktop.exe (pure-Go Fyne v2, zero
 ; WebView2 Runtime dependency), and ghostty-vt.dll into %LOCALAPPDATA%\Programs\Umbral.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
+#endif
+#ifndef AppArch
+  #define AppArch "amd64"
+#endif
+#if AppArch == "arm64"
+  #define ArchAllowed "arm64"
+#else
+  #define ArchAllowed "x64compatible"
 #endif
 #ifndef BinDir
   #define BinDir "..\..\bin"
@@ -25,8 +33,8 @@ AppSupportURL=https://github.com/ecrespo/umbral/issues
 DefaultDirName={localappdata}\Programs\Umbral
 DefaultGroupName=Umbral
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchAllowed}
+ArchitecturesInstallIn64BitMode={#ArchAllowed}
 DisableProgramGroupPage=yes
 ChangesEnvironment=yes
 Compression=lzma2/ultra64
@@ -36,7 +44,7 @@ SetupIconFile={#RepoRoot}\assets\branding\umbral-icons\windows\umbral.ico
 UninstallDisplayIcon={app}\umbral-desktop.exe
 UninstallDisplayName=Umbral
 OutputDir={#OutDir}
-OutputBaseFilename=Umbral-{#AppVersion}-windows-amd64-setup
+OutputBaseFilename=Umbral-{#AppVersion}-windows-{#AppArch}-setup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

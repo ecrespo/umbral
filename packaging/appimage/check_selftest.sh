@@ -35,11 +35,12 @@ mutant() {
   rm -rf "$work/m" "$work/m.AppImage"
   cp -a "$work/base" "$work/m"
   ( cd "$work/m" && eval "$edit" )
+  arch="${APPIMAGE_ARCH:-$(uname -m)}"
   runtime_opt=()
-  if [[ -f /opt/appimagetool/runtime-x86_64 ]]; then
-    runtime_opt=(--runtime-file /opt/appimagetool/runtime-x86_64)
+  if [[ -f "/opt/appimagetool/runtime-${arch}" ]]; then
+    runtime_opt=(--runtime-file "/opt/appimagetool/runtime-${arch}")
   fi
-  ARCH=x86_64 appimagetool --no-appstream --comp zstd "${runtime_opt[@]}" "$work/m" "$work/m.AppImage" >/dev/null 2>&1 || {
+  ARCH="$arch" appimagetool --no-appstream --comp zstd "${runtime_opt[@]}" "$work/m" "$work/m.AppImage" >/dev/null 2>&1 || {
     echo "appimage selftest: rejected $name (appimagetool refused)"
     return
   }

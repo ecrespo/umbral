@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -212,14 +213,50 @@ func assertKitIcon(t *testing.T, path string, res rsrc, kit []icoEntry, sizes []
 	}
 }
 
+// expectedWindowsPEMachine maps a Go/packaging architecture name (amd64, arm64) to the PE COFF
+// machine constant expected in umbral-desktop.exe (REQ-PKG-005, REQ-PKG-017).
+func expectedWindowsPEMachine(arch string) (uint16, bool) {
+	switch arch {
+	case "amd64":
+		return pe.IMAGE_FILE_MACHINE_AMD64, true
+	case "arm64":
+		return pe.IMAGE_FILE_MACHINE_ARM64, true
+	default:
+		return 0, false
+	}
+}
+
+func TestExpectedWindowsPEMachine_REQ_PKG_017(t *testing.T) {
+	t.Parallel()
+	if got, ok := expectedWindowsPEMachine("amd64"); !ok || got != pe.IMAGE_FILE_MACHINE_AMD64 {
+		t.Fatalf("amd64 -> (%#x, %v), want (%#x, true)", got, ok, pe.IMAGE_FILE_MACHINE_AMD64)
+	}
+	if got, ok := expectedWindowsPEMachine("arm64"); !ok || got != pe.IMAGE_FILE_MACHINE_ARM64 {
+		t.Fatalf("arm64 -> (%#x, %v), want (%#x, true)", got, ok, pe.IMAGE_FILE_MACHINE_ARM64)
+	}
+	if _, ok := expectedWindowsPEMachine("386"); ok {
+		t.Fatal("unsupported arch 386 should return ok=false")
+	}
+}
+
 // TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 reads the icon out of a built
-// umbral-desktop.exe, which the Windows CI job names in UMBRAL_DESKTOP_EXE (T-F2-50): the group
-// and images the linker took from the resource objects are the kit's, byte for byte.
+// umbral-desktop.exe, which the Windows CI job names in UMBRAL_DESKTOP_EXE (T-F2-50, T-PKG-18):
+// the group and images the linker took from the resource objects are the kit's, byte for byte,
+// and the executable targets the architecture named in UMBRAL_DESKTOP_ARCH (defaulting to
+// runtime.GOARCH).
 func TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005(t *testing.T) {
 	t.Parallel()
 	path := os.Getenv("UMBRAL_DESKTOP_EXE")
 	if path == "" {
 		t.Skip("UMBRAL_DESKTOP_EXE names no Windows build of umbral-desktop")
+	}
+	arch := os.Getenv("UMBRAL_DESKTOP_ARCH")
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	wantMachine, ok := expectedWindowsPEMachine(arch)
+	if !ok {
+		t.Fatalf("unsupported UMBRAL_DESKTOP_ARCH %q (want amd64 or arm64)", arch)
 	}
 	kit, sizes := kitSizes(t)
 	f, err := pe.Open(path)
@@ -236,8 +273,8 @@ func TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005(t *testing.T) {
 		t.Fatalf("%s: read .rsrc: %v", path, err)
 	}
 	res := rsrc{machine: f.Machine, data: readResources(t, path, raw, sec.VirtualAddress)}
-	if res.machine != pe.IMAGE_FILE_MACHINE_AMD64 {
-		t.Errorf("%s: machine %#x, want amd64", path, res.machine)
+	if res.machine != wantMachine {
+		t.Errorf("%s: machine %#x, want %s (%#x)", path, res.machine, arch, wantMachine)
 	}
 	assertKitIcon(t, path, res, kit, sizes)
 }

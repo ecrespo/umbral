@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds reproducible Fedora x86_64 RPM packages from pre-built Linux binaries (T-PKG-10, REQ-PKG-011):
+# Builds reproducible Fedora x86_64/aarch64 RPM packages from pre-built Linux binaries (T-PKG-10, T-PKG-16, REQ-PKG-011, REQ-PKG-017):
 #   - umbral-<rpm_version>-1.<arch>.rpm          (headless: umbrald, umb, umbral-tui, icons, TUI .desktop, systemd --user unit)
 #   - umbral-desktop-<rpm_version>-1.<arch>.rpm  (pure-Go Fyne v2 desktop GUI depending on umbral + OpenGL/X11/Wayland)
 #
@@ -55,7 +55,7 @@ if ! command -v rpmbuild >/dev/null 2>&1; then
     -v "$bin_dir:/in-bin:ro" \
     -v "$out_dir:/out-rpm" \
     -e "SOURCE_DATE_EPOCH=$sde" \
-    -e "ARCH=${ARCH:-x86_64}" \
+    -e "ARCH=${ARCH:-$(uname -m)}" \
     -u "$(id -u):$(id -g)" \
     umbral-rpm-build \
     /src/packaging/rpm/build.sh "${flag[@]}" /in-bin "$version" /out-rpm
