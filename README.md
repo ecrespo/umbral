@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/ecrespo/umbral/actions/workflows/ci.yml"><img src="https://github.com/ecrespo/umbral/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-pre--alpha%20(F0%E2%80%93F2%20built%2C%20hardening)-orange" alt="status">
+  <img src="https://img.shields.io/badge/status-release--candidate%20(252%2F254%20tasks)-brightgreen" alt="status">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license">
   <img src="https://img.shields.io/badge/Go-%E2%89%A51.27-00ADD8" alt="Go">
 </p>
@@ -22,11 +22,14 @@
 
 ## Status
 
-🚧 **Pre-alpha. F0 and F1 are closed, every F2 slice is built, and the Hardening phase before
-release 0.1 is under way.** Nothing has been released yet: there is no tag and no published
-package. The full SDD package (constitution, PRD with EARS, API, technical design, data model,
-plan, tasks and Analyze) stays the current truth, and [`AGENTS.md`](AGENTS.md) carries the
-detailed status.
+🚧 **Release candidate (252 of 254 tasks complete — 99.2%). F0, F1, F2a, H1–H4, F3,
+Post-Quantum Crypto, Security Audit Pass 1 & 2, UX/i18n, Multi-Root/Multimodal Context, and
+Stage 4a–4e (About, Base Skills, Session Recording, Direct SSH & 6-target Multi-Arch Packaging)
+are built and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only the
+manual 7-day TUI daily-driver soak (`T-REL-01`, 1/7 days logged) and the optional macOS Icon
+Composer `Assets.car` (`T-PKG-05`) remain before tagging `v0.1.0`. The full SDD package
+(constitution, PRD with EARS, API, technical design, data model, plan, tasks and Analyze) stays
+the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
 
 **What is built** — verified against a running daemon, phase by phase:
 
@@ -49,7 +52,7 @@ detailed status.
     AI suggestions from a local model.
   - *F2c:* a pure-Go Fyne v2 desktop client (zero WebView/WebKitGTK/WebView2) with per-hunk review, a file tree editor, and MCP digest-pinned trust.
   - *F2d:* live handoff of running sessions to a new daemon, and remote daemons over ssh.
-  - *F2e:* Windows 11 (named pipe, ConPTY, Job Objects, PowerShell 7).
+  - *F2e:* Windows 11 `amd64` + `arm64` (named pipe, ConPTY, Job Objects, PowerShell 7, native Inno Setup installers).
   - *F2f:* declarative plugins and pane graphics.
 - **Clients.** `umb` drives all of it from a script and publishes the protocol
   (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
@@ -60,10 +63,14 @@ detailed status.
   OAuth 2.0 (PKCE loopback + RFC 8628 Device Code + single-flight refresh) managed via `umb auth`,
   Fyne Desktop's **Providers** tab, and the TUI's `alt+p` view; built-in ACP hosting manifests for
   `claude-code`, `codex`, `gemini-cli`, `grok`, and `opencode` behind a multi-provider/OAuth Model Relay.
-- **Packaging.** Split `.deb` (Debian/Ubuntu), `.rpm` (Fedora), Flatpak, Snap, AppImage,
-  Windows Inno Setup `.exe`, macOS `.dmg`, and `tar.gz` archives, all built and verified in CI.
-  The release workflow (`T-REL-03`) has been verified end-to-end on draft release `v0.1.0-rc.2`
-  (checksums, SLSA and CycloneDX attestations, and stray-commit tag refusal).
+- **Multi-architecture Packaging (`T-PKG-09` … `T-PKG-19`, done 2026-12-07).** Native CI builds,
+  checkers, mutant selftests, and container/installer smoke tests across **6 OS×Arch targets
+  (22 Sigstore-attested release packages)**:
+  - **Linux `amd64` & `arm64` (`ubuntu-latest`, `ubuntu-24.04-arm`):** split `.deb` (Debian 12/13 & Ubuntu 24.04/26.04), split Fedora `.rpm`, `.flatpak`, classic `.snap`, portable `.AppImage` (with bundled `libffi.so.8`), and `.tar.gz` (16 packages);
+  - **macOS `arm64` & Intel `amd64` (`macos-latest`, `macos-15-intel`):** headless `.tar.gz` and desktop `.dmg` (`Umbral.app`) (4 packages);
+  - **Windows `amd64` & `arm64` (`windows-latest`, `windows-11-arm`):** per-user Inno Setup `.exe` installers with embedded multi-size icons (`IMAGE_FILE_MACHINE_AMD64` / `IMAGE_FILE_MACHINE_ARM64`) and zero WebView2 dependency (2 packages).
+  The release workflow (`T-REL-03`) was verified end-to-end on draft release `v0.1.0-rc.2`
+  (checksums, SLSA build provenance, CycloneDX SBOM attestations, and stray-commit tag refusal).
 - **Phase H3 — Local Trace Store & Native `agentevals` Engine (implemented 2026-12-04).**
   SQLite migrations `0013`–`0014` (`turns`, `trace_spans`, `trace_annotations`, `eval_datasets`,
   `eval_cases`, `eval_runs`, `eval_results`), `internal/traces` and `internal/evals` (pure-Go
@@ -123,17 +130,47 @@ detailed status.
   rendering, `alt+m` Provider/Model switching, `alt+e` MCP/Skills management, `ctrl+e` approval
   diffs, `ctrl+c` turn cancellation, notification rate limiting, and `T-HRD-39` digest-pinned MCP
   trust.
+- **Post-Quantum Cryptography (`T-PQC-01` … `T-PQC-04`, done 2026-12-05).** Hybrid TLS
+  (`X25519MLKEM768` preferred), hybrid `Ed25519 + ML-DSA-65` (FIPS 204) offline rule-bundle
+  signing and verification (`rulesign keygen --pqc`), algorithm-agile constant-time digests
+  (`sha256:`, `sha3-256:`, `sha3-512:`), and pure-Go `X25519 + ML-KEM-768` + `AES-256-GCM` sealed
+  envelopes (`DD-023`).
+- **Security Audit Pass 2 & Protected State Floor (`T-HRD-42` … `T-HRD-55`, done 2026-12-06).**
+  Closed all 13 deferred surfaces of the 2026-11-30 security audit across High, Medium, and Low
+  phases (runtime socket/token exclusion, `.git/*` control-file destructive floor, sanitized git
+  worktree operations, hosted ACP non-worktree isolation, Windows IPC, `internal/integrations`,
+  and provider hardening), plus a widened write-protection floor covering `umbral.db`, runtime
+  sockets/tokens, `$HOME/.ssh`, and `$HOME/.gnupg` (`DD-024`, `DD-025`).
+- **UX, Token Usage, Themes & i18n (`T-UX-01` … `T-UX-05`, done 2026-12-06).** `usage.summary`
+  aggregation (`umb usage`, TUI `alt+u`, Desktop **Usage** tab), dark/light/colorblind themes,
+  and full English/Spanish (`en`/`es`) localization (`DD-026`).
+- **Git Config Versioning & On-Demand OS Sandbox (`T-CFG-01`…`03`, `T-SBX-01`…`03`, done 2026-12-06).**
+  Local Git-backed configuration snapshots, diff, and rollback (`config.version.*`) plus opt-in
+  on-demand OS sandbox confinement for interactive sessions and commands (`DD-027`).
+- **Multi-Root Workspaces & Multimodal Context (`T-MW-01` … `T-MW-09`, done 2026-12-06).**
+  SQLite migration `0017` (`workspace_context`), persistent attached folders with explicit
+  per-folder write approval, attached files, and multimodal image context across daemon, `umb`,
+  TUI, and Fyne Desktop (`DD-028`).
+- **Stage 4a–4d — About, Base Skills, Session Recording & Direct SSH Agent (`T-ABT`, `T-BSK`, `T-REC`, `T-SSH`, done 2026-12-07).**
+  - *4a About & Metadata:* clickable logo About modal in Fyne Desktop, TUI overlay, and `umb about` (`system.about`, `DD-029`).
+  - *4b Embedded Base Skills:* 5 built-in Umbral operational skills embedded in the binary (`assets/skills/`, `DD-030`).
+  - *4c Synchronized Session Recording:* SQLite migration `0018_recordings.sql`, synchronized PTY + agent turn recording, replay, and export across daemon, CLI, TUI, and Desktop (`DD-031`).
+  - *4d Execution Target Selector & Direct SSH PTY / Remote Agent:* SQLite migration `0019_ssh_targets.sql`, `This Computer` / `SSH Host >` target selector in Desktop & TUI (`alt+h`), `umb ssh`, direct SSH PTY (`SSHPTY`), and remote agent `TargetExecutor` over SSH `exec` + pure-Go `sftp` with strict `known_hosts` SHA-256 TOFU / MITM rejection, `Tainted: true`, `egress_log`, and `full-auto` refusal (`DD-032`).
 - **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
-  on Linux, macOS and Windows.
+  22 checks across 6 native OS×Arch runners (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`,
+  `macos-15-intel`, `windows-latest`, `windows-11-arm`).
 
-**What is open** — the [hardening tasks](specs/tasks/umbral-hardening-tasks.md):
+**What is open** — only **2 of 254 tracked tasks** remain open across the repository:
 
-- **Release 0.1 gate, the maintainer's:** a week of the TUI as the main terminal (`T-REL-01`).
-- **Smaller items:** the macOS app icon (`T-PKG-05`), and the fourteen areas the audit left
-  for a second run (Windows IPC, `internal/integrations`, the OpenRouter adapter, among others).
-- **Verdicts still to give:** the F2b … F2f slices are built and not yet closed, and the F2b
-  reference scenario, a local model driving `vim` through a rebase, went 0 of 10
-  ([report](docs/reports/usf2-002-2026-10-30.md)).
+- **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-tui` as the main
+  terminal (`T-REL-01` in [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md), currently Day 1/7 logged).
+- **Optional macOS Liquid Glass asset catalog (`T-PKG-05`):** compiling `Assets.car` with Apple
+  Icon Composer on macOS (`REQ-PKG-007`; non-blocking for `v0.1.0` since verified `icons.icns`
+  already ships in every `.dmg`).
+- **Administrative / milestone closures:** formal closure checkpoints for slices F2b–F2f (note:
+  F2c's GNOME Wayland QA walk already passed on 2026-12-05 in [docs/qa/f2-desktop.md](docs/qa/f2-desktop.md),
+  while F2b's local-model `vim` rebase benchmark went 0 of 10 in [report](docs/reports/usf2-002-2026-10-30.md)),
+  archiving the folded December deltas in `changes/_archive/`, and cutting the `v0.1.0` release tag.
 
 ## What Umbral is
 
@@ -226,17 +263,20 @@ flowchart LR
 | F0 Core | daemon, PTY, libghostty, blocks, search, workspaces and layouts, restore, snapshot, TUI, `umb` for blocks and the workspace tree | ✅ closed 2026-09-26 |
 | F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ✅ closed 2026-10-22 |
 | F2a Orchestration | worktrees, parallel threads, `full-auto`, ACP-hosted agents, policy router | ✅ closed 2026-10-24 |
-| F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | 🧪 built, awaiting close |
-| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust | 🧪 built & smoke-tested, awaiting Wayland QA walk |
-| F2d Handoff and remote | live PTY handoff, remote daemons over ssh | 🧪 built, awaiting close |
-| F2e Windows | Windows 11 x86_64 | 🧪 built, awaiting close |
-| F2f Plugins | declarative plugins, pane graphics | 🧪 built, awaiting close |
-| Hardening → release 0.1 | signed releases, OS sandbox + Model Relay, multi-provider & OAuth 2.0, multi-platform packages (done); manual release gates (open) | ⏳ in progress |
-| H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ built (2026-12-04) |
-| H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ built (2026-12-04) |
-| H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ built (2026-12-05) |
-| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | ✅ built (2026-12-05) |
-| F3 Platform | background agents (`background_jobs` + git worktrees, `umb bg`), MCP & ACP Server (`umb mcp\|acp serve`, stdio + `127.0.0.1` HTTP), pure-Go `wazero` WASM plugins (`wasm_<plugin>_<tool>`) | ✅ built (2026-12-05) |
+| F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | ✅ built (4/4 tasks), awaiting formal closure |
+| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust, Wayland QA walk (PASS 2026-12-05) | ✅ built & QA passed (11/12; optional `T-PKG-05` open) |
+| F2d Handoff and remote | live PTY handoff, remote daemons over ssh | ✅ built (3/3 tasks), awaiting formal closure |
+| F2e Windows | Windows 11 `amd64` + `arm64` (ConPTY, named pipe, Credential Manager, Inno Setup `.exe`) | ✅ built & CI-verified (1/1 task) |
+| F2f Plugins | declarative plugins, pane graphics | ✅ built (2/2 tasks), awaiting formal closure |
+| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0, Audit Pass 1 & 2 (`55/55`), 22 multi-arch packages (`17/17`) | ⏳ 118/119 done (`T-REL-01` 7-day soak open) |
+| H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ done (2026-12-04) |
+| H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ done (2026-12-04) |
+| H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ done (2026-12-05) |
+| H4 Loop 3 Event Triggers | opt-in local triggers (failed blocks, cron, git/fs hooks) with rate limits, dedup, cost/step caps, offline & policy floor (`trigger.*`, `umb trigger`) | ✅ done (2026-12-05) |
+| F3 Platform | background agents (`background_jobs` + git worktrees, `umb bg`), MCP & ACP Server (`umb mcp\|acp serve`, stdio + `127.0.0.1` HTTP), pure-Go `wazero` WASM plugins (`wasm_<plugin>_<tool>`) | ✅ done (11/11, 2026-12-05) |
+| PQC & Audit Pass 2 | hybrid TLS (`X25519MLKEM768`), `Ed25519 + ML-DSA-65` signatures, `X25519 + ML-KEM-768` envelopes, protected state floor, all 13 deferred audit surfaces closed (`T-PQC-01..04`, `T-HRD-42..55`) | ✅ done (18/18, 2026-12-06) |
+| UX, Config Git, Sandbox & Multi-Root | `usage.summary`, dark/light/colorblind themes, `en`/`es` i18n, Git config versioning, on-demand OS sandbox, multi-root workspaces & multimodal attachments (`T-UX`, `T-CFG`, `T-SBX`, `T-MW`) | ✅ done (20/20, 2026-12-06) |
+| Stage 4a–4e (About, Skills, Recording, SSH & Multi-Arch) | About modal/CLI, 5 embedded base skills, synchronized PTY + agent session recording, `This Computer`/`SSH Host` selector with direct SSH PTY & SFTP/exec remote agent, 6-target / 22-package multi-arch CI & release | ✅ done (24/24, 2026-12-07) |
 
 ## Documentation
 
@@ -248,7 +288,7 @@ flowchart LR
 | [`docs/reference/configuration.md`](docs/reference/configuration.md) | `config.toml` and `models.toml` schema, defaults, and bounds |
 | [`docs/reference/protocol.md`](docs/reference/protocol.md) | JSON-RPC 2.0 transport, handshake, error codes, notifications, and live schema |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | research (Warp, Wave, Crush, Zed/ACP) and conceptual architecture |
-| [`docs/adr/`](docs/adr/) | architectural style (ADR-0001) and orchestration surface (ADR-0002) |
+| [`docs/adr/`](docs/adr/) | architectural style (ADR-0001), orchestration surface (ADR-0002), and pure-Go Fyne v2 desktop (ADR-0003) |
 | [`specs/constitution.md`](specs/constitution.md) | non-negotiable principles |
 | [`specs/`](specs/README.md) | PRD, API, technical design, data model, plan, tasks and Analyze |
 | [`changes/`](changes/) | change proposals (deltas): the folded ones under `_archive/`, the open ones beside it |
