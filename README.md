@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/ecrespo/umbral/actions/workflows/ci.yml"><img src="https://github.com/ecrespo/umbral/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-release--candidate%20(252%2F254%20tasks)-brightgreen" alt="status">
+  <img src="https://img.shields.io/badge/status-release--candidate%20(265%2F267%20tasks)-brightgreen" alt="status">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license">
   <img src="https://img.shields.io/badge/Go-%E2%89%A51.27-00ADD8" alt="Go">
 </p>
@@ -22,11 +22,11 @@
 
 ## Status
 
-🚧 **Release candidate (252 of 254 tasks complete — 99.2%). F0, F1, F2a, H1–H4, F3,
-Post-Quantum Crypto, Security Audit Pass 1 & 2, UX/i18n, Multi-Root/Multimodal Context, and
-Stage 4a–4e (About, Base Skills, Session Recording, Direct SSH & 6-target Multi-Arch Packaging)
-are built and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only the
-manual 7-day TUI daily-driver soak (`T-REL-01`, 1/7 days logged) and the optional macOS Icon
+🚧 **Release candidate (265 of 267 tasks complete — 99.3%). F0, F1, F2 (all slices F2a–F2f),
+H1–H4, F3, Post-Quantum Crypto, Security Audit Pass 1 & 2, UX/i18n, Multi-Root/Multimodal Context,
+and Stage 4a–4e (About, Base Skills, Session Recording, Direct SSH & 6-target Multi-Arch Packaging)
+are closed/complete and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only
+the manual 7-day TUI daily-driver soak (`T-REL-01`, 1/7 days logged) and the optional macOS Icon
 Composer `Assets.car` (`T-PKG-05`) remain before tagging `v0.1.0`. The full SDD package
 (constitution, PRD with EARS, API, technical design, data model, plan, tasks and Analyze) stays
 the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
@@ -44,7 +44,7 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
   skills (`umb skill`); waits a script can drive (`umb thread`, `umb wait`); OpenTelemetry
   traces; signed rule bundles. On an idle local `gpt-oss:20b` the reference scenario passed
   18 of 20 runs with no request leaving the machine.
-- **The agentic development environment (F2, built; F2a closed 2026-10-24).**
+- **The agentic development environment (F2, closed: F2a on 2026-10-24, F2b–F2f on 2026-12-08 — [checkpoint](docs/checkpoints/2026-12-08-f2-slices-closed.md)).**
   - *F2a:* git worktrees per thread with reviewed squash merges, parallel turns, `full-auto`
     inside a worktree, third-party agents hosted over ACP (OpenCode) with every permission
     mediated, and a policy router.
@@ -160,17 +160,15 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
   22 checks across 6 native OS×Arch runners (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`,
   `macos-15-intel`, `windows-latest`, `windows-11-arm`).
 
-**What is open** — only **2 of 254 tracked tasks** remain open across the repository:
+**What is open** — only **2 of 267 tracked tasks** remain open across the repository (all 15 December deltas are archived in `changes/_archive/` and F2b–F2f are closed in [docs/checkpoints/2026-12-08-f2-slices-closed.md](docs/checkpoints/2026-12-08-f2-slices-closed.md)):
 
 - **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-tui` as the main
   terminal (`T-REL-01` in [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md), currently Day 1/7 logged).
 - **Optional macOS Liquid Glass asset catalog (`T-PKG-05`):** compiling `Assets.car` with Apple
   Icon Composer on macOS (`REQ-PKG-007`; non-blocking for `v0.1.0` since verified `icons.icns`
-  already ships in every `.dmg`).
-- **Administrative / milestone closures:** formal closure checkpoints for slices F2b–F2f (note:
-  F2c's GNOME Wayland QA walk already passed on 2026-12-05 in [docs/qa/f2-desktop.md](docs/qa/f2-desktop.md),
-  while F2b's local-model `vim` rebase benchmark went 0 of 10 in [report](docs/reports/usf2-002-2026-10-30.md)),
-  archiving the folded December deltas in `changes/_archive/`, and cutting the `v0.1.0` release tag.
+  already ships in every `arm64` and `amd64` `.dmg`).
+- **Release cut:** tagging `v0.1.0` on `main` (triggering `.github/workflows/release.yml` for all
+  22 Sigstore-attested packages) and attaching the signed `rules.json` + `rules.json.sig` bundle (`T-HRD-01`).
 
 ## What Umbral is
 
@@ -263,12 +261,12 @@ flowchart LR
 | F0 Core | daemon, PTY, libghostty, blocks, search, workspaces and layouts, restore, snapshot, TUI, `umb` for blocks and the workspace tree | ✅ closed 2026-09-26 |
 | F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ✅ closed 2026-10-22 |
 | F2a Orchestration | worktrees, parallel threads, `full-auto`, ACP-hosted agents, policy router | ✅ closed 2026-10-24 |
-| F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | ✅ built (4/4 tasks), awaiting formal closure |
-| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust, Wayland QA walk (PASS 2026-12-05) | ✅ built & QA passed (11/12; optional `T-PKG-05` open) |
-| F2d Handoff and remote | live PTY handoff, remote daemons over ssh | ✅ built (3/3 tasks), awaiting formal closure |
-| F2e Windows | Windows 11 `amd64` + `arm64` (ConPTY, named pipe, Credential Manager, Inno Setup `.exe`) | ✅ built & CI-verified (1/1 task) |
-| F2f Plugins | declarative plugins, pane graphics | ✅ built (2/2 tasks), awaiting formal closure |
-| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0, Audit Pass 1 & 2 (`55/55`), 22 multi-arch packages (`17/17`) | ⏳ 118/119 done (`T-REL-01` 7-day soak open) |
+| F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | ✅ closed 2026-12-08 (4/4 tasks; local `vim` model baseline noted) |
+| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust, Wayland QA walk (PASS 2026-12-05) | ✅ closed 2026-12-08 (11/12; optional `T-PKG-05` deferred) |
+| F2d Handoff and remote | live PTY handoff, remote daemons over ssh | ✅ closed 2026-12-08 (3/3 tasks) |
+| F2e Windows | Windows 11 `amd64` + `arm64` (ConPTY, named pipe, Credential Manager, Inno Setup `.exe`) | ✅ closed 2026-12-08 (1/1 task, CI-verified on both arches) |
+| F2f Plugins | declarative plugins, pane graphics | ✅ closed 2026-12-08 (2/2 tasks) |
+| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0 (`13/13`), Audit Pass 1 & 2 (`55/55`), 22 multi-arch packages (`17/17`) | ⏳ 131/132 done (`T-REL-01` 7-day soak open) |
 | H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ done (2026-12-04) |
 | H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ done (2026-12-04) |
 | H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ done (2026-12-05) |
@@ -293,7 +291,7 @@ flowchart LR
 | [`specs/`](specs/README.md) | PRD, API, technical design, data model, plan, tasks and Analyze |
 | [`changes/`](changes/) | change proposals (deltas): the folded ones under `_archive/`, the open ones beside it |
 | [`docs/security/`](docs/security/audit-2026-11-30/README.md) | the 2026-11-30 security audit: its leads, what each test showed, and the fixes |
-| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md) and [F2a](docs/checkpoints/2026-10-24-f2a-closed.md) closures |
+| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md), [F2a](docs/checkpoints/2026-10-24-f2a-closed.md), and [F2b–F2f](docs/checkpoints/2026-12-08-f2-slices-closed.md) closures |
 | [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) | how to start development with Claude Code |
 | [`assets/branding/umbral-icons/`](assets/branding/umbral-icons/README.md) | icons for Linux, Windows and macOS |
 
