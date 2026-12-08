@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Install the kit's render dependencies and the .desktop validator
@@ -222,13 +222,68 @@ jobs:
           packaging/appimage/check_selftest.sh dist/*.AppImage
           packaging/appimage/smoke.sh dist/*.AppImage
 
+  linux-arm64-packages:
+    name: Linux ARM64 packages (T-PKG-16, REQ-PKG-017)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Zig, which builds libghostty-vt
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        run: ./scripts/build_libghostty.sh
+      - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
+      - name: Install desktop-file-utils and squashfs-tools
+        run: sudo apt-get update && sudo apt-get install -y desktop-file-utils squashfs-tools
+      - name: Build Debian-12-baseline ARM64 binaries
+        run: |
+          version="$(git describe --tags --always)"
+          packaging/linux/build_binaries.sh bin "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build, verify, and smoke-test split ARM64 .deb packages
+        run: |
+          packaging/deb/build.sh --require-desktop bin "$VERSION" dist
+          packaging/deb/check.sh dist/umbral_*_arm64.deb
+          packaging/deb/check.sh dist/umbral-desktop_*_arm64.deb
+          packaging/deb/check_selftest.sh dist/umbral_*_arm64.deb dist/umbral-desktop_*_arm64.deb
+          packaging/deb/smoke.sh dist/umbral_*_arm64.deb dist/umbral-desktop_*_arm64.deb
+      - name: Build, verify, and smoke-test split ARM64 Fedora .rpm packages
+        run: |
+          packaging/rpm/build.sh --require-desktop bin "$VERSION" dist
+          packaging/rpm/check.sh dist/umbral-[0-9]*.aarch64.rpm
+          packaging/rpm/check.sh dist/umbral-desktop-*.aarch64.rpm
+          packaging/rpm/check_selftest.sh dist/umbral-[0-9]*.aarch64.rpm dist/umbral-desktop-*.aarch64.rpm
+          packaging/rpm/smoke.sh dist/umbral-[0-9]*.aarch64.rpm dist/umbral-desktop-*.aarch64.rpm
+      - name: Build and verify ARM64 Flatpak bundle
+        run: |
+          packaging/flatpak/build.sh bin "$VERSION" dist
+          packaging/flatpak/check.sh dist/*-aarch64.flatpak
+          packaging/flatpak/check_selftest.sh dist/*-aarch64.flatpak
+      - name: Build and verify ARM64 Snap package
+        run: |
+          packaging/snap/build.sh bin "$VERSION" dist
+          packaging/snap/check.sh dist/*_arm64.snap
+          packaging/snap/check_selftest.sh dist/*_arm64.snap
+      - name: Build, verify, and smoke-test ARM64 AppImage without host libffi8
+        run: |
+          packaging/appimage/build.sh bin "$VERSION" dist
+          packaging/appimage/check.sh dist/*-aarch64.AppImage
+          packaging/appimage/check_selftest.sh dist/*-aarch64.AppImage
+          packaging/appimage/smoke.sh dist/*-aarch64.AppImage
+
   archives:
-    name: tar.gz archives (T-PKG-07, REQ-PKG-001, 002)
+    name: tar.gz archives (${{ matrix.os }}, T-PKG-07/16/17)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -259,8 +314,12 @@ jobs:
         run: plutil -lint packaging/launchd/io.github.ecrespo.umbral.umbrald.plist
 
   macos-dmg:
-    name: macOS .dmg desktop disk image (T-PKG-15, REQ-PKG-016)
-    runs-on: macos-latest
+    name: macOS .dmg (${{ matrix.os }}, T-PKG-15/17, REQ-PKG-016/017)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -488,6 +547,89 @@ jobs:
             -Version "$version" \
             -OutDir "$(cygpath -w "$RUNNER_TEMP/win-dist")"
           setup_exe="$(ls "$RUNNER_TEMP/win-dist"/Umbral-*-windows-amd64-setup.exe)"
+          pwsh -File packaging/windows/check.ps1 -Installer "$(cygpath -w "$setup_exe")"
+
+  windows-arm64:
+    name: Windows ARM64 (T-PKG-18, REQ-PKG-017)
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      # zig-aarch64-windows-0.16.0 (Tier 2) segfaults inside `zig build` on windows-11-arm;
+      # zig-x86_64-windows-0.16.0 runs cleanly under Windows 11 ARM64 emulation and cross-compiles
+      # native aarch64-windows-gnu artifacts (libghostty-vt DLL + CGo objects) identically.
+      - name: Zig 0.16.0 (SHA-256 pinned) and CGo ARM64 compiler
+        run: |
+          zig_zip="$RUNNER_TEMP/zig-x86_64-windows-0.16.0.zip"
+          zig_dir="$RUNNER_TEMP/zig-0.16.0"
+          curl -fsSL -o "$zig_zip" "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
+          echo "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e  $zig_zip" | sha256sum -c -
+          pwsh -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$zig_zip")' -DestinationPath '$(cygpath -w "$zig_dir")' -Force"
+          zig_bin_dir="$(dirname "$(find "$zig_dir" -maxdepth 2 -name zig.exe | head -1)")"
+          [[ -x "$zig_bin_dir/zig.exe" ]] || { echo "zig.exe not found under $zig_dir" >&2; exit 1; }
+          cygpath -w "$zig_bin_dir" >> "$GITHUB_PATH"
+          echo "CC=zig cc -target aarch64-windows-gnu" >> "$GITHUB_ENV"
+          echo "CXX=zig c++ -target aarch64-windows-gnu" >> "$GITHUB_ENV"
+      - name: pkg-config and Inno Setup 6 on Windows ARM64
+        run: |
+          choco install -y --no-progress pkgconfiglite --version=0.28.0 --checksum=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type=sha256 --checksum64=2038c49d23b5ca19e2218ca89f06df18fe6d870b4c6b54c0498548ef88771f6f --checksum-type64=sha256
+          if ! command -v ISCC.exe >/dev/null 2>&1 && [ ! -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] && [ ! -f "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
+            choco install -y --no-progress innosetup --version=6.4.1
+          fi
+      - name: The libffi the daemon loads is the embedded windows/arm64 one (T-HRD-18)
+        working-directory: third_party/ffi
+        env:
+          FFI_NO_EMBED: '1'
+        # Go does not support -race on windows/arm64.
+        run: go vet ./... && CGO_ENABLED=1 go test ./...
+      - name: Build libghostty-vt for Windows ARM64
+        env:
+          GHOSTTY_ZIG_FLAGS: -Dsimd=false -Dtarget=aarch64-windows-gnu
+        run: |
+          ./scripts/build_libghostty.sh "$RUNNER_TEMP/ghostty-vt"
+          echo "PKG_CONFIG_PATH=$(cygpath -w "$RUNNER_TEMP/ghostty-vt/share/pkgconfig")" >> "$GITHUB_ENV"
+          cygpath -w "$RUNNER_TEMP/ghostty-vt/bin" >> "$GITHUB_PATH"
+      - name: The emulators link and pass on Windows ARM64, and every binary builds
+        env:
+          GOFLAGS: -tags=dynamic
+        run: |
+          CGO_ENABLED=1 go test ./internal/sessions/adapters/ghostty/... ./internal/tui/adapters/ghosttyvt/... ./internal/desktop/adapters/vtframe/...
+          CGO_ENABLED=1 go build ./cmd/...
+      - name: The daemon and the CLI talk over the named pipe (Windows ARM64)
+        env:
+          GOFLAGS: -tags=dynamic
+        run: |
+          CGO_ENABLED=1 go build -o "$RUNNER_TEMP/smoke/umbrald.exe" ./cmd/umbrald
+          go build -o "$RUNNER_TEMP/smoke/umb.exe" ./cmd/umb
+          UMBRALD="$RUNNER_TEMP/smoke/umbrald.exe" UMB="$RUNNER_TEMP/smoke/umb.exe" ./scripts/windows_smoke.sh
+      - name: Build and verify Windows ARM64 desktop .exe and per-user installer (REQ-PKG-005, REQ-PKG-017)
+        env:
+          GOFLAGS: -tags=dynamic
+        run: |
+          version="$(git describe --tags --always)"
+          mkdir -p "$RUNNER_TEMP/win-bin" "$RUNNER_TEMP/win-dist"
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbrald.exe" ./cmd/umbrald
+          go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umb.exe" ./cmd/umb
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbral-tui.exe" ./cmd/umbral-tui
+          (cd cmd/umbral-desktop && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/win-bin/umbral-desktop.exe" .)
+          cp "$RUNNER_TEMP/ghostty-vt/bin/ghostty-vt.dll" "$RUNNER_TEMP/win-bin/ghostty-vt.dll"
+          UMBRAL_DESKTOP_EXE="$(cygpath -w "$RUNNER_TEMP/win-bin/umbral-desktop.exe")" \
+            UMBRAL_DESKTOP_ARCH=arm64 \
+            go test ./packaging/desktop/ -run TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005 -v
+          pwsh -File packaging/windows/build.ps1 \
+            -BinDir "$(cygpath -w "$RUNNER_TEMP/win-bin")" \
+            -Version "$version" \
+            -OutDir "$(cygpath -w "$RUNNER_TEMP/win-dist")" \
+            -Arch arm64
+          setup_exe="$(ls "$RUNNER_TEMP/win-dist"/Umbral-*-windows-arm64-setup.exe)"
           pwsh -File packaging/windows/check.ps1 -Installer "$(cygpath -w "$setup_exe")"
 
   test:

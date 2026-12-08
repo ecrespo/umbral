@@ -90,13 +90,13 @@ func (s *Store) AddWorkspaceContext(ctx context.Context, item WorkspaceContextIt
 }
 
 // ListWorkspaceContext returns all persistent context items for workspaceID in
-// chronological order (created_at ASC, id ASC).
+// chronological insertion order (created_at ASC, rowid ASC).
 func (s *Store) ListWorkspaceContext(ctx context.Context, workspaceID string) ([]WorkspaceContextItem, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, workspace_id, kind, path, label, mime_type, bytes, write_approved, created_at
 		FROM workspace_context
 		WHERE workspace_id = ?
-		ORDER BY created_at ASC, id ASC`,
+		ORDER BY created_at ASC, rowid ASC`,
 		workspaceID,
 	)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *Store) ListApprovedWorkspaceFolders(ctx context.Context, workspaceID st
 		SELECT path
 		FROM workspace_context
 		WHERE workspace_id = ? AND kind = 'folder' AND write_approved = 1
-		ORDER BY created_at ASC, id ASC`,
+		ORDER BY created_at ASC, rowid ASC`,
 		workspaceID,
 	)
 	if err != nil {

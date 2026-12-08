@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,23 +111,25 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		if !ok {
 			call = domain.ToolCall{ID: string(tu.ToolCallId), Status: string(acp.ToolCallStatusPending)}
 		}
-		if tu.Title != nil {
-			call.Title = *tu.Title
+		if v, ok := tu.Title.Value(); ok {
+			call.Title = v
 		}
-		if tu.Kind != nil {
-			call.Kind = string(*tu.Kind)
+		if v, ok := tu.Kind.Value(); ok {
+			call.Kind = string(v)
 		}
-		if tu.Status != nil {
-			call.Status = string(*tu.Status)
+		if v, ok := tu.Status.Value(); ok {
+			call.Status = string(v)
 		}
-		if tu.RawInput != nil {
-			call.RawInput = rawJSON(tu.RawInput)
+		if v, ok := tu.RawInput.Value(); ok {
+			call.RawInput = rawJSON(v)
 		}
-		if out := contentText(tu.Content); out != "" {
-			call.Output = out
+		if v, ok := tu.Content.Value(); ok {
+			if out := contentText(v); out != "" {
+				call.Output = out
+			}
 		}
-		if tu.Locations != nil {
-			call.Locations = locations(tu.Locations)
+		if v, ok := tu.Locations.Value(); ok {
+			call.Locations = locations(v)
 		}
 		c.report(call)
 	}
@@ -154,17 +157,17 @@ func (c *client) known(u acp.ToolCallUpdate) domain.ToolCall {
 	if !ok {
 		call = domain.ToolCall{ID: string(u.ToolCallId)}
 	}
-	if u.Title != nil {
-		call.Title = *u.Title
+	if v, ok := u.Title.Value(); ok {
+		call.Title = v
 	}
-	if u.Kind != nil {
-		call.Kind = string(*u.Kind)
+	if v, ok := u.Kind.Value(); ok {
+		call.Kind = string(v)
 	}
-	if u.RawInput != nil {
-		call.RawInput = rawJSON(u.RawInput)
+	if v, ok := u.RawInput.Value(); ok {
+		call.RawInput = rawJSON(v)
 	}
-	if u.Locations != nil {
-		call.Locations = locations(u.Locations)
+	if v, ok := u.Locations.Value(); ok {
+		call.Locations = locations(v)
 	}
 	return call
 }
@@ -206,6 +209,18 @@ func (c *client) RequestPermission(ctx context.Context, req acp.RequestPermissio
 	}
 	// No option of that kind: cancelling is the one answer that grants nothing.
 	return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
+}
+
+// CompleteElicitation ignores elicitation completion notifications: Umbral does not advertise
+// elicitation support in ClientCapabilities.
+func (c *client) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return nil
+}
+
+// CreateElicitation cancels any elicitation request: Umbral does not advertise elicitation
+// support in ClientCapabilities.
+func (c *client) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{Cancel: &acp.CreateElicitationCancel{Action: "cancel"}}, nil
 }
 
 // serve hands req to the running turn, which decides it and, allowed, runs perform.
@@ -280,15 +295,15 @@ func (c *client) CreateTerminal(ctx context.Context, req acp.CreateTerminalReque
 	}
 	limit := defaultOutputLimit
 	if req.OutputByteLimit != nil && *req.OutputByteLimit > 0 {
-		limit = min(*req.OutputByteLimit, defaultOutputLimit)
+		limit = int(min(*req.OutputByteLimit, int64(defaultOutputLimit)))
 	}
 	id := p.addTerminal(&terminal{term: started, limit: limit})
-	return acp.CreateTerminalResponse{TerminalId: id}, nil
+	return acp.CreateTerminalResponse{TerminalId: acp.TerminalId(id)}, nil
 }
 
 func (c *client) TerminalOutput(_ context.Context, req acp.TerminalOutputRequest) (acp.TerminalOutputResponse, error) {
 	defer c.request()()
-	t, err := c.p.terminal(req.TerminalId)
+	t, err := c.p.terminal(string(req.TerminalId))
 	if err != nil {
 		return acp.TerminalOutputResponse{}, err
 	}
@@ -296,7 +311,7 @@ func (c *client) TerminalOutput(_ context.Context, req acp.TerminalOutputRequest
 	out, truncated := tail(out, t.limit)
 	resp := acp.TerminalOutputResponse{Output: out, Truncated: truncated}
 	if exit != nil {
-		resp.ExitStatus = &acp.TerminalExitStatus{ExitCode: exit.Code}
+		resp.ExitStatus = &acp.TerminalExitStatus{ExitCode: int64Ptr(exit.Code)}
 	}
 	return resp, nil
 }
@@ -305,7 +320,7 @@ func (c *client) TerminalOutput(_ context.Context, req acp.TerminalOutputRequest
 // so its silence is not counted (REQ-ACP-006).
 func (c *client) WaitForTerminalExit(ctx context.Context, req acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
 	defer c.request()()
-	t, err := c.p.terminal(req.TerminalId)
+	t, err := c.p.terminal(string(req.TerminalId))
 	if err != nil {
 		return acp.WaitForTerminalExitResponse{}, err
 	}
@@ -313,12 +328,12 @@ func (c *client) WaitForTerminalExit(ctx context.Context, req acp.WaitForTermina
 	if err != nil {
 		return acp.WaitForTerminalExitResponse{}, err
 	}
-	return acp.WaitForTerminalExitResponse{ExitCode: exit.Code}, nil
+	return acp.WaitForTerminalExitResponse{ExitCode: int64Ptr(exit.Code)}, nil
 }
 
 func (c *client) KillTerminal(_ context.Context, req acp.KillTerminalRequest) (acp.KillTerminalResponse, error) {
 	defer c.request()()
-	t, err := c.p.terminal(req.TerminalId)
+	t, err := c.p.terminal(string(req.TerminalId))
 	if err != nil {
 		return acp.KillTerminalResponse{}, err
 	}
@@ -328,29 +343,41 @@ func (c *client) KillTerminal(_ context.Context, req acp.KillTerminalRequest) (a
 
 func (c *client) ReleaseTerminal(ctx context.Context, req acp.ReleaseTerminalRequest) (acp.ReleaseTerminalResponse, error) {
 	defer c.request()()
-	t := c.p.removeTerminal(req.TerminalId)
+	t := c.p.removeTerminal(string(req.TerminalId))
 	if t == nil {
 		return acp.ReleaseTerminalResponse{}, terminalError("no terminal %q", req.TerminalId)
 	}
 	return acp.ReleaseTerminalResponse{}, t.term.Release(ctx)
 }
 
-func deref(p *int) int {
+func deref(p *int64) int {
 	if p == nil {
 		return 0
 	}
-	return *p
+	if *p > math.MaxInt {
+		return math.MaxInt
+	}
+	if *p < math.MinInt {
+		return math.MinInt
+	}
+	return int(*p)
 }
 
-func rawJSON(v any) []byte {
-	if v == nil {
+func int64Ptr(p *int) *int64 {
+	if p == nil {
 		return nil
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
+	v := int64(*p)
+	return &v
+}
+
+func rawJSON(v json.RawMessage) []byte {
+	if len(v) == 0 || string(v) == "null" {
 		return nil
 	}
-	return b
+	out := make([]byte, len(v))
+	copy(out, v)
+	return out
 }
 
 func contentText(content []acp.ToolCallContent) string {

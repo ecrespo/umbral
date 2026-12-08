@@ -21,6 +21,7 @@ icon: assets/branding/umbral-icons/linux/share/icons/hicolor/256x256/apps/io.git
 
 architectures:
   - build-on: amd64
+  - build-on: arm64
 
 apps:
   umbral:

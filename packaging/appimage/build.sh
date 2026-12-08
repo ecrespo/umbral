@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds a reproducible x86_64 AppImage (Umbral-<version>-x86_64.AppImage) bundling
+# Builds a reproducible x86_64/aarch64 AppImage (Umbral-<version>-<arch>.AppImage) bundling
 # umbrald, umb, umbral-tui, umbral-desktop, Debian 12 libffi.so.8, and the verified kit
-# icons + .desktop entry (T-PKG-13, REQ-PKG-014).
+# icons + .desktop entry (T-PKG-13, T-PKG-16, REQ-PKG-014, REQ-PKG-017).
 #
 #   packaging/appimage/build.sh BIN_DIR VERSION OUT_DIR
 set -euo pipefail
@@ -24,6 +24,7 @@ if ! command -v appimagetool >/dev/null 2>&1; then
     -v "$bin_abs:/in-bin:ro" \
     -v "$out_abs:/out-appimage" \
     -e "SOURCE_DATE_EPOCH=$sde" \
+    -e "APPIMAGE_ARCH=${APPIMAGE_ARCH:-$(uname -m)}" \
     -u "$(id -u):$(id -g)" \
     umbral-appimage-build \
     /src/packaging/appimage/build.sh /in-bin "$version" /out-appimage
@@ -34,7 +35,7 @@ KIT="$root/assets/branding/umbral-icons/linux/share"
 DESKTOP_ENTRY="$root/packaging/desktop/io.github.ecrespo.Umbral-desktop.desktop"
 ID="io.github.ecrespo.Umbral"
 clean_ver="${version#v}"
-arch="${APPIMAGE_ARCH:-x86_64}"
+arch="${APPIMAGE_ARCH:-$(uname -m)}"
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || date +%s)}"
 
@@ -42,8 +43,8 @@ for bin in umbrald umb umbral-tui umbral-desktop; do
   [[ -x "$bin_dir/$bin" ]] || { echo "appimage build: $bin_dir/$bin is missing or not executable" >&2; exit 1; }
 done
 
-libffi="$(readlink -f /usr/lib/x86_64-linux-gnu/libffi.so.8 2>/dev/null || true)"
-[[ -f "$libffi" ]] || { echo "appimage build: libffi.so.8 not found in container" >&2; exit 1; }
+libffi="$(readlink -f "/usr/lib/${arch}-linux-gnu/libffi.so.8" 2>/dev/null || true)"
+[[ -f "$libffi" ]] || { echo "appimage build: libffi.so.8 not found in container for ${arch}" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -69,8 +70,8 @@ find "$appdir" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 mkdir -p "$out_dir"
 out="$out_dir/Umbral-${clean_ver}-${arch}.AppImage"
 runtime_opt=()
-if [[ -f /opt/appimagetool/runtime-x86_64 ]]; then
-  runtime_opt=(--runtime-file /opt/appimagetool/runtime-x86_64)
+if [[ -f "/opt/appimagetool/runtime-${arch}" ]]; then
+  runtime_opt=(--runtime-file "/opt/appimagetool/runtime-${arch}")
 fi
 ARCH="$arch" appimagetool --no-appstream --comp zstd "${runtime_opt[@]}" \
   --mksquashfs-opt -all-root --mksquashfs-opt -no-xattrs \
