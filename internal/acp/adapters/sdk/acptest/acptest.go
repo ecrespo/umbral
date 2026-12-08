@@ -139,6 +139,10 @@ func (a *agent) CloseSession(context.Context, acp.CloseSessionRequest) (acp.Clos
 	return acp.CloseSessionResponse{}, nil
 }
 
+func (a *agent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, nil
+}
+
 func (a *agent) ListSessions(context.Context, acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
 	return acp.ListSessionsResponse{}, nil
 }
@@ -254,10 +258,10 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		os.Exit(3)
 	case "fail":
 		// What a provider's error tends to say, as the agent's own JSON-RPC error.
-		return acp.PromptResponse{}, &acp.RequestError{
-			Code: -32001, Message: "upstream 401: invalid api key " + StderrSecret,
-			Data: map[string]any{"key": StderrSecret},
-		}
+		return acp.PromptResponse{}, acp.NewRequestError(
+			-32001, "upstream 401: invalid api key "+StderrSecret,
+			map[string]any{"key": StderrSecret},
+		)
 	case "silent":
 		<-ctx.Done()
 	case "garbage":
@@ -266,7 +270,7 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	case "ask":
 		resp, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{
 			SessionId: sid,
-			ToolCall:  acp.ToolCallUpdate{ToolCallId: "call-ask", Title: acp.Ptr("touch x"), Kind: acp.Ptr(acp.ToolKindEdit)},
+			ToolCall:  acp.ToolCallUpdate{ToolCallId: "call-ask", Title: acp.PatchSet("touch x"), Kind: acp.PatchSet(acp.ToolKindEdit)},
 			Options: []acp.PermissionOption{
 				{OptionId: "once", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
 				{OptionId: "always", Name: "Always allow", Kind: acp.PermissionOptionKindAllowAlways},
@@ -287,8 +291,8 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		resp, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{
 			SessionId: sid,
 			ToolCall: acp.ToolCallUpdate{
-				ToolCallId: "call-edit", Title: acp.Ptr("edit " + path), Kind: acp.Ptr(acp.ToolKindEdit),
-				Locations: []acp.ToolCallLocation{{Path: path}},
+				ToolCallId: "call-edit", Title: acp.PatchSet("edit " + path), Kind: acp.PatchSet(acp.ToolKindEdit),
+				Locations: acp.PatchSet([]acp.ToolCallLocation{{Path: path}}),
 			},
 			Options: []acp.PermissionOption{
 				{OptionId: "once", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
@@ -337,11 +341,11 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 				said = append(said, "error "+errCode(err))
 				continue
 			}
-			said = append(said, resp.TerminalId)
+			said = append(said, string(resp.TerminalId))
 		}
 		a.say(ctx, sid, acp.UpdateAgentMessageText(strings.Join(said, " ")))
 	case "release":
-		_, err := a.conn.ReleaseTerminal(ctx, acp.ReleaseTerminalRequest{SessionId: sid, TerminalId: arg(fields, 1)})
+		_, err := a.conn.ReleaseTerminal(ctx, acp.ReleaseTerminalRequest{SessionId: sid, TerminalId: acp.TerminalId(arg(fields, 1))})
 		answer := "released"
 		if err != nil {
 			answer = "error " + errCode(err)
@@ -350,7 +354,7 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	case "term":
 		// Runs fields[1] with fields[2:] in a terminal of 8 bytes of output, waits, reads and
 		// releases it.
-		limit := 8
+		limit := int64(8)
 		resp, err := a.conn.CreateTerminal(ctx, acp.CreateTerminalRequest{
 			SessionId: sid, Command: arg(fields, 1), Args: fields[min(2, len(fields)):], OutputByteLimit: &limit,
 			Env: []acp.EnvVariable{{Name: "GREETING", Value: "a b"}},
@@ -509,7 +513,7 @@ func errCode(err error) string {
 	return err.Error()
 }
 
-func deref(p *int) int {
+func deref(p *int64) int64 {
 	if p == nil {
 		return -1
 	}
