@@ -61,12 +61,21 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Zig, which builds libghostty-vt
+        if: !(runner.os == 'Windows' && runner.arch == 'ARM64')
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
-      - name: Configure Zig as CGo C/C++ compiler on Windows ARM64
+      - name: Zig 0.16.0 (SHA-256 pinned) and CGo ARM64 compiler on Windows ARM64
         if: runner.os == 'Windows' && runner.arch == 'ARM64'
         run: |
+          zig_zip="$RUNNER_TEMP/zig-x86_64-windows-0.16.0.zip"
+          zig_dir="$RUNNER_TEMP/zig-0.16.0"
+          curl -fsSL -o "$zig_zip" "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
+          echo "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e  $zig_zip" | sha256sum -c -
+          pwsh -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$zig_zip")' -DestinationPath '$(cygpath -w "$zig_dir")' -Force"
+          zig_bin_dir="$(dirname "$(find "$zig_dir" -maxdepth 2 -name zig.exe | head -1)")"
+          [[ -x "$zig_bin_dir/zig.exe" ]] || { echo "zig.exe not found under $zig_dir" >&2; exit 1; }
+          cygpath -w "$zig_bin_dir" >> "$GITHUB_PATH"
           echo "CC=zig cc -target aarch64-windows-gnu" >> "$GITHUB_ENV"
           echo "CXX=zig c++ -target aarch64-windows-gnu" >> "$GITHUB_ENV"
       - name: pkg-config and Inno Setup 6 on Windows
@@ -79,7 +88,11 @@ jobs:
       - name: Build libghostty-vt (cgo dependency of the sessions emulator)
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            GHOSTTY_ZIG_FLAGS=-Dsimd=false ./scripts/build_libghostty.sh "$RUNNER_TEMP/ghostty-vt"
+            zig_flags="-Dsimd=false"
+            if [ "$RUNNER_ARCH" = "ARM64" ]; then
+              zig_flags="-Dsimd=false -Dtarget=aarch64-windows-gnu"
+            fi
+            GHOSTTY_ZIG_FLAGS="$zig_flags" ./scripts/build_libghostty.sh "$RUNNER_TEMP/ghostty-vt"
             echo "PKG_CONFIG_PATH=$(cygpath -w "$RUNNER_TEMP/ghostty-vt/share/pkgconfig")" >> "$GITHUB_ENV"
             cygpath -w "$RUNNER_TEMP/ghostty-vt/bin" >> "$GITHUB_PATH"
           else
