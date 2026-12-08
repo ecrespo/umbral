@@ -71,6 +71,8 @@ func (m *Model) openExtensionsView() tea.Cmd {
 	m.agent.providers = nil
 	m.agent.traces = nil
 	m.agent.models = nil
+	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.extensions = &extensionsView{tab: extTabMCP}
 	return m.loadExtensionsCmd()
 }
@@ -365,7 +367,12 @@ func (m *Model) handleExtensionsKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		} else {
 			if ev.selected >= 0 && ev.selected < len(m.agent.skills) {
-				ev.pendingTarget = m.agent.skills[ev.selected].Name
+				sk := m.agent.skills[ev.selected]
+				if sk.Origin == "builtin" {
+					ev.note = oneLine(sk.Name) + " is built-in (press space to disable)"
+					return nil
+				}
+				ev.pendingTarget = sk.Name
 				ev.subMode = extModeConfirmRemoveSkill
 				ev.note = ""
 			}
@@ -561,6 +568,9 @@ func (m *Model) renderExtensionsLines(width, room int) []string {
 						badge = "[on] "
 					}
 					line := cursor + badge + " " + oneLine(sk.Name)
+					if sk.Origin == "builtin" {
+						line += " [builtin]"
+					}
 					if sk.Version != "" {
 						line += " v" + oneLine(sk.Version)
 					}

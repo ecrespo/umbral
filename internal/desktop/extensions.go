@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+const (
+	paramPath        = "path"
+	paramWorkspaceID = "workspace_id"
+)
+
 // ModelView is one discovered model entry returned by `model.list` (API Spec §5.26).
 type ModelView struct {
 	ID            string `json:"id"`
@@ -29,6 +34,7 @@ type SkillView struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
+	Origin      string `json:"origin,omitempty"`
 	SHA256      string `json:"sha256"`
 	Enabled     bool   `json:"enabled"`
 }
@@ -110,6 +116,17 @@ func (b *Bridge) SetThreadModel(threadID, model string) error {
 	}, nil)
 }
 
+// SetThreadMode switches the permission mode (`ask`, `normal`, `auto-edit`) on an existing
+// thread (`thread.update`, API §5.22).
+func (b *Bridge) SetThreadMode(threadID, mode string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return b.current().Call(ctx, "thread.update", map[string]any{
+		"thread_id": threadID,
+		"mode":      mode,
+	}, nil)
+}
+
 // AddMcpServer registers a new untrusted MCP server (`mcp.server.add`, API §5.27).
 func (b *Bridge) AddMcpServer(p McpAddParams) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
@@ -147,6 +164,7 @@ func (b *Bridge) Skills() ([]SkillView, error) {
 			Name        string  `json:"name"`
 			Description string  `json:"description"`
 			Version     *string `json:"version"`
+			Origin      string  `json:"origin"`
 			SHA256      string  `json:"sha256"`
 			Enabled     bool    `json:"enabled"`
 		} `json:"items"`
@@ -159,6 +177,7 @@ func (b *Bridge) Skills() ([]SkillView, error) {
 		sv := SkillView{
 			Name:        printable(s.Name),
 			Description: printable(s.Description),
+			Origin:      printable(s.Origin),
 			SHA256:      printable(s.SHA256),
 			Enabled:     s.Enabled,
 		}
@@ -184,7 +203,7 @@ func (b *Bridge) InspectSkill(path string) (SkillManifestView, error) {
 			Path string `json:"path"`
 		} `json:"files"`
 	}
-	if err := b.current().Call(ctx, "skill.inspect", map[string]any{"path": path}, &out); err != nil {
+	if err := b.current().Call(ctx, "skill.inspect", map[string]any{paramPath: path}, &out); err != nil {
 		return SkillManifestView{}, err
 	}
 	files := make([]string, 0, len(out.Files))
@@ -209,7 +228,7 @@ func (b *Bridge) InstallSkill(path, expectedSHA256 string, replace bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	params := map[string]any{
-		"path":            path,
+		paramPath:         path,
 		"expected_sha256": expectedSHA256,
 	}
 	if replace {
@@ -233,4 +252,227 @@ func (b *Bridge) RemoveSkill(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	return b.current().Call(ctx, "skill.remove", map[string]any{paramName: name}, nil)
+}
+
+// UsageTotalsView holds aggregated token/cost counts returned by `usage.summary` (API §5.53).
+type UsageTotalsView struct {
+	Calls        int64 `json:"calls"`
+	OKCalls      int64 `json:"ok_calls"`
+	ErrorCalls   int64 `json:"error_calls"`
+	InTokens     int64 `json:"in_tokens"`
+	OutTokens    int64 `json:"out_tokens"`
+	CostMicroUSD int64 `json:"cost_micro_usd"`
+}
+
+// ProviderUsageView is one provider's aggregated usage row.
+type ProviderUsageView struct {
+	Provider string `json:"provider"`
+	UsageTotalsView
+}
+
+// ModelUsageView is one (provider, model_id) aggregated usage row.
+type ModelUsageView struct {
+	Provider string `json:"provider"`
+	ModelID  string `json:"model_id"`
+	UsageTotalsView
+}
+
+// UsageSummaryView is the sanitized response of `usage.summary` (REQ-OBS-006).
+type UsageSummaryView struct {
+	Period     string              `json:"period"`
+	SinceMS    int64               `json:"since_ms"`
+	Total      UsageTotalsView     `json:"total"`
+	ByProvider []ProviderUsageView `json:"by_provider"`
+	ByModel    []ModelUsageView    `json:"by_model"`
+}
+
+// UsageSummary fetches aggregated token usage and cost per provider and model (`usage.summary`, API §5.53).
+func (b *Bridge) UsageSummary(period string) (UsageSummaryView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out UsageSummaryView
+	if err := b.current().Call(ctx, "usage.summary", map[string]any{"period": period}, &out); err != nil {
+		return UsageSummaryView{}, err
+	}
+	out.Period = printable(out.Period)
+	for i := range out.ByProvider {
+		out.ByProvider[i].Provider = printable(out.ByProvider[i].Provider)
+	}
+	for i := range out.ByModel {
+		out.ByModel[i].Provider = printable(out.ByModel[i].Provider)
+		out.ByModel[i].ModelID = printable(out.ByModel[i].ModelID)
+	}
+	return out, nil
+}
+
+// ConfigRevisionView describes one local Git configuration revision (`config.history`, API §5.54).
+type ConfigRevisionView struct {
+	Hash        string   `json:"hash"`
+	ShortHash   string   `json:"short_hash"`
+	Message     string   `json:"message"`
+	Author      string   `json:"author"`
+	TimestampMs int64    `json:"timestamp_ms"`
+	Files       []string `json:"files"`
+}
+
+// ConfigHistory fetches local Git configuration revisions (`config.history`, REQ-CFG-002).
+func (b *Bridge) ConfigHistory(limit int) ([]ConfigRevisionView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Revisions []ConfigRevisionView `json:"revisions"`
+	}
+	if err := b.current().Call(ctx, "config.history", struct {
+		Limit int `json:"limit"`
+	}{Limit: limit}, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Revisions {
+		out.Revisions[i].Hash = printable(out.Revisions[i].Hash)
+		out.Revisions[i].ShortHash = printable(out.Revisions[i].ShortHash)
+		out.Revisions[i].Message = printable(out.Revisions[i].Message)
+		out.Revisions[i].Author = printable(out.Revisions[i].Author)
+		for j := range out.Revisions[i].Files {
+			out.Revisions[i].Files[j] = printable(out.Revisions[i].Files[j])
+		}
+	}
+	return out.Revisions, nil
+}
+
+// ConfigSnapshot creates a local Git snapshot of allowlisted Umbral config files (`config.snapshot`).
+func (b *Bridge) ConfigSnapshot(message string) (ConfigRevisionView, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Revision ConfigRevisionView `json:"revision"`
+		Created  bool               `json:"created"`
+	}
+	if err := b.current().Call(ctx, "config.snapshot", map[string]any{"message": message}, &out); err != nil {
+		return ConfigRevisionView{}, false, err
+	}
+	out.Revision.Hash = printable(out.Revision.Hash)
+	out.Revision.ShortHash = printable(out.Revision.ShortHash)
+	out.Revision.Message = printable(out.Revision.Message)
+	return out.Revision, out.Created, nil
+}
+
+// ConfigRollback restores a prior local Git config revision (`config.rollback`, userOnly).
+func (b *Bridge) ConfigRollback(revision string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return b.current().Call(ctx, "config.rollback", map[string]any{"revision": revision}, nil)
+}
+
+// WorkspaceContextItemView is one persistent folder, file, or image attached to a workspace
+// (`workspace.context.*`, API §5.55, REQ-WS-009, REQ-DSK-009).
+type WorkspaceContextItemView struct {
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
+	Kind          string `json:"kind"`
+	Path          string `json:"path"`
+	Label         string `json:"label"`
+	MimeType      string `json:"mime_type,omitempty"`
+	SizeBytes     int64  `json:"size_bytes"`
+	WriteApproved bool   `json:"write_approved"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+func sanitizeWorkspaceContextItem(it WorkspaceContextItemView) WorkspaceContextItemView {
+	it.ID = printable(it.ID)
+	it.WorkspaceID = printable(it.WorkspaceID)
+	it.Kind = printable(it.Kind)
+	it.Path = printable(it.Path)
+	it.Label = printable(it.Label)
+	it.MimeType = printable(it.MimeType)
+	return it
+}
+
+// WorkspaceContextList lists persistent folders, files, and images attached to workspaceID.
+func (b *Bridge) WorkspaceContextList(workspaceID string) ([]WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Items []WorkspaceContextItemView `json:"items"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.list", map[string]any{paramWorkspaceID: workspaceID}, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Items {
+		out.Items[i] = sanitizeWorkspaceContextItem(out.Items[i])
+	}
+	return out.Items, nil
+}
+
+// WorkspaceContextAdd attaches a folder, file, or image to workspaceID (folders default to read-only).
+func (b *Bridge) WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	params := map[string]any{
+		paramWorkspaceID: workspaceID,
+		"kind":           kind,
+		paramPath:        path,
+	}
+	if label != "" {
+		params["label"] = label
+	}
+	if writeApproved {
+		params["write_approved"] = true
+	}
+	var out struct {
+		Item WorkspaceContextItemView `json:"item"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.add", params, &out); err != nil {
+		return WorkspaceContextItemView{}, err
+	}
+	return sanitizeWorkspaceContextItem(out.Item), nil
+}
+
+// WorkspaceContextRemove removes one persistent context item from workspaceID.
+func (b *Bridge) WorkspaceContextRemove(workspaceID, id string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Removed bool `json:"removed"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.remove", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+	}, &out); err != nil {
+		return false, err
+	}
+	return out.Removed, nil
+}
+
+// WorkspaceContextClear clears persistent context items of workspaceID (optionally filtered by kind).
+func (b *Bridge) WorkspaceContextClear(workspaceID, kind string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	params := map[string]any{paramWorkspaceID: workspaceID}
+	if kind != "" {
+		params["kind"] = kind
+	}
+	var out struct {
+		RemovedCount int `json:"removed_count"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.clear", params, &out); err != nil {
+		return 0, err
+	}
+	return out.RemovedCount, nil
+}
+
+// WorkspaceContextSetWriteApproved toggles explicit 1-by-1 write approval on an attached folder.
+func (b *Bridge) WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (WorkspaceContextItemView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		Item WorkspaceContextItemView `json:"item"`
+	}
+	if err := b.current().Call(ctx, "workspace.context.set_write_approved", map[string]any{
+		paramWorkspaceID: workspaceID,
+		"id":             id,
+		"write_approved": approved,
+	}, &out); err != nil {
+		return WorkspaceContextItemView{}, err
+	}
+	return sanitizeWorkspaceContextItem(out.Item), nil
 }

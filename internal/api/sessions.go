@@ -7,23 +7,25 @@ import (
 	"errors"
 	"fmt"
 
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 )
 
 // Session is the wire shape of a session (API Spec §4).
 type Session struct {
-	ID            string  `json:"id"`
-	Shell         string  `json:"shell"`
-	CWD           string  `json:"cwd"`
-	Cols          uint16  `json:"cols"`
-	Rows          uint16  `json:"rows"`
-	State         string  `json:"state"`
-	Integration   string  `json:"integration"`
-	InputOwner    string  `json:"input_owner"`
-	OwnerThreadID *string `json:"owner_thread_id"`
-	ExitCode      *int    `json:"exit_code"`
-	CreatedAt     int64   `json:"created_at"`
-	ExitedAt      *int64  `json:"exited_at"`
+	ID              string  `json:"id"`
+	Shell           string  `json:"shell"`
+	CWD             string  `json:"cwd"`
+	Cols            uint16  `json:"cols"`
+	Rows            uint16  `json:"rows"`
+	State           string  `json:"state"`
+	Integration     string  `json:"integration"`
+	InputOwner      string  `json:"input_owner"`
+	OwnerThreadID   *string `json:"owner_thread_id"`
+	ExecutionTarget string  `json:"execution_target,omitempty"`
+	ExitCode        *int    `json:"exit_code"`
+	CreatedAt       int64   `json:"created_at"`
+	ExitedAt        *int64  `json:"exited_at"`
 }
 
 // toWireSession converts a domain session. Times become UTC epoch milliseconds and the
@@ -33,9 +35,10 @@ func toWireSession(s sessdomain.Session) Session {
 		ID: s.ID, Shell: s.Shell, CWD: s.CWD,
 		Cols: s.Size.Cols, Rows: s.Size.Rows,
 		State: string(s.State), Integration: string(s.Integration),
-		InputOwner: string(s.InputOwner),
-		ExitCode:   s.ExitCode,
-		CreatedAt:  s.CreatedAt.UTC().UnixMilli(),
+		InputOwner:      string(s.InputOwner),
+		ExecutionTarget: s.EffectiveExecutionTarget(),
+		ExitCode:        s.ExitCode,
+		CreatedAt:       s.CreatedAt.UTC().UnixMilli(),
 	}
 	if s.OwnerThreadID != "" {
 		owner := s.OwnerThreadID
@@ -55,6 +58,7 @@ type createSessionParams struct {
 	Cols             uint16            `json:"cols"`
 	Rows             uint16            `json:"rows"`
 	ShellIntegration *bool             `json:"shell_integration"`
+	ExecutionTarget  string            `json:"execution_target" api:"optional"`
 }
 
 func handleSessionCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -68,6 +72,9 @@ func handleSessionCreate(ctx context.Context, c *conn, raw json.RawMessage) (any
 			return nil, ValidationError("session.create parameters are not an object")
 		}
 	}
+	if err := secdomain.ValidateEnvAndCWD(params.Env, params.CWD); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: "env", Issue: issueUnsafe})
+	}
 
 	// shell_integration defaults to true (API Spec §5.3), which a bare bool cannot express.
 	integration := true
@@ -79,6 +86,7 @@ func handleSessionCreate(ctx context.Context, c *conn, raw json.RawMessage) (any
 		Shell: params.Shell, CWD: params.CWD, Env: params.Env,
 		Size:             sessdomain.Size{Cols: params.Cols, Rows: params.Rows},
 		ShellIntegration: integration,
+		ExecutionTarget:  params.ExecutionTarget,
 	})
 	if err != nil {
 		return nil, err

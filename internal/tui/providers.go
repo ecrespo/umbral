@@ -67,6 +67,8 @@ func (m *Model) ProvidersViewOpen() bool { return m.agent.providers != nil }
 func (m *Model) openProvidersView() tea.Cmd {
 	m.agent.trust = nil
 	m.agent.models = nil
+	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.traces = nil
 	m.agent.extensions = nil
 	m.agent.providers = &providersView{

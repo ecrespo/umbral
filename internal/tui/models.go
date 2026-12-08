@@ -50,6 +50,8 @@ func (m *Model) openModelsView(filterProvider string) tea.Cmd {
 	m.agent.providers = nil
 	m.agent.traces = nil
 	m.agent.extensions = nil
+	m.agent.usage = nil
+	m.agent.about = nil
 	m.agent.models = &modelsView{
 		loading:       true,
 		initialFilter: filterProvider,

@@ -75,6 +75,9 @@ type Settings struct {
 	Sandbox Sandbox
 	// Harness is `[harness]`: Loop 1 & Loop 2 middleware profile (REQ-HRN-001…005).
 	Harness harnessdomain.Profile
+	// Desktop is `[desktop]`: desktop theme, custom accent, language, and sidebar state
+	// (REQ-DSK-006, REQ-DSK-007, REQ-DSK-008).
+	Desktop DesktopPrefs
 }
 
 // Remote is `[remote]` (delta `2026-10-remote-hosts`).
@@ -166,14 +169,14 @@ func Dir() (string, error) {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
 		return filepath.Join(dir, "umbral"), nil
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == osWindows {
 		return windowsDir("APPDATA", "")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("config: locate the home directory: %w", err)
 	}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == osDarwin {
 		return filepath.Join(home, "Library", "Application Support", "Umbral"), nil
 	}
 	return filepath.Join(home, ".config", "umbral"), nil
@@ -208,9 +211,10 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		MaxConcurrentTurns: DefaultMaxConcurrentTurns, ACP: DefaultACP(),
 		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
 		Harness:  harnessdomain.DefaultProfile(),
+		Desktop:  DefaultDesktopPrefs(),
 	}
 
-	raw, err := os.ReadFile(path) // #nosec G304 -- the path is the daemon's own config location
+	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return settings, nil
 	}
@@ -379,6 +383,31 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 			settings.Harness.RubricModel = value
 		case "harness.rubric_prompt":
 			settings.Harness.RubricPrompt = value
+		case desktopSection + "." + desktopThemeKey:
+			if !ValidThemeName(value) {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want one of %s",
+					ErrSettingsInvalid, path, key, value, strings.Join(desktopThemePresets, ", "))
+			}
+			settings.Desktop.Theme = value
+		case desktopSection + "." + desktopAccentKey:
+			accent, err := NormalizeHexAccent(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s: %w", ErrSettingsInvalid, path, key, err)
+			}
+			settings.Desktop.Accent = accent
+		case desktopSection + "." + desktopLanguageKey:
+			lang, err := NormalizeLanguage(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s: %w", ErrSettingsInvalid, path, key, err)
+			}
+			settings.Desktop.Language = lang
+		case desktopSection + "." + desktopSidebarKey:
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want true or false",
+					ErrSettingsInvalid, path, key, value)
+			}
+			settings.Desktop.SidebarCollapsed = on
 		default:
 			if logger != nil {
 				logger.Warn("unknown setting ignored",

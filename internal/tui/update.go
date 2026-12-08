@@ -92,6 +92,24 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openAgentOverlay(m.openTracesView)
 		}
 
+	case keyAltU:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openUsageView)
+		}
+
+	case keyAltI:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openAboutView)
+		}
+
+	case keyAltH:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openTargetSelectorView)
+		}
+
+	case keyAltR:
+		return m, m.toggleRecordingCmd()
+
 	case "alt+a":
 		// Only where there is a block to attach: elsewhere it is the shell's ESC a.
 		if m.showBlocks {
@@ -374,7 +392,7 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 
 	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished,
-		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventPlanUpdated:
+		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventWorkspaceContextChanged, ports.EventPlanUpdated:
 		wasOpen := m.agent.open
 		relist := m.applyAgentEvent(ev)
 		if m.agent.open && !wasOpen {

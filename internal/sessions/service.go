@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,11 +33,12 @@ const readBufferSize = 32 << 10
 
 // Config wires the service. Every field is required except Logger and Bootstrap.
 type Config struct {
-	Store     *store.Store
-	Bus       *bus.Bus
-	NewPTY    ports.PTYFactory
-	NewEmu    ports.EmulatorFactory
-	Bootstrap ports.Bootstrapper
+	Store         *store.Store
+	Bus           *bus.Bus
+	NewPTY        ports.PTYFactory
+	OpenRemotePTY ports.RemotePTYOpener
+	NewEmu        ports.EmulatorFactory
+	Bootstrap     ports.Bootstrapper
 	// Confiner confines a thread's own shell while the thread is in `full-auto`
 	// (REQ-SBX-006). Nil leaves every shell unconfined.
 	Confiner ports.ShellConfiner
@@ -297,9 +299,24 @@ func (s *Service) Create(ctx context.Context, params domain.CreateParams) (domai
 
 	// The id is chosen before the launch because the child is told it (REQ-INT-001).
 	id := store.NewID(store.PrefixSession)
-	program, args, env, cleanup, err := s.launch(ctx, id, params)
-	if err != nil {
-		return domain.Session{}, err
+	isRemoteSSH := strings.HasPrefix(params.ExecutionTarget, "ssh:")
+	var (
+		program string
+		args    []string
+		env     []string
+		cleanup func() error
+		err     error
+	)
+	if isRemoteSSH {
+		program = params.ExecutionTarget
+		if params.CWD == "" {
+			params.CWD = "/"
+		}
+	} else {
+		program, args, env, cleanup, err = s.launch(ctx, id, params)
+		if err != nil {
+			return domain.Session{}, err
+		}
 	}
 
 	// The emulator answers device queries, and its answers have to reach the PTY that
@@ -325,26 +342,44 @@ func (s *Service) Create(ctx context.Context, params domain.CreateParams) (domai
 		}
 	}
 
-	pty, err := s.cfg.NewPTY(ports.PTYSpec{
-		Path: program, Args: args, Env: env, Dir: params.CWD, Size: params.Size,
-	})
+	var pty ports.PTY
+	if isRemoteSSH {
+		if s.cfg.OpenRemotePTY == nil {
+			_ = emu.Close()
+			return domain.Session{}, fmt.Errorf("%w: direct SSH PTY support is not configured", domain.ErrValidation)
+		}
+		pty, err = s.cfg.OpenRemotePTY(ctx, params.ExecutionTarget, params.Size.Cols, params.Size.Rows, params.Env)
+	} else {
+		pty, err = s.cfg.NewPTY(ports.PTYSpec{
+			Path: program, Args: args, Env: env, Dir: params.CWD, Size: params.Size,
+		})
+	}
 	if err != nil {
 		_ = emu.Close()
 		runCleanup(cleanup)
 		return domain.Session{}, err
 	}
 
+	execTarget := params.ExecutionTarget
+	if execTarget == "" {
+		execTarget = "local"
+	}
+	integration := domain.IntegrationPending
+	if isRemoteSSH {
+		integration = domain.IntegrationNone
+	}
 	session := domain.Session{
 		ID: id,
 		// The program actually running, which for a pane with a command is that command
 		// and not the shell nobody started. `session.list` is how a client sees it.
-		Shell:       program,
-		CWD:         params.CWD,
-		Size:        params.Size,
-		State:       domain.StateAlive,
-		Integration: domain.IntegrationPending,
-		InputOwner:  domain.InputOwnerHuman,
-		CreatedAt:   time.Now(),
+		Shell:           program,
+		CWD:             params.CWD,
+		Size:            params.Size,
+		State:           domain.StateAlive,
+		Integration:     integration,
+		InputOwner:      domain.InputOwnerHuman,
+		ExecutionTarget: execTarget,
+		CreatedAt:       time.Now(),
 	}
 	if params.OwnerThreadID != "" {
 		session.OwnerThreadID, session.InputOwner = params.OwnerThreadID, domain.InputOwnerAgent
@@ -399,7 +434,7 @@ func (s *Service) Create(ctx context.Context, params domain.CreateParams) (domai
 func (s *Service) List(ctx context.Context) ([]domain.Session, error) {
 	rows, err := s.cfg.Store.DB().QueryContext(ctx, `
 		SELECT id, shell, cwd, cols, rows, state, integration, input_owner, owner_thread_id,
-		       exit_code, created_at, exited_at
+		       exit_code, created_at, exited_at, execution_target
 		FROM sessions ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("sessions: list: %w", err)
@@ -429,6 +464,17 @@ func (s *Service) ShellPID(id string) (int, bool) {
 	}
 	pid := live.pty.Pid()
 	return pid, pid > 0
+}
+
+// LiveCWD reports the live working directory of a running session's shell via OS process
+// inspection (/proc/<pid>/cwd on Linux), providing a fallback when a customized prompt
+// does not emit OSC 7 directory reports (DD-024).
+func (s *Service) LiveCWD(id string) (string, bool) {
+	pid, ok := s.ShellPID(id)
+	if !ok {
+		return "", false
+	}
+	return processCWD(pid)
 }
 
 // AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API
@@ -538,7 +584,7 @@ func (s *Service) Get(ctx context.Context, id string) (domain.Session, error) {
 
 	row := s.cfg.Store.DB().QueryRowContext(ctx, `
 		SELECT id, shell, cwd, cols, rows, state, integration, input_owner, owner_thread_id,
-		       exit_code, created_at, exited_at
+		       exit_code, created_at, exited_at, execution_target
 		FROM sessions WHERE id = ?`, id)
 	session, err := scanSession(row)
 	if err != nil {

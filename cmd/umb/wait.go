@@ -29,25 +29,29 @@ type waitListResult struct {
 // line is how `umb wait ls` prints one wait: its id, target, what ends it, its age, the
 // thread's stall mark and the connection holding it.
 func (w waitItem) line() string {
-	parts := []string{w.WaitID}
+	parts := []string{printable(w.WaitID)}
 	switch {
 	case w.Target.ThreadID != "":
-		parts = append(parts, "thread "+w.Target.ThreadID)
+		parts = append(parts, "thread "+printable(w.Target.ThreadID))
 	case w.Target.BlockID != "":
-		parts = append(parts, "block "+w.Target.BlockID)
+		parts = append(parts, "block "+printable(w.Target.BlockID))
 	default:
-		parts = append(parts, "session "+w.Target.SessionID)
+		parts = append(parts, "session "+printable(w.Target.SessionID))
 	}
 	if w.Regex != nil {
-		parts = append(parts, fmt.Sprintf("regex %q", *w.Regex))
+		parts = append(parts, fmt.Sprintf("regex %q", printable(*w.Regex)))
 	} else {
-		parts = append(parts, "until "+strings.Join(w.Until, ","))
+		cleanUntil := make([]string, len(w.Until))
+		for i, u := range w.Until {
+			cleanUntil[i] = printable(u)
+		}
+		parts = append(parts, "until "+strings.Join(cleanUntil, ","))
 	}
 	parts = append(parts, fmt.Sprintf("%.1fs", float64(w.AgeMS)/1000))
 	if w.Stalled {
 		parts = append(parts, "stalled")
 	}
-	return strings.Join(append(parts, w.ConnectionID), "  ")
+	return strings.Join(append(parts, printable(w.ConnectionID)), "  ")
 }
 
 const (
@@ -98,7 +102,7 @@ func cmdWait(ctx context.Context, args []string, stdout, stderr *printer) int {
 		if f.asJSON {
 			return printJSON(stdout, stderr, result)
 		}
-		stdout.printf("cancelled %s\n", pos[0])
+		stdout.printf("cancelled %s\n", printable(pos[0]))
 		return exitOK
 	}
 

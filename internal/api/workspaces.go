@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	wsdomain "github.com/ecrespo/umbral/internal/workspaces/domain"
 	wsports "github.com/ecrespo/umbral/internal/workspaces/ports"
 )
@@ -228,6 +229,9 @@ func handleWorkspaceCreate(ctx context.Context, c *conn, raw json.RawMessage) (a
 	var params createWorkspaceParams
 	if err := decode(raw, &params, "workspace.create"); err != nil {
 		return nil, err
+	}
+	if err := secdomain.ValidateEnvAndCWD(nil, params.CWD); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: "cwd", Issue: issueUnsafe})
 	}
 
 	result, err := tree.CreateWorkspace(ctx, wsdomain.CreateWorkspaceParams{
@@ -467,6 +471,12 @@ func handlePaneSplit(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	var params splitParams
 	if err := decode(raw, &params, "pane.split"); err != nil {
 		return nil, err
+	}
+	if err := secdomain.ValidateEnvAndCWD(params.Env, params.CWD); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: "env", Issue: issueUnsafe})
+	}
+	if err := secdomain.ValidateArgv(params.Command); err != nil {
+		return nil, ValidationError(err.Error(), ErrorField{Field: fieldCommand, Issue: issueUnsafe})
 	}
 	pane, layout, err := tree.SplitPane(ctx, wsdomain.SplitParams{
 		PaneID: params.PaneID, Direction: wsdomain.SplitDirection(params.Direction),

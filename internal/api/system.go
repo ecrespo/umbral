@@ -46,6 +46,23 @@ func (s *Server) registry() map[string]method {
 			handle: handleConfigReload, userOnly: true, kinds: treeClients, available: configWired,
 			params: emptyResult{}, result: ConfigView{},
 		},
+		// Strictly local Git configuration versioning (API Spec §5.54, REQ-CFG-001, REQ-CFG-002).
+		"config.history": {
+			handle: handleConfigHistory, kinds: treeClients, available: configVerWired,
+			params: ConfigHistoryParams{}, result: ConfigHistoryResult{},
+		},
+		"config.diff": {
+			handle: handleConfigDiff, kinds: treeClients, available: configVerWired,
+			params: ConfigDiffParams{}, result: ConfigDiffResult{},
+		},
+		"config.snapshot": {
+			handle: handleConfigSnapshot, kinds: treeClients, available: configVerWired,
+			params: ConfigSnapshotParams{}, result: ConfigSnapshotResult{},
+		},
+		"config.rollback": {
+			handle: handleConfigRollback, userOnly: true, kinds: treeClients, available: configVerWired,
+			params: ConfigRollbackParams{}, result: ConfigRollbackResult{},
+		},
 
 		// The model catalog (API Spec §5.26); `umb` may list it too (§2).
 		"model.list": {
@@ -65,6 +82,12 @@ func (s *Server) registry() map[string]method {
 		"limits.set": {
 			handle: handleLimitsSet, available: settingsWritable,
 			params: setLimitsParams{}, result: setLimitsResult{},
+		},
+
+		// Per-provider and per-model token usage & cost summary (API Spec §5.53, REQ-OBS-006).
+		"usage.summary": {
+			handle: handleUsageSummary, available: hasUsage,
+			params: UsageSummaryParams{}, result: UsageSummaryResult{},
 		},
 
 		// api.schema prints the protocol this binary was built with (API Spec §5.37).
@@ -181,6 +204,18 @@ func (s *Server) registry() map[string]method {
 	for name, m := range backgroundMethods() {
 		m.available = hasBackground
 		m.capability = capabilityBackground
+		table[name] = m
+	}
+	for name, m := range workspaceContextMethods() {
+		m.available = hasWorkspaceContext
+		table[name] = m
+	}
+	for name, m := range recordingMethods() {
+		m.available = hasRecordings
+		table[name] = m
+	}
+	for name, m := range sshMethods() {
+		m.available = hasSSH
 		table[name] = m
 	}
 	return table

@@ -65,7 +65,20 @@ func (t skillLoad) Run(ctx context.Context, _ domain.Env, input json.RawMessage)
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	data, err := t.skills.ReadSkill(ctx, in.Name, in.File)
+	var (
+		data    []byte
+		tainted = true
+		err     error
+	)
+	if or, ok := t.skills.(ports.SkillOriginReader); ok {
+		var origin string
+		data, origin, err = or.ReadSkillWithOrigin(ctx, in.Name, in.File)
+		if err == nil && origin == "builtin" {
+			tainted = false
+		}
+	} else {
+		data, err = t.skills.ReadSkill(ctx, in.Name, in.File)
+	}
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -77,5 +90,5 @@ func (t skillLoad) Run(ctx context.Context, _ domain.Env, input json.RawMessage)
 		}
 		text = text[:cut] + fmt.Sprintf("\n[truncated: %d bytes omitted]\n", len(data)-cut)
 	}
-	return domain.Result{Summary: "load skill " + skillTarget(in), Text: text, Tainted: true}, nil
+	return domain.Result{Summary: "load skill " + skillTarget(in), Text: text, Tainted: tainted}, nil
 }

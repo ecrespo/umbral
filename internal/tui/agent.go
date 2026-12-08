@@ -132,6 +132,19 @@ type agentPanel struct {
 	models *modelsView
 	// extensions is the open MCPs & Skills manager overlay (alt+e), nil when closed (extensions.go).
 	extensions *extensionsView
+	// usage is the open Token Usage & Cost overlay (alt+u), nil when closed (usage.go).
+	usage *usageView
+	// contextPicker is the open Add Context overlay (ctrl+a), nil when closed (context_picker.go).
+	contextPicker *contextPickerView
+	// about is the open About overlay (alt+i / /about), nil when closed (about.go, REQ-TUI-007).
+	about *aboutView
+	// sshTarget is the open Execution Target selector overlay (alt+h, REQ-TUI-008).
+	sshTarget       *sshTargetView
+	executionTarget string
+	// workspaceContext holds persistent folders, files, and images attached to the focused workspace.
+	workspaceContext []ports.WorkspaceContextItem
+	// pendingAttachments holds per-message file, image, or block attachments queued via ctrl+a.
+	pendingAttachments []ports.Attachment
 }
 
 type outgoing struct {
@@ -329,8 +342,28 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.extensions != nil {
 		return m.handleExtensionsKey(msg)
 	}
+	if a.usage != nil {
+		return m.handleUsageKey(msg)
+	}
+	if a.contextPicker != nil {
+		return m.handleContextPickerKey(msg)
+	}
+	if a.about != nil {
+		return m.handleAboutKey(msg)
+	}
+	if a.sshTarget != nil {
+		return m.handleTargetSelectorKey(msg)
+	}
 
 	switch key {
+	case keyAltH:
+		return m.openTargetSelectorView()
+	case keyAltI:
+		return m.openAboutView()
+	case keyAltR:
+		return m.toggleRecordingCmd()
+	case keyCtrlA:
+		return m.openContextPicker()
 	case keyAltE:
 		return m.openExtensionsView()
 	case keyAltM:
@@ -339,6 +372,8 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.openProvidersView()
 	case keyAltT:
 		return m.openTracesView()
+	case keyAltU:
+		return m.openUsageView()
 	case "ctrl+w":
 		return m.nextHeldServer()
 	case "ctrl+v":
@@ -375,7 +410,7 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 			a.cursor++
 		}
 		return nil
-	case "home", "ctrl+a":
+	case "home":
 		a.cursor = 0
 		return nil
 	case "end", "ctrl+e":
@@ -516,11 +551,41 @@ func (m *Model) sendInput() tea.Cmd {
 	if text == "" {
 		return nil
 	}
+	if text == "/about" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openAboutView()
+	}
+	if text == "/target" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openTargetSelectorView()
+	}
+	if text == "/record" || strings.HasPrefix(text, "/record ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleRecordSlashCommand(strings.TrimPrefix(text, "/record"))
+	}
+	if rest, ok := strings.CutPrefix(text, "/skill "); ok {
+		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)
+		if len(parts) > 0 && parts[0] != "" {
+			if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
+				text = fmt.Sprintf("Load skill `%s` via `skill_load` and apply it to: %s", parts[0], strings.TrimSpace(parts[1]))
+			} else {
+				text = fmt.Sprintf("Load skill `%s` via `skill_load` and summarize how to use it for this workspace.", parts[0])
+			}
+		}
+	}
 	if a.running || a.queued != nil {
 		m.status = "a turn is running: wait for it, or ctrl+c to stop it"
 		return nil
 	}
-	out := outgoing{text: text, attachments: parseAttachments(text)}
+	atts := parseAttachments(text)
+	if len(a.pendingAttachments) > 0 {
+		atts = append(atts, a.pendingAttachments...)
+		a.pendingAttachments = nil
+	}
+	out := outgoing{text: text, attachments: atts}
 	if len(a.promptHistory) == 0 || a.promptHistory[len(a.promptHistory)-1] != text {
 		a.promptHistory = append(a.promptHistory, text)
 	}
@@ -540,6 +605,14 @@ func (m *Model) sendInput() tea.Cmd {
 	cwd := ""
 	if p := m.focusedPane(); p != nil {
 		cwd = p.cwd
+	}
+	if cwd == "" {
+		for _, it := range a.workspaceContext {
+			if it.Kind == ctxPickKindFolder && it.Path != "" {
+				cwd = it.Path
+				break
+			}
+		}
 	}
 	return m.createThreadCmd(cwd, a.workspace)
 }
@@ -943,7 +1016,9 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 		return m.loadThreadsCmd()
 
 	case ports.EventAttentionChanged, ports.EventWorkspaceFocused:
-		return m.loadThreadsCmd()
+		return tea.Batch(m.loadThreadsCmd(), m.loadWorkspaceContextCmd())
+	case ports.EventWorkspaceContextChanged:
+		return m.loadWorkspaceContextCmd()
 
 	case ports.EventTurnFinished:
 		// A turn that ended leaves nothing of its own to answer: a cancel expires what was
@@ -1227,7 +1302,13 @@ func (m *Model) renderAgentPanel(height int) []string {
 	var approval, diff, keys []string
 	if len(a.approvals) > 0 {
 		apr := a.approvals[0]
-		line := fmt.Sprintf("approve %s (%s): %s", apr.Tool, apr.Risk, apr.Summary)
+		prefix := ""
+		if strings.HasPrefix(apr.Reason, "[SSH:") {
+			if idx := strings.Index(apr.Reason, "]"); idx > 0 {
+				prefix = apr.Reason[:idx+1] + " "
+			}
+		}
+		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, apr.Risk, apr.Summary)
 		if apr.ThreadID != a.threadID {
 			line += " · " + apr.ThreadID
 		}
@@ -1247,6 +1328,12 @@ func (m *Model) renderAgentPanel(height int) []string {
 		keys = wrap(hint, width)
 	}
 	input := []string{strings.Repeat("─", width)}
+	if badge := m.ExecutionTargetBadge(); badge != "" {
+		input = append(input, truncate("target: "+badge+" · alt+h switch", width))
+	}
+	if chips := m.contextChipLines(width); len(chips) > 0 {
+		input = append(input, chips...)
+	}
 	if a.mode {
 		a.clampCursor()
 		line := "> " + string(a.input)
@@ -1299,6 +1386,14 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderModelsLines(width, room)
 	case a.extensions != nil:
 		body = m.renderExtensionsLines(width, room)
+	case a.usage != nil:
+		body = m.renderUsageLines(width, room)
+	case a.contextPicker != nil:
+		body = m.renderContextPickerLines(width, room)
+	case a.about != nil:
+		body = m.renderAboutLines(width, room)
+	case a.sshTarget != nil:
+		body = m.renderTargetSelectorLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

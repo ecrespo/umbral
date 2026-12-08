@@ -251,18 +251,36 @@ func cmdModelRoute(ctx context.Context, args []string, stdout, stderr *printer) 
 	return exitOK
 }
 
-// cmdConfig implements `umb config reload` (REQ-CLI-010).
+// cmdConfig dispatches `umb config reload|log|diff|snapshot|rollback` (REQ-CLI-010, REQ-CFG-002).
 func cmdConfig(ctx context.Context, args []string, stdout, stderr *printer) int {
-	const usageText = "umb config: reload [--json]"
-	if len(args) == 0 || args[0] != "reload" {
+	const usageText = "umb config: reload | log [--limit N] | diff [--from H] [--to H] | snapshot [--message MSG] | rollback <hash>"
+	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
 	}
+	switch args[0] {
+	case "reload":
+		return cmdConfigReload(ctx, args[1:], stdout, stderr)
+	case "log", "history":
+		return cmdConfigLog(ctx, args[1:], stdout, stderr)
+	case configSubcmdDiff:
+		return cmdConfigDiff(ctx, args[1:], stdout, stderr)
+	case "snapshot":
+		return cmdConfigSnapshot(ctx, args[1:], stdout, stderr)
+	case "rollback":
+		return cmdConfigRollback(ctx, args[1:], stdout, stderr)
+	default:
+		stderr.println(usageText)
+		return exitFailure
+	}
+}
+
+func cmdConfigReload(ctx context.Context, args []string, stdout, stderr *printer) int {
 	fs := flag.NewFlagSet("umb config reload", flag.ContinueOnError)
 	fs.SetOutput(stderr.w)
 	var f commonFlags
 	f.register(fs)
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return exitFailure
 	}
 

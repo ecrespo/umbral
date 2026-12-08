@@ -291,6 +291,7 @@ type Skill struct {
 	Name        string
 	Description string
 	Version     string
+	Origin      string
 	SHA256      string
 	Enabled     bool
 }
@@ -394,6 +395,8 @@ const (
 	// lists its threads again on either.
 	EventAttentionChanged
 	EventWorkspaceFocused
+	// EventWorkspaceContextChanged reports `workspace.context_changed` (REQ-WS-009, REQ-TUI-006).
+	EventWorkspaceContextChanged
 	// EventBlockSuggestion is a local model's one line for a failed block
 	// (`block.suggestion`, REQ-AAI-001): BlockID and SessionID, and Text.
 	EventBlockSuggestion
@@ -478,6 +481,123 @@ type TraceAnnotation struct {
 	Label   string
 	Score   *float64
 	Comment string
+}
+
+// UsageTotals holds aggregated token, cost, and call counts (REQ-OBS-006).
+type UsageTotals struct {
+	Calls        int64
+	OKCalls      int64
+	ErrorCalls   int64
+	InTokens     int64
+	OutTokens    int64
+	CostMicroUSD int64
+}
+
+// ProviderUsage is one provider's usage row for the TUI alt+u overlay.
+type ProviderUsage struct {
+	Provider string
+	UsageTotals
+}
+
+// ModelUsage is one (provider, model_id) usage row for the TUI alt+u overlay.
+type ModelUsage struct {
+	Provider string
+	ModelID  string
+	UsageTotals
+}
+
+// UsageSummary is the aggregated usage summary returned by usage.summary (REQ-OBS-006).
+type UsageSummary struct {
+	Period     string
+	SinceMS    int64
+	Total      UsageTotals
+	ByProvider []ProviderUsage
+	ByModel    []ModelUsage
+}
+
+// UsageReader is an optional daemon port serving usage.summary (REQ-OBS-006).
+type UsageReader interface {
+	UsageSummary(ctx context.Context, period string) (UsageSummary, error)
+}
+
+// WorkspaceContextItem is one persistent folder, file, or image attached to a workspace
+// (`workspace.context.*`, REQ-WS-009, REQ-TUI-006).
+type WorkspaceContextItem struct {
+	ID            string
+	WorkspaceID   string
+	Kind          string
+	Path          string
+	Label         string
+	MimeType      string
+	SizeBytes     int64
+	WriteApproved bool
+	CreatedAt     int64
+}
+
+// WorkspaceContextManager is an optional daemon port serving `workspace.context.*`
+// (REQ-WS-009, REQ-TUI-006).
+type WorkspaceContextManager interface {
+	WorkspaceContextList(ctx context.Context, workspaceID string) ([]WorkspaceContextItem, error)
+	WorkspaceContextAdd(ctx context.Context, workspaceID, kind, path, label string, writeApproved bool) (WorkspaceContextItem, error)
+	WorkspaceContextRemove(ctx context.Context, workspaceID, id string) (bool, error)
+	WorkspaceContextClear(ctx context.Context, workspaceID, kind string) (int, error)
+	WorkspaceContextSetWriteApproved(ctx context.Context, workspaceID, id string, approved bool) (WorkspaceContextItem, error)
+}
+
+// Recording describes a terminal/agent session recording (`recording.*`, REQ-REC-004).
+type Recording struct {
+	ID             string
+	Kind           string
+	SessionID      string
+	ThreadID       string
+	Title          string
+	State          string
+	DurationMS     int64
+	BytesWritten   int64
+	RedactionCount int64
+}
+
+// RecordingManager is an optional daemon port for session recording controls in the TUI (REQ-REC-004).
+type RecordingManager interface {
+	RecordingStart(ctx context.Context, sessionID, threadID, workspaceID, title string) (Recording, error)
+	RecordingStop(ctx context.Context, recordingID string) (Recording, error)
+	RecordingPause(ctx context.Context, recordingID string) (Recording, error)
+	RecordingResume(ctx context.Context, recordingID string) (Recording, error)
+	RecordingList(ctx context.Context) ([]Recording, error)
+}
+
+// SSHHost describes a saved or ~/.ssh/config discovered SSH host (`ssh.host.*`, REQ-TUI-008).
+type SSHHost struct {
+	ID                   string
+	Name                 string
+	Hostname             string
+	Port                 int
+	Username             string
+	IdentityFile         string
+	RemoteCWD            string
+	Mode                 string
+	KnownHostFingerprint string
+	Source               string
+	State                string
+}
+
+// SSHTestResult describes the result of testing an SSH host (including SHA-256 TOFU prompts).
+type SSHTestResult struct {
+	Name            string
+	OK              bool
+	Fingerprint     string
+	UnknownHostKey  bool
+	HostKeyMismatch bool
+	Message         string
+}
+
+// SSHHostManager is an optional daemon port for the TUI `alt+h` execution target selector (REQ-TUI-008).
+type SSHHostManager interface {
+	SSHHostList(ctx context.Context) ([]SSHHost, error)
+	SSHHostDiscover(ctx context.Context) ([]SSHHost, error)
+	SSHHostAdd(ctx context.Context, host SSHHost) (SSHHost, error)
+	SSHHostTest(ctx context.Context, name string) (SSHTestResult, error)
+	SSHHostTrustFingerprint(ctx context.Context, name, fingerprint string) (SSHHost, error)
 }
 
 // TraceDetail is the full trace inspected in the TUI.

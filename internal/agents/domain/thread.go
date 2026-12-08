@@ -149,6 +149,32 @@ type Thread struct {
 	Plan []PlanStep
 	// HarnessProfile names the active harness profile (REQ-HRN-001).
 	HarnessProfile string
+	// ExecutionTarget selects where the thread's agent tools run ("local" or "ssh:<name>",
+	// DD-032, REQ-RMT-006, REQ-RMT-007).
+	ExecutionTarget string
+}
+
+const executionTargetLocal = "local"
+
+// EffectiveExecutionTarget returns the canonical execution target ("local" when unset).
+func (t Thread) EffectiveExecutionTarget() string {
+	if strings.TrimSpace(t.ExecutionTarget) == "" {
+		return executionTargetLocal
+	}
+	return t.ExecutionTarget
+}
+
+// IsSSHDirect reports whether this thread targets an agentless direct SSH host.
+func (t Thread) IsSSHDirect() bool {
+	return strings.HasPrefix(t.ExecutionTarget, "ssh:") && len(t.ExecutionTarget) > len("ssh:")
+}
+
+// TargetBadge returns "[SSH: <host>]" for direct SSH threads or "" for local threads.
+func (t Thread) TargetBadge() string {
+	if t.IsSSHDirect() {
+		return "[SSH: " + strings.TrimPrefix(t.ExecutionTarget, "ssh:") + "]"
+	}
+	return ""
 }
 
 // WireEgress is the thread's `egress_visibility` as clients read it: `confined` for a hosted
@@ -185,6 +211,30 @@ type CreateParams struct {
 	ParentThreadID string
 	// HarnessProfile names the active harness profile; empty defaults to "default".
 	HarnessProfile string
+	// ExecutionTarget selects where this thread runs ("local" default or "ssh:<name>", DD-032).
+	ExecutionTarget string
+}
+
+func validExecutionTarget(raw string) (string, error) {
+	t := strings.TrimSpace(raw)
+	if t == "" || t == executionTargetLocal {
+		return executionTargetLocal, nil
+	}
+	if strings.HasPrefix(t, "ssh:") {
+		name := strings.TrimPrefix(t, "ssh:")
+		if len(name) == 0 || len(name) > 32 || name[0] < 'a' || name[0] > 'z' {
+			return "", fmt.Errorf("%w: invalid ssh execution_target %q", ErrValidation, raw)
+		}
+		for i := 0; i < len(name); i++ {
+			c := name[i]
+			validChar := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+			if !validChar {
+				return "", fmt.Errorf("%w: invalid ssh execution_target %q", ErrValidation, raw)
+			}
+		}
+		return "ssh:" + name, nil
+	}
+	return "", fmt.Errorf("%w: unsupported execution_target %q (expected 'local' or 'ssh:<name>')", ErrValidation, raw)
 }
 
 // Validate fills the defaults and checks the bounds.
@@ -209,7 +259,23 @@ func (p CreateParams) Validate() (CreateParams, error) {
 	if !modelClasses[p.ModelClass] {
 		return p, fmt.Errorf("%w: model_class %q is not fast, code or plan", ErrValidation, p.ModelClass)
 	}
-	if !filepath.IsAbs(p.Cwd) {
+	target, err := validExecutionTarget(p.ExecutionTarget)
+	if err != nil {
+		return p, err
+	}
+	p.ExecutionTarget = target
+	isSSH := strings.HasPrefix(p.ExecutionTarget, "ssh:")
+	if isSSH && p.Worktree {
+		return p, fmt.Errorf("%w: local git worktrees cannot be enabled on direct SSH threads", ErrValidation)
+	}
+	if isSSH {
+		if strings.TrimSpace(p.Cwd) == "" {
+			p.Cwd = "/"
+		}
+		if !strings.HasPrefix(p.Cwd, "/") {
+			return p, fmt.Errorf("%w: remote cwd must be an absolute POSIX path", ErrValidation)
+		}
+	} else if !filepath.IsAbs(p.Cwd) {
 		return p, fmt.Errorf("%w: cwd must be an absolute path", ErrValidation)
 	}
 	if p.MaxSteps == 0 {

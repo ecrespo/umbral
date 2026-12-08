@@ -49,7 +49,7 @@ func handleLimitsGet(_ context.Context, c *conn, _ json.RawMessage) (any, error)
 // handleLimitsSet persists `[api] max_message_bytes` and applies it to new connections
 // (REQ-CLI-007). The daemon owns both the check and the write, so an invalid value never
 // reaches the file and `umb` has nothing to roll back.
-func handleLimitsSet(_ context.Context, c *conn, raw json.RawMessage) (any, error) {
+func handleLimitsSet(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
 	var params setLimitsParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, ValidationError("limits.set parameters are not an object")
@@ -71,6 +71,9 @@ func handleLimitsSet(_ context.Context, c *conn, raw json.RawMessage) (any, erro
 		return nil, fmt.Errorf("persist the frame limit: %w", err)
 	}
 	s.maxMessageBytes.Store(int64(params.MaxMessageBytes))
+	if s.cfg.ConfigVersioning != nil {
+		_, _ = s.cfg.ConfigVersioning.Snapshot(ctx, fmt.Sprintf("limits: set max_message_bytes = %d", params.MaxMessageBytes))
+	}
 	return setLimitsResult{
 		MaxMessageBytes: int64(params.MaxMessageBytes),
 		AppliesTo:       appliesToNewConnections,

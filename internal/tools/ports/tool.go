@@ -60,6 +60,15 @@ type SkillReader interface {
 	ReadSkill(ctx context.Context, name, file string) ([]byte, error)
 }
 
+// SkillOriginReader is an optional extension of SkillReader that also reports the skill's
+// origin ("builtin" for compile-time embedded first-party skills, "user" for user-installed
+// bundles) so skill_load can keep third-party skills tainted while treating embedded first-party
+// product docs as untainted (DD-030, REQ-SKL-008).
+type SkillOriginReader interface {
+	SkillReader
+	ReadSkillWithOrigin(ctx context.Context, name, file string) (data []byte, origin string, err error)
+}
+
 // PlanUpdater persists a thread's structured plan checklist from the built-in `plan_update`
 // tool (REQ-HRN-006).
 type PlanUpdater interface {
@@ -87,4 +96,91 @@ type SubagentResult struct {
 // SubagentRunner executes a scoped child thread on behalf of `delegate_subagent` (REQ-HRN-007).
 type SubagentRunner interface {
 	DelegateSubagent(ctx context.Context, req SubagentRequest) (SubagentResult, error)
+}
+
+// ConfigRevisionInfo is one local Git configuration revision visible to `config_history` (REQ-CFG-003).
+type ConfigRevisionInfo struct {
+	Hash        string
+	ShortHash   string
+	Message     string
+	Author      string
+	TimestampMs int64
+	Files       []string
+}
+
+// ConfigDiffInfo is the unified diff returned by `config_diff` (REQ-CFG-003).
+type ConfigDiffInfo struct {
+	From string
+	To   string
+	Diff string
+}
+
+// ConfigProposeResult reports the validated local Git snapshots recorded by `config_propose_change`.
+type ConfigProposeResult struct {
+	File           string
+	BeforeRevision string
+	AfterRevision  string
+}
+
+// ConfigManager lets Umbral's agent inspect local config history/diffs and propose validated,
+// user-approved configuration edits with before/after local Git snapshots (REQ-CFG-003).
+type ConfigManager interface {
+	ConfigDir() string
+	History(ctx context.Context, limit int) ([]ConfigRevisionInfo, error)
+	Diff(ctx context.Context, from, to string) (ConfigDiffInfo, error)
+	ProposeChange(ctx context.Context, file, content, message string) (ConfigProposeResult, error)
+}
+
+// SandboxRunRequest configures an on-demand or taint-escalated sandboxed command execution
+// (REQ-SBX-010, REQ-SBX-011, REQ-SBX-013).
+type SandboxRunRequest struct {
+	Command        string
+	WorkDir        string
+	Isolation      string // "kernel" (default) or "vm" (QEMU MicroVM)
+	AllowNetwork   bool
+	Ephemeral      bool
+	TimeoutSeconds int
+}
+
+// SandboxRunResult returns bounded output, exit code, and enforcement mechanism from a
+// sandboxed command execution.
+type SandboxRunResult struct {
+	ExitCode  int
+	Output    string
+	Mechanism string
+	Confined  bool
+}
+
+// SandboxRunner executes a command inside an isolated kernel or VM sandbox on demand.
+type SandboxRunner interface {
+	RunSandboxed(ctx context.Context, req SandboxRunRequest) (SandboxRunResult, error)
+	CanConfineKernel() bool
+	CanConfineVM() bool
+}
+
+// TargetCommandResult holds bounded output and exit status from a remote command execution
+// (DD-032, REQ-RMT-006).
+type TargetCommandResult struct {
+	ExitCode  int
+	Output    string
+	Truncated bool
+}
+
+// TargetDirEntry describes one remote directory entry returned over SFTP.
+type TargetDirEntry struct {
+	Name  string
+	IsDir bool
+	Size  int64
+}
+
+// TargetExecutor executes shell, file, and search operations against a non-local
+// ExecutionTarget (such as "ssh:<name>", DD-032, REQ-RMT-006). Every call is gated by
+// security.Decide() before reaching TargetExecutor, and remote outputs are marked Tainted.
+type TargetExecutor interface {
+	RunCommand(ctx context.Context, target, cwd, command string, timeoutSeconds int) (TargetCommandResult, error)
+	ReadFile(ctx context.Context, target, path string, maxBytes int64) ([]byte, bool, error)
+	WriteFile(ctx context.Context, target, path string, data []byte) error
+	ListDir(ctx context.Context, target, path string, maxEntries int) ([]TargetDirEntry, error)
+	Grep(ctx context.Context, target, cwd, pattern, path string, maxMatches int) (string, error)
+	Glob(ctx context.Context, target, cwd, pattern string, maxMatches int) ([]string, error)
 }

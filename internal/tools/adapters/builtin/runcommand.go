@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +16,13 @@ import (
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 	sessionsports "github.com/ecrespo/umbral/internal/sessions/ports"
 	"github.com/ecrespo/umbral/internal/tools/domain"
+	"github.com/ecrespo/umbral/internal/tools/ports"
+)
+
+const (
+	sandboxModeAuto = "auto"
+	sandboxModeOn   = "on"
+	sandboxModeOff  = "off"
 )
 
 // run_command's limits: how long a command may run unless it asks for less or more, and how
@@ -27,12 +37,16 @@ const (
 // with origin agent (REQ-AGT-003). The terminal is the sessions module's; without one the
 // tool runs nothing.
 type runCommand struct {
-	term sessionsports.AgentTerminal
+	term    sessionsports.AgentTerminal
+	sandbox ports.SandboxRunner
+	remote  ports.TargetExecutor
 }
 
 type runInput struct {
 	Command        string `json:"command"`
+	Cwd            string `json:"cwd"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+	Sandbox        string `json:"sandbox"`
 }
 
 func (runCommand) Spec() domain.Spec {
@@ -40,16 +54,60 @@ func (runCommand) Spec() domain.Spec {
 		Name: "run_command",
 		Description: "Run one shell command line in this thread's terminal and return its exit code and output " +
 			"(the last 64 KiB). The shell keeps its state between calls, the working directory included. " +
-			"One line only: join steps with && or ;.",
+			"One line only: join steps with && or ;. Pass cwd to run inside an attached workspace folder. " +
+			"Set sandbox=\"on\" to require kernel confinement on demand.",
 		Risk: secdomain.RiskExec,
-		InputSchema: object([]string{"command"}, map[string]any{
-			"command": nonEmpty("The command line."),
+		InputSchema: object([]string{fCommand}, map[string]any{
+			fCommand: nonEmpty("The command line."),
+			"cwd":    str("Optional working directory to execute the command in (e.g., an attached workspace repository folder)."),
 			"timeout_seconds": map[string]any{
 				kType: tInteger, kMinimum: 1, kMaximum: runMaxTimeout,
 				kDescription: "Stop the command after this many seconds; 120 by default.",
 			},
+			"sandbox": map[string]any{
+				kType: tString, kEnum: []any{sandboxModeAuto, sandboxModeOn, sandboxModeOff},
+				kDescription: "On-demand confinement: auto (default; escalates when turn is tainted), on (require kernel sandbox, fail-closed), or off.",
+			},
 		}),
 	}
+}
+
+func effectiveRunCwd(env domain.Env, requested string) (string, error) {
+	req := strings.TrimSpace(requested)
+	if env.IsRemote() {
+		if strings.ContainsAny(req, "\r\n\x00") {
+			return "", fmt.Errorf("%w: cwd contains control characters", domain.ErrInvalidInput)
+		}
+		return resolve(env, req), nil
+	}
+	if req == "" {
+		return realPath(env.Cwd), nil
+	}
+	if strings.ContainsAny(req, "\r\n\x00") {
+		return "", fmt.Errorf("%w: cwd contains control characters", domain.ErrInvalidInput)
+	}
+	p := req
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(env.Cwd, p)
+	}
+	res, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", fmt.Errorf("%w: cwd %q does not exist", domain.ErrInvalidInput, requested)
+	}
+	info, err := os.Stat(res)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: cwd %q is not a directory", domain.ErrInvalidInput, requested)
+	}
+	return filepath.Clean(res), nil
+}
+
+func wrapCommandWithCwd(cwd, cmd string) string {
+	if runtime.GOOS == "windows" {
+		quoted := strings.ReplaceAll(cwd, "'", "''")
+		return fmt.Sprintf("Set-Location -LiteralPath '%s'; %s", quoted, cmd)
+	}
+	quoted := "'" + strings.ReplaceAll(cwd, "'", `'\''`) + "'"
+	return fmt.Sprintf("cd -- %s && %s", quoted, cmd)
 }
 
 func (runCommand) Action(env domain.Env, input json.RawMessage) (secdomain.Action, error) {
@@ -57,9 +115,13 @@ func (runCommand) Action(env domain.Env, input json.RawMessage) (secdomain.Actio
 	if err := decode(input, &in); err != nil {
 		return secdomain.Action{}, err
 	}
+	cwd, err := effectiveRunCwd(env, in.Cwd)
+	if err != nil {
+		return secdomain.Action{}, err
+	}
 	return secdomain.Action{
 		ThreadID: env.ThreadID, Tool: "run_command", Risk: secdomain.RiskExec, Target: in.Command,
-		Cwd: realPath(env.Cwd), WriteRoot: realPath(env.WriteRoot),
+		Cwd: cwd, WriteRoot: realPath(env.WriteRoot), WriteRoots: realPaths(env.WriteRoots),
 	}, nil
 }
 
@@ -74,6 +136,61 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
+	cwd, err := effectiveRunCwd(env, in.Cwd)
+	if err != nil {
+		return domain.Result{}, err
+	}
+	mode := strings.TrimSpace(in.Sandbox)
+	if mode == "" {
+		mode = sandboxModeAuto
+	}
+	if env.IsRemote() {
+		if mode == sandboxModeOn {
+			return domain.Result{}, errors.New("run_command: sandbox=\"on\" requires local OS confinement and is unavailable on remote SSH targets")
+		}
+		if r.remote == nil {
+			return domain.Result{}, errors.New("run_command: remote SSH target executor is not configured")
+		}
+		timeoutS := int(runDefaultTimeout.Seconds())
+		if in.TimeoutSeconds > 0 {
+			timeoutS = in.TimeoutSeconds
+		}
+		res, err := r.remote.RunCommand(ctx, env.ExecutionTarget, cwd, in.Command, timeoutS)
+		if err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		text := fmt.Sprintf("[remote %s] exit %d\n%s", env.ExecutionTarget, res.ExitCode, res.Output)
+		if res.Truncated {
+			text += "\n[output truncated]"
+		}
+		return domain.Result{
+			Summary: fmt.Sprintf("[%s] exit %d: %s", env.ExecutionTarget, res.ExitCode, in.Command),
+			Text:    text,
+			Tainted: true,
+		}, nil
+	}
+	// On-demand sandbox ("on") fails closed if unavailable (REQ-SBX-010).
+	// Auto mode escalates tainted turns to kernel confinement where available (REQ-SBX-011).
+	if mode == sandboxModeOn || (mode == sandboxModeAuto && env.Tainted && r.sandbox != nil && r.sandbox.CanConfineKernel()) {
+		if r.sandbox == nil || !r.sandbox.CanConfineKernel() {
+			return domain.Result{}, errors.New("run_command: sandbox=\"on\" was requested, but kernel confinement is unavailable on this host")
+		}
+		timeoutS := int(runDefaultTimeout.Seconds())
+		if in.TimeoutSeconds > 0 {
+			timeoutS = in.TimeoutSeconds
+		}
+		res, err := r.sandbox.RunSandboxed(ctx, ports.SandboxRunRequest{
+			Command:        in.Command,
+			WorkDir:        cwd,
+			Isolation:      isolationKernel,
+			Ephemeral:      false,
+			TimeoutSeconds: timeoutS,
+		})
+		if err != nil {
+			return domain.Result{}, err
+		}
+		return formatSandboxedResult(res, isolationKernel), nil
+	}
 	if r.term == nil {
 		return domain.Result{}, errors.New("run_command has no terminal in this daemon")
 	}
@@ -87,7 +204,11 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	runCtx, cancel := context.WithTimeout(fullAuto(ctx, env), timeout)
 	defer cancel()
 
-	run, err := r.term.RunForThread(runCtx, env.ThreadID, env.Cwd, in.Command)
+	cmdLine := in.Command
+	if strings.TrimSpace(in.Cwd) != "" {
+		cmdLine = wrapCommandWithCwd(cwd, in.Command)
+	}
+	run, err := r.term.RunForThread(runCtx, env.ThreadID, cwd, cmdLine)
 	timedOut := err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 	if err != nil && !timedOut {
 		return domain.Result{}, err

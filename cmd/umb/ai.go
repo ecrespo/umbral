@@ -9,6 +9,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,9 +35,20 @@ var endGrace = 5 * time.Second
 // returns within 500 ms (REQ-AGT-007); the rest is margin.
 const cancelTimeout = 3 * time.Second
 
+// stringSliceFlag collects repeatable flag values (--folder, --file, --image).
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	if trimmed := strings.TrimSpace(v); trimmed != "" {
+		*s = append(*s, trimmed)
+	}
+	return nil
+}
+
 // cmdAI is `umb ai "<prompt>"` (REQ-CLI-001): an ephemeral thread in `ask` mode in the
-// shell's directory, stdin as its attachment when something was piped, the answer streamed
-// to stdout. It exits 0 when the turn ends with end_turn and 1 otherwise.
+// shell's directory, stdin and optional --folder/--file/--image attachments, the answer
+// streamed to stdout. It exits 0 when the turn ends with end_turn and 1 otherwise.
 func cmdAI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *printer) int {
 	fs := flag.NewFlagSet("umb ai", flag.ContinueOnError)
 	fs.SetOutput(stderr.w)
@@ -46,6 +58,10 @@ func cmdAI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *
 	fs.BoolVar(&f.noAutostart, "no-autostart", false, "do not start umbrald if it is not running")
 	model := fs.String("model", "", "the model to use, e.g. ollama/gpt-oss:20b; default is the code class")
 	timeout := fs.Duration("timeout", defaultAITimeout, "how long to wait for the answer, 1s to 1h")
+	var folders, files, images stringSliceFlag
+	fs.Var(&folders, "folder", "attach a folder/repository directory (repeatable)")
+	fs.Var(&files, "file", "attach a file (repeatable)")
+	fs.Var(&images, "image", "attach an image for vision models (repeatable)")
 	pos, rest, err := parseInterleaved(fs, args)
 	if err != nil {
 		return exitFailure
@@ -108,8 +124,26 @@ func cmdAI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *
 		// wait for it would run to its deadline.
 		"wait": map[string]any{"until": []string{"done", "stopped", "blocked"}, "timeout_ms": timeout.Milliseconds()},
 	}
+	var attachments []any
+	addRefs := func(kind string, paths []string) bool {
+		for _, p := range paths {
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				stderr.printf("umb ai: resolve %s %q: %v\n", kind, p, err)
+				return false
+			}
+			attachments = append(attachments, map[string]any{keyKind: kind, "ref": abs})
+		}
+		return true
+	}
+	if !addRefs("dir", folders) || !addRefs("file", files) || !addRefs("image", images) {
+		return exitFailure
+	}
 	if data != nil {
-		send["attachments"] = []any{stdinAttachment(send, data, truncated, frameLimit, stderr)}
+		attachments = append(attachments, stdinAttachment(send, data, truncated, frameLimit, stderr))
+	}
+	if len(attachments) > 0 {
+		send["attachments"] = attachments
 	}
 	return streamTurn(ctx, s, thread.ID, send, *timeout, stdout, stderr)
 }

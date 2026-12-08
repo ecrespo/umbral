@@ -17,7 +17,9 @@ import (
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 	ntfports "github.com/ecrespo/umbral/internal/notify/ports"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
+	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
+	sshports "github.com/ecrespo/umbral/internal/ssh/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	bgports "github.com/ecrespo/umbral/internal/background/ports"
@@ -172,6 +174,13 @@ type Config struct {
 	// and pane.* methods answering METHOD_NOT_FOUND, which is what the daemon does before
 	// T-F0-14 is wired in.
 	Workspaces wsports.Workspaces
+	// WorkspaceContext serves workspace.context.list|add|remove|clear|set_write_approved
+	// for persistent multi-root folders, files, and images (REQ-WS-009, REQ-WS-010).
+	WorkspaceContext WorkspaceContextService
+	// Recordings serves recording.start|stop|pause|resume|list|get|export|delete (DD-031).
+	Recordings recports.Service
+	// SSH serves ssh.host.list|discover|add|remove|test|trust_fingerprint (DD-032).
+	SSH sshports.Service
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService
@@ -229,12 +238,22 @@ type Config struct {
 	// Remotes is remote.* and the relay to remote hosts' daemons (REQ-RMT-001…003). A nil
 	// value leaves remote.* answering NOT_IMPLEMENTED and relays nothing.
 	Remotes remoteports.Hosts
+	// Usage serves usage.summary over the SQLite usage table (REQ-OBS-006). Nil leaves it
+	// answering NOT_IMPLEMENTED.
+	Usage UsageReader
+	// ConfigVersioning serves strictly local Git config versioning RPCs (config.history,
+	// config.diff, config.snapshot, config.rollback; REQ-CFG-001, REQ-CFG-002).
+	ConfigVersioning ConfigVersioningService
 	// AgentPeer reports whether a process runs inside one of the agent runtime's terminals.
 	// A connection it names is refused every userOnly method (REQ-ORC-004). Nil checks
 	// nothing.
 	AgentPeer func(pid int) bool
-	Bus       *bus.Bus
-	Logger    *slog.Logger
+	// AgentPeerPane resolves the owning pane ID for an agent-terminal peer PID so state,
+	// metadata, explain, and notification RPCs can enforce strict pane binding (REQ-SEC-030).
+	// Empty means the agent peer is not bound to a pane.
+	AgentPeerPane func(pid int) string
+	Bus           *bus.Bus
+	Logger        *slog.Logger
 
 	// MaxMessageBytes is the frame limit a connection gets once it completes the handshake
 	// (`[api] max_message_bytes`, API Spec §1). Zero means config.DefaultMaxMessageBytes.

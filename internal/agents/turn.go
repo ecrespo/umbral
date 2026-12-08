@@ -45,9 +45,12 @@ type turnRun struct {
 	// prompt is the user's message as persisted: what a hosted agent is sent.
 	prompt string
 	// cwd and writeRoot are where the turn runs, read once as it starts: the thread's own, or
-	// its active worktree's (REQ-WT-002).
-	cwd       string
-	writeRoot string
+	// its active worktree's (REQ-WT-002). writeRoots holds additional workspace folders with
+	// explicit 1-by-1 write_approved=true (REQ-WS-011).
+	cwd            string
+	writeRoot      string
+	writeRoots     []string
+	workspaceItems []ports.WorkspaceContextItem
 	// mode is the mode the turn decides under, read with them (REQ-ORC-004).
 	mode    secdomain.Mode
 	rules   []secdomain.Rule
@@ -77,6 +80,8 @@ type turnRun struct {
 	system      string
 	summary     string
 	history     []llm.Message
+	turnImages  []llm.ImagePart
+	vision      bool
 	lastAnswer  string
 	htc         *harnessdomain.TurnContext
 	abortReason domain.StopReason
@@ -86,16 +91,16 @@ type turnRun struct {
 // answers without asking for one or a limit stops it (REQ-AGT-008).
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
-func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64) {
-	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, slot)
+func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
 	return stop, ended
 }
 
-func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
-	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content}
+	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images}
 	stop := t.run(ctx)
 
 	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
@@ -302,6 +307,9 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		return storageErr(err)
 	}
 	t.cwd, t.writeRoot, t.mode = place.Cwd, place.WriteRoot, place.Mode
+	if err := t.loadWorkspaceContext(ctx); err != nil {
+		return storageErr(err)
+	}
 	rules, err := cfg.Store.Rules(ctx, t.thread.ID)
 	if err != nil {
 		return storageErr(err)
@@ -318,6 +326,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	if err := t.loadHistory(ctx); err != nil {
 		return storageErr(err)
 	}
+	t.attachTurnImages(ctx)
 	in := ctxdomain.SystemInput{Cwd: t.cwd, Mode: string(t.mode)}
 	if cfg.Context != nil {
 		if in.Rules, err = cfg.Context.Rules(ctx, t.cwd); err != nil {
@@ -333,6 +342,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 			return err
 		}
 	}
+	t.gatherWorkspacePromptContext(ctx, &in)
 	t.system, err = ctxdomain.RenderSystem(in)
 	return err
 }
@@ -385,6 +395,8 @@ func toolMessage(c domain.ToolCall) llm.Message {
 	text := c.Result
 	if c.Status == domain.ToolPending {
 		text = "the call was interrupted before it finished"
+	} else if c.Tool == "run_command" {
+		text = ctxdomain.WrapUntrustedOutput("run_command", text)
 	}
 	return llm.Message{
 		Role: llm.RoleTool, ToolCallID: c.ID, ToolName: c.Tool, Text: text,
@@ -396,7 +408,7 @@ func toolMessage(c domain.ToolCall) llm.Message {
 // chunk persisted, then published — and returns the tool calls the model asked for.
 func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 	cfg := t.r.cfg
-	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools})
+	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools, Vision: t.vision})
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +645,11 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 		return nil
 	}
 
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	env := toolsdomain.Env{
+		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
+		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+		ExecutionTarget: t.thread.EffectiveExecutionTarget(),
+	}
 	cfg := t.r.cfg
 	policy := cfg.Policy()
 
@@ -780,7 +796,11 @@ func (t *turnRun) runTool(ctx context.Context, c domain.ToolCall) error {
 // callTool runs one tool call: classify, record, decide, ask if it must, invoke.
 func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	cfg := t.r.cfg
-	env := toolsdomain.Env{ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, FullAuto: t.mode == secdomain.ModeFullAuto}
+	env := toolsdomain.Env{
+		ThreadID: t.thread.ID, Cwd: t.cwd, WriteRoot: t.writeRoot, WriteRoots: t.writeRoots,
+		FullAuto: t.mode == secdomain.ModeFullAuto, Tainted: t.tainted,
+		ExecutionTarget: t.thread.EffectiveExecutionTarget(),
+	}
 	call := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
 
 	var action secdomain.Action

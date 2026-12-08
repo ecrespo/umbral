@@ -1,0 +1,254 @@
+package fyneapp
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+)
+
+const (
+	langEN = "en"
+	langES = "es"
+)
+
+// LanguageOption describes a selectable desktop UI locale.
+type LanguageOption struct {
+	Code  string
+	Label string
+}
+
+var supportedLanguages = []LanguageOption{
+	{Code: langEN, Label: "English (en)"},
+	{Code: langES, Label: "Español (es)"},
+}
+
+var messageCatalogs = map[string]map[string]string{
+	langEN: {
+		"tab.threads":           "Threads",
+		"tab.approvals":         "Approvals",
+		"tab.worktrees":         "Worktrees",
+		"tab.files":             "Files",
+		"tab.mcp":               "MCP",
+		"tab.skills":            "Skills",
+		"tab.providers":         "Providers",
+		"tab.usage":             "Usage",
+		"tab.traces":            "Traces & Evals",
+		"tab.blocks":            "Blocks",
+		"tab.settings":          "Settings",
+		"usage.period":          "Period:",
+		"usage.refresh":         "Refresh",
+		"usage.by_provider":     "By Provider",
+		"usage.by_model":        "By Model",
+		"usage.empty":           "No usage loaded yet.",
+		"settings.appearance":   "Appearance",
+		"settings.theme":        "Theme Preset",
+		"settings.accent":       "Custom Accent (#RRGGBB)",
+		"settings.apply":        "Apply",
+		"settings.reset":        "Reset",
+		"settings.language":     "Language",
+		"settings.saved":        "Preferences saved to config.toml.",
+		"settings.history":      "Local Config History (local-only, never pushed)",
+		"settings.snapshot":     "Snapshot Now",
+		"settings.rollback":     "Rollback",
+		"settings.history_none": "No local config snapshots yet.",
+		"sidebar.hide_tooltip":  "Hide workspace sidebar (Ctrl+B)",
+		"sidebar.show_tooltip":  "Show workspace sidebar (Ctrl+B)",
+		"context.add_btn":       "+ Add Context",
+		"context.menu_title":    "Add Context",
+		"context.files":         "Files",
+		"context.folder":        "Folder (Repository)",
+		"context.images":        "Images",
+		"context.mentions":      "@ Mentions",
+		"context.actions":       "/ Actions",
+		"context.approve_title": "Folder Write Permission",
+		"context.approve_body":  "Allow the agent to edit files and run write commands inside this folder?\n\n%s\n\nDeclining attaches it read-only (you can toggle [RO]/[RW] on its chip at any time).",
+		"context.allow_write":   "Approve Write (RW)",
+		"context.keep_readonly": "Keep Read-Only (RO)",
+		"context.clear_pending": "Clear pending",
+		"about.title":           "About Umbral",
+		"about.tagline":         "Local-first agentic terminal in Go",
+		"about.version":         "Version",
+		"about.copyright":       "Copyright",
+		"about.license":         "License",
+		"about.developer":       "Developer",
+		"about.contact":         "Contact",
+		"about.repository":      "Repository",
+		"about.issues":          "Issues",
+		"about.runtime":         "Runtime",
+		"about.copy":            "Copy Diagnostics",
+		"about.copied":          "Diagnostics copied to clipboard.",
+		"about.close":           "Close",
+		"rec.start":             "● REC",
+		"rec.stop":              "■ Stop REC",
+		"rec.manager":           "Recordings",
+		"rec.empty":             "No recordings yet. Click ● REC to start capturing terminal & agent activity.",
+		"rec.pause":             "Pause",
+		"rec.resume":            "Resume",
+		"rec.delete":            "Delete",
+		"rec.export_md":         "Export .md",
+		"rec.export_cast":       "Export .cast",
+		"rec.export_bundle":     "Export .tar.gz",
+		"target.local":          "This Computer",
+		"target.local_desc":     "Runs on this machine",
+		"target.ssh":            "SSH Host",
+		"target.ssh_desc":       "Run terminal & agent on a remote SSH server",
+		"target.add_ssh":        "+ Add SSH Host…",
+		"target.title":          "Execution Target",
+		"target.tofu_title":     "Verify SSH Host Key (TOFU)",
+		"target.tofu_trust":     "Trust & Connect",
+		"target.discovered":     "Discovered in ~/.ssh/config",
+		"target.saved":          "Saved SSH Hosts",
+	},
+	langES: {
+		"tab.threads":           "Hilos",
+		"tab.approvals":         "Aprobaciones",
+		"tab.worktrees":         "Worktrees",
+		"tab.files":             "Archivos",
+		"tab.mcp":               "MCP",
+		"tab.skills":            "Habilidades",
+		"tab.providers":         "Proveedores",
+		"tab.usage":             "Uso",
+		"tab.traces":            "Trazas y Evals",
+		"tab.blocks":            "Bloques",
+		"tab.settings":          "Ajustes",
+		"usage.period":          "Período:",
+		"usage.refresh":         "Actualizar",
+		"usage.by_provider":     "Por Proveedor",
+		"usage.by_model":        "Por Modelo",
+		"usage.empty":           "Sin uso cargado aún.",
+		"settings.appearance":   "Apariencia",
+		"settings.theme":        "Tema",
+		"settings.accent":       "Color de Acento (#RRGGBB)",
+		"settings.apply":        "Aplicar",
+		"settings.reset":        "Restablecer",
+		"settings.language":     "Idioma",
+		"settings.saved":        "Preferencias guardadas en config.toml.",
+		"settings.history":      "Historial Local de Configuración (solo local, nunca se publica)",
+		"settings.snapshot":     "Crear Snapshot",
+		"settings.rollback":     "Revertir",
+		"settings.history_none": "Sin snapshots locales aún.",
+		"sidebar.hide_tooltip":  "Ocultar barra lateral (Ctrl+B)",
+		"sidebar.show_tooltip":  "Mostrar barra lateral (Ctrl+B)",
+		"context.add_btn":       "+ Agregar Contexto",
+		"context.menu_title":    "Agregar Contexto",
+		"context.files":         "Archivos",
+		"context.folder":        "Carpeta (Repositorio)",
+		"context.images":        "Imágenes",
+		"context.mentions":      "@ Menciones",
+		"context.actions":       "/ Acciones",
+		"context.approve_title": "Permiso de Escritura en Carpeta",
+		"context.approve_body":  "¿Permitir al agente editar archivos y ejecutar tareas de escritura dentro de esta carpeta?\n\n%s\n\nSi rechazas, se adjunta como solo lectura (puedes cambiar [RO]/[RW] en su etiqueta cuando quieras).",
+		"context.allow_write":   "Aprobar Escritura (RW)",
+		"context.keep_readonly": "Mantener Solo Lectura (RO)",
+		"context.clear_pending": "Limpiar adjuntos",
+		"about.title":           "Acerca de Umbral",
+		"about.tagline":         "Terminal agéntica local-first en Go",
+		"about.version":         "Versión",
+		"about.copyright":       "Copyright",
+		"about.license":         "Licencia",
+		"about.developer":       "Desarrollador",
+		"about.contact":         "Contacto",
+		"about.repository":      "Repositorio",
+		"about.issues":          "Incidencias",
+		"about.runtime":         "Entorno",
+		"about.copy":            "Copiar diagnóstico",
+		"about.copied":          "Diagnóstico copiado al portapapeles.",
+		"about.close":           "Cerrar",
+		"rec.start":             "● REC",
+		"rec.stop":              "■ Detener REC",
+		"rec.manager":           "Grabaciones",
+		"rec.empty":             "Sin grabaciones aún. Haz clic en ● REC para grabar terminal y agente.",
+		"rec.pause":             "Pausar",
+		"rec.resume":            "Reanudar",
+		"rec.delete":            "Borrar",
+		"rec.export_md":         "Exportar .md",
+		"rec.export_cast":       "Exportar .cast",
+		"rec.export_bundle":     "Exportar .tar.gz",
+		"target.local":          "Esta computadora",
+		"target.local_desc":     "Se ejecuta en este equipo",
+		"target.ssh":            "Host SSH",
+		"target.ssh_desc":       "Ejecuta terminal y agente en un servidor SSH remoto",
+		"target.add_ssh":        "+ Agregar Host SSH…",
+		"target.title":          "Destino de ejecución",
+		"target.tofu_title":     "Verificar llave de host SSH (TOFU)",
+		"target.tofu_trust":     "Confiar y conectar",
+		"target.discovered":     "Descubiertos en ~/.ssh/config",
+		"target.saved":          "Hosts SSH guardados",
+	},
+}
+
+// SupportedLanguages returns the available UI language options in display order.
+func SupportedLanguages() []LanguageOption {
+	out := make([]LanguageOption, len(supportedLanguages))
+	copy(out, supportedLanguages)
+	return out
+}
+
+// Translator resolves localized UI strings from embedded language catalogs with English fallback
+// (REQ-DSK-007).
+type Translator struct {
+	mu   sync.RWMutex
+	lang string
+}
+
+// NewTranslator creates a Translator initialized to lang (defaulting to "en" if empty or unknown).
+func NewTranslator(lang string) *Translator {
+	code := strings.ToLower(strings.TrimSpace(lang))
+	if _, ok := messageCatalogs[code]; !ok {
+		code = langEN
+	}
+	return &Translator{lang: code}
+}
+
+// Language returns the active ISO 639-1 language code ("en" or "es").
+func (tr *Translator) Language() string {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	return tr.lang
+}
+
+// SetLanguage switches the active UI language.
+func (tr *Translator) SetLanguage(lang string) error {
+	code := strings.ToLower(strings.TrimSpace(lang))
+	if _, ok := messageCatalogs[code]; !ok {
+		return fmt.Errorf("unsupported language %q", lang)
+	}
+	tr.mu.Lock()
+	tr.lang = code
+	tr.mu.Unlock()
+	return nil
+}
+
+// T returns the localized string for key, falling back to English and finally to key itself.
+func (tr *Translator) T(key string) string {
+	tr.mu.RLock()
+	code := tr.lang
+	tr.mu.RUnlock()
+	if cat, ok := messageCatalogs[code]; ok {
+		if v, found := cat[key]; found {
+			return v
+		}
+	}
+	if v, found := messageCatalogs[langEN][key]; found {
+		return v
+	}
+	return key
+}
+
+func languageLabelForCode(code string) string {
+	for _, opt := range supportedLanguages {
+		if opt.Code == code {
+			return opt.Label
+		}
+	}
+	return supportedLanguages[0].Label
+}
+
+func languageCodeForLabel(label string) string {
+	for _, opt := range supportedLanguages {
+		if opt.Label == label || opt.Code == strings.ToLower(strings.TrimSpace(label)) {
+			return opt.Code
+		}
+	}
+	return ""
+}

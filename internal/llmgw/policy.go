@@ -60,9 +60,18 @@ type Needs struct {
 
 // NeedsOf is what a request needs from a model.
 func NeedsOf(req domain.Request) Needs {
+	vision := req.Vision
+	if !vision {
+		for _, m := range req.Messages {
+			if len(m.Images) > 0 {
+				vision = true
+				break
+			}
+		}
+	}
 	return Needs{
 		Tools:      len(req.Tools) > 0,
-		Vision:     req.Vision,
+		Vision:     vision,
 		JSONSchema: req.ResponseSchema != nil,
 		Reasoning:  req.Reasoning != "" && req.Reasoning != "off",
 		Tokens:     estimateTokens(req),

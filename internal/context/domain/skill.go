@@ -45,9 +45,18 @@ const (
 	SkillRemoved   = "removed"
 )
 
-// Skill is an installed skill, API §4's `Skill`.
+// Skill origins (DD-030, REQ-SKL-008).
+const (
+	SkillOriginUser    = "user"
+	SkillOriginBuiltin = "builtin"
+	SkillSourceBuiltin = "builtin:umbral"
+)
+
+// Skill is an installed or embedded built-in skill, API §4's `Skill`.
 type Skill struct {
 	ID, Name, Description, Version string
+	// Origin is "builtin" for compile-time embedded Umbral skills or "user" for locally installed bundles.
+	Origin string
 	// Source is the path it was installed from, for display only: the stored copy is used.
 	Source      string
 	SHA256      string

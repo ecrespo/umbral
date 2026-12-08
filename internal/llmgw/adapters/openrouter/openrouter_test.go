@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -184,3 +187,80 @@ func TestAKeyNeverPrints(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038 verifies HTTPS
+// enforcement on non-loopback URLs, Authorization stripping on cross-origin HTTP redirects,
+// model metadata sanitization, and atomic 0o600 catalog cache persistence.
+func TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038(t *testing.T) {
+	t.Parallel()
+
+	// 1. Plain HTTP to a remote (non-loopback) host is rejected.
+	if _, err := New(Config{ID: "or", BaseURL: "http://openrouter.ai/api/v1", APIKey: domain.NewAPIKey("secret")}); err == nil {
+		t.Fatal("non-loopback http:// base URL was accepted, want error")
+	}
+
+	// 2. Cross-origin redirect strips Authorization header and sanitizes returned model metadata.
+	var targetAuth string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetAuth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"data":[{"id":"bad\u001b[31m\u202e/model","context_length":-10,"pricing":{"prompt":"0","completion":"0"}}]}`)
+	}))
+	defer target.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/api/v1/models", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	p, err := New(Config{ID: "or", BaseURL: origin.URL + "/api/v1", APIKey: domain.NewAPIKey("sk-or-secret-token")})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	got, err := p.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models across redirect: %v", err)
+	}
+	if targetAuth != "" {
+		t.Fatalf("Authorization header leaked across cross-origin redirect: %q", targetAuth)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected 1 sanitized model, got %+v", got)
+	}
+	if strings.ContainsAny(got[0].ID, "\x1b\u202e") || got[0].ID != "or/bad/model" {
+		t.Errorf("unsanitized model ID: %q", got[0].ID)
+	}
+	if got[0].Caps.ContextWindow < 0 {
+		t.Errorf("negative context window not clamped: %d", got[0].Caps.ContextWindow)
+	}
+
+	// 3. Atomic 0o600 catalog cache persistence and reload verification.
+	cacheDir := t.TempDir()
+	cachePath := filepath.Join(cacheDir, "openrouter-models.json")
+	if err := SaveCatalogCache(cachePath, got); err != nil {
+		t.Fatalf("SaveCatalogCache: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(cachePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("cache file perm = %04o, want 0600", perm)
+		}
+	}
+	loaded, err := LoadCatalogCache(cachePath)
+	if err != nil {
+		t.Fatalf("LoadCatalogCache: %v", err)
+	}
+	if len(loaded) != 1 || loaded[0].ID != "or/bad/model" {
+		t.Errorf("loaded catalog = %+v, want [or/bad/model]", loaded)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(cachePath, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadCatalogCache(cachePath); err == nil {
+			t.Error("LoadCatalogCache accepted 0666 world-writable cache, want error")
+		}
+	}
+}

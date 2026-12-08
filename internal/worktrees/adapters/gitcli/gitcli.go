@@ -131,6 +131,7 @@ func (c *CLI) run(ctx context.Context, k call) result {
 		args = append(args, noHooks()...)
 		args = append(args, "--no-optional-locks",
 			"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+			"-c", "protocol.file.allow=never", "-c", "credential.helper=",
 			"-c", "diff.external=", "-c", "color.ui=false", "-c", "core.quotePath=false")
 		args = append(args, overrides...)
 	}
@@ -212,7 +213,7 @@ func (c *CLI) Inspect(ctx context.Context, dir string) (ports.Repo, error) {
 	if strings.TrimSpace(r.stdout) == "true" {
 		return ports.Repo{}, &domain.Refusal{Reason: domain.ReasonBare, Detail: dir}
 	}
-	r = c.run(ctx, call{dir: dir, args: []string{revParse, "--path-format=absolute", "--show-toplevel", "--git-common-dir"}})
+	r = c.run(ctx, call{dir: dir, sanitized: true, args: []string{revParse, "--path-format=absolute", "--show-toplevel", "--git-common-dir"}})
 	if r.err != nil {
 		if strings.Contains(r.stderr, "must be run in a work tree") {
 			return ports.Repo{}, &domain.Refusal{Reason: domain.ReasonNotGit, Detail: dir + " is inside a git directory"}
@@ -231,12 +232,12 @@ func (c *CLI) Inspect(ctx context.Context, dir string) (ports.Repo, error) {
 	if repo.CommonDir, err = filepath.EvalSymlinks(lines[1]); err != nil {
 		return ports.Repo{}, err
 	}
-	r = c.run(ctx, call{dir: dir, args: []string{revParse, verify, "-q", "HEAD^{commit}"}})
+	r = c.run(ctx, call{dir: dir, sanitized: true, args: []string{revParse, verify, "-q", "HEAD^{commit}"}})
 	if r.err != nil {
 		return ports.Repo{}, &domain.Refusal{Reason: domain.ReasonNoCommit, Detail: repo.Top}
 	}
 	repo.Head = strings.TrimSpace(r.stdout)
-	r = c.run(ctx, call{dir: dir, args: []string{"symbolic-ref", "-q", "--short", headRef}})
+	r = c.run(ctx, call{dir: dir, sanitized: true, args: []string{"symbolic-ref", "-q", "--short", headRef}})
 	switch {
 	case r.err == nil:
 		repo.Branch = strings.TrimSpace(r.stdout)
@@ -251,7 +252,7 @@ func (c *CLI) ResolveCommit(ctx context.Context, dir, rev string) (string, error
 	if strings.HasPrefix(rev, "-") {
 		return "", fmt.Errorf("git: %q is not a revision", rev)
 	}
-	r := c.run(ctx, call{dir: dir, args: []string{revParse, verify, "-q", "--end-of-options", rev + "^{commit}"}})
+	r := c.run(ctx, call{dir: dir, sanitized: true, args: []string{revParse, verify, "-q", "--end-of-options", rev + "^{commit}"}})
 	if r.err != nil {
 		return "", fmt.Errorf("git: %q is not a commit in %s", rev, dir)
 	}
@@ -263,7 +264,7 @@ func (c *CLI) AddWorktree(ctx context.Context, repoRoot, path, branch, base stri
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if r := c.run(ctx, call{dir: repoRoot, args: []string{"worktree", "add", "-q", "-b", branch, "--", path, base}}); r.err != nil {
+	if r := c.run(ctx, call{dir: repoRoot, sanitized: true, args: []string{"worktree", "add", "-q", "-b", branch, "--", path, base}}); r.err != nil {
 		return r.failure("worktree add")
 	}
 	return nil
@@ -271,7 +272,7 @@ func (c *CLI) AddWorktree(ctx context.Context, repoRoot, path, branch, base stri
 
 // BranchExists implements ports.Git.
 func (c *CLI) BranchExists(ctx context.Context, repoRoot, branch string) (bool, error) {
-	r := c.run(ctx, call{dir: repoRoot, args: []string{"show-ref", verify, "-q", "refs/heads/" + branch}})
+	r := c.run(ctx, call{dir: repoRoot, sanitized: true, args: []string{"show-ref", verify, "-q", "refs/heads/" + branch}})
 	switch {
 	case r.err == nil:
 		return true, nil

@@ -55,6 +55,8 @@ import (
 	"github.com/ecrespo/umbral/internal/sessions/adapters/pty"
 	"github.com/ecrespo/umbral/internal/sessions/adapters/shellinteg"
 	sessports "github.com/ecrespo/umbral/internal/sessions/ports"
+	sshsvc "github.com/ecrespo/umbral/internal/ssh"
+	sshdomain "github.com/ecrespo/umbral/internal/ssh/domain"
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/workspaces"
 	"github.com/ecrespo/umbral/internal/workspaces/adapters/treestore"
@@ -135,10 +137,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return exitConfig
 	}
 
-	// The rule set in force (REQ-SEC-010): the built-in rules with the override directory on
-	// top. An invalid file is warned about and skipped; it never stops the daemon or empties
-	// the set.
-	activeRules := loadRules(logger, settingsPath)
+	// The rule set in force (REQ-SEC-010, REQ-SEC-025): the built-in rules with the override
+	// directory on top, and protected write floor covering config, runtime, and home secrets.
+	activeRules := loadRules(logger, settingsPath, filepath.Dir(socket))
 	redact := func(s string) string { return activeRules.Redact(s).Text }
 
 	// The providers, with the same rule: a models file the schema refuses stops the daemon.
@@ -248,6 +249,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 			return exitCantCreate
 		}
 	}
+	// Protect the resolved database state paths (umbral.db, skills, plugins, artifacts —
+	// REQ-SEC-025 / T-HRD-42) in every mode without blocking thread-owned worktrees.
+	activeRules.AddProtected(protectedDataPaths(*dbPath)...)
 	var dbLock *config.InstanceLock
 	if took != nil {
 		dbLock = took.dbLock
@@ -337,11 +341,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// Filled in once the sandbox, the thread store and the worktree engine exist (T-HRD-17).
 	shells := &shellConfiner{}
+	var sshRef atomic.Pointer[sshsvc.Service]
 	sessionService, err := sessions.New(sessions.Config{
-		Confiner:  shells,
-		Store:     db,
-		Bus:       eventBus,
-		NewPTY:    pty.Open,
+		Confiner: shells,
+		Store:    db,
+		Bus:      eventBus,
+		NewPTY:   pty.Open,
+		OpenRemotePTY: func(rctx context.Context, rawTarget string, cols, rows uint16, env map[string]string) (sessports.PTY, error) {
+			svc := sshRef.Load()
+			if svc == nil {
+				return nil, sshdomain.ErrUnavailable
+			}
+			target, err := sshdomain.ParseExecutionTarget(rawTarget)
+			if err != nil {
+				return nil, err
+			}
+			return svc.OpenPTY(rctx, target, cols, rows, env)
+		},
 		NewEmu:    ghostty.NewEmulator,
 		Bootstrap: shellinteg.Adapter{Dir: filepath.Dir(socket)},
 		Blocks:    blocks,
@@ -546,6 +562,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	providers.observe(models.configure)
 
+	// Strictly local Git configuration versioning (T-CFG-01, REQ-CFG-001): zero remotes, zero secrets.
+	configVer := newConfigVersioning(settingsPath, activeRules, logger)
+	providers.configVer = configVer
+	snapshotConfigBestEffort(ctx, configVer, "config: daemon startup", logger)
+
 	// The skill store (T-F1-34), its leftovers settled before anyone can install, and before
 	// the agent runtime, whose turns list its catalog and whose skill_load reads it (T-F1-36).
 	skillStore, err := newSkills(ctx, db, eventBus, logger)
@@ -553,6 +574,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger.Error("cannot build the skill store", slog.Any("error", err))
 		return exitCantCreate
 	}
+
+	// Synchronized terminal & agent session recording (T-REC-01..04, DD-031).
+	recService, err := newRecordings(ctx, db, eventBus, activeRules.Redact, logger)
+	if err != nil {
+		logger.Error("cannot build the recordings service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	defer recService.Close(ctx)
+
+	// Direct SSH hosts, interactive SSH PTY, and remote TargetExecutor (T-SSH-01..04, DD-032).
+	sshService, err := newSSHService(db, eventBus, providers.keyring, egress)
+	if err != nil {
+		logger.Error("cannot build the ssh service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	defer func() { _ = sshService.Close() }()
+	sshRef.Store(sshService)
 
 	// The worktree engine (T-F2-02), its missing worktrees marked before the runtime can run a
 	// turn in one (REQ-WT-006).
@@ -595,6 +633,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		worktrees:      runtimeWorktrees{svc: worktreeEngine},
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,
+		configVer:      newConfigToolAdapter(configVer, providers),
+		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), newQEMUSandbox(settings.Sandbox.QEMU, confiner.protected)),
+		targetExec:     sshService,
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
@@ -738,39 +779,46 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return append(sessionService.AgentShellPIDs(), acpHost.AgentPIDs()...)
 	}, proctree.Ancestors, sessionOf(sessionService, acpHost))
 	server, err := api.Listen(ctx, api.Config{
-		SocketPath:    socket,
-		Listener:      inherited,
-		TokenPath:     tokenPath,
-		DaemonVersion: buildVersion(),
-		Status:        withMCP(withProviders(statusFromStore(db), providers), mcpClient),
-		Sandbox:       sandboxStatus(sandbox),
-		Configuration: providers,
-		Auth:          newAuthBridge(providers, authSvc, models),
-		Traces:        traceService,
-		Evals:         evalService,
-		Triggers:      triggerService,
-		Background:    bgService,
-		Models:        models,
-		ModelRoutes:   models,
-		Threads:       runtime,
-		MCP:           mcpClient,
-		Waits:         waitEngine,
-		Sessions:      sessionService,
-		Terminals:     sessionService,
-		Blocks:        blockReader,
-		Workspaces:    workspaceService,
-		Integrations:  paneStates,
-		Notifications: notifications,
-		Agents:        detector,
-		PolicyExplain: explainer,
-		Rules:         ruleManager,
-		Skills:        skillStore,
-		Plugins:       plugins,
+		SocketPath:       socket,
+		Listener:         inherited,
+		TokenPath:        tokenPath,
+		DaemonVersion:    buildVersion(),
+		Status:           withMCP(withProviders(statusFromStore(db), providers), mcpClient),
+		Sandbox:          sandboxStatus(sandbox),
+		Configuration:    providers,
+		Auth:             newAuthBridge(providers, authSvc, models),
+		Traces:           traceService,
+		Evals:            evalService,
+		Triggers:         triggerService,
+		Background:       bgService,
+		Models:           models,
+		ModelRoutes:      models,
+		Threads:          runtime,
+		MCP:              mcpClient,
+		Waits:            waitEngine,
+		Sessions:         sessionService,
+		Terminals:        sessionService,
+		Blocks:           blockReader,
+		Workspaces:       workspaceService,
+		WorkspaceContext: newWorkspaceContextAPI(db, settingsPath, *dbPath, socket),
+		Recordings:       recService,
+		SSH:              sshService,
+		Integrations:     paneStates,
+		Notifications:    notifications,
+		Agents:           detector,
+		PolicyExplain:    explainer,
+		Rules:            ruleManager,
+		Skills:           skillStore,
+		Plugins:          plugins,
 		// worktree.* (T-F2-03): the engine, and the runtime's word on when a thread's may change.
 		Worktrees:       worktreeEngine,
 		WorktreeThreads: runtime,
 		// remote.* and the relay to remote hosts' daemons (T-F2-41).
 		Remotes: remoteHosts,
+		// usage.summary over the SQLite usage table (T-UX-01, REQ-OBS-006).
+		Usage: db,
+		// Strictly local Git configuration versioning RPCs (T-CFG-02, REQ-CFG-002).
+		ConfigVersioning: newConfigVerAPI(configVer, providers),
 		// A client inside an agent's terminal, or inside a hosted ACP agent, is refused what
 		// lands, drops or approves the agent's own work (REQ-ORC-004).
 		AgentPeer: insideAnAgent,

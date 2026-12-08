@@ -2,6 +2,7 @@ package fyneapp_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ type fakeBridge struct {
 	modelsFn          func(bool) ([]desktop.ModelView, error)
 	defaultModelFn    func() (string, error)
 	setThreadModelFn  func(string, string) error
+	setThreadModeFn   func(string, string) error
 	skillsFn          func() ([]desktop.SkillView, error)
 	inspectSkillFn    func(string) (desktop.SkillManifestView, error)
 	installSkillFn    func(string, string, bool) error
@@ -41,6 +43,16 @@ type fakeBridge struct {
 	authLogoutFn      func(string) error
 	providerTestFn    func(string) (desktop.ProviderTestResult, error)
 	configReloadFn    func() error
+	usageSummaryFn    func(string) (desktop.UsageSummaryView, error)
+	cfgHistoryFn      func(int) ([]desktop.ConfigRevisionView, error)
+	cfgSnapshotFn     func(string) (desktop.ConfigRevisionView, bool, error)
+	cfgRollbackFn     func(string) error
+	wsCtxItems        []desktop.WorkspaceContextItemView
+	wsCtxSeq          int
+	recItems          []desktop.RecordingView
+	recSeq            int
+	sshHosts          map[string]desktop.SSHHostView
+	sshDiscovered     []desktop.SSHHostView
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -176,6 +188,16 @@ func (f *fakeBridge) SetThreadModel(threadID, model string) error {
 		return nil
 	}
 	return fn(threadID, model)
+}
+
+func (f *fakeBridge) SetThreadMode(threadID, mode string) error {
+	f.mu.Lock()
+	fn := f.setThreadModeFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(threadID, mode)
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {
@@ -330,6 +352,276 @@ func (f *fakeBridge) EvalCaseFromTrace(string, string, string) (string, error) {
 func (f *fakeBridge) EvalListRuns(string, int) ([]desktop.EvalRunView, error)  { return nil, nil }
 func (f *fakeBridge) EvalCompare(string, string) (desktop.EvalComparisonView, error) {
 	return desktop.EvalComparisonView{}, nil
+}
+
+func (f *fakeBridge) UsageSummary(period string) (desktop.UsageSummaryView, error) {
+	f.mu.Lock()
+	fn := f.usageSummaryFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.UsageSummaryView{Period: period}, nil
+	}
+	return fn(period)
+}
+
+func (f *fakeBridge) ConfigHistory(limit int) ([]desktop.ConfigRevisionView, error) {
+	f.mu.Lock()
+	fn := f.cfgHistoryFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil
+	}
+	return fn(limit)
+}
+
+func (f *fakeBridge) ConfigSnapshot(message string) (desktop.ConfigRevisionView, bool, error) {
+	f.mu.Lock()
+	fn := f.cfgSnapshotFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.ConfigRevisionView{}, false, nil
+	}
+	return fn(message)
+}
+
+func (f *fakeBridge) ConfigRollback(revision string) error {
+	f.mu.Lock()
+	fn := f.cfgRollbackFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(revision)
+}
+
+func (f *fakeBridge) WorkspaceContextList(workspaceID string) ([]desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.WorkspaceContextItemView, 0, len(f.wsCtxItems))
+	for _, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wsCtxSeq++
+	it := desktop.WorkspaceContextItemView{
+		ID:            fmt.Sprintf("wctx_%02d", f.wsCtxSeq),
+		WorkspaceID:   workspaceID,
+		Kind:          kind,
+		Path:          path,
+		Label:         label,
+		WriteApproved: kind == "folder" && writeApproved,
+	}
+	f.wsCtxItems = append(f.wsCtxItems, it)
+	return it, nil
+}
+
+func (f *fakeBridge) WorkspaceContextRemove(workspaceID, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && it.ID == id {
+			f.wsCtxItems = append(f.wsCtxItems[:i], f.wsCtxItems[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeBridge) WorkspaceContextClear(workspaceID, kind string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := make([]desktop.WorkspaceContextItemView, 0, len(f.wsCtxItems))
+	removed := 0
+	for _, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && (kind == "" || it.Kind == kind) {
+			removed++
+			continue
+		}
+		kept = append(kept, it)
+	}
+	f.wsCtxItems = kept
+	return removed, nil
+}
+
+func (f *fakeBridge) WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (desktop.WorkspaceContextItemView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, it := range f.wsCtxItems {
+		if it.WorkspaceID == workspaceID && it.ID == id {
+			f.wsCtxItems[i].WriteApproved = approved
+			return f.wsCtxItems[i], nil
+		}
+	}
+	return desktop.WorkspaceContextItemView{}, fmt.Errorf("not found: %s", id)
+}
+
+func (f *fakeBridge) RecordingStart(sessionID, threadID, workspaceID, title string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recSeq++
+	r := desktop.RecordingView{
+		ID:          fmt.Sprintf("rec_fake_%d", f.recSeq),
+		Kind:        "combined",
+		SessionID:   sessionID,
+		ThreadID:    threadID,
+		WorkspaceID: workspaceID,
+		Title:       title,
+		State:       "recording",
+		DurationMS:  1200,
+	}
+	f.recItems = append(f.recItems, r)
+	return r, nil
+}
+
+func (f *fakeBridge) RecordingStop(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "stopped"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingPause(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "paused"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingResume(recordingID string) (desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems[i].State = "recording"
+			return f.recItems[i], nil
+		}
+	}
+	return desktop.RecordingView{}, fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) RecordingList() ([]desktop.RecordingView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.RecordingView, len(f.recItems))
+	copy(out, f.recItems)
+	return out, nil
+}
+
+func (f *fakeBridge) RecordingExport(recordingID, format, outputPath string) (desktop.RecordingExportView, error) {
+	return desktop.RecordingExportView{
+		RecordingID: recordingID,
+		Format:      format,
+		OutputPath:  outputPath,
+		Content:     "# recording\n",
+		Bytes:       12,
+		SHA256:      "abc",
+	}, nil
+}
+
+func (f *fakeBridge) RecordingDelete(recordingID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.recItems {
+		if r.ID == recordingID {
+			f.recItems = append(f.recItems[:i], f.recItems[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("not found: %s", recordingID)
+}
+
+func (f *fakeBridge) SSHHostList() ([]desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.SSHHostView, 0, len(f.sshHosts))
+	for _, h := range f.sshHosts {
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) SSHHostDiscover() ([]desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]desktop.SSHHostView(nil), f.sshDiscovered...), nil
+}
+
+func (f *fakeBridge) SSHHostAdd(p desktop.SSHHostAddParams) (desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sshHosts == nil {
+		f.sshHosts = map[string]desktop.SSHHostView{}
+	}
+	port := p.Port
+	if port == 0 {
+		port = 22
+	}
+	h := desktop.SSHHostView{
+		ID:        "ssh_fake_" + p.Name,
+		Name:      p.Name,
+		Hostname:  p.Hostname,
+		Port:      port,
+		Username:  p.Username,
+		RemoteCWD: p.RemoteCWD,
+		Mode:      "direct",
+		Source:    "saved",
+		State:     "disconnected",
+	}
+	f.sshHosts[h.Name] = h
+	return h, nil
+}
+
+func (f *fakeBridge) SSHHostRemove(name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.sshHosts[name]
+	delete(f.sshHosts, name)
+	return ok, nil
+}
+
+func (f *fakeBridge) SSHHostTest(name string) (desktop.SSHHostTestView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.sshHosts[name]
+	if !ok {
+		return desktop.SSHHostTestView{Name: name, OK: false, Message: "not found"}, nil
+	}
+	if h.KnownHostFingerprint == "" {
+		return desktop.SSHHostTestView{
+			Name:           name,
+			OK:             false,
+			Fingerprint:    "SHA256:0123456789abcdef0123456789abcdef0123456789a",
+			UnknownHostKey: true,
+			Message:        "unknown host key",
+		}, nil
+	}
+	return desktop.SSHHostTestView{Name: name, OK: true, Fingerprint: h.KnownHostFingerprint, Message: "connected"}, nil
+}
+
+func (f *fakeBridge) SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := f.sshHosts[name]
+	h.KnownHostFingerprint = fingerprint
+	f.sshHosts[name] = h
+	return h, nil
 }
 
 func (f *fakeBridge) callCount(method string) int {

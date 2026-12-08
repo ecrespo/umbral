@@ -209,6 +209,9 @@ const fromKey = "\x00from"
 
 // cmdTree runs one command of a tree family: `umb <family> <subcommand> [args] [flags]`.
 func cmdTree(ctx context.Context, family string, args []string, stdout, stderr *printer) int {
+	if family == famWorkspace && len(args) > 0 && args[0] == "context" {
+		return cmdWorkspaceContext(ctx, args[1:], stdout, stderr)
+	}
 	commands := treeFamilies()[family]
 	if len(args) == 0 {
 		stderr.printf("umb %s: expected a subcommand\n\n", family)
@@ -417,12 +420,12 @@ func printObject(out *printer, kind string, obj map[string]any) {
 	if kind == "root_pane" {
 		kind = famPane
 	}
-	line := fmt.Sprintf("%-9s %s", kind, str(obj["id"]))
+	line := fmt.Sprintf("%-9s %s", printable(kind), printable(str(obj["id"])))
 	if label := str(obj[keyLabel]); label != "" {
-		line += "  " + label
+		line += "  " + printable(label)
 	}
 	if cwd := str(obj["cwd"]); cwd != "" {
-		line += "  " + cwd
+		line += "  " + printable(cwd)
 	}
 	out.println(line)
 }

@@ -29,6 +29,45 @@ func ReadBundle(path string) (domain.Bundle, error) {
 	return b.Finish()
 }
 
+// ReadBundleFS validates and loads a skill bundle rooted at root inside an fs.FS
+// (such as an embed.FS of first-party built-in skills, REQ-SKL-008, REQ-SKL-010)
+// through the exact same BundleBuilder rules as ReadBundle.
+func ReadBundleFS(fsys fs.FS, root string) (domain.Bundle, error) {
+	if fsys == nil {
+		return domain.Bundle{}, fmt.Errorf("%w: filesystem is nil", domain.ErrSkillValidation)
+	}
+	sub, err := fs.Sub(fsys, root)
+	if err != nil {
+		return domain.Bundle{}, fmt.Errorf("%w: %s: %w", domain.ErrSkillValidation, root, err)
+	}
+	b := domain.NewBundleBuilder()
+	err = fs.WalkDir(sub, ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("%w: %s: %w", domain.ErrSkillValidation, p, walkErr)
+		}
+		if p == "." {
+			return nil
+		}
+		switch t := d.Type(); {
+		case t.IsDir():
+			return b.AddDir(p)
+		case t.IsRegular():
+			f, err := sub.Open(p)
+			if err != nil {
+				return fmt.Errorf("%w: entry %q: %w", domain.ErrSkillValidation, p, err)
+			}
+			defer func() { _ = f.Close() }()
+			return b.AddFile(p, f)
+		default:
+			return fmt.Errorf("%w: entry %q: only regular files and directories are allowed, not %v", domain.ErrSkillValidation, p, t)
+		}
+	})
+	if err != nil {
+		return domain.Bundle{}, err
+	}
+	return b.Finish()
+}
+
 // ReadFiles checks the bundle at path as ReadBundle does, with root in place of SKILL.md, and
 // returns its files: a plugin's bundle is read this way (delta `2026-10-plugins`, decision 1).
 func ReadFiles(path, root string) (map[string][]byte, error) {

@@ -18,6 +18,7 @@ import (
 
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/tools/domain"
+	"github.com/ecrespo/umbral/internal/tools/ports"
 )
 
 // Limits on what a search returns, so one call cannot fill a model's context.
@@ -39,7 +40,9 @@ func readOnlyAction(env domain.Env, tool, path string) secdomain.Action {
 }
 
 // grepTool is grep: a regular expression over the text files under a directory.
-type grepTool struct{}
+type grepTool struct {
+	remote ports.TargetExecutor
+}
 
 type grepInput struct {
 	Pattern    string `json:"pattern"`
@@ -77,10 +80,28 @@ func (grepTool) Summary(input json.RawMessage) string {
 	return "grep " + in.Pattern
 }
 
-func (grepTool) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
+func (g grepTool) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in grepInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
+	}
+	if env.IsRemote() {
+		if g.remote == nil {
+			return domain.Result{}, errors.New("grep: remote SSH target executor is not configured")
+		}
+		outStr, err := g.remote.Grep(ctx, env.ExecutionTarget, env.Cwd, in.Pattern, in.Path, maxMatches)
+		if err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		var lines []string
+		for _, l := range strings.Split(strings.TrimRight(outStr, "\n"), "\n") {
+			if l != "" {
+				lines = append(lines, l)
+			}
+		}
+		res := listing("grep "+in.Pattern, lines, len(lines) >= maxMatches, "matches")
+		res.Tainted = true
+		return res, nil
 	}
 	expr := in.Pattern
 	if in.IgnoreCase {
@@ -245,7 +266,9 @@ func listing(summary string, lines []string, cut bool, what string) domain.Resul
 }
 
 // globTool is glob: the files under a directory whose relative path matches a pattern.
-type globTool struct{}
+type globTool struct {
+	remote ports.TargetExecutor
+}
 
 type globInput struct {
 	Pattern string `json:"pattern"`
@@ -278,10 +301,23 @@ func (globTool) Summary(input json.RawMessage) string {
 	return "glob " + in.Pattern
 }
 
-func (globTool) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
+func (g globTool) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in globInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
+	}
+	if env.IsRemote() {
+		if g.remote == nil {
+			return domain.Result{}, errors.New("glob: remote SSH target executor is not configured")
+		}
+		out, err := g.remote.Glob(ctx, env.ExecutionTarget, resolve(env, in.Path), in.Pattern, maxEntries)
+		if err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		sort.Strings(out)
+		res := listing("glob "+in.Pattern, out, len(out) >= maxEntries, "files")
+		res.Tainted = true
+		return res, nil
 	}
 	if _, err := path.Match(strings.ReplaceAll(in.Pattern, "**", "*"), ""); err != nil {
 		return domain.Result{}, fmt.Errorf("%w: pattern: %w", domain.ErrInvalidInput, err)
@@ -302,7 +338,9 @@ func (globTool) Run(ctx context.Context, env domain.Env, input json.RawMessage) 
 }
 
 // listDir is list_dir: one directory's entries, directories marked with a trailing slash.
-type listDir struct{}
+type listDir struct {
+	remote ports.TargetExecutor
+}
 
 type listInput struct {
 	Path string `json:"path"`
@@ -333,10 +371,30 @@ func (listDir) Summary(input json.RawMessage) string {
 	return "list " + in.Path
 }
 
-func (listDir) Run(_ context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
+func (l listDir) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in listInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
+	}
+	if env.IsRemote() {
+		if l.remote == nil {
+			return domain.Result{}, errors.New("list_dir: remote SSH target executor is not configured")
+		}
+		entries, err := l.remote.ListDir(ctx, env.ExecutionTarget, resolve(env, in.Path), maxEntries)
+		if err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		out := make([]string, 0, len(entries))
+		for _, e := range entries {
+			name := e.Name
+			if e.IsDir {
+				name += "/"
+			}
+			out = append(out, name)
+		}
+		res := listing("list "+in.Path, out, len(entries) >= maxEntries, "entries")
+		res.Tainted = true
+		return res, nil
 	}
 	entries, err := os.ReadDir(resolve(env, in.Path))
 	if err != nil {

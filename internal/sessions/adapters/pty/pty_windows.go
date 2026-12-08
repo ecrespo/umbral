@@ -90,6 +90,11 @@ func jobFor(pid int) (windows.Handle, error) {
 	if err != nil {
 		return 0, fmt.Errorf("pty: create a job object: %w", err)
 	}
+	// Prevent child processes spawned under ConPTY from inheriting the Job Object handle (REQ-SEC-036).
+	if err := windows.SetHandleInformation(job, windows.HANDLE_FLAG_INHERIT, 0); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0, fmt.Errorf("pty: clear handle inheritance on job object: %w", err)
+	}
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
 		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
 			LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,

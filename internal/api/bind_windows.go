@@ -48,14 +48,20 @@ const flushWithin = time.Second
 type flushingListener struct{ net.Listener }
 
 func (l flushingListener) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if err := config.VerifyPipeClient(c); err != nil {
+			_ = c.Close()
+			continue
+		}
+		if p, ok := c.(winio.PipeConn); ok {
+			return &flushingConn{PipeConn: p}, nil
+		}
+		return c, nil
 	}
-	if p, ok := c.(winio.PipeConn); ok {
-		return &flushingConn{PipeConn: p}, nil
-	}
-	return c, nil
 }
 
 // flushingConn closes without blocking its caller: the flush, bounded by flushWithin so a
@@ -85,13 +91,13 @@ func (c *flushingConn) Close() error {
 }
 
 // ownerOnlySDDL grants generic access to the current user's SID and nobody else, with the DACL
-// protected from inheritance.
+// protected from inheritance (REQ-SEC-036).
 func ownerOnlySDDL() (string, error) {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return "", fmt.Errorf("api: read the current user: %w", err)
 	}
-	return "D:P(A;;GA;;;" + u.User.Sid.String() + ")", nil
+	return config.OwnerOnlyPipeSDDL(u.User.Sid.String())
 }
 
 // Fd is the pipe's handle, which peerPID reads the client's pid from.

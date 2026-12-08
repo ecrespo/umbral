@@ -16,7 +16,9 @@ import (
 	"github.com/ecrespo/umbral/internal/api"
 	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/sandbox/adapters/landlock"
+	"github.com/ecrespo/umbral/internal/sandbox/adapters/qemu"
 	"github.com/ecrespo/umbral/internal/sandbox/adapters/seatbelt"
+	"github.com/ecrespo/umbral/internal/sandbox/adapters/winjob"
 	sandboxdomain "github.com/ecrespo/umbral/internal/sandbox/domain"
 	sandboxports "github.com/ecrespo/umbral/internal/sandbox/ports"
 )
@@ -29,26 +31,58 @@ const exitSandbox = 126
 // binary confining itself and becoming the command (delta `2026-11-sandbox-linux`, decision
 // 2). It reports whether args were the helper's, and then never returns on success.
 func sandboxHelper(args []string, stderr io.Writer) (code int, isHelper bool) {
-	if len(args) == 0 || args[0] != landlock.HelperFlag {
+	if len(args) == 0 {
 		return 0, false
 	}
-	if len(args) < 4 || args[2] != "--" {
-		_, _ = fmt.Fprintln(stderr, "umbrald: usage: umbrald "+landlock.HelperFlag+" PROFILE -- COMMAND [ARG...]")
-		return exitUsage, true
+	switch args[0] {
+	case landlock.HelperFlag:
+		if len(args) < 4 || args[2] != "--" {
+			_, _ = fmt.Fprintln(stderr, "umbrald: usage: umbrald "+landlock.HelperFlag+" PROFILE -- COMMAND [ARG...]")
+			return exitUsage, true
+		}
+		err := landlock.Exec(args[1], args[3:])
+		_, _ = fmt.Fprintln(stderr, "umbrald:", err)
+		return exitSandbox, true
+	case winjob.HelperFlag:
+		if len(args) < 4 || args[2] != "--" {
+			_, _ = fmt.Fprintln(stderr, "umbrald: usage: umbrald "+winjob.HelperFlag+" PROFILE -- COMMAND [ARG...]")
+			return exitUsage, true
+		}
+		err := winjob.Exec(args[1], args[3:])
+		_, _ = fmt.Fprintln(stderr, "umbrald:", err)
+		return exitSandbox, true
+	default:
+		return 0, false
 	}
-	err := landlock.Exec(args[1], args[3:])
-	_, _ = fmt.Fprintln(stderr, "umbrald:", err)
-	return exitSandbox, true
 }
 
 // platformSandbox is this system's adapter of the sandbox port: `sandbox-exec` on macOS
-// (T-HRD-16), which needs no helper, and Landlock everywhere else, where it enforces on Linux
-// and says `unsupported_os` on the rest.
+// (T-HRD-16), Windows Job Object confinement on Windows (T-SBX-02), and Landlock on Linux
+// (T-HRD-15).
 func platformSandbox(helper string) sandboxports.Sandbox {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return seatbelt.New()
+	case "windows":
+		return winjob.New(helper)
+	default:
+		return landlock.New(helper)
 	}
-	return landlock.New(helper)
+}
+
+// newQEMUSandbox builds the optional cross-OS QEMU MicroVM runner from `[sandbox.qemu]`
+// (REQ-SBX-013, DD-027). When guest images or QEMU are not configured, Available() is false
+// and `sandbox_run` with `isolation="vm"` fails closed.
+func newQEMUSandbox(cfg config.SandboxQEMU, protected []string) *qemu.Runner {
+	return qemu.New(qemu.Config{
+		Binary:    cfg.Binary,
+		Kernel:    cfg.Kernel,
+		Initrd:    cfg.Initrd,
+		Accel:     cfg.Accel,
+		MemoryMB:  cfg.MemoryMB,
+		CPUs:      cfg.CPUs,
+		Protected: protected,
+	})
 }
 
 // offSandbox is `[sandbox] mode = "off"`: nothing is confined, and the status says the user

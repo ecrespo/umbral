@@ -93,16 +93,28 @@ func New(cfg Config) (*Service, error) {
 
 var _ ports.Workspaces = (*Service)(nil)
 
-// label fills a pane's DetectedAgent from what detection last found in its live session. The
-// label is the daemon's memory, never stored, so every pane the service answers or announces
-// passes through here.
+type liveCWDReader interface {
+	LiveCWD(sessionID string) (string, bool)
+}
+
+// label fills a pane's DetectedAgent from what detection last found in its live session,
+// and refreshes CWD from the live shell process when supported (DD-024). Both are runtime
+// observations, never written over a stored layout, so every pane the service answers passes
+// through here.
 func (s *Service) label(p domain.Pane) domain.Pane {
 	p.DetectedAgent = nil
-	if s.labels == nil || p.SessionID == "" || p.ClosedAt != nil {
+	if p.SessionID == "" || p.ClosedAt != nil {
 		return p
 	}
-	if a, ok := s.labels.AgentLabel(p.SessionID); ok {
-		p.DetectedAgent = &a
+	if s.labels != nil {
+		if a, ok := s.labels.AgentLabel(p.SessionID); ok {
+			p.DetectedAgent = &a
+		}
+	}
+	if reader, ok := s.terminals.(liveCWDReader); ok {
+		if cwd, ok := reader.LiveCWD(p.SessionID); ok && cwd != "" {
+			p.CWD = cwd
+		}
 	}
 	return p
 }

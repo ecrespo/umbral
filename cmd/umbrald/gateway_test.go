@@ -432,7 +432,15 @@ func TestPresetsGetTheOpenAICompatAdapter_REQ_LLM_007(t *testing.T) {
 		}
 	}
 
-	models, err := config.LoadModels(filepath.Join("..", "..", "examples", "models.toml"))
+	rawExample, err := os.ReadFile(filepath.Join("..", "..", "examples", "models.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exampleCopy := filepath.Join(t.TempDir(), "models.toml")
+	if err := os.WriteFile(exampleCopy, rawExample, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	models, err := config.LoadModels(exampleCopy)
 	if err != nil {
 		t.Fatal(err)
 	}

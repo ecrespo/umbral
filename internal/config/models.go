@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -195,7 +194,7 @@ func LoadModels(path string) (Models, error) {
 		Classes: map[string][]string{},
 	}
 
-	raw, err := os.ReadFile(path) // #nosec G304 -- the daemon's own configuration location
+	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return models, nil
 	}

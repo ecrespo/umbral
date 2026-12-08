@@ -73,6 +73,9 @@ func handleAgentExplain(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if p.PaneID == "" {
 		return nil, ValidationError("pane_id is required", ErrorField{Field: "pane_id", Issue: requiredTag})
 	}
+	if err := c.allowAgentPane(p.PaneID); err != nil {
+		return nil, err
+	}
 	ex, err := svc.Explain(ctx, p.PaneID)
 	if err != nil {
 		return nil, err

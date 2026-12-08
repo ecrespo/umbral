@@ -6,9 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	agentsdomain "github.com/ecrespo/umbral/internal/agents/domain"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
+	"github.com/ecrespo/umbral/internal/config"
+	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	wtdomain "github.com/ecrespo/umbral/internal/worktrees/domain"
 
@@ -50,9 +56,10 @@ type Thread struct {
 	// Umbral's own thread while it is in `full-auto`: `confined` or `unconfined`. Null for
 	// Umbral's own thread in any other mode, which the sandbox does not cover (REQ-SBX-003,
 	// REQ-SBX-006).
-	Sandbox        *string                 `json:"sandbox"`
-	ParentThreadID *string                 `json:"parent_thread_id,omitempty"`
-	Plan           []agentsdomain.PlanStep `json:"plan,omitempty"`
+	Sandbox         *string                 `json:"sandbox"`
+	ParentThreadID  *string                 `json:"parent_thread_id,omitempty"`
+	Plan            []agentsdomain.PlanStep `json:"plan,omitempty"`
+	ExecutionTarget string                  `json:"execution_target,omitempty"`
 }
 
 // The values of a Thread's `sandbox`.
@@ -86,6 +93,7 @@ func toWireThread(t agentsdomain.Thread) Thread {
 		WorkspaceID: emptyAsNull(t.WorkspaceID), WorktreeID: emptyAsNull(t.WorktreeID),
 		Agent: emptyAsNull(t.Agent), EgressVisibility: t.WireEgress(),
 		ParentThreadID: emptyAsNull(t.ParentThreadID), Plan: t.Plan,
+		ExecutionTarget: t.EffectiveExecutionTarget(),
 	}
 }
 
@@ -359,6 +367,8 @@ type createThreadParams struct {
 	Worktree  bool   `json:"worktree" api:"optional"`
 	// Agent hosts the thread in an `[[acp.agents]]` entry (REQ-ACP-001).
 	Agent string `json:"agent" api:"optional"`
+	// ExecutionTarget selects where agent tools execute ("local" or "ssh:<name>", DD-032).
+	ExecutionTarget string `json:"execution_target" api:"optional"`
 }
 
 func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -370,7 +380,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if err := decode(raw, &p, "thread.create"); err != nil {
 		return nil, err
 	}
-	if p.CWD == "" {
+	if p.CWD == "" && !strings.HasPrefix(p.ExecutionTarget, "ssh:") {
 		return nil, ValidationError("cwd is required", ErrorField{Field: "cwd", Issue: requiredTag})
 	}
 	if p.Worktree && !hasWorktrees(c.server.cfg) {
@@ -385,6 +395,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		Mode: secdomain.Mode(p.Mode), Model: p.Model, ModelClass: p.ModelClass, Cwd: p.CWD, Title: p.Title,
 		Ephemeral: p.Ephemeral, MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens,
 		Workspace: p.Workspace, Worktree: p.Worktree, Agent: p.Agent,
+		ExecutionTarget: p.ExecutionTarget,
 	})
 	if err != nil {
 		return nil, err
@@ -470,8 +481,15 @@ type sendAttachment struct {
 	Truncated bool    `json:"truncated" api:"optional"`
 }
 
-// kindStdin is the one attachment kind that carries its data (REQ-CLI-001).
-const kindStdin = "stdin"
+// kindStdin and kindImage are the attachment kinds that may carry inline data_b64.
+const (
+	kindStdin = "stdin"
+	kindImage = "image"
+
+	issueUnsupported = "unsupported"
+	issueTooLarge    = "too_large"
+	issueInvalid     = "invalid"
+)
 
 type sendParams struct {
 	ThreadID    string           `json:"thread_id"`
@@ -521,15 +539,25 @@ func handleThreadSend(ctx context.Context, c *conn, raw json.RawMessage) (any, e
 			return nil, err
 		}
 	}
-	refs, err := sendAttachments(p.Attachments)
+	fromAgent := c.fromAgent()
+	refs, err := sendAttachments(p.Attachments, fromAgent)
 	if err != nil {
 		if wait != nil {
 			wait.Close()
 		}
 		return nil, err
 	}
+	if fromAgent && len(refs) > 0 {
+		if err := validateAgentAttachments(ctx, svc, p.ThreadID, refs); err != nil {
+			if wait != nil {
+				wait.Close()
+			}
+			return nil, err
+		}
+	}
 	res, err := svc.Send(ctx, agentsports.SendParams{
-		ThreadID: p.ThreadID, Text: p.Text, Attachments: refs, ClientMsgID: p.ClientMsgID, RejectBlocked: wait != nil,
+		ThreadID: p.ThreadID, Text: p.Text, Attachments: refs, ClientMsgID: p.ClientMsgID,
+		RejectBlocked: wait != nil, Tainted: fromAgent && len(refs) > 0,
 	})
 	if err != nil {
 		if wait != nil {
@@ -553,18 +581,75 @@ func handleThreadSend(ctx context.Context, c *conn, raw json.RawMessage) (any, e
 	}), nil
 }
 
+// Strict attachment bounds for agent-terminal peers (REQ-SEC-031).
+const (
+	maxAgentAttachments = 8
+	maxAgentStdinBytes  = 64 << 10
+)
+
 // sendAttachments checks thread.send's attachments and decodes a `stdin` one's data. A
 // `stdin` attachment carries `data_b64` and nothing else, at most MaxStdinBytes of it once
-// decoded, and comes once per message; every other kind carries a `ref` and nothing else.
-func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
+// decoded (or maxAgentStdinBytes from an agent-terminal peer), and comes once per message;
+// every other kind carries a `ref` and nothing else.
+func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.AttachmentRef, error) {
+	if fromAgent && len(in) > maxAgentAttachments {
+		return nil, ValidationError(fmt.Sprintf("an agent terminal may attach at most %d items", maxAgentAttachments),
+			ErrorField{Field: "attachments", Issue: "too_many"})
+	}
+	stdinLimit := agentsports.MaxStdinBytes
+	if fromAgent {
+		stdinLimit = maxAgentStdinBytes
+	}
 	refs := make([]agentsports.AttachmentRef, 0, len(in))
 	stdin := false
+	imageCount := 0
+	var imageTotalBytes int64
 	for i, a := range in {
 		field := fmt.Sprintf("attachments[%d]", i)
+		if a.Kind == kindImage {
+			imageCount++
+			if imageCount > ctxdomain.MaxTurnImages {
+				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d images", ctxdomain.MaxTurnImages),
+					ErrorField{Field: field, Issue: "too_many"})
+			}
+			if a.Truncated {
+				return nil, ValidationError("an image attachment cannot be truncated", ErrorField{Field: field, Issue: issueUnsupported})
+			}
+			if a.DataB64 != nil {
+				if base64.StdEncoding.DecodedLen(len(*a.DataB64)) > ctxdomain.MaxImageBytes+2 {
+					return nil, ValidationError(fmt.Sprintf("image is over %d bytes", ctxdomain.MaxImageBytes),
+						ErrorField{Field: field, Issue: issueTooLarge})
+				}
+				data, err := base64.StdEncoding.DecodeString(*a.DataB64)
+				if err != nil {
+					return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
+				}
+				mime, err := ctxdomain.SniffImageMIME(data)
+				if err != nil {
+					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: "unsupported_image"})
+				}
+				imageTotalBytes += int64(len(data))
+				if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
+					return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+						ErrorField{Field: field, Issue: issueTooLarge})
+				}
+				refLabel := a.Ref
+				if refLabel == "" {
+					refLabel = "image"
+				}
+				refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: refLabel, Data: data, MimeType: mime})
+				continue
+			}
+			if a.Ref == "" {
+				return nil, ValidationError("an image attachment needs ref or data_b64", ErrorField{Field: field, Issue: issueUnsupported})
+			}
+			refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: a.Ref})
+			continue
+		}
 		if a.Kind != kindStdin {
 			if a.DataB64 != nil || a.Truncated || a.Ref == "" {
-				return nil, ValidationError("only a stdin attachment carries data; any other needs a ref",
-					ErrorField{Field: field, Issue: "unsupported"})
+				return nil, ValidationError("only stdin and image attachments carry data; any other needs a ref",
+					ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
 			continue
@@ -573,17 +658,17 @@ func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
 		case stdin:
 			return nil, ValidationError("a message has at most one stdin attachment", ErrorField{Field: field, Issue: "duplicate"})
 		case a.DataB64 == nil || a.Ref != "":
-			return nil, ValidationError("a stdin attachment carries data_b64 and no ref", ErrorField{Field: field, Issue: "unsupported"})
-		case base64.StdEncoding.DecodedLen(len(*a.DataB64)) > agentsports.MaxStdinBytes+2:
+			return nil, ValidationError("a stdin attachment carries data_b64 and no ref", ErrorField{Field: field, Issue: issueUnsupported})
+		case base64.StdEncoding.DecodedLen(len(*a.DataB64)) > stdinLimit+2:
 			// Refused before decoding: a frame can hold 64 MiB.
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", agentsports.MaxStdinBytes), ErrorField{Field: field, Issue: "too_large"})
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: issueTooLarge})
 		}
 		data, err := base64.StdEncoding.DecodeString(*a.DataB64)
 		if err != nil {
-			return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: "invalid"})
+			return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
 		}
-		if len(data) > agentsports.MaxStdinBytes {
-			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", agentsports.MaxStdinBytes), ErrorField{Field: field, Issue: "too_large"})
+		if len(data) > stdinLimit {
+			return nil, ValidationError(fmt.Sprintf("stdin is over %d bytes", stdinLimit), ErrorField{Field: field, Issue: issueTooLarge})
 		}
 		if data == nil {
 			data = []byte{}
@@ -592,6 +677,104 @@ func sendAttachments(in []sendAttachment) ([]agentsports.AttachmentRef, error) {
 		refs = append(refs, agentsports.AttachmentRef{Kind: kindStdin, Data: data, Truncated: a.Truncated})
 	}
 	return refs, nil
+}
+
+// validateAgentAttachments enforces REQ-SEC-031: file and directory attachments submitted by
+// an agent-terminal peer must resolve inside the thread's CWD and must never target Umbral
+// state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
+func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, threadID string, refs []agentsports.AttachmentRef) error {
+	needsFS := false
+	for _, r := range refs {
+		if r.Kind == "file" || r.Kind == "dir" || (r.Kind == kindImage && len(r.Data) == 0) {
+			needsFS = true
+			break
+		}
+	}
+	if !needsFS {
+		return nil
+	}
+	th, err := svc.Get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if th.Cwd == "" {
+		return fmt.Errorf("%w: thread has no cwd for agent attachment scope", ErrPermissionDenied)
+	}
+	realCWD := resolveAboveSymlinks(th.Cwd)
+	protected := agentProtectedAttachmentDirs()
+	for _, r := range refs {
+		if r.Kind != "file" && r.Kind != "dir" && (r.Kind != kindImage || len(r.Data) > 0) {
+			continue
+		}
+		if strings.ContainsRune(r.Ref, '\x00') {
+			return ValidationError("attachment ref contains NUL byte", ErrorField{Field: "attachments", Issue: "nul_byte"})
+		}
+		candidate := r.Ref
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(th.Cwd, candidate)
+		}
+		resolved := resolveAboveSymlinks(candidate)
+		if !isPathWithin(realCWD, resolved) {
+			return fmt.Errorf("%w: agent attachment %q escapes thread cwd", ErrPermissionDenied, r.Ref)
+		}
+		for _, dir := range protected {
+			if isPathWithin(dir, resolved) {
+				return fmt.Errorf("%w: agent attachment %q targets protected state or credentials", ErrPermissionDenied, r.Ref)
+			}
+		}
+	}
+	return nil
+}
+
+func agentProtectedAttachmentDirs() []string {
+	var raw []string
+	if d, err := config.Dir(); err == nil && d != "" {
+		raw = append(raw, d)
+	}
+	if d, err := config.RuntimeDir(); err == nil && d != "" {
+		raw = append(raw, d)
+	}
+	if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" {
+		raw = append(raw, filepath.Join(xdgData, "umbral"))
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		raw = append(raw, filepath.Join(home, ".local", "share", "umbral"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		raw = append(raw, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg"))
+	}
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, resolveAboveSymlinks(p))
+	}
+	return out
+}
+
+func resolveAboveSymlinks(path string) string {
+	path = filepath.Clean(path)
+	var rest []string
+	for d := path; ; {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(append([]string{real}, rest...)...)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return path
+		}
+		rest = append([]string{filepath.Base(d)}, rest...)
+		d = parent
+	}
+}
+
+func isPathWithin(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+	r, t := filepath.Clean(root), filepath.Clean(target)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		r, t = strings.ToLower(r), strings.ToLower(t)
+	}
+	rel, err := filepath.Rel(r, t)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 type getThreadParams struct {

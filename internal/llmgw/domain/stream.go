@@ -25,11 +25,19 @@ type ToolCall struct {
 	ThoughtSignature string
 }
 
+// ImagePart is one validated raster image attached to a user message (REQ-CTX-007, REQ-LLM-011).
+type ImagePart struct {
+	Filename  string
+	MediaType string
+	Data      []byte
+}
+
 // Message is one turn of the conversation sent to a model. A tool message carries the result
 // of ToolCallID in Text; an assistant message may carry the tool calls it made.
 type Message struct {
 	Role       Role
 	Text       string
+	Images     []ImagePart
 	ToolCalls  []ToolCall
 	ToolCallID string
 	// ToolName is the tool a tool message answers; Ollama matches results by name.

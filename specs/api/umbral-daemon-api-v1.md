@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `config.reload`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -161,7 +161,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
 `mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
-`config.reload`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
+`config.reload`, `config.rollback`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
 `auth.oauth.cancel`, `auth.logout`, `auth.status`, `provider.test`,
 `trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
 `eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
@@ -170,8 +170,10 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `background.submit`, `background.list`, `background.get`, `background.pause`, `background.resume`, `background.cancel`,
 `session.input`, `thread.take_over`, `thread.hand_back` (REQ-FTU-002: an agent must not hand its
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
-`tab.create`, `workspace.create` and `layout.apply` — since its command, shell or environment
-(`BASH_ENV`, say) would run outside the agent's terminal. Reads stay open.
+`tab.create`, `workspace.create`, `layout.apply`, and the workspace-context mutation methods
+`workspace.context.add`, `workspace.context.remove`, `workspace.context.clear`,
+`workspace.context.set_write_approved` (REQ-WS-010) — since its command, shell, environment
+(`BASH_ENV`, say), or attached write root would escape the agent's terminal. Reads stay open.
 
 - This holds in every mode: an `umb skill install`, `umb mcp add` or `umb worktree merge` the
   user approved in an agent's turn now fails there, and the user runs it in their own pane.
@@ -550,7 +552,8 @@ method and the ordering that produced it, so one handed to a different method is
 ```
 - `name`: 1–64 of `[a-z0-9-]`, not starting with `-`; unique, and how methods address a skill
 - `version`: `null` when the front matter has none
-- `source`: the path it was installed from, for display only — the stored copy is what is used
+- `origin` (optional): `"builtin"` for compile-time embedded first-party Umbral base skills or `"user"` for locally installed bundles (DD-030)
+- `source`: the path it was installed from (or `"builtin:umbral"`), for display only — the stored or embedded copy is what is used
 - `sha256`: the bundle's digest (§5.42)
 
 ### Plugin
@@ -1875,6 +1878,58 @@ confinement is actively enforcing (`REQ-BKG-003`).
 
 `background.cancel` params: `{id}`. **Result:** `{job}`.
 
+### 5.53 `usage.summary` — REQ-OBS-006
+
+Aggregates token usage and cost recorded in the SQLite `usage` table over a time window (`today`, `7d`, `30d`, or `all`; default `30d`), grouped by `provider` and by `(provider, model_id)` (capability `usage`, delta `2026-12-ux-usage-themes-i18n`). Read-only; every client kind (`tui`, `desktop`, `cli`) may call it (§2).
+
+`usage.summary` params: `{period?}` where `period` is `"today"`, `"7d"`, `"30d"`, or `"all"`.
+**Result:** `{period, since_ms, total: UsageTotals, by_provider: [ProviderUsage], by_model: [ModelUsage]}` where `UsageTotals` has `{calls, ok_calls, error_calls, in_tokens, out_tokens, cost_micro_usd}`, `ProviderUsage` adds `{provider}`, and `ModelUsage` adds `{provider, model_id}`.
+
+### 5.54 `config.history`, `config.diff`, `config.snapshot`, `config.rollback` — REQ-CFG-001, REQ-CFG-002
+
+Strictly local Git versioning of allowlisted Umbral configuration files (`config.toml`, `models.toml`, `rules/*.toml`, `agents/*.toml`) inside `$XDG_CONFIG_HOME/umbral` via `go-git/v5` (zero remotes, zero network/push, zero secrets via redactor; delta `2026-12-config-git-and-ondemand-sandbox`). `cli`, `tui`, and `desktop` may call all four methods; `config.rollback` is `userOnly` (§2).
+
+- `config.history` params: `{limit?}` (default 20, max 200). **Result:** `{revisions: [{hash, short_hash, message, author, timestamp_ms, files}]}`.
+- `config.diff` params: `{from?, to?}` (commit hashes; defaults to previous commit vs current working tree or `HEAD`). **Result:** `{from, to, diff}`.
+- `config.snapshot` params: `{message?}`. **Result:** `{revision, created}` where `created` is `false` if there were no allowlisted config changes since `HEAD`.
+- `config.rollback` params: `{revision}` (`userOnly`, commit hash). Restores allowlisted files from `revision` atomically after validation, records a local rollback snapshot commit, and reloads live configuration. **Result:** `{revision, rolled_back_to, config: ConfigView}`.
+
+### 5.55 `workspace.context.list`, `workspace.context.add`, `workspace.context.remove`, `workspace.context.clear`, `workspace.context.set_write_approved` — REQ-WS-009, REQ-WS-010
+
+Manages multi-root folders, files, and images persisted on a workspace (`workspace_context` table, delta `2026-12-multi-root-workspaces-and-multimodal-context`). `cli`, `tui`, and `desktop` may call all five methods; the four mutating methods (`add`, `remove`, `clear`, `set_write_approved`) are `userOnly` (§2).
+
+A newly added `folder` defaults to `write_approved: false` (read-only) so the user explicitly approves write permission 1-by-1 via `workspace.context.set_write_approved` (or by passing `write_approved: true` only after an interactive confirmation prompt). Paths are canonicalized and validated against protected system directories (`/`, Umbral config/data/runtime, `~/.ssh`, `~/.gnupg`); files and images are checked for existence and size/MIME constraints.
+
+- `workspace.context.list` params: `{workspace_id}`. **Result:** `{items: [WorkspaceContextItem]}` where `WorkspaceContextItem` has `{id, workspace_id, kind, path, label, mime_type?, size_bytes, write_approved, created_at}` and `kind` is `"folder"`, `"file"`, or `"image"`.
+- `workspace.context.add` params: `{workspace_id, kind, path, label?, write_approved?}` (`userOnly`). **Result:** `{item: WorkspaceContextItem}`. Emits `workspace.context_changed`.
+- `workspace.context.remove` params: `{workspace_id, id}` (`userOnly`). **Result:** `{removed: bool}`. Emits `workspace.context_changed`.
+- `workspace.context.clear` params: `{workspace_id, kind?}` (`userOnly`). **Result:** `{removed_count: int}`. Emits `workspace.context_changed`.
+- `workspace.context.set_write_approved` params: `{workspace_id, id, write_approved}` (`userOnly`, valid only for `kind == "folder"`). **Result:** `{item: WorkspaceContextItem}`. Emits `workspace.context_changed`.
+
+### 5.56 `recording.start`, `recording.stop`, `recording.pause`, `recording.resume`, `recording.list`, `recording.get`, `recording.export`, `recording.delete` — REQ-REC-001, REQ-REC-002, REQ-REC-003, REQ-REC-005
+
+Controls synchronized terminal (asciicast v2 `.cast`) and agent (`.agent.jsonl`) session recordings (`recordings` table, migration `0018`, delta `2026-12-session-recording`). `cli`, `tui`, and `desktop` may call all eight methods; the six mutating/export methods (`start`, `stop`, `pause`, `resume`, `export`, `delete`) are `userOnly` (§2).
+
+- `recording.start` params: `{kind?, session_id?, thread_id?, workspace_id?, title?, cols?, rows?, capture_input?}` (`userOnly`; `kind` defaults to `"combined"` when both `session_id` and `thread_id` are set, else `"terminal"` or `"agent"`; `capture_input` defaults to `false`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.stop` params: `{recording_id}` (`userOnly`). Flushes buffers and finalizes duration. **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.pause` params: `{recording_id}` (`userOnly`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.resume` params: `{recording_id}` (`userOnly`). **Result:** `{recording: Recording}`. Emits `recording.state_changed`.
+- `recording.list` params: `{state?, session_id?, thread_id?, limit?}`. **Result:** `{items: [Recording]}`.
+- `recording.get` params: `{recording_id}`. **Result:** `{recording: Recording}`.
+- `recording.export` params: `{recording_id, format, output_path?}` (`userOnly`; `format` is `"cast"`, `"markdown"`, `"jsonl"`, or `"bundle"`). Redacts content on export; returns inline `content` for text formats when `output_path` is empty, or writes atomically to `output_path` and returns `output_path`, `bytes`, and `sha256`. **Result:** `{recording_id, format, output_path?, content?, bytes, sha256}`.
+- `recording.delete` params: `{recording_id}` (`userOnly`). Removes the DB row and on-disk `.cast`/`.agent.jsonl` files. **Result:** `{deleted: bool}`. Emits `recording.state_changed`.
+
+### 5.57 `ssh.host.list`, `ssh.host.discover`, `ssh.host.add`, `ssh.host.remove`, `ssh.host.test`, `ssh.host.trust_fingerprint` — REQ-RMT-004, REQ-RMT-005, REQ-RMT-006, REQ-RMT-007, REQ-RMT-008, REQ-RMT-009
+
+Manages direct SSH execution targets (`ssh_hosts` table, migration `0019`, delta `2026-12-execution-target-and-ssh-agent`). `cli`, `tui`, and `desktop` may call all six methods; the four mutating/network-probing methods (`add`, `remove`, `test`, `trust_fingerprint`) are `userOnly` (§2). `thread.create` (§5.19) and `session.create` (§5.3) also accept an optional `execution_target` (`"local"` default, or `"ssh:<name>"`), persisted on the thread/session; enabling `full-auto` on an `ssh:<name>` thread is refused with `VALIDATION_ERROR` (REQ-RMT-007).
+
+- `ssh.host.list` params: `{}`. **Result:** `{hosts: [SSHHost]}`.
+- `ssh.host.discover` params: `{}`. Reads `~/.ssh/config` read-only and returns candidate hosts not yet imported or matching existing entries. **Result:** `{hosts: [SSHHost]}`.
+- `ssh.host.add` params: `{name, hostname, port?, username?, identity_file?, remote_cwd?, mode?}` (`userOnly`; validates name/hostname/port/username/cwd strictly and rejects passwords). **Result:** `{host: SSHHost}`. Emits `ssh.host_state_changed`.
+- `ssh.host.remove` params: `{name}` (`userOnly`). Closes any pooled connection and removes the host row. **Result:** `{removed: bool}`. Emits `ssh.host_state_changed`.
+- `ssh.host.test` params: `{name}` (`userOnly`). Performs an authenticated SSH handshake verifying `known_hosts`; returns `{ok, fingerprint, unknown_host_key?, host_key_mismatch?, message}` so clients can prompt explicit SHA-256 TOFU confirmation when `unknown_host_key` is true. **Result:** `{name, ok, fingerprint?, unknown_host_key?, host_key_mismatch?, message}`. Emits `ssh.host_state_changed`.
+- `ssh.host.trust_fingerprint` params: `{name, fingerprint}` (`userOnly`). Verifies the presented SHA-256 host key matches `fingerprint` (explicit user TOFU confirmation), persists it to `known_hosts` and `ssh_hosts.known_host_fingerprint`. **Result:** `{host: SSHHost}`. Emits `ssh.host_state_changed`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1898,6 +1953,9 @@ confinement is actively enforcing (`REQ-BKG-003`).
 | `mcp.server_state` | `{name, state, last_error}` | REQ-MCP-003 |
 | `remote.state_changed` | `{name, state, last_error}`: a remote host's link changed (§5.44) | REQ-RMT-002 |
 | `workspace.created` / `.updated` / `.closed` / `.focused` | `Workspace` | REQ-WS-001, REQ-WS-006 |
+| `workspace.context_changed` | `{workspace_id, action, item?, id?, removed_count?}` — emitted whenever workspace-level folders, files, or images are added, removed, cleared, or have `write_approved` toggled (§5.55) | REQ-WS-009, REQ-WS-010 |
+| `recording.state_changed` | `{recording_id, state, kind, session_id?, thread_id?, duration_ms, bytes_written}` — emitted when a session recording starts, pauses, resumes, stops, auto-stops at size cap, or is deleted (§5.56) | REQ-REC-001, REQ-REC-004 |
+| `ssh.host_state_changed` | `{name, state, fingerprint?, last_error?}` — emitted when a direct SSH host is added, removed, trusted, tested, connected, or disconnected (§5.57) | REQ-RMT-004, REQ-RMT-008 |
 | `tab.created` / `.closed` / `.focused` | `Tab` | REQ-WS-001 |
 | `pane.created` / `.updated` / `.closed` / `.focused` | `Pane` — `.updated` also after a written `pane.report_metadata` (§5.32) and when `detected_agent` changes (§5.39) | REQ-WS-003, REQ-INT-004, REQ-XAG-001 |
 | `pane.moved` | `{pane, previous_pane_id, previous_workspace_id, layout}` | REQ-WS-007 |

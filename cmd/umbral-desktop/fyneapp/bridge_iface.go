@@ -23,6 +23,7 @@ type BridgeClient interface {
 	Models(refresh bool) ([]desktop.ModelView, error)
 	DefaultModel() (string, error)
 	SetThreadModel(threadID, model string) error
+	SetThreadMode(threadID, mode string) error
 	Skills() ([]desktop.SkillView, error)
 	InspectSkill(path string) (desktop.SkillManifestView, error)
 	InstallSkill(path, expectedSHA256 string, replace bool) error
@@ -43,6 +44,28 @@ type BridgeClient interface {
 	EvalCaseFromTrace(dataset, traceID, caseName string) (string, error)
 	EvalListRuns(dataset string, limit int) ([]desktop.EvalRunView, error)
 	EvalCompare(baselineRunID, candidateRunID string) (desktop.EvalComparisonView, error)
+	UsageSummary(period string) (desktop.UsageSummaryView, error)
+	ConfigHistory(limit int) ([]desktop.ConfigRevisionView, error)
+	ConfigSnapshot(message string) (desktop.ConfigRevisionView, bool, error)
+	ConfigRollback(revision string) error
+	WorkspaceContextList(workspaceID string) ([]desktop.WorkspaceContextItemView, error)
+	WorkspaceContextAdd(workspaceID, kind, path, label string, writeApproved bool) (desktop.WorkspaceContextItemView, error)
+	WorkspaceContextRemove(workspaceID, id string) (bool, error)
+	WorkspaceContextClear(workspaceID, kind string) (int, error)
+	WorkspaceContextSetWriteApproved(workspaceID, id string, approved bool) (desktop.WorkspaceContextItemView, error)
+	RecordingStart(sessionID, threadID, workspaceID, title string) (desktop.RecordingView, error)
+	RecordingStop(recordingID string) (desktop.RecordingView, error)
+	RecordingPause(recordingID string) (desktop.RecordingView, error)
+	RecordingResume(recordingID string) (desktop.RecordingView, error)
+	RecordingList() ([]desktop.RecordingView, error)
+	RecordingExport(recordingID, format, outputPath string) (desktop.RecordingExportView, error)
+	RecordingDelete(recordingID string) error
+	SSHHostList() ([]desktop.SSHHostView, error)
+	SSHHostDiscover() ([]desktop.SSHHostView, error)
+	SSHHostAdd(p desktop.SSHHostAddParams) (desktop.SSHHostView, error)
+	SSHHostRemove(name string) (bool, error)
+	SSHHostTest(name string) (desktop.SSHHostTestView, error)
+	SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

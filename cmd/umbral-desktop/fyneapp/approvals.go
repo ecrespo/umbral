@@ -12,6 +12,7 @@ import (
 
 type approvalItem struct {
 	ID              string     `json:"id"`
+	ThreadID        string     `json:"thread_id"`
 	Tool            string     `json:"tool"`
 	Risk            string     `json:"risk"`
 	Reason          string     `json:"reason"`

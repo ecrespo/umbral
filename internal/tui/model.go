@@ -80,6 +80,10 @@ type Model struct {
 	// empty one.
 	disconnected bool
 
+	// activeRecID / activeRecState track live session recording state (recording.go, REQ-REC-004).
+	activeRecID    string
+	activeRecState string
+
 	quitting bool
 }
 
@@ -297,6 +301,33 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case extOpDoneMsg:
 		return m, m.extOpDone(msg)
 
+	case usageLoadedMsg:
+		m.usageLoaded(msg)
+	case recordingUpdatedMsg:
+		m.recordingUpdated(msg)
+		return m, nil
+
+	case sshHostsLoadedMsg:
+		m.sshHostsLoaded(msg)
+		return m, nil
+
+	case sshHostTestedMsg:
+		m.sshHostTested(msg)
+		return m, nil
+
+	case sshHostTrustedMsg:
+		return m, m.sshHostTrusted(msg)
+
+	case wsContextLoadedMsg:
+		m.wsContextLoaded(msg)
+		return m, nil
+
+	case wsContextAddedMsg:
+		return m, m.wsContextAdded(msg)
+
+	case wsContextMutatedMsg:
+		return m, m.wsContextMutated(msg)
+
 	case skillsLoadedMsg:
 		m.skillsLoaded(msg)
 		return m, nil
@@ -416,7 +447,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil {
 			return nil
 		}
 		agentX := rightX + 1
@@ -711,7 +742,7 @@ func (m *Model) renderStatus() string {
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
 		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
 	}
-	return "f2/ctrl+space agent · alt+m models · alt+e mcp/skills · alt+p auth · " +
+	return "f2/ctrl+space agent · alt+r rec · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · alt+i about · " +
 		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
 }
 

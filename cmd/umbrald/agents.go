@@ -65,6 +65,12 @@ type agentDeps struct {
 	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
 	harness        harnessports.Runner
 	harnessProfile harnessdomain.Profile
+	// configVer exposes local config history, diff, and mediated config_propose_change (REQ-CFG-003).
+	configVer toolsports.ConfigManager
+	// sandbox executes on-demand and taint-escalated sandboxed commands (REQ-SBX-010..013).
+	sandbox toolsports.SandboxRunner
+	// targetExec routes agent tools to direct SSH targets (DD-032, REQ-RMT-006).
+	targetExec toolsports.TargetExecutor
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -77,11 +83,14 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	}
 	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
-		Fetch:     builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
-		Terminal:  d.terminal,
-		Keys:      d.keys,
-		Plans:     runtimePlanUpdater{rt: &rtRef},
-		Subagents: runtimeSubagentRunner{rt: &rtRef},
+		Fetch:      builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
+		Terminal:   d.terminal,
+		Keys:       d.keys,
+		Plans:      runtimePlanUpdater{rt: &rtRef},
+		Subagents:  runtimeSubagentRunner{rt: &rtRef},
+		ConfigVer:  d.configVer,
+		Sandbox:    d.sandbox,
+		TargetExec: d.targetExec,
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog
@@ -93,18 +102,19 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		return nil, nil, err
 	}
 	rt, err := agents.New(ctx, agents.Config{
-		Store:   st,
-		Models:  routerModels{router: d.gateway.router},
-		Tools:   tools,
-		Bus:     d.bus,
-		Context: local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
-		NewID:   store.NewID,
-		Metrics: d.metrics,
-		Tracer:  d.tracer,
-		Logger:  d.logger,
-		IsRepo:  isRepo,
-		Policy:  d.policy,
-		Skills:  catalog,
+		Store:            st,
+		Models:           routerModels{router: d.gateway.router},
+		Tools:            tools,
+		Bus:              d.bus,
+		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
+		WorkspaceContext: storeWorkspaceContextReader{db: d.db},
+		NewID:            store.NewID,
+		Metrics:          d.metrics,
+		Tracer:           d.tracer,
+		Logger:           d.logger,
+		IsRepo:           isRepo,
+		Policy:           d.policy,
+		Skills:           catalog,
 
 		Worktrees: d.worktrees,
 		Agents:    d.agents,
@@ -125,6 +135,33 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 
 type runtimePlanUpdater struct {
 	rt *atomic.Pointer[agents.Runtime]
+}
+
+type storeWorkspaceContextReader struct {
+	db *store.Store
+}
+
+func (r storeWorkspaceContextReader) ListWorkspaceContext(ctx context.Context, workspaceID string) ([]agentsports.WorkspaceContextItem, error) {
+	if r.db == nil || workspaceID == "" {
+		return nil, nil
+	}
+	items, err := r.db.ListWorkspaceContext(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agentsports.WorkspaceContextItem, len(items))
+	for i, it := range items {
+		out[i] = agentsports.WorkspaceContextItem{
+			ID:            it.ID,
+			Kind:          it.Kind,
+			Path:          it.Path,
+			Label:         it.Label,
+			MimeType:      it.MimeType,
+			Bytes:         it.Bytes,
+			WriteApproved: it.WriteApproved,
+		}
+	}
+	return out, nil
 }
 
 func (u runtimePlanUpdater) UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error {

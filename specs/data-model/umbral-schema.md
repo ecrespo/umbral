@@ -1004,6 +1004,81 @@ CREATE TABLE background_jobs (
 CREATE INDEX idx_background_jobs_status ON background_jobs(status, created_at ASC);
 ```
 
+### 2.20 `workspace_context` (Migration `0017_workspace_context.sql`, Stage 3d)
+
+Persistent multi-root workspace context items — folders (repositories), files, and images — attached to a workspace so threads are not locked to a single fixed `cwd`, with explicit 1-by-1 `write_approved` authorization per folder (`REQ-WS-009`, `REQ-WS-010`, `REQ-WS-011`, `DD-028`).
+
+```sql
+-- migration 0017 (T-MW-01)
+CREATE TABLE workspace_context (
+  id             TEXT PRIMARY KEY CHECK (id LIKE 'wctx\_%' ESCAPE '\'),
+  workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind IN ('folder', 'file', 'image')),
+  path           TEXT NOT NULL,
+  label          TEXT NOT NULL DEFAULT '',
+  mime_type      TEXT NOT NULL DEFAULT '',
+  bytes          INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
+  write_approved INTEGER NOT NULL DEFAULT 0 CHECK (write_approved IN (0, 1)),
+  created_at     INTEGER NOT NULL,
+  UNIQUE(workspace_id, kind, path)
+);
+CREATE INDEX idx_workspace_context_ws ON workspace_context(workspace_id, created_at ASC);
+```
+
+### 2.21 `recordings` (Migration `0018_recordings.sql`, Stage 4c)
+
+Durable metadata for terminal (asciicast v2 `.cast`), agent (`.agent.jsonl`), and combined synchronized session recordings (`REQ-REC-001`…`005`, `DD-031`). Media files live under `$XDG_DATA_HOME/umbral/recordings/` with mode `0600` and are redacted before hitting disk.
+
+```sql
+-- migration 0018 (T-REC-01)
+CREATE TABLE recordings (
+  id              TEXT PRIMARY KEY CHECK (id LIKE 'rec\_%' ESCAPE '\'),
+  kind            TEXT NOT NULL CHECK (kind IN ('terminal','agent','combined')),
+  session_id      TEXT NOT NULL DEFAULT '',
+  thread_id       TEXT NOT NULL DEFAULT '',
+  workspace_id    TEXT NOT NULL DEFAULT '',
+  title           TEXT NOT NULL DEFAULT '',
+  state           TEXT NOT NULL CHECK (state IN ('recording','paused','stopped')),
+  cast_path       TEXT NOT NULL DEFAULT '',
+  agent_path      TEXT NOT NULL DEFAULT '',
+  cols            INTEGER NOT NULL DEFAULT 80 CHECK (cols > 0),
+  rows            INTEGER NOT NULL DEFAULT 24 CHECK (rows > 0),
+  capture_input   INTEGER NOT NULL DEFAULT 0 CHECK (capture_input IN (0, 1)),
+  started_at      INTEGER NOT NULL,
+  ended_at        INTEGER,
+  duration_ms     INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+  bytes_written   INTEGER NOT NULL DEFAULT 0 CHECK (bytes_written >= 0),
+  event_count     INTEGER NOT NULL DEFAULT 0 CHECK (event_count >= 0),
+  redaction_count INTEGER NOT NULL DEFAULT 0 CHECK (redaction_count >= 0)
+);
+CREATE INDEX idx_recordings_started_at ON recordings(started_at DESC);
+```
+
+### 2.22 `ssh_hosts` & execution target columns (Migration `0019_ssh_targets.sql`, Stage 4d)
+
+Direct SSH host definitions and additive `execution_target` columns (`local` or `ssh:<name>`) on `threads` and `sessions` (`REQ-RMT-004`…`009`, `DD-032`). Never stores plaintext passwords or private key contents — only optional key file paths and verified SHA-256 host-key fingerprints.
+
+```sql
+-- migration 0019 (T-SSH-01)
+CREATE TABLE ssh_hosts (
+  id                     TEXT PRIMARY KEY CHECK (id LIKE 'ssh\_%' ESCAPE '\'),
+  name                   TEXT NOT NULL UNIQUE,
+  hostname               TEXT NOT NULL,
+  port                   INTEGER NOT NULL DEFAULT 22 CHECK (port BETWEEN 1 AND 65535),
+  username               TEXT NOT NULL DEFAULT '',
+  identity_file          TEXT NOT NULL DEFAULT '',
+  remote_cwd             TEXT NOT NULL DEFAULT '',
+  mode                   TEXT NOT NULL DEFAULT 'direct' CHECK (mode IN ('direct','daemon')),
+  known_host_fingerprint TEXT NOT NULL DEFAULT '',
+  created_at             INTEGER NOT NULL,
+  last_connected_at      INTEGER
+);
+CREATE INDEX idx_ssh_hosts_name ON ssh_hosts(name ASC);
+
+ALTER TABLE threads ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE sessions ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1095,6 +1170,9 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0014_evals.sql` | H3 | `eval_datasets`, `eval_cases`, `eval_runs`, `eval_results` (§2.17): offline datasets, reference trajectories, and regression runs |
 | `0015_triggers.sql` | H4 | `triggers` and `trigger_runs` (§2.18): opt-in local Loop 3 event triggers and audit trail |
 | `0016_background_jobs.sql` | F3a | `background_jobs` (§2.19): persistent queue of worktree-isolated background agent jobs |
+| `0017_workspace_context.sql` | Stage 3d | `workspace_context` (§2.20): multi-root workspace folders, files, and images with 1-by-1 `write_approved` |
+| `0018_recordings.sql` | Stage 4c | `recordings` (§2.21): terminal asciicast v2 and correlated agent session recordings |
+| `0019_ssh_targets.sql` | Stage 4d | `ssh_hosts`, `threads.execution_target`, `sessions.execution_target` (§2.22): direct SSH hosts and execution targets |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those

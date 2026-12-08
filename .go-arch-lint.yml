@@ -37,6 +37,8 @@ components:
   # shell holds the integration bootstrap scripts and the embed directive that reaches
   # them. It is a leaf: no package dependencies, so no module can hide logic in it.
   shellscripts: { in: shell }
+  # First-party embedded Umbral base skills (DD-030, REQ-SKL-008..010). Leaf embed package.
+  builtinskills: { in: assets/skills }
 
   # --- packaging checks ---------------------------------------------------------
   # packaging/desktop holds only the test of the Windows resource objects generated from the
@@ -107,6 +109,12 @@ components:
   mcpserver-service: { in: internal/mcpserver }
   # Phase F3b ACP Server (T-F3-06, DD-021).
   acpserver-service: { in: internal/acpserver }
+  # Strictly local Git config versioning (T-CFG-01, DD-027).
+  configver-service: { in: internal/configver }
+  # Terminal & agent session recording (T-REC-01..06, DD-031).
+  recordings-service: { in: internal/recordings }
+  # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+  ssh-service: { in: internal/ssh }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -134,6 +142,9 @@ components:
   # worktree engine, the tools and the API read one diff the same way without reaching each
   # other. A domain may use it, as it would the standard library.
   hunks:  { in: internal/hunks }
+  # Canonical application metadata (name, version/commit, copyright, license, developer, contact).
+  # A leaf with the standard library only (DD-029).
+  appinfo: { in: internal/appinfo }
   # The environment and the no-remote guards every `git` the daemon runs starts with
   # (T-HRD-28). A leaf with the standard library only, so the context adapter and the worktree
   # engine build it the same way without reaching each other.
@@ -246,6 +257,18 @@ components:
   wasm-domain:           { in: internal/wasm/domain }
   wasm-ports:            { in: internal/wasm/ports }
   wasm-adapters:         { in: internal/wasm/adapters/** }
+  # Strictly local Git config versioning (T-CFG-01, DD-027).
+  configver-domain:      { in: internal/configver/domain }
+  configver-ports:       { in: internal/configver/ports }
+  configver-adapters:    { in: internal/configver/adapters/** }
+  # Terminal & agent session recording (T-REC-01..06, DD-031).
+  recordings-domain:     { in: internal/recordings/domain }
+  recordings-ports:      { in: internal/recordings/ports }
+  recordings-adapters:   { in: internal/recordings/adapters/** }
+  # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+  ssh-domain:            { in: internal/ssh/domain }
+  ssh-ports:             { in: internal/ssh/ports }
+  ssh-adapters:          { in: internal/ssh/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -419,6 +442,10 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - sessions-domain
+  builtinskills:
+    anyVendorDeps: false
+    mayDependOn:
+      - context-domain
 
   sessions-adapters:
     anyVendorDeps: true
@@ -483,6 +510,8 @@ deps:
       - security-domain
       # Git's environment and no-remote guards, shared with the worktree engine (T-HRD-28).
       - gitenv
+      # First-party embedded Umbral base skills (DD-030).
+      - builtinskills
   security-adapters:
     anyVendorDeps: true
     mayDependOn:
@@ -615,6 +644,12 @@ deps:
       # eval.* (T-EVL-05): local-first datasets, deterministic + opt-in judge runs, comparisons.
       - evals-ports
       - evals-domain
+      # recording.* (T-REC-04, DD-031): terminal & agent session recording.
+      - recordings-ports
+      - recordings-domain
+      # ssh.host.* (T-SSH-04, DD-032): direct SSH targets and host-key trust.
+      - ssh-ports
+      - ssh-domain
       # trigger.* (T-TRG-03): opt-in Loop 3 triggers and audit log.
       - triggers-ports
       - triggers-domain
@@ -653,12 +688,15 @@ deps:
   desktop:
     anyVendorDeps: false
     mayDependOn:
+      - appinfo
       - client
+      - config
       - desktop-ports
       - sessions-domain
   tui:
     anyVendorDeps: true
     mayDependOn:
+      - appinfo
       - client
       - tui-ports
       - sessions-domain
@@ -754,6 +792,7 @@ deps:
     anyVendorDeps: true
     mayDependOn:
       - api
+      - appinfo
       - bus
       - obs
       - store
@@ -778,6 +817,7 @@ deps:
       - notify-service
       - security-service
       - shellscripts
+      - builtinskills
       - sessions-ports
       - sessions-adapters
       - workspaces-ports
@@ -869,6 +909,21 @@ deps:
       - remote-ports
       - remote-adapters
       - remote-domain
+      # Strictly local Git config versioning (T-CFG-01, DD-027).
+      - configver-service
+      - configver-ports
+      - configver-adapters
+      - configver-domain
+      # Terminal & agent session recording (T-REC-01..06, DD-031).
+      - recordings-service
+      - recordings-ports
+      - recordings-adapters
+      - recordings-domain
+      # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
+      - ssh-service
+      - ssh-ports
+      - ssh-adapters
+      - ssh-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1333,3 +1388,97 @@ deps:
       - wasm-adapters
       - wasm-ports
       - wasm-domain
+
+  # --- Strictly local Git config versioning (T-CFG-01, DD-027) ----------------
+  configver-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-domain
+      - security-domain
+  configver-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-domain
+  configver-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - configver-adapters
+      - configver-ports
+      - configver-domain
+      - configver-service
+  configver-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - configver-service
+      - configver-ports
+      - configver-domain
+      - security-domain
+
+  # --- Terminal & agent session recording (T-REC-01..06, DD-031) --------------
+  recordings-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - recordings-domain
+      - security-domain
+  recordings-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - recordings-domain
+  recordings-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - store
+      - recordings-ports
+      - recordings-domain
+  recordings-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - recordings-ports
+      - recordings-domain
+      - sessions-ports
+      - sessions-domain
+      - agents-ports
+      - agents-domain
+      - security-domain
+
+  # --- Direct SSH targets, PTY, and remote agent executor (T-SSH-01..08, DD-032) ---
+  ssh-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - ssh-domain
+  ssh-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - tools-ports
+      - tools-domain
+  ssh-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - store
+      - ssh-ports
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - security-ports
+      - security-domain
+      - llmgw-domain
+      - tools-ports
+      - tools-domain
+  ssh-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - ssh-ports
+      - ssh-domain
+      - sessions-ports
+      - sessions-domain
+      - tools-ports
+      - tools-domain
+      - llmgw-domain
+      - security-domain

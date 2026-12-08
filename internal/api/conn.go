@@ -139,6 +139,8 @@ type conn struct {
 	// that connects from an agent's terminal and hands the socket to a child it leaves behind
 	// stays an agent's connection. Written before the read loop starts.
 	agentAtAccept bool
+	// peerPane is the owning pane ID bound to this connection at accept (REQ-SEC-030).
+	peerPane string
 	// interactive and lastRequest choose the foreground client of `notification.show`
 	// (API Spec §5.35): an interactive connection's latest request takes a number from
 	// Server.activity. Both are atomic because the notify module reads them from whichever
@@ -309,6 +311,9 @@ func (c *conn) splitLine(data []byte, atEOF bool) (int, []byte, error) {
 func (c *conn) serve(ctx context.Context) {
 	if check := c.server.cfg.AgentPeer; check != nil && c.peerPID > 0 {
 		c.agentAtAccept = check(c.peerPID)
+	}
+	if resolvePane := c.server.cfg.AgentPeerPane; resolvePane != nil && c.peerPID > 0 {
+		c.peerPane = resolvePane(c.peerPID)
 	}
 	// Registered first so it runs last, after every handler has returned: a take-over still
 	// in flight is released too.
@@ -651,6 +656,30 @@ func (c *conn) fromAgent() bool {
 		return false
 	}
 	return c.agentAtAccept || c.peerPID <= 0 || check(c.peerPID)
+}
+
+// allowAgentPane enforces REQ-SEC-030: an agent-terminal peer may only address its own
+// owning pane on state/metadata/explain RPCs.
+func (c *conn) allowAgentPane(paneID string) error {
+	if !c.fromAgent() {
+		return nil
+	}
+	if c.peerPane == "" || paneID != c.peerPane {
+		return fmt.Errorf("%w: an agent terminal may only address its own pane", ErrPermissionDenied)
+	}
+	return nil
+}
+
+// allowAgentNotification enforces REQ-SEC-030: an agent-terminal peer may only emit
+// notifications scoped to its own owning pane.
+func (c *conn) allowAgentNotification(source string) error {
+	if !c.fromAgent() {
+		return nil
+	}
+	if c.peerPane == "" || !sourceScopedToPane(source, c.peerPane) {
+		return fmt.Errorf("%w: an agent terminal may only emit notifications scoped to its own pane", ErrPermissionDenied)
+	}
+	return nil
 }
 
 // isDeadline is a read stopped by its deadline: os.ErrDeadlineExceeded on a socket, a timeout of

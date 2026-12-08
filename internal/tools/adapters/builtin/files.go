@@ -19,6 +19,7 @@ import (
 	"github.com/ecrespo/umbral/internal/hunks"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/tools/domain"
+	"github.com/ecrespo/umbral/internal/tools/ports"
 )
 
 // maxReadBytes bounds what read_file returns: a model's context is the scarce thing.
@@ -125,7 +126,9 @@ func readBounded(root, path string) ([]byte, error) {
 }
 
 // readFile is read_file: a text file, or a window of its lines.
-type readFile struct{}
+type readFile struct {
+	remote ports.TargetExecutor
+}
 
 type readInput struct {
 	Path   string `json:"path"`
@@ -160,13 +163,30 @@ func (readFile) Summary(input json.RawMessage) string {
 	return "read " + in.Path
 }
 
-func (readFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
+func (r readFile) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in readInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	var (
+		data    []byte
+		err     error
+		tainted bool
+	)
+	if env.IsRemote() {
+		if r.remote == nil {
+			return domain.Result{}, errors.New("read_file: remote SSH target executor is not configured")
+		}
+		data, _, err = r.remote.ReadFile(ctx, env.ExecutionTarget, path, maxFileBytes)
+		tainted = true
+	} else {
+		data, err = readBounded(anchorRoot(env, path), path)
+	}
 	if err != nil {
+		if tainted {
+			return domain.Result{}, domain.Taint(err)
+		}
 		return domain.Result{}, err
 	}
 	if binary(data) {
@@ -199,7 +219,7 @@ func (readFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (d
 	if truncated {
 		text += fmt.Sprintf("[truncated at line %d of %d: read the rest with offset]\n", last, len(lines))
 	}
-	return domain.Result{Summary: fmt.Sprintf("read %s (%d lines)", in.Path, max(last-first+1, 0)), Text: text}, nil
+	return domain.Result{Summary: fmt.Sprintf("read %s (%d lines)", in.Path, max(last-first+1, 0)), Text: text, Tainted: tainted}, nil
 }
 
 // binary reports whether data looks like something other than text: a NUL byte early on.
@@ -208,7 +228,9 @@ func binary(data []byte) bool {
 }
 
 // writeFile is write_file: create or replace a file.
-type writeFile struct{}
+type writeFile struct {
+	remote ports.TargetExecutor
+}
 
 type writeInput struct {
 	Path    string `json:"path"`
@@ -235,10 +257,52 @@ func (writeFile) Action(env domain.Env, input json.RawMessage) (secdomain.Action
 	return writeAction(env, "write_file", in.Path), nil
 }
 
+func anchorRoot(env domain.Env, target string) string {
+	match := func(raw string) string {
+		if raw == "" {
+			return ""
+		}
+		real := realPath(raw)
+		if rel, err := filepath.Rel(real, target); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return real
+		}
+		return ""
+	}
+	if r := match(env.WriteRoot); r != "" {
+		return r
+	}
+	for _, extra := range env.WriteRoots {
+		if r := match(extra); r != "" {
+			return r
+		}
+	}
+	return env.WriteRoot
+}
+
+func realPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			out = append(out, realPath(p))
+		}
+	}
+	return out
+}
+
 func writeAction(env domain.Env, tool, path string) secdomain.Action {
+	if env.IsRemote() {
+		return secdomain.Action{
+			ThreadID: env.ThreadID, Tool: tool, Risk: secdomain.RiskWriteFS,
+			Target: target(env, path), Cwd: env.Cwd, WriteRoot: env.WriteRoot,
+		}
+	}
 	return secdomain.Action{
 		ThreadID: env.ThreadID, Tool: tool, Risk: secdomain.RiskWriteFS,
 		Target: target(env, path), Cwd: realPath(env.Cwd), WriteRoot: realPath(env.WriteRoot),
+		WriteRoots: realPaths(env.WriteRoots),
 	}
 }
 
@@ -248,12 +312,23 @@ func (writeFile) Summary(input json.RawMessage) string {
 	return "write " + in.Path
 }
 
-func (writeFile) Preview(_ context.Context, env domain.Env, input json.RawMessage) (string, error) {
+func (w writeFile) Preview(ctx context.Context, env domain.Env, input json.RawMessage) (string, error) {
 	var in writeInput
 	if err := decode(input, &in); err != nil {
 		return "", err
 	}
-	old, err := current(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	if env.IsRemote() {
+		if w.remote == nil {
+			return "", errors.New("write_file: remote SSH target executor is not configured")
+		}
+		var old string
+		if data, _, err := w.remote.ReadFile(ctx, env.ExecutionTarget, path, maxFileBytes); err == nil {
+			old = string(data)
+		}
+		return diff(in.Path, old, in.Content), nil
+	}
+	old, err := current(anchorRoot(env, path), path)
 	if err != nil {
 		return "", err
 	}
@@ -267,23 +342,66 @@ func (w writeFile) Run(ctx context.Context, env domain.Env, input json.RawMessag
 	}
 	var in writeInput
 	_ = json.Unmarshal(input, &in)
-	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(in.Content)); err != nil {
+	path := decided(env, in.Path)
+	if env.IsRemote() {
+		if err := w.remote.WriteFile(ctx, env.ExecutionTarget, path, []byte(in.Content)); err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		return domain.Result{Summary: fmt.Sprintf("[%s] wrote %s (%d bytes)", env.ExecutionTarget, in.Path, len(in.Content)), Text: d, Tainted: true}, nil
+	}
+	if err := replace(anchorRoot(env, path), path, []byte(in.Content)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: fmt.Sprintf("wrote %s (%d bytes)", in.Path, len(in.Content)), Text: d}, nil
 }
 
 // RunHunks writes the file with only the accepted hunks of its change (REQ-DSK-002).
-func (writeFile) RunHunks(_ context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
+func (w writeFile) RunHunks(ctx context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
 	var in writeInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	old, err := current(env.WriteRoot, decided(env, in.Path))
+	path := decided(env, in.Path)
+	if env.IsRemote() {
+		if w.remote == nil {
+			return domain.Result{}, errors.New("write_file: remote SSH target executor is not configured")
+		}
+		var old string
+		if data, _, err := w.remote.ReadFile(ctx, env.ExecutionTarget, path, maxFileBytes); err == nil {
+			old = string(data)
+		}
+		return writeHunksRemote(ctx, w.remote, env, in.Path, old, in.Content, keep)
+	}
+	old, err := current(anchorRoot(env, path), path)
 	if err != nil {
 		return domain.Result{}, err
 	}
 	return writeHunks(env, in.Path, old, in.Content, keep)
+}
+
+func writeHunksRemote(ctx context.Context, remote ports.TargetExecutor, env domain.Env, path, old, updated string, keep map[string]bool) (domain.Result, error) {
+	files := hunks.Parse(diff(path, old, updated))
+	var all []hunks.Hunk
+	if len(files) == 1 {
+		all = files[0].Hunks
+	}
+	present := map[string]bool{}
+	for _, h := range all {
+		present[h.ID] = true
+	}
+	for id := range keep {
+		if !present[id] {
+			return domain.Result{}, fmt.Errorf("%s changed since the change was approved: hunk %s is not in it, and nothing was written", path, id)
+		}
+	}
+	content, err := hunks.Apply(old, files[0], keep)
+	if err != nil {
+		return domain.Result{}, err
+	}
+	if err := remote.WriteFile(ctx, env.ExecutionTarget, decided(env, path), []byte(content)); err != nil {
+		return domain.Result{}, domain.Taint(err)
+	}
+	return domain.Result{Summary: fmt.Sprintf("[%s] wrote %s: %d of %d hunks", env.ExecutionTarget, path, len(keep), len(all)), Text: diff(path, old, content), Tainted: true}, nil
 }
 
 // writeHunks writes path as old with only the hunks keep holds of the diff from old to updated,
@@ -309,7 +427,8 @@ func writeHunks(env domain.Env, path, old, updated string, keep map[string]bool)
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if err := replace(env.WriteRoot, decided(env, path), []byte(content)); err != nil {
+	targetPath := decided(env, path)
+	if err := replace(anchorRoot(env, targetPath), targetPath, []byte(content)); err != nil {
 		return domain.Result{}, err
 	}
 	var rejected strings.Builder
@@ -326,7 +445,9 @@ func writeHunks(env domain.Env, path, old, updated string, keep map[string]bool)
 }
 
 // editFile is edit_file: replace an exact piece of a file.
-type editFile struct{}
+type editFile struct {
+	remote ports.TargetExecutor
+}
 
 type editInput struct {
 	Path       string `json:"path"`
@@ -365,10 +486,22 @@ func (editFile) Summary(input json.RawMessage) string {
 }
 
 // edited is the file's content after the edit, or why the edit cannot be made.
-func (editFile) edited(env domain.Env, in editInput) (old, updated string, err error) {
-	data, err := readBounded(env.WriteRoot, decided(env, in.Path))
-	if err != nil {
-		return "", "", err
+func (e editFile) edited(ctx context.Context, env domain.Env, in editInput) (old, updated string, err error) {
+	path := decided(env, in.Path)
+	var data []byte
+	if env.IsRemote() {
+		if e.remote == nil {
+			return "", "", errors.New("edit_file: remote SSH target executor is not configured")
+		}
+		data, _, err = e.remote.ReadFile(ctx, env.ExecutionTarget, path, maxFileBytes)
+		if err != nil {
+			return "", "", domain.Taint(err)
+		}
+	} else {
+		data, err = readBounded(anchorRoot(env, path), path)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	old = string(data)
 	switch n := strings.Count(old, in.OldString); {
@@ -383,12 +516,12 @@ func (editFile) edited(env domain.Env, in editInput) (old, updated string, err e
 	return old, strings.Replace(old, in.OldString, in.NewString, 1), nil
 }
 
-func (e editFile) Preview(_ context.Context, env domain.Env, input json.RawMessage) (string, error) {
+func (e editFile) Preview(ctx context.Context, env domain.Env, input json.RawMessage) (string, error) {
 	var in editInput
 	if err := decode(input, &in); err != nil {
 		return "", err
 	}
-	old, updated, err := e.edited(env, in)
+	old, updated, err := e.edited(ctx, env, in)
 	if err != nil {
 		return "", err
 	}
@@ -396,28 +529,38 @@ func (e editFile) Preview(_ context.Context, env domain.Env, input json.RawMessa
 }
 
 // RunHunks makes the edit with only the accepted hunks of its change (REQ-DSK-002).
-func (e editFile) RunHunks(_ context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
+func (e editFile) RunHunks(ctx context.Context, env domain.Env, input json.RawMessage, keep map[string]bool) (domain.Result, error) {
 	var in editInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	old, updated, err := e.edited(env, in)
+	old, updated, err := e.edited(ctx, env, in)
 	if err != nil {
 		return domain.Result{}, err
+	}
+	if env.IsRemote() {
+		return writeHunksRemote(ctx, e.remote, env, in.Path, old, updated, keep)
 	}
 	return writeHunks(env, in.Path, old, updated, keep)
 }
 
-func (e editFile) Run(_ context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
+func (e editFile) Run(ctx context.Context, env domain.Env, input json.RawMessage) (domain.Result, error) {
 	var in editInput
 	if err := decode(input, &in); err != nil {
 		return domain.Result{}, err
 	}
-	old, updated, err := e.edited(env, in)
+	old, updated, err := e.edited(ctx, env, in)
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if err := replace(env.WriteRoot, decided(env, in.Path), []byte(updated)); err != nil {
+	targetPath := decided(env, in.Path)
+	if env.IsRemote() {
+		if err := e.remote.WriteFile(ctx, env.ExecutionTarget, targetPath, []byte(updated)); err != nil {
+			return domain.Result{}, domain.Taint(err)
+		}
+		return domain.Result{Summary: fmt.Sprintf("[%s] edited %s", env.ExecutionTarget, in.Path), Text: diff(in.Path, old, updated), Tainted: true}, nil
+	}
+	if err := replace(anchorRoot(env, targetPath), targetPath, []byte(updated)); err != nil {
 		return domain.Result{}, err
 	}
 	return domain.Result{Summary: "edited " + in.Path, Text: diff(in.Path, old, updated)}, nil

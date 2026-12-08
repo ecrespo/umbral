@@ -6,7 +6,9 @@ package builtin
 import (
 	"encoding/json"
 	"fmt"
+	stdpath "path"
 	"path/filepath"
+	"strings"
 
 	sessionsports "github.com/ecrespo/umbral/internal/sessions/ports"
 	"github.com/ecrespo/umbral/internal/tools/domain"
@@ -28,19 +30,28 @@ type Config struct {
 	Plans ports.PlanUpdater
 	// Subagents executes scoped child threads for delegate_subagent (REQ-HRN-007).
 	Subagents ports.SubagentRunner
+	// ConfigVer lets the agent inspect local config history/diffs and propose validated
+	// user-approved config changes with before/after local snapshots (REQ-CFG-003).
+	ConfigVer ports.ConfigManager
+	// Sandbox executes on-demand sandboxed commands (`run_command` sandbox="on", tainted
+	// escalation, and `sandbox_run`; REQ-SBX-010, REQ-SBX-011, REQ-SBX-013).
+	Sandbox ports.SandboxRunner
+	// TargetExec routes file, search, and shell tools when env.IsRemote() targets an
+	// ssh_direct host (DD-032, REQ-RMT-006). Nil refuses remote calls.
+	TargetExec ports.TargetExecutor
 }
 
 // All returns every built-in tool.
 func All(cfg Config) []ports.Tool {
 	tools := []ports.Tool{
-		runCommand{term: cfg.Terminal},
+		runCommand{term: cfg.Terminal, sandbox: cfg.Sandbox, remote: cfg.TargetExec},
 		terminalInteract{keys: cfg.Keys},
-		readFile{},
-		writeFile{},
-		editFile{},
-		grepTool{},
-		globTool{},
-		listDir{},
+		readFile{remote: cfg.TargetExec},
+		writeFile{remote: cfg.TargetExec},
+		editFile{remote: cfg.TargetExec},
+		grepTool{remote: cfg.TargetExec},
+		globTool{remote: cfg.TargetExec},
+		listDir{remote: cfg.TargetExec},
 		newFetchURL(cfg.Fetch),
 		skillLoad{skills: cfg.Skills},
 	}
@@ -50,11 +61,31 @@ func All(cfg Config) []ports.Tool {
 	if cfg.Subagents != nil {
 		tools = append(tools, delegateSubagent{runner: cfg.Subagents})
 	}
+	if cfg.ConfigVer != nil {
+		tools = append(tools,
+			configHistoryTool{mgr: cfg.ConfigVer},
+			configDiffTool{mgr: cfg.ConfigVer},
+			configProposeTool{mgr: cfg.ConfigVer},
+		)
+	}
+	if cfg.Sandbox != nil {
+		tools = append(tools, sandboxRun{runner: cfg.Sandbox})
+	}
 	return tools
 }
 
-// resolve makes a path absolute against the call's working directory.
+// resolve makes a path absolute against the call's working directory. Remote SSH targets use
+// POSIX paths regardless of the local OS (DD-032).
 func resolve(env domain.Env, p string) string {
+	if env.IsRemote() {
+		if p == "" {
+			p = "."
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = stdpath.Join(env.Cwd, p)
+		}
+		return stdpath.Clean(p)
+	}
 	if p == "" {
 		p = "."
 	}
@@ -83,8 +114,14 @@ func realPath(p string) string {
 	}
 }
 
-// target is a call's path as the policy sees it: absolute and with its links resolved.
-func target(env domain.Env, p string) string { return realPath(resolve(env, p)) }
+// target is a call's path as the policy sees it: absolute and with its links resolved (for local
+// paths) or POSIX-cleaned (for remote SSH targets).
+func target(env domain.Env, p string) string {
+	if env.IsRemote() {
+		return resolve(env, p)
+	}
+	return realPath(resolve(env, p))
+}
 
 // PolicyPath is target for a directory rather than a call, so policy.explain hands the rules
 // the path a turn would (delta `2026-10-policy-explain`).
@@ -115,6 +152,9 @@ const (
 	fPath        = "path"
 	fPattern     = "pattern"
 	fTitle       = "title"
+	fFile        = "file"
+	fContent     = "content"
+	fCommand     = "command"
 )
 
 // object builds an input schema: an object with these properties, these required, and no

@@ -7,38 +7,157 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
-const statusLogoSize float32 = 22
+const (
+	statusLogoSize       float32 = 22
+	sidebarCollapseGlyph         = "«"
+	sidebarExpandGlyph           = "»"
+)
 
-// StatusBar renders the top chrome bar (brand logo, live status/notice/reconnect line, and version).
-type StatusBar struct {
-	logo    *canvas.Image
-	brand   *widget.Label
-	status  *widget.Label
-	version *widget.Label
-	root    fyne.CanvasObject
+// brandTrigger wraps the Umbral logo and brand label in a clickable widget so
+// clicking the logo opens the About dialog (REQ-DSK-010).
+type brandTrigger struct {
+	widget.BaseWidget
+	content  fyne.CanvasObject
+	onTapped func()
 }
 
-// NewStatusBar builds the top bar displaying the Umbral logo, version, and connection status.
+func newBrandTrigger(logo *canvas.Image, brand *widget.Label) *brandTrigger {
+	b := &brandTrigger{
+		content: container.NewHBox(logo, brand),
+	}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *brandTrigger) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(b.content)
+}
+
+func (b *brandTrigger) Tapped(*fyne.PointEvent) {
+	if b.onTapped != nil {
+		b.onTapped()
+	}
+}
+
+func (b *brandTrigger) Cursor() fynedesktop.Cursor {
+	return fynedesktop.PointerCursor
+}
+
+// StatusBar renders the top chrome bar (sidebar toggle, clickable brand logo, live status/notice/reconnect
+// line, and version).
+type StatusBar struct {
+	sidebarBtn   *widget.Button
+	logo         *canvas.Image
+	brand        *widget.Label
+	brandTrigger *brandTrigger
+	status       *widget.Label
+	recBtn       *widget.Button
+	recListBtn   *widget.Button
+	version      *widget.Label
+	root         fyne.CanvasObject
+}
+
+// NewStatusBar builds the top bar displaying the clickable Umbral logo, version, and connection status.
 func NewStatusBar(version string) *StatusBar {
+	sidebarBtn := widget.NewButton(sidebarCollapseGlyph, nil)
+	sidebarBtn.Importance = widget.LowImportance
+	sidebarBtn.Hide()
+
 	logo := canvas.NewImageFromResource(AppIcon())
 	logo.FillMode = canvas.ImageFillContain
 	logo.SetMinSize(fyne.NewSize(statusLogoSize, statusLogoSize))
 
 	brand := widget.NewLabelWithStyle("Umbral", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	trigger := newBrandTrigger(logo, brand)
 	status := widget.NewLabel("connecting…")
+
+	recBtn := widget.NewButton("● REC", nil)
+	recBtn.Importance = widget.LowImportance
+	recBtn.Hide()
+	recListBtn := widget.NewButton("Recordings", nil)
+	recListBtn.Importance = widget.LowImportance
+	recListBtn.Hide()
+
 	ver := widget.NewLabel(version)
-	row := container.NewHBox(logo, brand, widget.NewSeparator(), status, layout.NewSpacer(), ver)
+	row := container.NewHBox(sidebarBtn, trigger, widget.NewSeparator(), status, layout.NewSpacer(), recBtn, recListBtn, ver)
 	root := container.NewVBox(row, widget.NewSeparator())
 	return &StatusBar{
-		logo:    logo,
-		brand:   brand,
-		status:  status,
-		version: ver,
-		root:    root,
+		sidebarBtn:   sidebarBtn,
+		logo:         logo,
+		brand:        brand,
+		brandTrigger: trigger,
+		status:       status,
+		recBtn:       recBtn,
+		recListBtn:   recListBtn,
+		version:      ver,
+		root:         root,
+	}
+}
+
+// BindRecording wires the top-bar recording toggle and manager buttons (REQ-REC-004).
+func (s *StatusBar) BindRecording(onToggle, onList func()) {
+	if s.recBtn != nil {
+		s.recBtn.OnTapped = onToggle
+		s.recBtn.Show()
+	}
+	if s.recListBtn != nil {
+		s.recListBtn.OnTapped = onList
+		s.recListBtn.Show()
+	}
+}
+
+// RecordingButton returns the top-bar REC/Stop button (REQ-REC-004).
+func (s *StatusBar) RecordingButton() *widget.Button { return s.recBtn }
+
+// RecordingsListButton returns the top-bar Recordings manager button (REQ-REC-004).
+func (s *StatusBar) RecordingsListButton() *widget.Button { return s.recListBtn }
+
+// SetRecordingState updates the top-bar recording indicator label and visual emphasis.
+func (s *StatusBar) SetRecordingState(active bool, label, listLabel string) {
+	if s.recBtn != nil {
+		s.recBtn.SetText(label)
+		if active {
+			s.recBtn.Importance = widget.DangerImportance
+		} else {
+			s.recBtn.Importance = widget.LowImportance
+		}
+		s.recBtn.Refresh()
+	}
+	if s.recListBtn != nil && listLabel != "" {
+		s.recListBtn.SetText(listLabel)
+	}
+}
+
+// BindAbout wires the click handler for the top-bar brand logo (REQ-DSK-010).
+func (s *StatusBar) BindAbout(onAbout func()) {
+	if s.brandTrigger != nil {
+		s.brandTrigger.onTapped = onAbout
+	}
+}
+
+// BrandTrigger returns the clickable brand logo widget in the top bar (REQ-DSK-010).
+func (s *StatusBar) BrandTrigger() fyne.Tappable { return s.brandTrigger }
+
+// SidebarButton returns the left-rail collapse/expand button in the top bar (REQ-DSK-008).
+func (s *StatusBar) SidebarButton() *widget.Button { return s.sidebarBtn }
+
+// BindSidebarToggle wires the collapse/expand button callback and makes the button visible.
+func (s *StatusBar) BindSidebarToggle(onToggle func()) {
+	s.sidebarBtn.OnTapped = onToggle
+	s.sidebarBtn.Show()
+}
+
+// SetSidebarCollapsed updates the toggle button glyph (`«` when expanded, `»` when collapsed).
+func (s *StatusBar) SetSidebarCollapsed(collapsed bool) {
+	if collapsed {
+		s.sidebarBtn.SetText(sidebarExpandGlyph)
+	} else {
+		s.sidebarBtn.SetText(sidebarCollapseGlyph)
 	}
 }
 

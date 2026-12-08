@@ -127,10 +127,20 @@ func (r *Registry) Specs() []domain.Spec {
 	return out
 }
 
-// checkEnv refuses an environment whose paths are not absolute.
+// checkEnv refuses an environment whose paths are not absolute. Remote SSH targets use POSIX
+// absolute paths (leading '/'), even when Umbral itself runs on Windows (DD-032).
 func checkEnv(env domain.Env) error {
-	if !filepath.IsAbs(env.Cwd) || (env.WriteRoot != "" && !filepath.IsAbs(env.WriteRoot)) {
+	isAbs := filepath.IsAbs
+	if env.IsRemote() {
+		isAbs = func(p string) bool { return strings.HasPrefix(p, "/") }
+	}
+	if !isAbs(env.Cwd) || (env.WriteRoot != "" && !isAbs(env.WriteRoot)) {
 		return fmt.Errorf("%w: cwd %q, write root %q", domain.ErrInvalidEnv, env.Cwd, env.WriteRoot)
+	}
+	for _, r := range env.WriteRoots {
+		if r != "" && !isAbs(r) {
+			return fmt.Errorf("%w: write roots entry %q must be absolute", domain.ErrInvalidEnv, r)
+		}
 	}
 	return nil
 }
@@ -210,6 +220,20 @@ func (r *Registry) Action(env domain.Env, call domain.Call) (secdomain.Action, e
 		a.Risk = e.spec.Risk
 	}
 	a.Tool = e.spec.Name
+	if len(env.WriteRoots) > 0 && len(a.WriteRoots) == 0 {
+		roots := make([]string, 0, len(env.WriteRoots))
+		for _, wr := range env.WriteRoots {
+			if wr == "" {
+				continue
+			}
+			if res, err := filepath.EvalSymlinks(wr); err == nil {
+				roots = append(roots, filepath.Clean(res))
+			} else {
+				roots = append(roots, filepath.Clean(wr))
+			}
+		}
+		a.WriteRoots = roots
+	}
 	return a, nil
 }
 
@@ -249,7 +273,7 @@ func (r *Registry) Invoke(ctx context.Context, env domain.Env, call domain.Call,
 	if err != nil {
 		return domain.Result{}, err
 	}
-	if a != grant.Action {
+	if !a.Equal(grant.Action) {
 		return domain.Result{}, fmt.Errorf("%w: %s: the grant was decided on %s %q, and the call now targets %q",
 			domain.ErrNotAuthorized, call.Tool, grant.Action.Tool, grant.Action.Target, a.Target)
 	}

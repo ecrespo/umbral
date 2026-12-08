@@ -5,7 +5,11 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/internal/desktop"
 )
 
 // AppID is the desktop application's reverse-DNS identifier matching the `.desktop` file,
@@ -22,9 +26,13 @@ func DefaultWindowSize() fyne.Size {
 	return fyne.NewSize(defaultWindowWidth, defaultWindowHeight)
 }
 
-// ConfigureApp installs Umbral's dark theme and verified branding kit icon on a Fyne app.
+// ConfigureApp installs Umbral's theme (applying persisted `[desktop]` prefs when available)
+// and verified branding kit icon on a Fyne app.
 func ConfigureApp(a fyne.App) *UmbralTheme {
 	th := NewUmbralTheme()
+	if prefs, err := desktop.LoadPrefs(); err == nil {
+		_ = th.ApplyPrefs(prefs)
+	}
 	a.Settings().SetTheme(th)
 	a.SetIcon(AppIcon())
 	return th
@@ -32,18 +40,54 @@ func ConfigureApp(a fyne.App) *UmbralTheme {
 
 // Shell holds the top-level chrome and primary views of the Umbral desktop window.
 type Shell struct {
-	status    *StatusBar
-	workspace *WorkspaceView
-	threads   *ThreadsView
-	approvals *ApprovalsView
-	worktrees *WorktreesView
-	files     *FilesView
-	mcp       *MCPView
-	skills    *SkillsView
-	providers *ProvidersView
-	traces    *TracesView
-	blocks    *BlocksView
-	root      fyne.CanvasObject
+	app            fyne.App
+	window         fyne.Window
+	aboutVersion   string
+	aboutDialog    dialog.Dialog
+	aboutContent   fyne.CanvasObject
+	aboutOpen      bool
+	recBridge      BridgeClient
+	recHomeDir     string
+	activeRecID    string
+	activeRecStart int64
+	recDialog      dialog.Dialog
+	recDialogOpen  bool
+	theme          *UmbralTheme
+	i18n           *Translator
+	prefs          desktop.Prefs
+	savePrefs      func(desktop.Prefs) error
+	status         *StatusBar
+	workspace      *WorkspaceView
+	threads        *ThreadsView
+	approvals      *ApprovalsView
+	worktrees      *WorktreesView
+	files          *FilesView
+	mcp            *MCPView
+	skills         *SkillsView
+	providers      *ProvidersView
+	traces         *TracesView
+	usage          *UsageView
+	blocks         *BlocksView
+	settings       *SettingsView
+	sideTabs       *container.AppTabs
+	threadsTab     *container.TabItem
+	approvalsTab   *container.TabItem
+	worktreesTab   *container.TabItem
+	filesTab       *container.TabItem
+	mcpTab         *container.TabItem
+	skillsTab      *container.TabItem
+	providersTab   *container.TabItem
+	usageTab       *container.TabItem
+	tracesTab      *container.TabItem
+	blocksTab      *container.TabItem
+	settingsTab    *container.TabItem
+	approvalsCount int
+	mcpCount       int
+	mainSplit      *container.Split
+	centerRight    *container.Split
+	sidebarBody    *fyne.Container
+	sidebarOffset  float64
+	root           fyne.CanvasObject
 }
 
 // StatusBar returns the window's top status bar.
@@ -76,8 +120,104 @@ func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
 // TracesView returns the mounted Traces & Evals side panel, or nil in standalone shell mode.
 func (s *Shell) TracesView() *TracesView { return s.traces }
 
+// UsageView returns the mounted Token Usage side panel, or nil in standalone shell mode.
+func (s *Shell) UsageView() *UsageView { return s.usage }
+
 // BlocksView returns the mounted blocks side panel, or nil in standalone shell mode.
 func (s *Shell) BlocksView() *BlocksView { return s.blocks }
+
+// SettingsView returns the mounted Settings side panel, or nil in standalone shell mode.
+func (s *Shell) SettingsView() *SettingsView { return s.settings }
+
+// Translator returns the active UI translator for the shell.
+func (s *Shell) Translator() *Translator { return s.i18n }
+
+// SetSavePrefs replaces the persistence writer used by Settings and sidebar toggle (for tests).
+func (s *Shell) SetSavePrefs(fn func(desktop.Prefs) error) {
+	if fn == nil {
+		s.savePrefs = desktop.SavePrefs
+	} else {
+		s.savePrefs = fn
+	}
+	if s.settings != nil {
+		s.settings.SetSavePrefs(s.savePrefs)
+	}
+}
+
+// TabTitles returns the currently displayed titles of all right-hand panel tabs.
+func (s *Shell) TabTitles() []string {
+	if s.sideTabs == nil {
+		return nil
+	}
+	out := make([]string, 0, len(s.sideTabs.Items))
+	for _, item := range s.sideTabs.Items {
+		out = append(out, item.Text)
+	}
+	return out
+}
+
+// SidebarCollapsed reports whether the left workspace sidebar is currently hidden (REQ-DSK-008).
+func (s *Shell) SidebarCollapsed() bool {
+	return s.prefs.SidebarCollapsed
+}
+
+// IsLeftTreeVisible reports whether the left workspace split containing the workspace tree is
+// currently rendered inside the main body container.
+func (s *Shell) IsLeftTreeVisible() bool {
+	if s.sidebarBody == nil || s.mainSplit == nil || len(s.sidebarBody.Objects) == 0 {
+		return false
+	}
+	return s.sidebarBody.Objects[0] == s.mainSplit
+}
+
+// ToggleSidebar flips the left workspace sidebar between hidden and expanded states and persists
+// the state in `config.toml` (REQ-DSK-008).
+func (s *Shell) ToggleSidebar() error {
+	return s.SetSidebarCollapsed(!s.prefs.SidebarCollapsed)
+}
+
+// SetSidebarCollapsed sets whether the left workspace sidebar is hidden, updates the layout
+// immediately, and persists `sidebar_collapsed` in `config.toml` (REQ-DSK-008).
+func (s *Shell) SetSidebarCollapsed(collapsed bool) error {
+	if s.settings != nil {
+		s.prefs = s.settings.Prefs()
+	}
+	if collapsed && s.mainSplit != nil && s.mainSplit.Offset > 0.05 && s.mainSplit.Offset < 0.8 {
+		s.sidebarOffset = s.mainSplit.Offset
+	}
+	s.prefs.SidebarCollapsed = collapsed
+	if s.settings != nil {
+		s.settings.SyncPrefs(s.prefs)
+	}
+	s.applySidebarLayout()
+	if s.savePrefs != nil {
+		if err := s.savePrefs(s.prefs); err != nil {
+			if s.status != nil {
+				s.status.ShowError(err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Shell) applySidebarLayout() {
+	if s.status != nil {
+		s.status.SetSidebarCollapsed(s.prefs.SidebarCollapsed)
+	}
+	if s.sidebarBody == nil || s.mainSplit == nil || s.centerRight == nil {
+		return
+	}
+	if s.prefs.SidebarCollapsed {
+		s.sidebarBody.Objects = []fyne.CanvasObject{s.centerRight}
+	} else {
+		if s.sidebarOffset > 0.05 {
+			s.mainSplit.SetOffset(s.sidebarOffset)
+		}
+		s.sidebarBody.Objects = []fyne.CanvasObject{s.mainSplit}
+	}
+	s.sidebarBody.Refresh()
+}
 
 // VersionText returns the version text displayed in the top bar.
 func (s *Shell) VersionText() string { return s.status.VersionText() }
@@ -96,19 +236,47 @@ func NewShellWindow(a fyne.App, version string) (fyne.Window, *Shell) {
 	w.SetIcon(AppIcon())
 	w.Resize(DefaultWindowSize())
 
+	prefs, err := desktop.LoadPrefs()
+	if err != nil {
+		prefs = desktop.DefaultPrefs()
+	}
+	var th *UmbralTheme
+	if existing, ok := a.Settings().Theme().(*UmbralTheme); ok {
+		th = existing
+	} else {
+		th = NewUmbralTheme()
+		_ = th.ApplyPrefs(prefs)
+	}
+	tr := NewTranslator(prefs.Language)
+
 	status := NewStatusBar(version)
 	body := container.NewCenter(widget.NewLabel("Umbral Fyne shell"))
 	root := container.NewBorder(status.Object(), nil, nil, nil, body)
 	w.SetContent(root)
 
-	return w, &Shell{
-		status: status,
-		root:   root,
+	shell := &Shell{
+		app:          a,
+		window:       w,
+		aboutVersion: version,
+		theme:        th,
+		i18n:         tr,
+		prefs:        prefs,
+		savePrefs:    desktop.SavePrefs,
+		status:       status,
+		root:         root,
 	}
+	status.BindAbout(shell.ShowAboutDialog)
+	return w, shell
 }
 
 // MountWorkspace wires the 3-column workspace shell (sidebar | split panes | side panel) to bridge.
 func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir string) {
+	s.recBridge = bridge
+	s.recHomeDir = homeDir
+	if s.status != nil {
+		s.status.BindRecording(func() { _ = s.ToggleRecording() }, s.ShowRecordingsDialog)
+		s.syncRecordingChrome()
+	}
 	ws := NewWorkspaceView(bridge, s.status, homeDir)
 	tv := NewThreadsView(bridge, s.status)
 	av := NewApprovalsView(bridge, s.status)
@@ -119,9 +287,16 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	sv := NewSkillsView(bridge, s.status)
 	pv := NewProvidersView(bridge, s.status)
 	trv := NewTracesView(bridge, s.status)
+	uv := NewUsageView(bridge, s.status)
 	bv := NewBlocksView(bridge, s.status)
 
+	tv.SetWindow(w)
+	tv.SetTranslator(s.i18n)
+	tv.SetHomeDir(homeDir)
 	tv.SetCWDProvider(func() string { return ws.focusedCWD() })
+	tv.SetOnApprovalChange(func() {
+		_ = av.Refresh()
+	})
 	ws.SetOnWorkspaceFocus(func(wsID string) {
 		_ = tv.Refresh(wsID)
 	})
@@ -132,74 +307,110 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		switch method {
 		case "thread.delta":
 			tv.HandleDelta(params)
+		case "thread.tool_call":
+			tv.HandleToolCall(params)
 		case "thread.plan_updated":
 			tv.HandlePlanUpdated(params)
-		case "thread.attention_changed", "thread.turn_finished":
+		case "thread.turn_finished":
+			tv.HandleTurnFinished(params)
+			if tv.ActiveThreadID() == "" {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+			}
+		case "thread.attention_changed":
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}
 		case "approval.requested":
 			_ = av.Refresh()
+			tv.HandleApprovalRequested(params)
 		case "mcp.server_state":
 			mv.HandleServerState(params)
 		case "skill.changed":
 			_ = sv.Refresh()
+		case "workspace.context_changed":
+			tv.HandleWorkspaceContextChanged(params)
+		case "recording.state_changed":
+			s.HandleRecordingStateChanged(params)
 		}
 	})
 
-	approvalsTab := container.NewTabItem("Approvals", av.Object())
-	worktreesTab := container.NewTabItem("Worktrees", wv.Object())
-	filesTab := container.NewTabItem("Files", fv.Object())
-	mcpTab := container.NewTabItem("MCP", mv.Object())
-	skillsTab := container.NewTabItem("Skills", sv.Object())
-	providersTab := container.NewTabItem("Providers", pv.Object())
-	tracesTab := container.NewTabItem("Traces & Evals", trv.Object())
+	usageTab := container.NewTabItem(s.i18n.T("tab.usage"), uv.Object())
+	threadsTab := container.NewTabItem(s.i18n.T("tab.threads"), tv.Object())
+	approvalsTab := container.NewTabItem(s.i18n.T("tab.approvals"), av.Object())
+	worktreesTab := container.NewTabItem(s.i18n.T("tab.worktrees"), wv.Object())
+	filesTab := container.NewTabItem(s.i18n.T("tab.files"), fv.Object())
+	mcpTab := container.NewTabItem(s.i18n.T("tab.mcp"), mv.Object())
+	skillsTab := container.NewTabItem(s.i18n.T("tab.skills"), sv.Object())
+	providersTab := container.NewTabItem(s.i18n.T("tab.providers"), pv.Object())
+	tracesTab := container.NewTabItem(s.i18n.T("tab.traces"), trv.Object())
+	blocksTab := container.NewTabItem(s.i18n.T("tab.blocks"), bv.Object())
+
+	setv := NewSettingsView(
+		s.theme,
+		s.i18n,
+		s.status,
+		s.prefs,
+		s.savePrefs,
+		func() {
+			if s.app != nil && s.theme != nil {
+				s.app.Settings().SetTheme(s.theme)
+			}
+		},
+		func() {
+			s.applyLabels()
+		},
+	)
+	setv.SetBridge(bridge)
+	settingsTab := container.NewTabItem(s.i18n.T("tab.settings"), setv.Object())
+
 	sideTabs := container.NewAppTabs(
-		container.NewTabItem("Threads", tv.Object()),
+		threadsTab,
 		approvalsTab,
 		worktreesTab,
 		filesTab,
 		mcpTab,
 		skillsTab,
 		providersTab,
+		usageTab,
 		tracesTab,
-		container.NewTabItem("Blocks", bv.Object()),
+		blocksTab,
+		settingsTab,
 	)
 	av.SetOnBadge(func(count int) {
-		if count > 0 {
-			approvalsTab.Text = fmt.Sprintf("Approvals (%d)", count)
-		} else {
-			approvalsTab.Text = "Approvals"
-		}
-		sideTabs.Refresh()
+		s.approvalsCount = count
+		s.updateTabBadges()
 	})
 	mv.SetOnBadge(func(count int) {
-		if count > 0 {
-			mcpTab.Text = fmt.Sprintf("MCP (%d)", count)
-		} else {
-			mcpTab.Text = "MCP"
-		}
-		sideTabs.Refresh()
+		s.mcpCount = count
+		s.updateTabBadges()
 	})
 	sideTabs.OnSelected = func(ti *container.TabItem) {
-		switch {
-		case ti.Text == "Threads":
-			_ = tv.Refresh(ws.FocusedWorkspaceID())
-			_ = tv.RefreshModels(false)
-		case ti == approvalsTab:
+		switch ti {
+		case threadsTab:
+			if tv.ActiveThreadID() != "" {
+				tv.RefreshApprovals()
+			} else {
+				_ = tv.Refresh(ws.FocusedWorkspaceID())
+				_ = tv.RefreshModels(false)
+			}
+		case approvalsTab:
 			_ = av.Refresh()
-		case ti == worktreesTab:
+		case worktreesTab:
 			_ = wv.Refresh(ws.FocusedWorkspaceID())
-		case ti == filesTab:
+		case filesTab:
 			_ = fv.Refresh(ws.FocusedWorkspaceID(), tv.ActiveThreadID())
-		case ti == mcpTab:
+		case mcpTab:
 			_ = mv.Refresh()
-		case ti == skillsTab:
+		case skillsTab:
 			_ = sv.Refresh()
-		case ti == providersTab:
+		case providersTab:
 			_ = pv.Refresh()
-		case ti.Text == "Blocks":
+		case usageTab:
+			_ = uv.Refresh()
+		case blocksTab:
 			_ = bv.Refresh(ws.FocusedSessionID())
+		case settingsTab:
+			_ = setv.RefreshHistory()
 		}
 	}
 
@@ -209,7 +420,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	mainSplit := container.NewHSplit(ws.TreeObject(), centerRight)
 	mainSplit.SetOffset(0.16)
 
-	root := container.NewBorder(s.status.Object(), nil, nil, nil, mainSplit)
+	sidebarBody := container.NewStack(mainSplit)
+	root := container.NewBorder(s.status.Object(), nil, nil, nil, sidebarBody)
 	s.workspace = ws
 	s.threads = tv
 	s.approvals = av
@@ -219,7 +431,103 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.skills = sv
 	s.providers = pv
 	s.traces = trv
+	s.usage = uv
 	s.blocks = bv
+	s.settings = setv
+	s.sideTabs = sideTabs
+	s.threadsTab = threadsTab
+	s.approvalsTab = approvalsTab
+	s.worktreesTab = worktreesTab
+	s.filesTab = filesTab
+	s.mcpTab = mcpTab
+	s.skillsTab = skillsTab
+	s.providersTab = providersTab
+	s.usageTab = usageTab
+	s.tracesTab = tracesTab
+	s.blocksTab = blocksTab
+	s.settingsTab = settingsTab
+	s.mainSplit = mainSplit
+	s.centerRight = centerRight
+	s.sidebarBody = sidebarBody
+	s.sidebarOffset = 0.16
 	s.root = root
+
+	s.status.BindSidebarToggle(func() {
+		_ = s.ToggleSidebar()
+	})
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyB, Modifier: fyne.KeyModifierShortcutDefault},
+		func(_ fyne.Shortcut) {
+			_ = s.ToggleSidebar()
+		},
+	)
+
+	s.applySidebarLayout()
+	s.applyLabels()
 	w.SetContent(root)
+}
+
+func (s *Shell) updateTabBadges() {
+	if s.approvalsTab != nil {
+		base := s.i18n.T("tab.approvals")
+		if s.approvalsCount > 0 {
+			s.approvalsTab.Text = fmt.Sprintf("%s (%d)", base, s.approvalsCount)
+		} else {
+			s.approvalsTab.Text = base
+		}
+	}
+	if s.mcpTab != nil {
+		base := s.i18n.T("tab.mcp")
+		if s.mcpCount > 0 {
+			s.mcpTab.Text = fmt.Sprintf("%s (%d)", base, s.mcpCount)
+		} else {
+			s.mcpTab.Text = base
+		}
+	}
+	if s.sideTabs != nil {
+		s.sideTabs.Refresh()
+	}
+}
+
+func (s *Shell) applyLabels() {
+	if s.i18n == nil {
+		return
+	}
+	if s.threadsTab != nil {
+		s.threadsTab.Text = s.i18n.T("tab.threads")
+	}
+	if s.worktreesTab != nil {
+		s.worktreesTab.Text = s.i18n.T("tab.worktrees")
+	}
+	if s.filesTab != nil {
+		s.filesTab.Text = s.i18n.T("tab.files")
+	}
+	if s.skillsTab != nil {
+		s.skillsTab.Text = s.i18n.T("tab.skills")
+	}
+	if s.providersTab != nil {
+		s.providersTab.Text = s.i18n.T("tab.providers")
+	}
+	if s.usageTab != nil {
+		s.usageTab.Text = s.i18n.T("tab.usage")
+	}
+	if s.tracesTab != nil {
+		s.tracesTab.Text = s.i18n.T("tab.traces")
+	}
+	if s.blocksTab != nil {
+		s.blocksTab.Text = s.i18n.T("tab.blocks")
+	}
+	if s.settingsTab != nil {
+		s.settingsTab.Text = s.i18n.T("tab.settings")
+	}
+	if s.threads != nil {
+		s.threads.ApplyLabels(s.i18n)
+	}
+	if s.usage != nil {
+		s.usage.ApplyLabels(s.i18n)
+	}
+	if s.settings != nil {
+		s.settings.ApplyLabels(s.i18n)
+	}
+	s.updateTabBadges()
 }

@@ -936,6 +936,381 @@ its matrix lists commands.
 - **Depends on:** —
 - **Done:** `TestHybridMLKEM768X25519EnvelopeRoundTripAndTamperRejection_REQ_SEC_024` proves round-trip seal/open and fails closed on ciphertext, ML-KEM ciphertext, X25519 ephemeral key, nonce, AAD, or wrong-key tampering.
 
+### [x] 2026-12-05 T-HRD-42 · Protected write floor for Umbral data/runtime & `$HOME/.ssh`/`.gnupg`, live PTY CWD, and Desktop CWD/mode controls
+- **What:** Widen `cmd/umbrald` `Policy.ProtectedWrites` (`REQ-SEC-025`, DD-024) to protect `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral` (sockets/token), `$HOME/.ssh`, and `$HOME/.gnupg` in every mode; add Linux `/proc/<pid>/cwd` live PTY CWD fallback in `sessions`/`workspaces`; disambiguate built-in vs MCP tools in `system.tmpl`; add editable CWD + thread mode controls in `umbral-desktop`.
+- **REQ:** REQ-SEC-025
+- **Files:** `cmd/umbrald/rules.go`, `cmd/umbrald/main.go`, `cmd/umbrald/protected_writes_test.go`, `internal/security/domain/policy_config_test.go`, `internal/sessions/cwd_linux.go`, `internal/sessions/cwd_darwin.go`, `internal/sessions/cwd_other.go`, `internal/sessions/service.go`, `internal/workspaces/service.go`, `internal/context/domain/templates/system.tmpl`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,threads.go,workspace.go,parity_test.go}`
+- **Depends on:** T-HRD-27
+- **Done:** `TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025`, `TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025`, live PTY CWD tests, and Fyne desktop CWD/mode parity tests pass with `-race`.
+
+### [x] 2026-12-06 T-HRD-43 · Isolate confined agent processes from daemon sockets & auth token
+- **What:** Exclude Umbral's runtime directory (`$XDG_RUNTIME_DIR/umbral`, sockets, and token) from sandbox readable/writable paths in `internal/sandbox/domain/profile.go` and scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN` from confined child environments (DD-025, Phase 1).
+- **REQ:** REQ-SEC-026
+- **Files:** `internal/sandbox/domain/profile.go`, `internal/sandbox/domain/profile_test.go`, `internal/acp/domain/env.go`, `internal/acp/domain/env_test.go`
+- **Depends on:** T-HRD-30
+- **Done:** `TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026` verifies sandbox profiles exclude runtime sockets/token and confined envs scrub `UMBRAL_SOCKET`/`UMBRAL_TOKEN`.
+
+### [x] 2026-12-06 T-HRD-44 · Block unasked `WriteFS` targeting Git control files
+- **What:** Add a Git control-file destructive floor in `internal/security/domain/policy.go` covering `.git/` internals, worktree `.git` pointer targets, and `.gitmodules` so `WriteFS` always asks with `AllowAlways = false` in every mode (DD-025, Phase 1).
+- **REQ:** REQ-SEC-027
+- **Files:** `internal/security/domain/policy.go`, `internal/security/domain/policy_config_test.go`
+- **Depends on:** T-HRD-42
+- **Done:** `TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027` proves `.git/config`, `.git/hooks/pre-commit`, `.git/HEAD`, and `.gitmodules` ask with `AllowAlways=false` in `auto-edit` and `full-auto`.
+
+### [x] 2026-12-06 T-HRD-45 · Harden `git` invocations in `thread.create` and `worktree.create`
+- **What:** Pass `-c core.hooksPath=/dev/null`, `-c core.fsmonitor=false`, `-c protocol.file.allow=never`, `-c credential.helper=`, and disabled clean/smudge filters on `git` calls in `internal/worktrees/adapters/gitcli` (DD-025, Phase 1).
+- **REQ:** REQ-SEC-028
+- **Files:** `internal/worktrees/adapters/gitcli/gitcli.go`, `internal/worktrees/adapters/gitcli/gitcli_test.go`
+- **Depends on:** T-HRD-28, T-HRD-29
+- **Done:** `TestWorktreeAndThreadCreateGitIgnoresRepoHooksAndFilters_REQ_SEC_028` verifies a malicious repo `.git/config` with `core.hooksPath`, `core.fsmonitor`, or smudge filter never executes commands during worktree/thread creation.
+
+### [x] 2026-12-06 T-HRD-46 · Enforce isolation policy for hosted ACP threads without worktree
+- **What:** Refuse `full-auto` on hosted ACP threads created without an isolated worktree and verify confinement disclosure (`REQ-SBX-006`) is surfaced (DD-025, Phase 1).
+- **REQ:** REQ-SEC-029
+- **Files:** `internal/api/threads.go`, `internal/agents/service.go`, `internal/agents/acp_isolation_test.go`
+- **Depends on:** T-HRD-30
+- **Done:** `TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029` proves hosted ACP threads without a worktree reject `full-auto` and stay mediated.
+
+### [x] 2026-12-06 T-HRD-47 · Tighten peer-kind allowlist and pane binding on state/notification RPCs
+- **What:** Bind `agent-terminal` peers calling `pane.report_state`, `pane.release_state`, `pane.report_metadata`, `notification.show`, and `agent.explain` strictly to their own owning pane/session and sanitize reported strings (DD-025, Phase 2).
+- **REQ:** REQ-SEC-030
+- **Files:** `internal/api/integrations.go`, `internal/api/peer_scope_test.go`
+- **Depends on:** T-HRD-05
+- **Done:** `TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030` rejects foreign pane spoofing from `agent-terminal` peers with `PERMISSION_DENIED`.
+
+### [x] 2026-12-06 T-HRD-48 · Validate & taint `thread.send` attachments from `agent-terminal` peers
+- **What:** Enforce count/size bounds, refuse daemon state/config or out-of-workspace file refs, and mark turns tainted for `thread.send` attachments sent by `agent-terminal` peers (DD-025, Phase 2).
+- **REQ:** REQ-SEC-031
+- **Files:** `internal/api/threads.go`, `internal/api/peer_scope_test.go`
+- **Depends on:** T-HRD-47
+- **Done:** `TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031` verifies rejection of forbidden attachment refs and bounds enforcement.
+
+### [x] 2026-12-06 T-HRD-49 · Validate `env` and `cwd` across session, workspace, and plugin RPCs
+- **What:** Reject NUL bytes, malformed env keys, and dangerous loader/shell-injection env vars (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `NODE_OPTIONS`, `PYTHONPATH`, `IFS`) in `pane.split`, `tab.create`, `workspace.create`, `session.create`, and `plugin.run` (DD-025, Phase 2).
+- **REQ:** REQ-SEC-032
+- **Files:** `internal/security/domain/envcheck.go`, `internal/api/workspaces.go`, `internal/api/sessions.go`, `internal/api/plugins.go`, `internal/security/domain/envcheck_test.go`
+- **Depends on:** T-HRD-34
+- **Done:** `TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032` proves all dangerous env vars and NUL-byte `cwd` inputs are rejected with `VALIDATION_ERROR`.
+
+### [x] 2026-12-06 T-HRD-50 · Canonicalize & sanitize MCP tool arguments for policy & approval UI
+- **What:** Produce deterministic, ANSI/control/bidi-stripped, length-bounded canonical summaries for MCP tool call arguments used in `security.Decide()` and approvals (DD-025, Phase 2).
+- **REQ:** REQ-SEC-033
+- **Files:** `internal/mcp/sanitize.go`, `internal/mcp/sanitize_test.go`
+- **Depends on:** T-HRD-31
+- **Done:** `TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033` verifies ANSI/bidi stripping, key-sorted deterministic output, and length bounds.
+
+### [x] 2026-12-06 T-HRD-51 · Delimit & sanitize block metadata and `run_command` outputs in agent context
+- **What:** Strip control/bidi spoof sequences and wrap block metadata (`command`, `cwd`, `exit_code`) and `run_command` outputs in explicit non-instruction delimiters when rendering agent context (DD-025, Phase 2).
+- **REQ:** REQ-SEC-034
+- **Files:** `internal/context/domain/context.go`, `internal/context/domain/context_test.go`
+- **Depends on:** —
+- **Done:** `TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034` verifies control/bidi stripping and delimiter wrapping for block and command outputs.
+
+### [x] 2026-12-06 T-HRD-52 · Sanitize ANSI & bidi sequences in `umb` CLI terminal output
+- **What:** Sanitize non-`--json` human-readable output of `umb` across blocks, threads, workspaces, waits, and policy commands by stripping ANSI/CSI/OSC escapes, C0/C1 controls, and bidi override runes (DD-025, Phase 2).
+- **REQ:** REQ-SEC-035
+- **Files:** `internal/cli/sanitize.go`, `internal/cli/sanitize_test.go`
+- **Depends on:** T-HRD-38
+- **Done:** `TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035` verifies forged ANSI/OSC/bidi payloads are neutralized in CLI output.
+
+### [x] 2026-12-06 T-HRD-53 · Harden Windows named-pipe IPC, peer-SID check, handoff & ConPTY
+- **What:** Audit and enforce owner-only SDDL (`FILE_FLAG_FIRST_PIPE_INSTANCE`), peer-SID verification helper, and non-inheritable ConPTY handles on Windows IPC paths (DD-025, Phase 3).
+- **REQ:** REQ-SEC-036
+- **Files:** `internal/ipc/pipe_sddl.go`, `internal/ipc/pipe_sddl_test.go`, `internal/ipc/listen_windows.go`
+- **Depends on:** T-F2-50
+- **Done:** `TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036` verifies SDDL generation/validation and cross-compiles cleanly with `GOOS=windows`.
+
+### [x] 2026-12-06 T-HRD-54 · Strict permission, size & symlink checks and atomic rollback on `config.reload`
+- **What:** Enforce bounded file sizes, reject symlinks escaping the config root, reject group/world-writable config files on Unix (`mode & 0o022 != 0`), and keep last known-good config on reload error (DD-025, Phase 3).
+- **REQ:** REQ-SEC-037
+- **Files:** `internal/config/guard.go`, `internal/config/settings.go`, `internal/config/models.go`, `internal/config/guard_test.go`
+- **Depends on:** T-PRV-01
+- **Done:** `TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037` verifies symlink escape rejection, `0o666` permission rejection on Unix, oversized file rejection, and rollback.
+
+### [x] 2026-12-06 T-HRD-55 · Harden OpenRouter provider adapter & model catalog persistence
+- **What:** Enforce HTTPS + `PQCTLSConfig()`, strip `Authorization` on cross-origin HTTP redirects, bound catalog payload size, sanitize model metadata, and persist catalog caches atomically with `0o600` permissions (DD-025, Phase 3).
+- **REQ:** REQ-SEC-038
+- **Files:** `internal/llmgw/adapters/openrouter/openrouter.go`, `internal/llmgw/adapters/openrouter/openrouter_test.go`
+- **Depends on:** T-PQC-01
+- **Done:** `TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038` verifies redirect auth stripping, HTTPS enforcement, size bounds, and `0o600` atomic cache writes; updates `docs/security/audit-2026-11-30/coverage-ledger.json` and `PENDING.md`.
+
+### [x] 2026-12-06 T-UX-01 · Daemon `usage.summary` RPC and `umb usage` CLI
+- **What:** Aggregate SQLite `usage` rows by `provider` and `(provider, model_id)` over `today`/`7d`/`30d`/`all` (`internal/store/usage.go`), expose `usage.summary` in `internal/api/usage.go` + `cmd/umbrald`, and add `umb usage [--period ...] [--json]` in `cmd/umb/usage.go` (DD-026).
+- **REQ:** REQ-OBS-006
+- **Files:** `internal/store/usage.go`, `internal/store/usage_test.go`, `internal/api/usage.go`, `internal/api/usage_wire_test.go`, `cmd/umb/usage.go`, `cmd/umb/usage_test.go`, `cmd/umbrald/main.go`
+- **Depends on:** —
+- **Done:** `TestUsageSummaryAggregatesByProviderAndModel_REQ_OBS_006` passes with `-race`, `task schema` validates `usage.summary` against API Spec §5.53, and `umb usage` renders clean tabular and `--json` output.
+
+### [x] 2026-12-06 T-UX-02 · Token Usage & Cost UI in `umbral-tui` (`alt+u`) and `umbral-desktop` (`Usage` tab)
+- **What:** Wire `UsageSummary` into `internal/desktop/extensions.go` and `internal/tui/adapters/daemon/daemon.go`; add the `alt+u` usage overlay in `internal/tui/` and the `Usage` tab with period selector (`today`/`7d`/`30d`/`all`) in `cmd/umbral-desktop/fyneapp/usage.go` (DD-026).
+- **REQ:** REQ-OBS-006
+- **Files:** `internal/desktop/extensions.go`, `internal/tui/usage.go`, `internal/tui/usage_test.go`, `cmd/umbral-desktop/fyneapp/usage.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-01
+- **Done:** `TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006` verifies period switching and per-provider/per-model token and cost display in both TUI and headless Fyne Desktop tests.
+
+### [x] 2026-12-06 T-UX-03 · Themes & Custom Accent Colors in `umbral-desktop`
+- **What:** Extend `UmbralTheme` (`cmd/umbral-desktop/fyneapp/theme.go`) with 6 presets (`Umbral Dark`, `Umbral Light`, `High Contrast`, `Nord`, `Solarized Dark`, `Dracula`) plus optional custom hex accent color, persisted under `[desktop]` in `config.toml` via `internal/config/desktop.go` with instant live apply (DD-026).
+- **REQ:** REQ-DSK-006
+- **Files:** `internal/config/desktop.go`, `internal/config/desktop_test.go`, `cmd/umbral-desktop/fyneapp/theme.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** —
+- **Done:** `TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006` proves all 6 presets + custom accent hex apply live and round-trip cleanly in `config.toml`.
+
+### [x] 2026-12-06 T-UX-04 · Multi-language UI (i18n `en`/`es`) & `Settings` tab in `umbral-desktop`
+- **What:** Add embedded `en`/`es` translation catalog (`cmd/umbral-desktop/fyneapp/i18n.go`) and a `Settings` tab (`settings.go`) exposing Theme preset, Custom Accent hex, and Language selector with instant live UI refresh and persistence in `config.toml` (`[desktop]`) (DD-026).
+- **REQ:** REQ-DSK-007
+- **Files:** `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/settings.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-03
+- **Done:** `TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007` verifies switching `en` ↔ `es` updates visible UI labels live and persists to `config.toml`.
+
+### [x] 2026-12-06 T-UX-05 · Collapsible Left Workspace Sidebar in `umbral-desktop`
+- **What:** Add a top-bar collapse/expand toggle button (`«` / `»`) and `Ctrl+B` shortcut in `cmd/umbral-desktop/fyneapp/app.go` that hides or expands the left workspace/tab sidebar so the terminal and agent panes take the full window width, persisting `sidebar_collapsed` in `config.toml` (DD-026).
+- **REQ:** REQ-DSK-008
+- **Files:** `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-UX-03
+- **Done:** `TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008` verifies collapsing hides the left rail, expanding restores it with the same button, and the state persists across reload.
+
+### [x] 2026-12-06 T-CFG-01 · Local-only pure-Go Git config versioning (`go-git/v5`) & zero-secret gate
+- **What:** Add `github.com/go-git/go-git/v5` (`>= v5.19.2`) behind hexagonal module `internal/configver/{domain,ports,adapters/gogit}` with `.go-arch-lint.yml` rules. Strictly local repository inside `$XDG_CONFIG_HOME/umbral` (zero remotes, zero network/push), allowlisting only `config.toml`, `models.toml`, `rules/*.toml`, `agents/*.toml`, `.gitignore`, and rejecting any file where Umbral's active redactor detects secrets. Wire auto-snapshots on startup, `config.reload`, and `limits.set` (DD-027).
+- **REQ:** REQ-CFG-001
+- **Files:** `internal/configver/domain/`, `internal/configver/ports/`, `internal/configver/adapters/gogit/`, `internal/configver/service.go`, `cmd/umbrald/main.go`, `.go-arch-lint.yml`
+- **Depends on:** —
+- **Done:** `TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001` proves local commits, history, diff, rollback, zero remotes, non-allowlisted file exclusion, and secret refusal.
+
+### [x] 2026-12-06 T-CFG-02 · `config.history|diff|snapshot|rollback` RPC, `umb config` CLI, and Desktop history UI
+- **What:** Expose `config.history`, `config.diff`, `config.snapshot`, and `userOnly` `config.rollback` in `internal/api/config.go` (`task schema` green, `agentRefused` updated), add `umb config log|diff|snapshot|rollback` in `cmd/umb/config.go`, and add local config history/snapshot/rollback controls to Desktop `Settings` via `internal/desktop/` (DD-027).
+- **REQ:** REQ-CFG-002
+- **Files:** `internal/api/config.go`, `internal/api/config_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umb/config.go`, `cmd/umb/config_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/settings.go`
+- **Depends on:** T-CFG-01
+- **Done:** `TestConfigVersioningRPCAndUserOnlyRollback_REQ_CFG_002` verifies all 4 RPCs, `PERMISSION_DENIED` on `config.rollback` from agent terminals, `umb config`, and `task schema`.
+
+### [x] 2026-12-06 T-CFG-03 · Agent built-in `config_history`, `config_diff`, and `config_propose_change` tools
+- **What:** Register read-only `config_history` and `config_diff` (`RiskReadFS`) and mediated `config_propose_change` (`RiskWriteFS`, routed through `security.Decide()` with `AllowAlways=false` under `UmbralConfig`, validating TOML and recording pre/post local Git snapshots) in `internal/tools/adapters/builtin/` (DD-027).
+- **REQ:** REQ-CFG-003
+- **Files:** `internal/tools/ports/ports.go`, `internal/tools/adapters/builtin/configver.go`, `internal/tools/adapters/builtin/configver_test.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-CFG-01
+- **Done:** `TestAgentConfigToolsInspectAndProposeWithSnapshots_REQ_CFG_003` proves read-only history/diff, mandatory approval (`AllowAlways=false`), TOML validation refusal, and pre/post local snapshots.
+
+### [x] 2026-12-06 T-SBX-01 · On-demand sandbox mode (`auto|on|off`), taint escalation, and `sandbox_run` tool
+- **What:** Support `[sandbox] mode = "auto"|"enforce"|"off"` and per-call `sandbox: "auto"|"on"|"off"` on `run_command`; automatically escalate tainted turns (`REQ-SEC-006`) to kernel confinement when policy allows; register ephemeral `sandbox_run` built-in tool (`isolation: "kernel"|"vm"`) with fail-closed enforcement (DD-027).
+- **REQ:** REQ-SBX-010, REQ-SBX-011
+- **Files:** `internal/config/acp.go`, `internal/sessions/domain/`, `internal/tools/domain/`, `internal/tools/adapters/builtin/runcommand.go`, `internal/tools/adapters/builtin/sandboxrun.go`, `internal/tools/adapters/builtin/sandboxrun_test.go`
+- **Depends on:** —
+- **Done:** `TestOnDemandSandboxAndTaintEscalation_REQ_SBX_010` and `TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011` verify fail-closed on-demand execution, ephemeral isolation, and taint escalation.
+
+### [x] 2026-12-06 T-SBX-02 · Windows process-isolation sandbox adapter (`winjob`)
+- **What:** Implement `internal/sandbox/adapters/winjob` providing Job Object process/memory limits and non-inheritable/restricted child execution on Windows with honest `system.status` disclosure and cross-OS build verification (DD-027).
+- **REQ:** REQ-SBX-012
+- **Files:** `internal/sandbox/adapters/winjob/`, `cmd/umbrald/sandbox_windows.go`
+- **Depends on:** —
+- **Done:** `TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012` passes and `GOOS=windows go build ./internal/sandbox/...` succeeds cleanly.
+
+### [x] 2026-12-06 T-SBX-03 · Cross-OS QEMU MicroVM sandbox adapter (Linux KVM, macOS HVF, Windows WHPX)
+- **What:** Implement pure-Go `internal/sandbox/adapters/qemu` configurable via `[sandbox.qemu]` (`binary`, `kernel`, `initrd`, `memory_mb`, `cpus`, `accel = "auto"|"kvm"|"hvf"|"whpx"|"tcg"`), enforcing `-net none`, `-nodefaults`, scoped `virtio-9p` workdir only (refusing protected daemon directories and host `$HOME`), and wiring `isolation = "vm"` in `sandbox_run` with fail-closed behavior when unavailable (DD-027).
+- **REQ:** REQ-SBX-013
+- **Files:** `internal/config/acp.go`, `internal/sandbox/adapters/qemu/`, `internal/tools/adapters/builtin/sandboxrun.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-SBX-01
+- **Done:** `TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013` verifies Linux/macOS/Windows accel selection, `-net none`, protected-path rejection, fail-closed missing binary/image handling, and live KVM probe when available.
+
+### [x] 2026-12-06 T-MW-01 · Multi-root workspace context migration `0017` and SQLite store CRUD
+- **What:** Add forward-only SQLite migration `0017_workspace_context.sql` (`workspace_context` with `folder|file|image` and 1-by-1 `write_approved` defaulting to `0`) and store methods in `internal/store/workspace_context.go` (DD-028).
+- **REQ:** REQ-WS-009
+- **Files:** `internal/store/migrations/0017_workspace_context.sql`, `internal/store/workspace_context.go`, `internal/store/workspace_context_test.go`
+- **Depends on:** —
+- **Done:** `TestWorkspaceContextCRUDAndCascade_REQ_WS_009` passes with `-race`, verifying CRUD, default `write_approved=false`, explicit 1-by-1 approval toggle, uniqueness, and `ON DELETE CASCADE`; `task specs` validates migration 0017 DDL.
+
+### [x] 2026-12-06 T-MW-02 · `workspace.context.*` JSON-RPC (§5.55), protected-path refusal, and `umb workspace context` CLI
+- **What:** Expose `workspace.context.list|add|remove|clear|set_write_approved` (`userOnly` writes) and `workspace.context_changed` notification in `internal/api/workspace_context.go`, enforcing `REQ-SEC-025` protected-path refusal and non-existent path rejection, plus `umb workspace context ls|add|rm|clear|approve` CLI (DD-028).
+- **REQ:** REQ-WS-009, REQ-WS-010
+- **Files:** `internal/api/workspace_context.go`, `internal/api/workspace_context_wire_test.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/workspace_context.go`, `cmd/umb/workspace_context.go`
+- **Depends on:** T-MW-01
+- **Done:** `TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010` passes with `-race` and `task schema` validates all 5 methods + notification.
+
+### [x] 2026-12-06 T-MW-03 · Multi-root `WriteRoots` policy enforcement with 1-by-1 approval & `run_command(cwd)`
+- **What:** Extend `security/domain.Action` and `tools/domain.Env` with `WriteRoots []string` populated ONLY from `write_approved = true` workspace folders (plus thread CWD/worktree); keep `ProtectedWrites` and `GitControlFile` floors inviolable; allow `run_command` to accept optional `cwd` targeting any attached root (DD-028).
+- **REQ:** REQ-WS-011
+- **Files:** `internal/security/domain/policy.go`, `internal/tools/domain/tool.go`, `internal/tools/adapters/builtin/runcommand.go`, `internal/agents/turn.go`
+- **Depends on:** T-MW-02
+- **Done:** `TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011` proves approved folders allow writes in `auto-edit`, unapproved folders still ask, protected/`.git` paths always ask, and `run_command(cwd=...)` operates across multiple repos in one thread.
+
+### [x] 2026-12-06 T-MW-04 · `<workspace_roots>` context manifest gathering (git branch + ecosystems)
+- **What:** Gather bounded `<workspace_roots>` metadata (path, write-approval badge, git branch/dirty status, detected `go.mod`/`package.json`/`pyproject.toml`/`Cargo.toml`) and workspace-attached files into turn context (DD-028).
+- **REQ:** REQ-CTX-006
+- **Files:** `internal/context/domain/`, `internal/context/adapters/local/`, `internal/agents/turn.go`
+- **Depends on:** T-MW-03
+- **Done:** `TestWorkspaceRootsContextManifestGathering_REQ_CTX_006` verifies multi-repo manifest generation, git branch detection, ecosystem detection, and redaction/bounds.
+
+### [x] 2026-12-06 T-MW-05 · Multimodal `KindImage` attachment validation & magic-byte bounds
+- **What:** Add `KindImage` to `context/domain` and `api/threads.go` (`thread.send` `attachments[]`), validating magic bytes (`image/png`, `image/jpeg`, `image/webp`, `image/gif`; rejecting SVG/unsupported binaries), enforcing <= 10 MiB/image and <= 4 images/turn bounds (DD-028).
+- **REQ:** REQ-CTX-007
+- **Files:** `internal/context/domain/attachment.go`, `internal/context/adapters/local/local.go`, `internal/api/threads.go`
+- **Depends on:** T-MW-02
+- **Done:** `TestImageAttachmentValidationAndBounds_REQ_CTX_007` verifies PNG/JPEG/WebP/GIF acceptance, SVG/oversized/count-overflow rejection, and symlink safety.
+
+### [x] 2026-12-06 T-MW-06 · Multimodal `llmgw` Vision encoding (`fantasy.FilePart` & Ollama `images[]`) + `umb ai` flags
+- **What:** Add `Images []ImagePart` on `llmgw/domain.Message`, encode as `fantasy.FilePart` in `fantasyconv.go` (Anthropic, OpenAI, Google, xAI, OpenRouter) and `images[]` in `ollama`, set `Request.Vision = true`, enforce `router.offline` and `no_vision` refusal, and add `--folder`/`--file`/`--image` flags to `umb ai` (DD-028).
+- **REQ:** REQ-LLM-011
+- **Files:** `internal/llmgw/domain/stream.go`, `internal/llmgw/adapters/fantasyconv/fantasyconv.go`, `internal/llmgw/adapters/ollama/ollama.go`, `internal/agents/turn.go`, `cmd/umb/ai.go`
+- **Depends on:** T-MW-05
+- **Done:** `TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_010` proves image part encoding across Fantasy + Ollama, automatic `Request.Vision = true` routing, and clear refusal on non-vision models.
+
+### [x] 2026-12-07 T-MW-07 · `umbral-desktop` Antigravity-style `+ Add Context` composer, native pickers, 1-by-1 folder approval & chips
+- **What:** Add typed `*desktop.Bridge` methods (`WorkspaceContextList|Add|Remove|Clear|SetWriteApproved` + image/file/folder attachments on `thread.send`), add `+ Add Context` menu (`Files`, `Folder`, `Images`, `@ Mentions`, `/ Actions`) with native Fyne file/folder dialogs, explicit 1-by-1 write-approval confirmation per folder, removable chips (`×`), live `workspace.context_changed` updates, and `en`/`es` i18n (DD-028).
+- **REQ:** REQ-DSK-009
+- **Files:** `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/fyneapp/ux_test.go`
+- **Depends on:** T-MW-06
+- **Done:** `TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009` verifies attaching multiple folders (with 1-by-1 write approval), files, and images, rendering/removing chips, and sending multimodal messages.
+
+### [x] 2026-12-07 T-MW-08 · `umbral-tui` interactive `ctrl+a` Add Context overlay & multi-root chip strip
+- **What:** Wire `workspace.context.*` and multimodal attachments into `internal/tui/ports` and `internal/tui/adapters/daemon`, add interactive `ctrl+a` Add Context modal (Folders with 1-by-1 write approval toggle, Files, Images, Blocks) and visible chip strip above the composer input (DD-028).
+- **REQ:** REQ-TUI-006
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/context_picker.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/context_picker_test.go`
+- **Depends on:** T-MW-06
+- **Done:** `TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_005` verifies `ctrl+a` attaching/approving multiple folders, files, and images, rendering the chip strip, and sending multimodal prompts.
+
+### [x] 2026-12-07 T-MW-09 · Cross-OS verification & multi-repo end-to-end integration test
+- **What:** Add end-to-end daemon test exercising a single thread across 3 separate repositories (with selective 1-by-1 write approval) + image attachment + cross-OS build verification (`linux`, `darwin`, `windows`) and local binary rebuild (DD-028).
+- **REQ:** REQ-WS-011, REQ-LLM-011, REQ-TUI-006, REQ-DSK-009
+- **Files:** `cmd/umbrald/multiroot_e2e_test.go`
+- **Depends on:** T-MW-07, T-MW-08
+- **Done:** `TestMultiRepoWorkspaceEndToEnd_REQ_WS_011` passes with `-race`, all 17 CI checks pass, and local binaries are rebuilt cleanly.
+
+### [x] 2026-12-07 T-ABT-01 · Canonical `internal/appinfo` metadata, `internal/desktop/about.go` façade, and `umb about` CLI
+- **What:** Create stdlib-only leaf `internal/appinfo` (version/commit resolution, copyright, `Apache-2.0` license, developer, contact, repo/issues URLs, text & JSON formatting), register it in `.go-arch-lint.yml`, expose façade `internal/desktop/about.go`, add `umb about [--json]` without breaking `umb version`, and align Flatpak metainfo `<project_license>` to `Apache-2.0` (DD-029).
+- **REQ:** REQ-CLI-011
+- **Files:** `internal/appinfo/appinfo.go`, `internal/appinfo/appinfo_test.go`, `internal/desktop/about.go`, `.go-arch-lint.yml`, `cmd/umb/about.go`, `cmd/umb/main.go`, `cmd/umb/about_test.go`, `packaging/flatpak/io.github.ecrespo.Umbral.metainfo.xml`
+- **Done:** `TestUmbAboutCommand_REQ_CLI_011`, `task specs`, and `task arch` pass.
+
+### [x] 2026-12-07 T-ABT-02 · Desktop clickable logo About dialog and TUI `alt+i` / `/about` overlay
+- **What:** Make the Umbral brand logo and title in `cmd/umbral-desktop/fyneapp/status.go` clickable to open a localized (`en`/`es`) About dialog (`about.go`, `i18n.go`, `app.go`) with copy-diagnostics action, and add the `alt+i` / `/about` About overlay in `internal/tui/about.go` (DD-029).
+- **REQ:** REQ-DSK-010, REQ-TUI-007
+- **Files:** `cmd/umbral-desktop/fyneapp/status.go`, `cmd/umbral-desktop/fyneapp/about.go`, `cmd/umbral-desktop/fyneapp/about_test.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`, `cmd/umbral-desktop/main.go`, `internal/tui/about.go`, `internal/tui/about_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-ABT-01
+- **Done:** `TestDesktopAboutDialogOnLogoClick_REQ_DSK_010` and `TestTUIAboutOverlay_REQ_TUI_007` pass with `-race`.
+
+### [x] 2026-12-07 T-BSK-01 · Embedded `assets/skills` catalog of 5 first-party Umbral base skills
+- **What:** Create leaf embed package `assets/skills` (`builtinskills` in `.go-arch-lint.yml`) containing 5 curated Agent Skills (`umbral-core-guide` + `references/`, `umbral-multiroot-workflows`, `umbral-safety-sandbox-worktrees`, `umbral-platform-extensibility`, `umbral-remote-ssh-and-recording`) and automated bundle validation tests (DD-030).
+- **REQ:** REQ-SKL-010
+- **Files:** `assets/skills/skills.go`, `assets/skills/umbral-core-guide/**`, `assets/skills/umbral-multiroot-workflows/SKILL.md`, `assets/skills/umbral-safety-sandbox-worktrees/SKILL.md`, `assets/skills/umbral-platform-extensibility/SKILL.md`, `assets/skills/umbral-remote-ssh-and-recording/SKILL.md`, `internal/context/adapters/skills/builtins_test.go`, `.go-arch-lint.yml`
+- **Done:** `TestEmbeddedUmbralBaseSkillsValidateCleanly_REQ_SKL_010` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-02 · Built-in skills overlay engine, SQLite toggle persistence, and `skill_load` origin tainting
+- **What:** Add `Origin` (`builtin`|`user`) to `context/domain.Skill` and `api.Skill`, add `ReadBundleFS` and immutable embedded overlay in `internal/context/adapters/skills`, wire `builtinskills.FS` in `cmd/umbrald`, and add `tools/ports.SkillOriginReader` so `skill_load` sets `Tainted: false` strictly for embedded built-ins and `Tainted: true` for user skills (DD-030).
+- **REQ:** REQ-SKL-008
+- **Files:** `internal/context/domain/skill.go`, `internal/context/adapters/skills/bundle.go`, `internal/context/adapters/skills/skills.go`, `internal/context/adapters/skills/builtins_test.go`, `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/skill.go`, `internal/tools/adapters/builtin/skill_test.go`, `internal/api/skills.go`, `cmd/umbrald/skills.go`
+- **Depends on:** T-BSK-01
+- **Done:** `TestBuiltinSkillsOverlayToggleAndTaint_REQ_SKL_008` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-03 · Offline `umb skill export-builtins` CLI and Desktop/TUI `/skill` + `[builtin]` UX
+- **What:** Add `umb skill export-builtins <dir> [--force] [--json]` exporting standard `SKILL.md` bundles offline, display `[builtin]` badge in `umb skill list`, Desktop `Skills` tab (hiding `Remove` on unshadowed built-ins), and TUI `alt+e`, and support `/skill <name>` quick actions in Desktop `/ Actions` and TUI composer (DD-030).
+- **REQ:** REQ-SKL-009
+- **Files:** `cmd/umb/skill.go`, `cmd/umb/skill_export_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/skills.go`, `cmd/umbral-desktop/fyneapp/context_composer.go`, `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/extensions.go`, `internal/tui/agent.go`, `internal/tui/skill_slash_test.go`
+- **Depends on:** T-BSK-02
+- **Done:** `TestUmbSkillExportBuiltinsAndSlashSkill_REQ_SKL_009` passes with `-race`.
+
+### [x] 2026-12-07 T-BSK-04 · API spec update and full Stage 4b verification
+- **What:** Document optional `origin` field on `Skill` in `specs/api/umbral-daemon-api-v1.md` §4, verify `task specs`, `task schema`, `task arch`, `go test -race`, and `golangci-lint` across root and `cmd/umbral-desktop` (DD-030).
+- **REQ:** REQ-SKL-008, REQ-SKL-009, REQ-SKL-010
+- **Files:** `specs/api/umbral-daemon-api-v1.md`, `specs/tasks/umbral-hardening-tasks.md`
+- **Depends on:** T-BSK-03
+- **Done:** All local gates and 17/17 CI checks pass green.
+
+### [x] 2026-12-07 T-REC-01 · Recordings migration `0018`, SQLite store, and crash recovery
+- **What:** Add forward-only SQLite migration `0018_recordings.sql` (`recordings` table), `PrefixRecording = "rec"` in `internal/store/ids.go`, `internal/recordings/{domain,ports,adapters/recstore}` with CRUD and startup orphan finalization (`FinalizeOrphans`), and register the module in `.go-arch-lint.yml` (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-005
+- **Files:** `internal/store/migrations/0018_recordings.sql`, `internal/store/ids.go`, `internal/recordings/domain/recording.go`, `internal/recordings/ports/ports.go`, `internal/recordings/adapters/recstore/recstore.go`, `internal/recordings/adapters/recstore/recstore_test.go`, `.go-arch-lint.yml`
+- **Done:** `TestRecordingsStoreCRUDAndOrphanFinalization_REQ_REC_005` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-02 · Non-blocking bus recorder, asciicast v2 + agent JSONL writers, and streaming redaction
+- **What:** Implement `internal/recordings/service.go` subscribing to `bus.Bus` (PTY output/resize/exit + agent delta/tool/approval/block/turn events), writing `0600` asciicast v2 `.cast` with agent markers (`"m"`) and `.agent.jsonl`, scrubbing chunks via a 512-byte sliding-window ANSI-aware redactor, defaulting `capture_input=false`, and enforcing `max_bytes_per_recording` auto-stop (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-002, REQ-REC-005
+- **Files:** `internal/recordings/domain/redactor.go`, `internal/recordings/domain/format.go`, `internal/recordings/service.go`, `internal/recordings/service_test.go`
+- **Depends on:** T-REC-01
+- **Done:** `TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001` and `TestRecordingStreamingRedactionAndSizeCap_REQ_REC_002` pass with `-race`.
+
+### [x] 2026-12-07 T-REC-03 · Open-format exporters (`cast`, `markdown`, `jsonl`, `.tar.gz` `bundle`)
+- **What:** Implement redacted exporters for asciicast v2, chronological Markdown transcript, agent JSONL, and `.tar.gz` bundle with SHA-256 `manifest.json` (DD-031).
+- **REQ:** REQ-REC-003
+- **Files:** `internal/recordings/domain/export.go`, `internal/recordings/export.go`, `internal/recordings/export_test.go`
+- **Depends on:** T-REC-02
+- **Done:** `TestRecordingExportCastMarkdownJSONLBundle_REQ_REC_003` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-04 · `recording.*` JSON-RPC API, daemon wiring, and `umb record` CLI
+- **What:** Expose `recording.start|stop|pause|resume|list|get|export|delete` (`userOnly` on mutating/export methods) and `recording.state_changed` notification in `internal/api/recordings.go`, wire into `cmd/umbrald`, and add `umb record` CLI (DD-031).
+- **REQ:** REQ-REC-001, REQ-REC-002, REQ-REC-003
+- **Files:** `internal/api/recordings.go`, `internal/api/server.go`, `internal/api/recordings_test.go`, `cmd/umbrald/recordings.go`, `cmd/umbrald/main.go`, `cmd/umb/record.go`, `cmd/umb/main.go`, `cmd/umb/record_test.go`
+- **Depends on:** T-REC-03
+- **Done:** `TestRecordingRPCUserOnlyAndCLI_REQ_REC_003`, `task specs`, `task schema`, and `task arch` pass.
+
+### [x] 2026-12-07 T-REC-05 · Desktop live `● REC` button and Recordings manager dialog
+- **What:** Add typed `*desktop.Bridge` recording methods (`RecordingStart|Stop|Pause|Resume|List|Get|Export|Delete`), top-bar live `● REC` / `■ Stop` button with elapsed timer, and localized (`en`/`es`) Recordings manager dialog in `cmd/umbral-desktop/fyneapp` (DD-031).
+- **REQ:** REQ-REC-004
+- **Files:** `internal/desktop/recordings.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/recordings.go`, `cmd/umbral-desktop/fyneapp/recordings_test.go`, `cmd/umbral-desktop/fyneapp/status.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`
+- **Depends on:** T-REC-04
+- **Done:** `TestDesktopRecordingToggleAndManager_REQ_REC_004` passes with `-race`.
+
+### [x] 2026-12-07 T-REC-06 · TUI `alt+r` / `/record` controls and live `[● REC]` indicator
+- **What:** Wire `recording.*` into `internal/tui/ports` and `internal/tui/adapters/daemon`, add `alt+r` / `/record start|stop|pause|resume|status` and live `[● REC MM:SS]` header badge in `internal/tui/recording.go` (DD-031).
+- **REQ:** REQ-REC-004
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/recording.go`, `internal/tui/recording_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-REC-04
+- **Done:** `TestTUIRecordingShortcutAndBadge_REQ_REC_004` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-01 · SQLite migration `0019_ssh_targets.sql`, `ExecutionTarget` domain & `ssh_hosts` store
+- **What:** Add `0019_ssh_targets.sql` (`ssh_hosts`, `threads.execution_target`, `sessions.execution_target`), `PrefixSSHHost = "ssh"`, `internal/ssh/domain` (`ExecutionTarget`, host/user/port/cwd validation, SHA-256 fingerprint helpers), `internal/ssh/ports`, `internal/ssh/adapters/sshstore`, and `internal/ssh/adapters/sshconfig` (read-only `~/.ssh/config` discovery) (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-009
+- **Files:** `internal/store/migrations/0019_ssh_targets.sql`, `internal/store/ids.go`, `internal/ssh/domain/*`, `internal/ssh/ports/*`, `internal/ssh/adapters/sshstore/*`, `internal/ssh/adapters/sshconfig/*`, `.go-arch-lint.yml`
+- **Depends on:** T-REC-06
+- **Done:** `TestSSHHostValidationStoreAndConfigDiscovery_REQ_RMT_004` and `TestExecutionTargetValueObject_REQ_RMT_009` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-02 · Strict `known_hosts` TOFU SSH client pool & `SSHPTY` adapter
+- **What:** Build `internal/ssh/adapters/sshclient` (`ssh-agent` + keyring private-key auth, strict `known_hosts` SHA-256 TOFU confirmation and MITM mismatch rejection, never `InsecureIgnoreHostKey`) and `internal/ssh/adapters/sshpty` implementing `sessions/ports.PTY` for `libghostty-vt` rendering, resize, signals, and recording (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-005
+- **Files:** `internal/ssh/adapters/sshclient/*`, `internal/ssh/adapters/sshpty/*`, `internal/ssh/service.go`, `internal/sessions/*`
+- **Depends on:** T-SSH-01
+- **Done:** `TestSSHStrictKnownHostsTOFUAndMITMRejection_REQ_RMT_004` and `TestSSHPTYInteractiveResizeAndSignal_REQ_RMT_005` pass against an in-memory Go SSH test server with `-race`.
+
+### [x] 2026-12-07 T-SSH-03 · `tools/ports.TargetExecutor` (`SSHExecutor` over SSH Exec + SFTP) & remote security enforcement
+- **What:** Add `tools/ports.TargetExecutor` and implement `SSHExecutor` over SSH `exec` (bounded output + timeout + POSIX-safe `cd`) and pure-Go `github.com/pkg/sftp` (`read_file`, `write_file`, `edit_file`, `list_dir`, bounded `grep`/`glob`). Wire into `internal/tools/adapters/builtin` and `internal/agents`: gate every remote call through `security.Decide()` + destructive floor + `[SSH: <host>]` approval badge, mark results `Tainted: true`, record `egress_log`, and refuse `full-auto` on `ssh_direct` threads with `VALIDATION_ERROR` (DD-032).
+- **REQ:** REQ-RMT-006, REQ-RMT-007
+- **Files:** `internal/tools/domain/tool.go`, `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/*`, `internal/ssh/executor.go`, `internal/agents/*`
+- **Depends on:** T-SSH-02
+- **Done:** `TestSSHAgentToolsSecurityTaintAndEgress_REQ_RMT_006` and `TestSSHDirectThreadRefusesFullAuto_REQ_RMT_007` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-04 · JSON-RPC `ssh.host.*` API & daemon wiring (`execution_target` on `thread.create` / `session.create`)
+- **What:** Implement `ssh.host.list|discover|add|remove|test|trust_fingerprint` (`userOnly` on writes/test/trust), `ssh.host_state_changed` notification, and optional `execution_target` on `thread.create` and `session.create`, wired in `cmd/umbrald` (DD-032).
+- **REQ:** REQ-RMT-004, REQ-RMT-005, REQ-RMT-006, REQ-RMT-007
+- **Files:** `internal/api/ssh.go`, `internal/api/ssh_test.go`, `internal/api/threads.go`, `internal/api/sessions.go`, `internal/api/agentpeer_wire_test.go`, `cmd/umbrald/ssh.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-SSH-03
+- **Done:** `TestSSHRPCUserOnlyAndExecutionTarget_REQ_RMT_004` and `task schema` pass with `-race`.
+
+### [x] 2026-12-07 T-SSH-05 · `umb ssh` CLI (`list`, `discover`, `add`, `remove`, `test`, `trust`)
+- **What:** Add `umb ssh` subcommands supporting human and `--json` output (DD-032).
+- **REQ:** REQ-RMT-004
+- **Files:** `cmd/umb/ssh.go`, `cmd/umb/ssh_test.go`, `cmd/umb/main.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestUmbSSHCommands_REQ_RMT_004` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-06 · Desktop Antigravity-style `This Computer` / `SSH Host` target selector & TOFU dialog
+- **What:** Add `internal/desktop/ssh.go` and composer target selector (`This Computer` / `SSH Host >`, saved + `~/.ssh/config` hosts, `+ Add SSH Host…`, SHA-256 TOFU fingerprint confirmation, `[SSH: host]` badge in composer & approvals, localized `en`/`es`) in `cmd/umbral-desktop/fyneapp` (DD-032).
+- **REQ:** REQ-RMT-008, REQ-DSK-011
+- **Files:** `internal/desktop/ssh.go`, `cmd/umbral-desktop/fyneapp/ssh_target.go`, `cmd/umbral-desktop/fyneapp/ssh_target_test.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/approvals.go`, `cmd/umbral-desktop/fyneapp/i18n.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-07 · TUI `alt+h` execution target selector & `[SSH: host]` badges
+- **What:** Add `SSHHostManager` in `internal/tui/ports` and `internal/tui/adapters/daemon`, interactive `alt+h` target selector overlay (`This Computer` vs SSH hosts, add/test/trust), and `[SSH: host]` badge in composer & approvals in `internal/tui/ssh_target.go` (DD-032).
+- **REQ:** REQ-RMT-008, REQ-TUI-008
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/ssh.go`, `internal/tui/ssh_target.go`, `internal/tui/ssh_target_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`
+- **Depends on:** T-SSH-04
+- **Done:** `TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008` passes with `-race`.
+
+### [x] 2026-12-07 T-SSH-08 · Update `umbral-remote-ssh-and-recording` built-in skill & E2E SSH + Recording verification
+- **What:** Update `assets/skills/umbral-remote-ssh-and-recording/SKILL.md` with live `umb ssh` / `alt+h` / `SSH Host` workflows and run an end-to-end test combining an SSH target session with session recording and remote agent tool execution (DD-032).
+- **REQ:** REQ-RMT-005, REQ-RMT-006, REQ-RMT-008
+- **Files:** `assets/skills/umbral-remote-ssh-and-recording/SKILL.md`, `internal/ssh/service_test.go`
+- **Depends on:** T-SSH-05, T-SSH-06, T-SSH-07
+- **Done:** `TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008` passes with `-race` and all gates green.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -951,6 +1326,58 @@ its matrix lists commands.
 | REQ-SEC-022 | T-PQC-02 | TestHybridEd25519MLDSA65BundleSignAndVerify_REQ_SEC_022, TestRulesignPQCHybridKeygenSignVerify_REQ_SEC_022 |
 | REQ-SEC-023 | T-PQC-03 | TestAlgorithmAgileDigestsConstantTimeVerify_REQ_SEC_023 |
 | REQ-SEC-024 | T-PQC-04 | TestHybridMLKEM768X25519EnvelopeRoundTripAndTamperRejection_REQ_SEC_024 |
+| REQ-SEC-025 | T-HRD-42 | TestProtectedWritesCoverStateRuntimeAndHomeSecrets_REQ_SEC_025, TestAgentWriteCannotTargetUmbraldStateOrHomeSecrets_REQ_SEC_025 |
+| REQ-SEC-026 | T-HRD-43 | TestConfinedProcessCannotAccessDaemonSocketsOrToken_REQ_SEC_026 |
+| REQ-SEC-027 | T-HRD-44 | TestUnaskedWriteFSBlocksGitControlFiles_REQ_SEC_027 |
+| REQ-SEC-028 | T-HRD-45 | TestWorktreeAndThreadCreateGitIgnoresRepoHooksAndFilters_REQ_SEC_028 |
+| REQ-SEC-029 | T-HRD-46 | TestHostedACPThreadWithoutWorktreeCannotAutoWriteUnconfined_REQ_SEC_029 |
+| REQ-SEC-030 | T-HRD-47 | TestPeerCannotSpoofForeignPaneStateOrNotification_REQ_SEC_030 |
+| REQ-SEC-031 | T-HRD-48 | TestAgentTerminalThreadSendAttachmentsBoundedAndTainted_REQ_SEC_031 |
+| REQ-SEC-032 | T-HRD-49 | TestSessionAndPluginEnvCWDRejectInjectionVars_REQ_SEC_032 |
+| REQ-SEC-033 | T-HRD-50 | TestMCPToolArgsCanonicalizedAndSanitizedForApproval_REQ_SEC_033 |
+| REQ-SEC-034 | T-HRD-51 | TestBlockMetadataAndRunCommandOutputTaintedInContext_REQ_SEC_034 |
+| REQ-SEC-035 | T-HRD-52 | TestUmbCLISanitizesTerminalOutputEscapesAndBidi_REQ_SEC_035 |
+| REQ-SEC-036 | T-HRD-53 | TestWindowsPipeSDDLAndOwnerSIDEnforcement_REQ_SEC_036 |
+| REQ-SEC-037 | T-HRD-54 | TestConfigReloadEnforcesSizePermissionsAndAtomicRollback_REQ_SEC_037 |
+| REQ-SEC-038 | T-HRD-55 | TestOpenRouterAdapterRedirectSafetyAndAtomicCatalogCache_REQ_SEC_038 |
+| REQ-OBS-006 | T-UX-01, T-UX-02 | TestUsageSummaryAggregatesByProviderAndModel_REQ_OBS_006, TestTUIAndDesktopUsageViewsRenderProviderBreakdown_REQ_OBS_006 |
+| REQ-DSK-006 | T-UX-03 | TestDesktopThemePresetsAndCustomAccentPersist_REQ_DSK_006 |
+| REQ-DSK-007 | T-UX-04 | TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007 |
+| REQ-DSK-008 | T-UX-05 | TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008 |
+| REQ-CFG-001 | T-CFG-01 | TestConfigVersioningLocalOnlyAllowlistAndZeroSecrets_REQ_CFG_001 |
+| REQ-CFG-002 | T-CFG-02 | TestConfigVersioningRPCAndUserOnlyRollback_REQ_CFG_002 |
+| REQ-CFG-003 | T-CFG-03 | TestAgentConfigToolsInspectAndProposeWithSnapshots_REQ_CFG_003 |
+| REQ-SBX-010 | T-SBX-01 | TestOnDemandSandboxAndTaintEscalation_REQ_SBX_010 |
+| REQ-SBX-011 | T-SBX-01 | TestTaintedTurnEscalatesRunCommandToSandbox_REQ_SBX_011 |
+| REQ-SBX-012 | T-SBX-02 | TestWindowsSandboxAdapterStatusAndLimits_REQ_SBX_012 |
+| REQ-SBX-013 | T-SBX-03 | TestQEMUMicroVMSandboxArgsIsolationAndFailClosed_REQ_SBX_013 |
+| REQ-WS-009 | T-MW-01, T-MW-02 | TestWorkspaceContextCRUDAndCascade_REQ_WS_009 |
+| REQ-WS-010 | T-MW-02 | TestWorkspaceContextRejectsProtectedAndAgentPeers_REQ_WS_010 |
+| REQ-WS-011 | T-MW-03, T-MW-09 | TestMultiRootPolicyAndRunCommandAcrossRepos_REQ_WS_011, TestMultiRepoWorkspaceEndToEnd_REQ_WS_011 |
+| REQ-CTX-006 | T-MW-04 | TestWorkspaceRootsContextManifestGathering_REQ_CTX_006 |
+| REQ-CTX-007 | T-MW-05 | TestImageAttachmentValidationAndBounds_REQ_CTX_007 |
+| REQ-LLM-011 | T-MW-06, T-MW-09 | TestMultimodalImageEncodingAndVisionRouting_REQ_LLM_011 |
+| REQ-DSK-009 | T-MW-07, T-MW-09 | TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009 |
+| REQ-TUI-006 | T-MW-08, T-MW-09 | TestTUIAddContextOverlayFoldersFilesImages_REQ_TUI_006 |
+| REQ-CLI-011 | T-ABT-01 | TestUmbAboutCommand_REQ_CLI_011 |
+| REQ-DSK-010 | T-ABT-02 | TestDesktopAboutDialogOnLogoClick_REQ_DSK_010 |
+| REQ-TUI-007 | T-ABT-02 | TestTUIAboutOverlay_REQ_TUI_007 |
+| REQ-SKL-008 | T-BSK-02, T-BSK-04 | TestBuiltinSkillsOverlayToggleAndTaint_REQ_SKL_008 |
+| REQ-SKL-009 | T-BSK-03, T-BSK-04 | TestUmbSkillExportBuiltinsAndSlashSkill_REQ_SKL_009 |
+| REQ-SKL-010 | T-BSK-01, T-BSK-04 | TestEmbeddedUmbralBaseSkillsValidateCleanly_REQ_SKL_010 |
+| REQ-REC-001 | T-REC-01, T-REC-02, T-REC-04 | TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001 |
+| REQ-REC-002 | T-REC-02, T-REC-04 | TestRecordingStreamingRedactionAndSizeCap_REQ_REC_002 |
+| REQ-REC-003 | T-REC-03, T-REC-04 | TestRecordingExportCastMarkdownJSONLBundle_REQ_REC_003, TestRecordingRPCUserOnlyAndCLI_REQ_REC_003 |
+| REQ-REC-004 | T-REC-05, T-REC-06 | TestDesktopRecordingToggleAndManager_REQ_REC_004, TestTUIRecordingShortcutAndBadge_REQ_REC_004 |
+| REQ-REC-005 | T-REC-01, T-REC-02 | TestRecordingsStoreCRUDAndOrphanFinalization_REQ_REC_005 |
+| REQ-RMT-004 | T-SSH-01, T-SSH-02, T-SSH-04, T-SSH-05 | TestSSHHostValidationStoreAndConfigDiscovery_REQ_RMT_004, TestSSHStrictKnownHostsTOFUAndMITMRejection_REQ_RMT_004, TestSSHRPCUserOnlyAndExecutionTarget_REQ_RMT_004, TestUmbSSHCommands_REQ_RMT_004 |
+| REQ-RMT-005 | T-SSH-02, T-SSH-04, T-SSH-08 | TestSSHPTYInteractiveResizeAndSignal_REQ_RMT_005 |
+| REQ-RMT-006 | T-SSH-03, T-SSH-04, T-SSH-08 | TestSSHAgentToolsSecurityTaintAndEgress_REQ_RMT_006 |
+| REQ-RMT-007 | T-SSH-03, T-SSH-04 | TestSSHDirectThreadRefusesFullAuto_REQ_RMT_007 |
+| REQ-RMT-008 | T-SSH-06, T-SSH-07, T-SSH-08 | TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008 |
+| REQ-RMT-009 | T-SSH-01 | TestExecutionTargetValueObject_REQ_RMT_009 |
+| REQ-DSK-011 | T-SSH-06 | TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011 |
+| REQ-TUI-008 | T-SSH-07 | TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
@@ -1094,3 +1521,5 @@ its matrix lists commands.
 | 2026-12-05 | T-HRD-01 | done | Positive half verified live by the Tech Lead with the offline encrypted key `umbral-rules-2026a.key.age` (USB drive): signed `rules.json` v1 (all 15 built-in redaction rules + 24 built-in destructive patterns, `sha256: ee8ae8b80525982e7ad7e72ee2da9a5996c647a8677062271b58b1acd4ea34e9`) via `age -d … \| ./bin/rulesign sign`; `rulesign verify` passed against `5VgCmAxM6LVzK5x9XACQnhG1DsXagzTUX+UVknms9co=` (`SHA256:KDVQHGXp79RqucL/1XN2bweYM/CsTnGyLrzNYgDDH9c`); an isolated `umbrald` built with the embedded trustseed fetched `rules.json` + `.sig` over local HTTPS (`127.0.0.1` + `SSL_CERT_FILE`), accepted it (`umb rules status --json`: `version: 1`, `source: "remote"`, `verified_with: "key_01M7NYMYDJTK4FGC17YAJ1G6XG"`), refused a higher-version bundle signed with a throwaway key (`last_rejection.reason: "unknown_key"`, keeping v1 active), and recorded 4 `umbral-rules` rows in `egress_log`. `rules.json` + `rules.json.sig` are ready to attach to the `v0.1.0` release. |
 | 2026-12-05 | T-REL-02 | done | All 14 steps of `docs/qa/f1-tui.md` walked live by the Tech Lead in Terminator (238×54, resized to 134×32 → `tput cols=80`, and back → `tput cols=165` / `238`) on Ubuntu 26.04.1 LTS (GNOME Wayland) against a real `umbrald` using both `ollama/gpt-oss:20b` and `gemini/gemini-2.5-flash-lite` with 0 steps failed. Step 14 verified `@modelcontextprotocol/server-filesystem /tmp` (`16 tools held`, `sha256:b02686e9938cf15f9bd875f718071a53f050344ff3a062939e031399360b69e7`), confirmed `y` + Enter and `ctrl+v` refuse to trust an overflowing listing (`T-HRD-39`), and trusted via `umb mcp trust files`. During the walk, two real defects were uncovered and fixed with TDD: `umb model list`/`route` JSON wire decode mismatch (`794f9f2`) and Gemini 3.x `thought_signature` round-trip preservation on tool calls (`3698676`); plus TUI UX upgrades landed on the same branch (`9cf911c` TrueColor VT/chrome/welcome banner/`alt+m` provider→model picker, `58fb4a4` `f2`/`ctrl+@` toggle fallback and `↑`/`↓` prompt history, `828bb1c` `alt+e` MCPs & Skills manager, `8cf7d5c` inline cursor editing). Result recorded in `docs/qa/f1-tui.md`. |
 | 2026-12-05 | T-PQC-01 … T-PQC-04 | done | Delta `2026-12-post-quantum-crypto` (PRD 1.32 `REQ-SEC-021`…`024`, Tech 1.130 DD-023, `.go-arch-lint.yml` `mldsa65` allowance for `security-domain`). Implemented with TDD: `PQCTLSConfig()` (`X25519MLKEM768` first, wired into `fantasyconv`, `rules/fetch`, `builtin/fetch`, `obs/telemetry`), hybrid `Ed25519 + ML-DSA-65` (FIPS 204 via pure-Go `cloudflare/circl/sign/mldsa/mldsa65`) offline rule-bundle signing/verification with strict AND-combiner and `rulesign keygen --pqc` (100% backward compatible with `Ed25519`), constant-time algorithm-agile `Digest`/`VerifyDigest` (`sha256:`, `sha3-256:`, `sha3-512:`), and pure-Go stdlib `X25519 + ML-KEM-768` + `AES-256-GCM` hybrid sealed envelope (`SealHybrid`/`OpenHybrid`). Verified with `-race`, `golangci-lint` (0 issues), `go-arch-lint check`, and `sdd_check.py`. |
+| 2026-12-05 | T-HRD-42 | done | Delta `2026-12-home-cwd-and-state-floor` (PRD 1.33 `REQ-SEC-025`, Tech 1.131 DD-024): widened `Policy.ProtectedWrites` in `cmd/umbrald` to protect `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral`, `$HOME/.ssh`, and `$HOME/.gnupg` in every mode (`auto-edit`/`full-auto` included); added cross-platform live PTY CWD fallback (`cwd_linux.go` `/proc/<pid>/cwd`, `cwd_darwin.go` `lsof`, `cwd_other.go` OSC fallback) wired into `workspaces.Service.label`; disambiguated built-in tools vs external MCP directory restrictions in `system.tmpl`; added editable CWD (with `~/` expansion) and thread mode (`ask`/`normal`/`auto-edit`) controls in `umbral-desktop`. Verified across Linux, macOS (`GOOS=darwin`), and Windows (`GOOS=windows`) builds, `-race`, `golangci-lint`, `go-arch-lint`, and `sdd_check.py`. |
+| 2026-12-06 | T-HRD-43 … T-HRD-46 | done | Security Audit Pass 2 Phase 1 (High Priority, Delta `2026-12-security-audit-pass2`, PRD 1.34 `REQ-SEC-026`…`029`, Tech 1.132 DD-025): enforced runtime socket/token/env exclusion in `sandbox/domain.AgentProfile` and `acp/domain.EnvironmentWithExtra` (`T-HRD-43`), added `GitControlFile` destructive floor blocking unasked `WriteFS` to `.git/*` and `.gitmodules` in `security/domain` (`T-HRD-44`), hardened `gitcli.AddWorktree`/`Inspect`/`ResolveCommit`/`BranchExists` with `sanitized: true` + `protocol.file.allow=never` + `credential.helper=` after TDD reproduced real hook/smudge/fsmonitor execution (`T-HRD-45`), and verified hosted ACP non-worktree isolation (`T-HRD-46`). All tests pass with `-race`, `golangci-lint` (0 issues), `go-arch-lint`, `sdd_check.py`, and cross-OS Linux/macOS/Windows builds. |

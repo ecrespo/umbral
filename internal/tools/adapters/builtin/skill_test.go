@@ -56,3 +56,50 @@ func TestSkillLoadIsReadOnlyAndTainted_REQ_SKL_005(t *testing.T) {
 		t.Fatal("skill_load ran without a store")
 	}
 }
+
+type fakeOriginSkills struct {
+	fakeSkills
+	origins map[string]string
+}
+
+func (f fakeOriginSkills) ReadSkillWithOrigin(ctx context.Context, name, file string) ([]byte, string, error) {
+	data, err := f.ReadSkill(ctx, name, file)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, f.origins[name], nil
+}
+
+// TestSkillLoadUntaintedOnlyForBuiltinOrigin_REQ_SKL_008 verifies Option A:
+// compile-time embedded first-party built-in skills return Tainted: false, while
+// user-installed skills (and any unknown origin) strictly return Tainted: true.
+func TestSkillLoadUntaintedOnlyForBuiltinOrigin_REQ_SKL_008(t *testing.T) {
+	store := fakeOriginSkills{
+		fakeSkills: fakeSkills{
+			"umbral-core-guide/SKILL.md": "# Core Guide\n",
+			"third-party/SKILL.md":       "# Third Party\n",
+		},
+		origins: map[string]string{
+			"umbral-core-guide": "builtin",
+			"third-party":       "user",
+		},
+	}
+	tool := skillLoad{skills: store}
+	env := domain.Env{Cwd: t.TempDir()}
+
+	resBuiltin, err := tool.Run(t.Context(), env, in(map[string]any{"name": "umbral-core-guide"}))
+	if err != nil {
+		t.Fatalf("builtin skill_load: %v", err)
+	}
+	if resBuiltin.Tainted {
+		t.Fatal("expected Tainted=false for compile-time embedded built-in skill")
+	}
+
+	resUser, err := tool.Run(t.Context(), env, in(map[string]any{"name": "third-party"}))
+	if err != nil {
+		t.Fatalf("user skill_load: %v", err)
+	}
+	if !resUser.Tainted {
+		t.Fatal("expected Tainted=true for user-installed skill")
+	}
+}

@@ -207,11 +207,31 @@ const MaxStdinBytes = 1 << 20
 type AttachmentRef struct {
 	Kind string
 	Ref  string
-	// Data is a `stdin` attachment's content, never nil for one: what `umb ai` read.
+	// Data is an inline attachment's content (`stdin` or inline `image`).
 	Data []byte
+	// MimeType is the magic-byte-validated MIME type for an inline `image` attachment (REQ-CTX-007).
+	MimeType string
 	// Truncated says the client stopped reading stdin at MaxStdinBytes, so more followed
 	// that nobody read.
 	Truncated bool
+}
+
+// WorkspaceContextItem is one persistent folder, file, or image attached to a workspace
+// (REQ-WS-009, REQ-WS-011, REQ-CTX-006).
+type WorkspaceContextItem struct {
+	ID            string
+	Kind          string
+	Path          string
+	Label         string
+	MimeType      string
+	Bytes         int64
+	WriteApproved bool
+}
+
+// WorkspaceContextReader loads persistent workspace-level folders, files, and images for a
+// thread's workspace at turn start (REQ-WS-011, REQ-CTX-006).
+type WorkspaceContextReader interface {
+	ListWorkspaceContext(ctx context.Context, workspaceID string) ([]WorkspaceContextItem, error)
 }
 
 // SendParams is thread.send's input (API §5.20).
@@ -224,6 +244,9 @@ type SendParams struct {
 	// it is ErrThreadBlocked rather than CONFLICT, and it is checked before a repeated
 	// client_msg_id is looked up (REQ-AUT-002).
 	RejectBlocked bool
+	// Tainted marks the user message (and its turn) tainted when attachments arrive from an
+	// untrusted source such as an agent-terminal peer (REQ-SEC-031).
+	Tainted bool
 }
 
 // Status is one consistent reading of a thread for a wait: its state, its attention state

@@ -247,6 +247,16 @@ func AgentProfile(a Agent) (Profile, error) {
 			return Profile{}, fmt.Errorf("%w: its directory %s holds %s", ErrProfile, a.WorkDir, p)
 		case Within(a.WorkDir, p) && !a.OwnWorktree:
 			return Profile{}, fmt.Errorf("%w: its directory %s is inside %s and is not its worktree", ErrProfile, a.WorkDir, p)
+		case a.Root != "" && Within(p, a.Root):
+			// An isolation root equal to or enclosing a protected daemon directory (such as
+			// $XDG_RUNTIME_DIR/umbral holding umbral.sock, handoff.sock, and token) would
+			// open daemon IPC and credentials to the confined process (REQ-SEC-026).
+			return Profile{}, fmt.Errorf("%w: isolation root %s reaches protected %s", ErrProfile, a.Root, p)
+		}
+	}
+	for _, e := range a.Extra {
+		if reaches(e, a.Protected) {
+			return Profile{}, fmt.Errorf("%w: extra write %s reaches a protected daemon directory", ErrProfile, e)
 		}
 	}
 	for _, r := range a.Read {

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/slots"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
@@ -38,6 +40,9 @@ type Config struct {
 	Bus    ports.Publisher
 	// Context reads rules files, git state and attachments; nil sends none of them.
 	Context ctxports.Gatherer
+	// WorkspaceContext reads persistent multi-root folders, files, and images attached to a
+	// thread's workspace (REQ-WS-011, REQ-CTX-006). Nil disables multi-root expansion.
+	WorkspaceContext ports.WorkspaceContextReader
 	// Skills is the catalog of enabled skills each turn's prompt lists (REQ-SKL-004); nil
 	// lists none.
 	Skills ctxports.SkillCatalog
@@ -232,12 +237,17 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		return domain.Thread{}, err
 	}
 	now := r.now()
+	cwd := p.Cwd
+	if !strings.HasPrefix(p.ExecutionTarget, "ssh:") {
+		cwd = filepath.Clean(p.Cwd)
+	}
 	t := domain.Thread{
 		ID: r.cfg.NewID(prefixThread), Title: p.Title, Mode: p.Mode, Model: p.Model, ModelClass: p.ModelClass,
-		Cwd: filepath.Clean(p.Cwd), State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
+		Cwd: cwd, State: domain.StateIdle, AttentionState: "idle", Ephemeral: p.Ephemeral,
 		MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: p.Workspace, EgressVisibility: domain.EgressObserved,
 		ParentThreadID: p.ParentThreadID, HarnessProfile: p.HarnessProfile,
+		ExecutionTarget: p.ExecutionTarget,
 	}
 	if p.Worktree && r.cfg.Worktrees == nil {
 		return domain.Thread{}, fmt.Errorf("%w: worktrees are not available", domain.ErrValidation)
@@ -459,10 +469,14 @@ func (r *Runtime) Update(ctx context.Context, id string, p domain.UpdateParams) 
 		return domain.Thread{}, err
 	}
 	if p.Mode != nil && *p.Mode == secdomain.ModeFullAuto {
-		// REQ-ORC-004: full-auto only inside an active worktree. Active also checks the worktree
-		// is still on disk; the store checks the row again in the write that sets the flag.
-		if _, err := r.cfg.Store.Thread(ctx, id); err != nil {
+		// REQ-ORC-004 & REQ-RMT-007: full-auto only inside an active local worktree; direct SSH
+		// threads are strictly refused because local OS sandbox confinement cannot bound a remote host.
+		existing, err := r.cfg.Store.Thread(ctx, id)
+		if err != nil {
 			return domain.Thread{}, err
+		}
+		if existing.IsSSHDirect() {
+			return domain.Thread{}, fmt.Errorf("%w: full-auto is refused on direct SSH target %s because OS sandbox confinement cannot bound a remote host", domain.ErrValidation, existing.ExecutionTarget)
 		}
 		active := false
 		if r.cfg.Worktrees != nil {
@@ -529,13 +543,13 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 	} else if !r.cfg.Models.Available(ctx, thread.ModelClass, thread.Model) {
 		return ports.SendResult{}, fmt.Errorf("%w: class %q, model %q", domain.ErrProviderUnavailable, thread.ModelClass, thread.Model)
 	}
-	content, attachments, err := r.userContent(ctx, thread, p)
+	content, attachments, images, err := r.userContent(ctx, thread, p)
 	if err != nil {
 		return ports.SendResult{}, err
 	}
 	msg := domain.Message{
 		ID: r.cfg.NewID(prefixMessage), ThreadID: thread.ID, TurnID: r.cfg.NewID(prefixTurn), Role: domain.RoleUser,
-		Content: content, ClientMsgID: p.ClientMsgID, Attachments: attachments, CreatedAt: r.now(),
+		Content: content, ClientMsgID: p.ClientMsgID, Attachments: attachments, Tainted: p.Tainted, CreatedAt: r.now(),
 	}
 	// The place is taken before the turn is written, so the store says queued from the
 	// moment the send returns, and turns are granted in the order their sends got here.
@@ -550,7 +564,7 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 	if err != nil {
 		return ports.SendResult{}, err
 	}
-	if !r.start(running, msg, slot) { //nolint:contextcheck // the turn outlives the request: it runs on the runtime's context
+	if !r.start(running, msg, images, slot) { //nolint:contextcheck // the turn outlives the request: it runs on the runtime's context
 		slot.Release()
 		return ports.SendResult{}, errors.New("agents: the runtime is closed")
 	}
@@ -613,31 +627,47 @@ func (r *Runtime) threadLock(id string) *sync.Mutex {
 
 // userContent is the user's text with its attachments read and rendered (REQ-CTX-002): what
 // the model reads, and so what is persisted (REQ-AGT-011).
-func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports.SendParams) (string, []domain.Attachment, error) {
+func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports.SendParams) (string, []domain.Attachment, []llm.ImagePart, error) {
 	var read []ctxdomain.Attachment
 	var recorded []domain.Attachment
+	var images []llm.ImagePart
+	var imageTotal int64
 	cwd := thread.Cwd
 	if len(p.Attachments) > 0 {
 		// A relative path names a file where the turn will run: in the worktree, if any.
 		place, err := r.place(ctx, thread)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		cwd = place.Cwd
 	}
 	for _, ref := range p.Attachments {
 		a, err := r.attach(ctx, cwd, ref)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
+		}
+		if a.Kind == ctxdomain.KindImage {
+			if len(images) >= ctxdomain.MaxTurnImages {
+				return "", nil, nil, fmt.Errorf("%w: at most %d images may be attached per turn", domain.ErrValidation, ctxdomain.MaxTurnImages)
+			}
+			imageTotal += int64(len(a.ImageData))
+			if imageTotal > ctxdomain.MaxTurnImageTotalBytes {
+				return "", nil, nil, fmt.Errorf("%w: total image attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnImageTotalBytes>>20)
+			}
+			images = append(images, llm.ImagePart{
+				Filename:  filepath.Base(a.Ref),
+				MediaType: a.MimeType,
+				Data:      a.ImageData,
+			})
 		}
 		read = append(read, a)
 		recorded = append(recorded, domain.Attachment{Kind: string(a.Kind), Ref: a.Ref, Bytes: a.Bytes, TruncatedBytes: a.TruncatedBytes})
 	}
 	content, err := ctxdomain.RenderUser(ctxdomain.UserInput{Text: p.Text, Attachments: read})
 	if err != nil {
-		return "", nil, fmt.Errorf("agents: render the message: %w", err)
+		return "", nil, nil, fmt.Errorf("agents: render the message: %w", err)
 	}
-	return content, recorded, nil
+	return content, recorded, images, nil
 }
 
 // attach reads one attachment. A `stdin` one arrived inline with the request, so it needs no
@@ -645,6 +675,13 @@ func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports
 func (r *Runtime) attach(ctx context.Context, cwd string, ref ports.AttachmentRef) (ctxdomain.Attachment, error) {
 	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindStdin {
 		return ctxdomain.NewStdinAttachment(ref.Data, ref.Truncated), nil
+	}
+	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindImage && len(ref.Data) > 0 {
+		a, err := ctxdomain.NewImageAttachment(ref.Ref, ref.Data)
+		if err != nil {
+			return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+		}
+		return a, nil
 	}
 	if r.cfg.Context == nil {
 		return ctxdomain.Attachment{}, fmt.Errorf("%w: attachments are not available", domain.ErrValidation)
@@ -659,7 +696,7 @@ func (r *Runtime) attach(ctx context.Context, cwd string, ref ports.AttachmentRe
 // start runs the turn in its own goroutine, on the runtime's context rather than the
 // request's: the turn outlives the thread.send call that started it. A closed runtime starts
 // nothing. The turn owns slot from here, and releases it once its end is written.
-func (r *Runtime) start(thread domain.Thread, msg domain.Message, slot *slots.Ticket) bool {
+func (r *Runtime) start(thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) bool {
 	ctx, cancel := context.WithCancel(r.base)
 	t := &turn{id: msg.TurnID, cancel: cancel, done: make(chan struct{}), slot: slot, live: liveness{
 		window: r.stallWindow(ctx, thread), lastAt: r.cfg.Now(), lastEvent: activityTurnStarted, queued: thread.Queued,
@@ -678,7 +715,7 @@ func (r *Runtime) start(thread domain.Thread, msg domain.Message, slot *slots.Ti
 		defer close(t.done)
 		defer cancel()
 		defer slot.Release()
-		t.stop, t.ended = r.runTurn(ctx, thread, msg, slot)
+		t.stop, t.ended = r.runTurn(ctx, thread, msg, images, slot)
 		r.mu.Lock()
 		if r.turns[thread.ID] == t {
 			delete(r.turns, thread.ID)
