@@ -66,6 +66,11 @@ func (e *UnavailableError) Error() string {
 		return fmt.Sprintf("%v: it exited on startup: %s (socket %s; log %s; or run `umbrald -socket %s` in another terminal)",
 			ErrDaemonUnavailable, e.DaemonLog, e.SocketPath, logPath, e.SocketPath)
 	}
+	if e.ExitedEarly {
+		return fmt.Sprintf("%v: it exited on startup before answering on %s. "+
+			"Its log is at %s; or run `umbrald -socket %s` in another terminal to watch it. (%v)",
+			ErrDaemonUnavailable, e.SocketPath, logPath, e.SocketPath, e.Cause)
+	}
 	if e.DaemonLog != "" {
 		return fmt.Sprintf("%v within %v: it was started but never answered on %s: %s. "+
 			"Its log is at %s; or run `umbrald -socket %s` in another terminal to watch it. (%v)",

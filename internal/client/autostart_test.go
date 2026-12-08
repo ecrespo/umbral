@@ -210,6 +210,7 @@ func TestAutostartSurfacesDaemonLogAndFailsFast_REQ_CLI_003(t *testing.T) {
 			elapsed, StartTimeout)
 	}
 	msg := err.Error()
+	rawLog, logReadErr := os.ReadFile(filepath.Join(dir, LogFileName))
 	for _, want := range []string{
 		socket,
 		"models.toml",
@@ -217,7 +218,7 @@ func TestAutostartSurfacesDaemonLogAndFailsFast_REQ_CLI_003(t *testing.T) {
 		"chmod 600",
 	} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("error message missing %q:\n%s", want, msg)
+			t.Errorf("error message missing %q:\n%s\nraw umbrald.log (err=%v): %q", want, msg, logReadErr, string(rawLog))
 		}
 	}
 }
