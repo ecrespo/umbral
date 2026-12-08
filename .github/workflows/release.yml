@@ -60,19 +60,42 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
+      - name: Cache libghostty-vt (Linux/macOS)
+        if: runner.os != 'Windows'
+        id: ghostty-cache-unix
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/ghostty-vt
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_libghostty.sh') }}
+      - name: Cache libghostty-vt (Windows)
+        if: runner.os == 'Windows'
+        id: ghostty-cache-win
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ghostty-vt
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-nosimd-${{ hashFiles('scripts/build_libghostty.sh') }}
       - name: Zig, which builds libghostty-vt
-        if: runner.os != 'Windows' || runner.arch != 'ARM64'
+        if: (runner.os != 'Windows' && steps.ghostty-cache-unix.outputs.cache-hit != 'true') || (runner.os == 'Windows' && runner.arch != 'ARM64' && steps.ghostty-cache-win.outputs.cache-hit != 'true')
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
+      - name: Cache Zig 0.16.0 (x86_64-windows) on Windows ARM64
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        id: zig-cache-winarm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig-0.16.0
+          key: zig-x86_64-windows-0.16.0-68659eb5f1e4
       - name: Zig 0.16.0 (SHA-256 pinned) and CGo ARM64 compiler on Windows ARM64
         if: runner.os == 'Windows' && runner.arch == 'ARM64'
         run: |
-          zig_zip="$RUNNER_TEMP/zig-x86_64-windows-0.16.0.zip"
           zig_dir="$RUNNER_TEMP/zig-0.16.0"
-          curl -fsSL -o "$zig_zip" "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
-          echo "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e  $zig_zip" | sha256sum -c -
-          pwsh -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$zig_zip")' -DestinationPath '$(cygpath -w "$zig_dir")' -Force"
+          if [ "${{ steps.zig-cache-winarm.outputs.cache-hit }}" != "true" ]; then
+            zig_zip="$RUNNER_TEMP/zig-x86_64-windows-0.16.0.zip"
+            curl -fsSL -o "$zig_zip" "https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip"
+            echo "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e  $zig_zip" | sha256sum -c -
+            pwsh -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$zig_zip")' -DestinationPath '$(cygpath -w "$zig_dir")' -Force"
+          fi
           zig_bin_dir="$(dirname "$(find "$zig_dir" -maxdepth 2 -name zig.exe | head -1)")"
           [[ -x "$zig_bin_dir/zig.exe" ]] || { echo "zig.exe not found under $zig_dir" >&2; exit 1; }
           cygpath -w "$zig_bin_dir" >> "$GITHUB_PATH"
