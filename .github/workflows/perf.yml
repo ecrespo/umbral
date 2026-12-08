@@ -37,8 +37,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      code_changed: ${{ steps.detect.outputs.code_changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: detect
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch -q origin "${{ github.base_ref }}"
+          changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
+          code=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/*|changes/*|specs/tasks/*|specs/plan/*|README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|SECURITY.md|CHANGELOG.md)
+                ;;
+              *)
+                code=true
+                break
+                ;;
+            esac
+          done <<< "$changed"
+          echo "code_changed=$code" >> "$GITHUB_OUTPUT"
+
   perf:
     name: NFR budgets (REQ-TERM-001, REQ-TERM-006, REQ-BLK-006)
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     # Linux only. The budgets are properties of the daemon, not of a runner image, and
     # forking a shell on the macOS runners is slow enough to measure the runner instead.
     runs-on: ubuntu-latest
@@ -47,11 +80,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
+      - name: Cache libghostty-vt
+        id: ghostty-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/ghostty-vt
+          key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_libghostty.sh') }}
       - name: Zig, which builds libghostty-vt
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.16.0
       - name: Build libghostty-vt (cgo dependency of the sessions emulator)
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
         run: ./scripts/build_libghostty.sh
       - run: echo "PKG_CONFIG_PATH=$HOME/.local/ghostty-vt/share/pkgconfig" >> "$GITHUB_ENV"
 
