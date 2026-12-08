@@ -65,7 +65,16 @@ reject() {
   if [[ "$app_mode" -eq 0 ]]; then
     local mdmg="$work/$dmg_name"
     rm -f "$mdmg"
-    hdiutil create -volname "Umbral" -srcfolder "$mdir" -ov -format UDRO "$mdmg" >/dev/null
+    local attempt=1
+    while ! hdiutil create -volname "Umbral" -srcfolder "$mdir" -ov -format UDRO "$mdmg" >/dev/null; do
+      if [[ "$attempt" -ge 5 ]]; then
+        echo "macos-dmg-selftest: hdiutil create failed after $attempt attempts" >&2
+        exit 1
+      fi
+      attempt=$((attempt + 1))
+      rm -f "$mdmg"
+      sleep 2
+    done
     if "$check" "$mdmg" >/dev/null 2>&1; then
       ok=1
     fi

@@ -244,16 +244,20 @@ func launchDaemonHandle(socketPath, daemonPath string) (handle launchHandle, fou
 	}
 
 	logPath := filepath.Join(dir, LogFileName)
+	// Open without os.O_APPEND and seek to EOF instead: on Windows, Go opens O_APPEND
+	// handles with FILE_APPEND_DATA only (omitting FILE_WRITE_DATA), so inherited child
+	// os.Stdout/os.Stderr writes fail with ERROR_ACCESS_DENIED because the child's std
+	// handles do not know they are in append mode.
 	//nolint:gosec // logPath is derived from the socket path, which comes from a flag or from config
-	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return launchHandle{}, true, fmt.Errorf("client: open the daemon log %s: %w", logPath, err)
 	}
 	defer func() { _ = logFile.Close() }()
 
 	var logOffset int64
-	if info, statErr := logFile.Stat(); statErr == nil {
-		logOffset = info.Size()
+	if off, seekErr := logFile.Seek(0, io.SeekEnd); seekErr == nil {
+		logOffset = off
 	}
 
 	null, err := os.OpenFile(os.DevNull, os.O_RDONLY, 0)
