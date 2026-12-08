@@ -1339,6 +1339,97 @@ its matrix lists commands.
 - **Depends on:** T-SSH-05, T-SSH-06, T-SSH-07
 - **Done:** `TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008` passes with `-race` and all gates green.
 
+### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
+- **REQ:** REQ-SEC-019, REQ-SEC-020
+- **Files:** `internal/security/domain/oauth.go`, `internal/security/domain/redact.go`, `internal/security/ports/keyring.go`, `internal/security/adapters/keyring/keyring.go`
+- **Depends on:** Delta `2026-12-providers-oauth` approval
+- **Done:** `TestOAuthTokenBundleRedactsAndChecksExpiry_REQ_SEC_020`, `TestPKCEChallengeMatchesRFC7636_REQ_SEC_020`, `TestRedactCatchesXAIKey_REQ_SEC_019`, and `TestKeyringSetAndDelete_REQ_SEC_019` pass under `-race`.
+
+### [x] 2026-12-04 T-PRV-02 · Provider configuration schema for `anthropic`, `openai`, `google`, `xai`, and `[providers.oauth]`
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/config/models.go` and `models.schema.json` for native `anthropic`, `openai`, `google`, `xai`, and `[providers.oauth]` while refusing plaintext secrets.
+- **REQ:** REQ-LLM-001, REQ-LLM-010, REQ-SEC-020
+- **Files:** `internal/config/models.go`, `internal/config/models.schema.json`, `examples/models.toml`
+- **Depends on:** T-PRV-01
+- **Done:** `TestModelsConfigAcceptsNativeProvidersAndOAuth_REQ_LLM_010` and `TestModelsConfigRefusesPlaintextOAuthSecret_REQ_SEC_020` pass under `-race`.
+
+### [x] 2026-12-04 T-PRV-03 · Daemon `AuthService`, OAuth 2.0 adapter (PKCE + Device Code), and single-flight `TokenSource`
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: add `internal/security/ports/oauth.go`, `internal/security/adapters/oauth/`, and `internal/security/auth.go` (`AuthService` + single-flight `TokenSource`).
+- **REQ:** REQ-SEC-019, REQ-SEC-020
+- **Files:** `internal/security/ports/oauth.go`, `internal/security/adapters/oauth/**`, `internal/security/auth.go`, `.go-arch-lint.yml`
+- **Depends on:** T-PRV-01, T-PRV-02
+- **Done:** `TestOAuthPKCELoginStoresBundleInKeyringAndLogsEgress_REQ_SEC_020`, `TestOAuthDeviceCodeFlowAndSingleFlightRefresh_REQ_SEC_020`, `TestOAuthBlockedWhenOffline_REQ_SEC_020`, and `TestAuthServiceNeverLeaksSecrets_REQ_SEC_019` pass under `-race`.
+
+### [x] 2026-12-04 T-PRV-04 · Native `anthropic`, `openai`, `google`, and `xai` LLM adapters + dynamic `AuthTransport`
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: add `fantasyconv.AuthTransport` and native `anthropic`, `openai`, `google`, and `xai` adapters wired in `cmd/umbrald/{gateway.go,providers.go}`.
+- **REQ:** REQ-LLM-001, REQ-LLM-010
+- **Files:** `internal/llmgw/adapters/fantasyconv/**`, `internal/llmgw/adapters/{anthropic,openai,google,xai}/**`, `cmd/umbrald/{gateway.go,providers.go}`
+- **Depends on:** T-PRV-02, T-PRV-03
+- **Done:** `TestAnthropicAdapterStreamsWithAPIKeyAndOAuth_REQ_LLM_010`, `TestOpenAIAdapterStreamsAndDiscovers_REQ_LLM_010`, `TestGoogleGeminiAdapterSupportsAPIKeyAndOAuth_REQ_LLM_010`, `TestXAIAdapterStreamsGrokAndLogsEgress_REQ_LLM_010`, and `TestNativeProvidersWiredInGateway_REQ_LLM_001` pass under `-race`.
+
+### [x] 2026-12-04 T-PRV-05 · JSON-RPC `auth.*`, `provider.test`, and `cli` access to `config.reload`
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: add `userOnly` `auth.*` and `provider.test` RPCs and widen `config.reload` to `cli`.
+- **REQ:** REQ-SEC-019, REQ-SEC-020, REQ-CLI-010
+- **Files:** `internal/api/auth.go`, `internal/api/config.go`, `cmd/umbrald/auth.go`, `specs/api/umbral-daemon-api-v1.md`
+- **Depends on:** T-PRV-03, T-PRV-04
+- **Done:** `TestAuthRPCsStoreInKeyringAndRefuseHostedAgents_REQ_SEC_019`, `TestAuthOAuthRPCsDriveLoginLifecycle_REQ_SEC_020`, `TestProviderTestAndConfigReloadAllowedForCLI_REQ_CLI_010`, and `task schema` pass.
+
+### [x] 2026-12-04 T-PRV-06 · CLI commands: `umb auth`, `umb provider`, `umb model`, and `umb config reload`
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: add `umb auth`, `umb provider`, `umb model`, and `umb config reload` subcommands in `cmd/umb/`.
+- **REQ:** REQ-CLI-010, REQ-SEC-019, REQ-SEC-020
+- **Files:** `cmd/umb/main.go`, `cmd/umb/auth.go`, `cmd/umb/provider.go`
+- **Depends on:** T-PRV-05
+- **Done:** `TestUmbAuthSetKeyReadsStdinAndNeverEchoes_REQ_CLI_010`, `TestUmbAuthLoginPollsAndPrintsStatus_REQ_CLI_010`, `TestUmbProviderModelAndConfigReload_REQ_CLI_010` pass under `-race`.
+
+### [x] 2026-12-04 T-PRV-07 · End-to-end integration tests, spec fold, and user docs (`2026-12-providers-oauth`)
+- **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: real-daemon integration tests across native providers + OAuth PKCE/Device Code + spec/doc fold.
+- **REQ:** REQ-LLM-001, REQ-LLM-010, REQ-SEC-019, REQ-SEC-020, REQ-CLI-010
+- **Files:** `cmd/umbrald/providers_oauth_e2e_test.go`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/user/providers.md`, `docs/reference/cli.md`
+- **Depends on:** T-PRV-06
+- **Done:** `TestEndToEndNativeProvidersAndOAuthFlow_REQ_LLM_010` and CI pass green (PR #118).
+
+### [x] 2026-12-04 T-AUI-01 · Built-in ACP hosting manifests (`claude-code`, `codex`, `gemini-cli`, `grok`), `RelayEnv`, and `grok` detection
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: add `RelayEnv` support, built-in ACP manifests for `claude-code`, `codex`, `gemini-cli`, and `grok`, and `grok` detection manifest.
+- **REQ:** REQ-ACP-010, REQ-XAG-001
+- **Files:** `internal/acp/domain/{manifest.go,env.go}`, `internal/acp/adapters/sdk/host.go`, `internal/integrations/domain/agents.go`
+- **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
+- **Done:** `TestBuiltinACPManifestsEnforceGuardrailsAndRelayEnv_REQ_ACP_010`, `TestHostLaunchesEnvRelayManifestWithSinglePort_REQ_ACP_010`, and `TestBuiltinDetectionIncludesGrok_REQ_XAG_001` pass under `-race`.
+
+### [x] 2026-12-04 T-AUI-02 · Multi-provider + OAuth Model Relay (`x-api-key`, `x-goog-api-key`, Bearer, dynamic `AuthService.Token`)
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: extend Model Relay for multi-provider auth schemes and OAuth token refresh.
+- **REQ:** REQ-SBX-009
+- **Files:** `internal/acp/domain/relay.go`, `internal/acp/adapters/relay/relay.go`, `cmd/umbrald/{relay.go,acp.go,main.go}`
+- **Depends on:** T-AUI-01
+- **Done:** `TestRelayMultiProviderAuthSchemesAndHeaders_REQ_SBX_009` and `TestRelayKeysResolvesOAuthTokenAndScheme_REQ_SBX_009` pass under `-race`.
+
+### [x] 2026-12-04 T-AUI-03 · Typed Desktop Bridge auth and provider methods
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: add typed auth/provider methods on `*desktop.Bridge` in `internal/desktop/auth.go`.
+- **REQ:** REQ-DSK-005
+- **Files:** `internal/desktop/auth.go`, `internal/desktop/auth_test.go`
+- **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
+- **Done:** `TestDesktopBridgeAuthAndProviderMethods_REQ_DSK_005` passes under `-race`.
+
+### [x] 2026-12-04 T-AUI-04 · Fyne Desktop `Providers` tab (API key password entry, OAuth login/poll/cancel, test, reload)
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: implement `ProvidersView` in `cmd/umbral-desktop/fyneapp/providers.go` with headless tests.
+- **REQ:** REQ-DSK-005
+- **Files:** `cmd/umbral-desktop/fyneapp/{bridge_iface.go,providers.go,providers_test.go,app.go}`
+- **Depends on:** T-AUI-03
+- **Done:** `TestFyneProvidersViewAPIKeyOAuthAndTest_REQ_DSK_005` passes under `-race`.
+
+### [x] 2026-12-04 T-AUI-05 · Bubble Tea v2 TUI Providers & Auth view (`alt+p`)
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: implement `alt+p` Providers & Auth view in `internal/tui/providers.go`.
+- **REQ:** REQ-TUI-005
+- **Files:** `internal/tui/{providers.go,providers_test.go,agent.go,update.go}`, `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`
+- **Depends on:** Delta `2026-12-acp-agents-auth-ui` approval
+- **Done:** `TestTUIProvidersViewMaskedKeyOAuthAndTest_REQ_TUI_005` passes under `-race`.
+
+### [x] 2026-12-04 T-AUI-06 · Spec fold, documentation, full CI verification, and PR (`2026-12-acp-agents-auth-ui`)
+- **What:** Folded from `changes/_archive/2026-12-acp-agents-auth-ui/tasks.md`: fold Delta 2 into specs/docs and verify full CI.
+- **REQ:** REQ-ACP-010, REQ-SBX-009, REQ-XAG-001, REQ-DSK-005, REQ-TUI-005
+- **Files:** `specs/prd/umbral-f2.md`, `specs/prd/umbral-mvp.md`, `specs/technical/umbral-architecture.md`, `docs/user/providers.md`
+- **Depends on:** T-AUI-01, T-AUI-02, T-AUI-03, T-AUI-04, T-AUI-05
+- **Done:** Full CI green (PR #119).
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1458,6 +1549,16 @@ its matrix lists commands.
 | REQ-PKG-015 | T-PKG-14 | `packaging/windows/check.ps1` silent install, `umb.exe status`, `REQ-PKG-005` icon verification, and silent uninstall on `windows-latest` (CI `windows-installer` job) |
 | REQ-PKG-016 | T-PKG-15 | `packaging/macos/check_dmg.sh` (`hdiutil verify`, `plutil -lint`, icon checksum match, binary version check) and `check_selftest.sh` on `macos-latest` (CI `macos-dmg` job) |
 | REQ-PKG-017 | T-PKG-16, T-PKG-17, T-PKG-18, T-PKG-19 | Native CI package builds, checkers, selftests, and smoke tests on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm`, plus `TestTheWindowsExecutableEmbedsTheKitIcon_REQ_PKG_005` (`IMAGE_FILE_MACHINE_ARM64`) and 22-package release verification |
+| REQ-LLM-001 | T-PRV-02, T-PRV-04, T-PRV-07 | `TestNativeProvidersWiredInGateway_REQ_LLM_001` + existing `REQ_LLM_001` tests |
+| REQ-LLM-010 | T-PRV-02, T-PRV-04, T-PRV-07 | `TestModelsConfigAcceptsNativeProvidersAndOAuth_REQ_LLM_010`, `TestAnthropicAdapterStreamsWithAPIKeyAndOAuth_REQ_LLM_010`, `TestOpenAIAdapterStreamsAndDiscovers_REQ_LLM_010`, `TestGoogleGeminiAdapterSupportsAPIKeyAndOAuth_REQ_LLM_010`, `TestXAIAdapterStreamsGrokAndLogsEgress_REQ_LLM_010`, `TestEndToEndNativeProvidersAndOAuthFlow_REQ_LLM_010` |
+| REQ-SEC-019 | T-PRV-01, T-PRV-03, T-PRV-05, T-PRV-06, T-PRV-07 | `TestKeyringSetAndDelete_REQ_SEC_019`, `TestRedactCatchesXAIKey_REQ_SEC_019`, `TestAuthServiceNeverLeaksSecrets_REQ_SEC_019`, `TestAuthRPCsStoreInKeyringAndRefuseHostedAgents_REQ_SEC_019` |
+| REQ-SEC-020 | T-PRV-01, T-PRV-02, T-PRV-03, T-PRV-05, T-PRV-06, T-PRV-07 | `TestOAuthTokenBundleRedactsAndChecksExpiry_REQ_SEC_020`, `TestPKCEChallengeMatchesRFC7636_REQ_SEC_020`, `TestModelsConfigRefusesPlaintextOAuthSecret_REQ_SEC_020`, `TestOAuthPKCELoginStoresBundleInKeyringAndLogsEgress_REQ_SEC_020`, `TestOAuthDeviceCodeFlowAndSingleFlightRefresh_REQ_SEC_020`, `TestOAuthBlockedWhenOffline_REQ_SEC_020`, `TestAuthOAuthRPCsDriveLoginLifecycle_REQ_SEC_020` |
+| REQ-CLI-010 | T-PRV-05, T-PRV-06, T-PRV-07 | `TestProviderTestAndConfigReloadAllowedForCLI_REQ_CLI_010`, `TestUmbAuthSetKeyReadsStdinAndNeverEchoes_REQ_CLI_010`, `TestUmbAuthLoginPollsAndPrintsStatus_REQ_CLI_010`, `TestUmbProviderModelAndConfigReload_REQ_CLI_010` |
+| REQ-ACP-010 | T-AUI-01, T-AUI-06 | `TestBuiltinACPManifestsEnforceGuardrailsAndRelayEnv_REQ_ACP_010`, `TestHostLaunchesEnvRelayManifestWithSinglePort_REQ_ACP_010` |
+| REQ-XAG-001 | T-AUI-01, T-AUI-06 | `TestBuiltinDetectionIncludesGrok_REQ_XAG_001` + existing `REQ_XAG_001` tests |
+| REQ-SBX-009 | T-AUI-02, T-AUI-06 | `TestRelayMultiProviderAuthSchemesAndHeaders_REQ_SBX_009`, `TestRelayKeysResolvesOAuthTokenAndScheme_REQ_SBX_009` + existing `REQ_SBX_009` tests |
+| REQ-DSK-005 | T-AUI-03, T-AUI-04, T-AUI-06 | `TestDesktopBridgeAuthAndProviderMethods_REQ_DSK_005`, `TestFyneProvidersViewAPIKeyOAuthAndTest_REQ_DSK_005` |
+| REQ-TUI-005 | T-AUI-05, T-AUI-06 | `TestTUIProvidersViewMaskedKeyOAuthAndTest_REQ_TUI_005` |
 
 ## Execution log
 
