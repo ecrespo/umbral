@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -113,7 +114,6 @@ type ThreadsView struct {
 	selectedProvider string
 	activeModel      string
 	activeMode       string
-	customCWD        string
 
 	// Prompt history navigation (parity with TUI ↑/↓).
 	promptHistory []string
@@ -314,23 +314,29 @@ func (v *ThreadsView) ActiveMode() string {
 	return v.activeMode
 }
 
-// ActiveCWD returns the active thread's CWD, or the resolved default CWD for new threads.
+func isExistingDir(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// ActiveCWD returns the active thread's CWD, or the automatically resolved base CWD for new
+// threads: first existing attached workspace folder > existing focused pane CWD > homeDir > "/".
 func (v *ThreadsView) ActiveCWD() string {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	if v.activeThreadID != "" && v.activeDetail.CWD != "" {
 		return v.activeDetail.CWD
 	}
-	if v.customCWD != "" {
-		return expandHomePath(v.customCWD, v.homeDir)
-	}
 	for _, it := range v.workspaceContext {
-		if it.Kind == ctxKindFolder && it.Path != "" {
+		if it.Kind == ctxKindFolder && isExistingDir(it.Path) {
 			return it.Path
 		}
 	}
 	if v.cwdProvider != nil {
-		if c := v.cwdProvider(); c != "" {
+		if c := v.cwdProvider(); isExistingDir(c) {
 			return c
 		}
 	}
@@ -380,8 +386,9 @@ func (v *ThreadsView) SelectMode(mode string) error {
 	return nil
 }
 
-// CreateThread creates a new thread with an explicit or default CWD (expanding "~/") and mode,
-// then opens it immediately (DD-024).
+// CreateThread creates a new thread using an explicit optional CWD (expanding "~/") or
+// automatically resolved CWD (ActiveCWD / SSH remote CWD) and mode, then opens it immediately
+// (DD-024, DD-028, REQ-DSK-009).
 func (v *ThreadsView) CreateThread(cwd, mode string) error {
 	if v.bridge == nil {
 		return nil
@@ -389,9 +396,6 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 	v.mu.Lock()
 	wsID := v.workspaceID
 	homeDir := v.homeDir
-	if strings.TrimSpace(cwd) != "" {
-		v.customCWD = strings.TrimSpace(cwd)
-	}
 	if mode != "" {
 		v.activeMode = mode
 	}
@@ -1048,25 +1052,13 @@ func (v *ThreadsView) renderList() {
 	wsID := v.workspaceID
 	rows := make([]desktop.ThreadRow, len(v.rows))
 	copy(rows, v.rows)
-	curCWD := v.customCWD
-	if curCWD == "" && v.cwdProvider != nil {
-		curCWD = v.cwdProvider()
-	}
-	if curCWD == "" {
-		curCWD = v.homeDir
-	}
 	curMode := v.activeMode
 	if curMode == "" {
 		curMode = defaultMode
 	}
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(rows)*2+6)
-	cwdEntry := widget.NewEntry()
-	cwdEntry.SetPlaceHolder("working directory (e.g. ~/books)")
-	if curCWD != "" {
-		cwdEntry.SetText(curCWD)
-	}
+	objs := make([]fyne.CanvasObject, 0, len(rows)*2+5)
 	modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
 	modeSelect.SetSelected(curMode)
 	modeSelect.OnChanged = func(chosen string) {
@@ -1075,10 +1067,9 @@ func (v *ThreadsView) renderList() {
 		v.mu.Unlock()
 	}
 	newBtn := widget.NewButton("New thread", func() {
-		_ = v.CreateThread(cwdEntry.Text, modeSelect.Selected)
+		_ = v.CreateThread("", modeSelect.Selected)
 	})
 	objs = append(objs,
-		container.NewBorder(nil, nil, widget.NewLabel("CWD:"), nil, cwdEntry),
 		container.NewBorder(nil, nil, widget.NewLabel("Mode:"), newBtn, modeSelect),
 	)
 	if picker := v.buildModelPicker(); picker != nil {
