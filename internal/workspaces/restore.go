@@ -2,8 +2,10 @@ package workspaces
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +13,46 @@ import (
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 	"github.com/ecrespo/umbral/internal/workspaces/domain"
 )
+
+// fallbackCWD returns a safe existing directory when an inherited or persisted pane CWD no
+// longer exists on disk (delta 2026-12-desktop-auto-cwd-and-ux-polish).
+func fallbackCWD() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if info, statErr := os.Stat(home); statErr == nil && info.IsDir() {
+			return home
+		}
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		return tmp
+	}
+	return "/"
+}
+
+// createTerminalWithCWDFallback starts a pane's terminal and, if the persisted/inherited CWD
+// disappeared from disk (os.ErrNotExist), retries once in fallbackCWD with a warning log.
+func (s *Service) createTerminalWithCWDFallback(
+	ctx context.Context, paneID string, params sessdomain.CreateParams,
+) (sessdomain.Session, string, error) {
+	session, err := s.terminals.Create(ctx, params)
+	if err == nil {
+		return session, params.CWD, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if fb := fallbackCWD(); fb != "" && fb != params.CWD {
+			s.log.Warn("pane cwd no longer exists; falling back",
+				slog.String("pane_id", paneID),
+				slog.String("original_cwd", params.CWD),
+				slog.String("fallback_cwd", fb))
+			params.CWD = fb
+			retrySession, retryErr := s.terminals.Create(ctx, params)
+			if retryErr == nil {
+				return retrySession, fb, nil
+			}
+			return sessdomain.Session{}, "", retryErr
+		}
+	}
+	return sessdomain.Session{}, "", err
+}
 
 // Restore rebuilds the tree a previous run left (REQ-TERM-009).
 //
@@ -106,7 +148,7 @@ func (s *Service) restorePane(ctx context.Context, pane domain.Pane) (domain.Pan
 	// saw last time with the new prompt beneath it.
 	params.ReplayScreen = s.restoreScreen(ctx, pane.ID)
 
-	session, err := s.terminals.Create(ctx, params)
+	session, effectiveCWD, err := s.createTerminalWithCWDFallback(ctx, pane.ID, params)
 	if err != nil {
 		return domain.Pane{}, fmt.Errorf("workspaces: restore %s: %w", pane.ID, err)
 	}
@@ -115,6 +157,7 @@ func (s *Service) restorePane(ctx context.Context, pane domain.Pane) (domain.Pan
 		return domain.Pane{}, err
 	}
 	pane.SessionID = session.ID
+	pane.CWD = effectiveCWD
 	return pane, nil
 }
 

@@ -2,11 +2,14 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/config"
@@ -40,6 +43,12 @@ type UnavailableError struct {
 	// Found reports whether the binary was located at all. False is an installation
 	// problem and deserves different advice from a daemon that started and went quiet.
 	Found bool
+	// ExitedEarly reports that the launched `umbrald` process terminated before the
+	// socket answered.
+	ExitedEarly bool
+	// DaemonLog holds a concise summary of the error newly appended to umbrald.log during
+	// this launch attempt, when available.
+	DaemonLog string
 }
 
 func (e *UnavailableError) Error() string {
@@ -52,10 +61,26 @@ func (e *UnavailableError) Error() string {
 		return fmt.Sprintf("%v: umbrald was found but could not be started, and nothing is "+
 			"listening on %s. (%v)", ErrDaemonUnavailable, e.SocketPath, e.Cause)
 	}
+	logPath := filepath.Join(filepath.Dir(e.SocketPath), LogFileName)
+	if e.ExitedEarly && e.DaemonLog != "" {
+		return fmt.Sprintf("%v: it exited on startup: %s (socket %s; log %s; or run `umbrald -socket %s` in another terminal)",
+			ErrDaemonUnavailable, e.DaemonLog, e.SocketPath, logPath, e.SocketPath)
+	}
+	if e.ExitedEarly {
+		return fmt.Sprintf("%v: it exited on startup before answering on %s. "+
+			"Its log is at %s; or run `umbrald -socket %s` in another terminal to watch it. (%v)",
+			ErrDaemonUnavailable, e.SocketPath, logPath, e.SocketPath, e.Cause)
+	}
+	if e.DaemonLog != "" {
+		return fmt.Sprintf("%v within %v: it was started but never answered on %s: %s. "+
+			"Its log is at %s; or run `umbrald -socket %s` in another terminal to watch it. (%v)",
+			ErrDaemonUnavailable, StartTimeout, e.SocketPath, e.DaemonLog,
+			logPath, e.SocketPath, e.Cause)
+	}
 	return fmt.Sprintf("%v within %v: it was started but never answered on %s. "+
 		"Its log is at %s; or run `umbrald -socket %s` in another terminal to watch it. (%v)",
 		ErrDaemonUnavailable, StartTimeout, e.SocketPath,
-		filepath.Join(filepath.Dir(e.SocketPath), LogFileName), e.SocketPath, e.Cause)
+		logPath, e.SocketPath, e.Cause)
 }
 
 func (e *UnavailableError) Unwrap() error { return ErrDaemonUnavailable }
@@ -117,25 +142,41 @@ func Connect(ctx context.Context, opts Options) (*Client, error) {
 	// The context is deliberately not passed down: the daemon must outlive this CLI
 	// invocation, and handing it a context that is cancelled when Connect returns would
 	// kill it the moment the connection succeeded.
-	//nolint:contextcheck // the started daemon is detached on purpose; see launchDaemon
-	found, launched, launchErr := launchDaemon(socketPath, opts.DaemonPath)
-	if !launched {
+	//nolint:contextcheck // the started daemon is detached on purpose; see launchDaemonHandle
+	launched, found, launchErr := launchDaemonHandle(socketPath, opts.DaemonPath)
+	if !launched.ok {
 		return nil, &UnavailableError{
 			SocketPath: socketPath, Cause: launchErr, Found: found, Launched: false,
 		}
 	}
 
 	// From here the question is only whether the daemon we just started becomes usable
-	// inside the budget. Two kinds of failure answer it differently:
+	// inside the budget. Three kinds of failure answer it differently:
 	//
 	//   - a JSON-RPC error means the daemon is up and said no. That is a real answer, it
 	//     will not change on the next attempt, and hiding it behind "unavailable" would
 	//     cost the user the domain code that says what to fix.
+	//   - the child process exiting early means startup failed (unless a concurrent client's
+	//     daemon won the lock and is now listening). We dial once more and otherwise fail
+	//     immediately with the diagnostic line appended to umbrald.log rather than burning
+	//     the full 3 s budget.
 	//   - anything else — no socket yet, a refused connect, a handshake that timed out
 	//     against a daemon still starting — means "not usable yet". Those are retried,
-	//     and when the budget runs out they become the 69 REQ-CLI-003 asks for, because
-	//     the requirement measures the wait rather than the failure mode.
+	//     and when the budget runs out they become the 69 REQ-CLI-003 asks for.
 	lastErr := err
+	earlyExit := func() (*Client, error) {
+		if c, retryErr := DialKind(startCtx, socketPath, kind); retryErr == nil {
+			return c, nil
+		}
+		return nil, &UnavailableError{
+			SocketPath:  socketPath,
+			Cause:       lastErr,
+			Found:       true,
+			Launched:    true,
+			ExitedEarly: true,
+			DaemonLog:   readDaemonLogSummary(launched.logPath, launched.logOffset),
+		}
+	}
 	for startCtx.Err() == nil {
 		c, dialErr := DialKind(startCtx, socketPath, kind)
 		if dialErr == nil {
@@ -148,37 +189,53 @@ func Connect(ctx context.Context, opts Options) (*Client, error) {
 			return nil, dialErr
 		}
 
+		select {
+		case <-launched.exited:
+			return earlyExit()
+		default:
+		}
+
 		timer := time.NewTimer(retryInterval)
 		select {
 		case <-startCtx.Done():
+			timer.Stop()
+		case <-launched.exited:
+			timer.Stop()
+			return earlyExit()
 		case <-timer.C:
 		}
-		timer.Stop()
 	}
 	return nil, &UnavailableError{
-		SocketPath: socketPath, Cause: lastErr, Found: true, Launched: true,
+		SocketPath: socketPath,
+		Cause:      lastErr,
+		Found:      true,
+		Launched:   true,
+		DaemonLog:  readDaemonLogSummary(launched.logPath, launched.logOffset),
 	}
 }
 
 // LogFileName is where an autostarted daemon's log goes, inside the runtime directory.
 const LogFileName = "umbrald.log"
 
-// launchDaemon starts `umbrald` detached and returns whether it was started at all.
-//
-// It is detached deliberately: the daemon outlives this CLI invocation, and a `umb
-// status` that owned the daemon would take it down on exit, so the next command would pay
-// the start cost again.
-//
-// Its output cannot come back to this terminal — a daemon's JSON log interleaved with
-// `umb block last --json` would corrupt what the caller is parsing — but it must not go
-// to the null device either, because then every daemon started the ordinary way would
-// discard the structured log Art. 7 requires, and the only diagnosis left would be the
-// manual re-run the error message suggests. It goes to a file beside the socket, appended
-// so that successive daemons share one history, and the error message points at it.
+type launchHandle struct {
+	ok        bool
+	logPath   string
+	logOffset int64
+	exited    <-chan struct{}
+}
+
+// launchDaemon starts `umbrald` detached and reports whether it was found and launched.
 func launchDaemon(socketPath, daemonPath string) (found, launched bool, err error) {
+	h, found, err := launchDaemonHandle(socketPath, daemonPath)
+	return found, h.ok, err
+}
+
+// launchDaemonHandle starts `umbrald` detached and returns a handle that reports early exit
+// and tracks the umbrald.log offset written by this launch attempt.
+func launchDaemonHandle(socketPath, daemonPath string) (handle launchHandle, found bool, err error) {
 	bin, err := findDaemon(daemonPath)
 	if err != nil {
-		return false, false, err
+		return launchHandle{}, false, err
 	}
 
 	// On a machine where the daemon has never run there is no runtime directory yet, so
@@ -188,20 +245,29 @@ func launchDaemon(socketPath, daemonPath string) (found, launched bool, err erro
 	// meantime would hold the log this process opens and the socket it then dials (T-HRD-37).
 	dir := filepath.Dir(socketPath)
 	if err := config.MakePrivateDir(dir); err != nil {
-		return true, false, fmt.Errorf("client: %w", err)
+		return launchHandle{}, true, fmt.Errorf("client: %w", err)
 	}
 
 	logPath := filepath.Join(dir, LogFileName)
+	// Open without os.O_APPEND and seek to EOF instead: on Windows, Go opens O_APPEND
+	// handles with FILE_APPEND_DATA only (omitting FILE_WRITE_DATA), so inherited child
+	// os.Stdout/os.Stderr writes fail with ERROR_ACCESS_DENIED because the child's std
+	// handles do not know they are in append mode.
 	//nolint:gosec // logPath is derived from the socket path, which comes from a flag or from config
-	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
-		return true, false, fmt.Errorf("client: open the daemon log %s: %w", logPath, err)
+		return launchHandle{}, true, fmt.Errorf("client: open the daemon log %s: %w", logPath, err)
 	}
 	defer func() { _ = logFile.Close() }()
 
+	var logOffset int64
+	if off, seekErr := logFile.Seek(0, io.SeekEnd); seekErr == nil {
+		logOffset = off
+	}
+
 	null, err := os.OpenFile(os.DevNull, os.O_RDONLY, 0)
 	if err != nil {
-		return true, false, fmt.Errorf("client: open %s: %w", os.DevNull, err)
+		return launchHandle{}, true, fmt.Errorf("client: open %s: %w", os.DevNull, err)
 	}
 	defer func() { _ = null.Close() }()
 
@@ -216,14 +282,115 @@ func launchDaemon(socketPath, daemonPath string) (found, launched bool, err erro
 	cmd.SysProcAttr = detachAttr()
 
 	if err := cmd.Start(); err != nil {
-		return true, false, fmt.Errorf("client: start %s: %w", bin, err)
+		return launchHandle{}, true, fmt.Errorf("client: start %s: %w", bin, err)
 	}
-	// Reap it so the started daemon does not stay a zombie child of this short-lived
-	// CLI. Releasing is enough: the process is already in its own session.
-	if err := cmd.Process.Release(); err != nil {
-		return true, true, fmt.Errorf("client: release %s: %w", bin, err)
+	// Monitor the detached child so Connect can fail fast when startup exits immediately
+	// (and reap it cleanly without leaving a zombie if it exits while a long-lived client is
+	// still running). When a short-lived CLI exits after Connect succeeds, the detached
+	// daemon stays alive in its own session (REQ-TERM-003).
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	return launchHandle{
+		ok:        true,
+		logPath:   logPath,
+		logOffset: logOffset,
+		exited:    exited,
+	}, true, nil
+}
+
+const (
+	maxDaemonLogTailBytes = 4096
+	maxDaemonLogRunes     = 320
+)
+
+// readDaemonLogSummary reads the most recent error line appended to umbrald.log at or after
+// offset, formats structured slog JSON entries concisely, and adds a chmod 600 hint when the
+// daemon rejected a group- or world-writable config file (REQ-SEC-037).
+func readDaemonLogSummary(logPath string, offset int64) string {
+	if logPath == "" {
+		return ""
 	}
-	return true, true, nil
+	//nolint:gosec // logPath is derived from the runtime socket directory managed by this client
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	size := info.Size()
+	start := offset
+	if start < 0 || start > size {
+		start = 0
+	}
+	if size-start > maxDaemonLogTailBytes {
+		start = size - maxDaemonLogTailBytes
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxDaemonLogTailBytes))
+	if err != nil {
+		return ""
+	}
+
+	var bestLine string
+	var lastNonEmpty string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		lastNonEmpty = trimmed
+		if strings.Contains(trimmed, `"level":"ERROR"`) || strings.Contains(strings.ToLower(trimmed), "error") {
+			bestLine = trimmed
+		}
+	}
+	chosen := bestLine
+	if chosen == "" {
+		chosen = lastNonEmpty
+	}
+	if chosen == "" {
+		return ""
+	}
+
+	summary := formatDaemonLogLine(chosen)
+	if strings.Contains(summary, "must not have 0022 bits") || strings.Contains(summary, "group- or world-writable") {
+		summary += " (fix with: chmod 600 on that file)"
+	}
+	return summary
+}
+
+func formatDaemonLogLine(line string) string {
+	var entry struct {
+		Msg   string `json:"msg"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(line), &entry); err == nil && (entry.Error != "" || entry.Msg != "") {
+		switch {
+		case entry.Error != "" && entry.Msg != "":
+			return clampRunes(entry.Msg+": "+entry.Error, maxDaemonLogRunes)
+		case entry.Error != "":
+			return clampRunes(entry.Error, maxDaemonLogRunes)
+		default:
+			return clampRunes(entry.Msg, maxDaemonLogRunes)
+		}
+	}
+	return clampRunes(line, maxDaemonLogRunes)
+}
+
+func clampRunes(s string, maxLen int) string {
+	r := []rune(s)
+	if len(r) <= maxLen {
+		return s
+	}
+	return string(r[:maxLen-1]) + "…"
 }
 
 // findDaemon locates `umbrald`: an explicit path wins, then PATH, then the directory

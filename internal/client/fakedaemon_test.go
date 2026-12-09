@@ -29,6 +29,11 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeDaemonEnv) == "fail_perm" {
+		// Mimics umbrald refusing a group/world-writable models.toml (REQ-SEC-037) and exiting immediately.
+		_, _ = os.Stderr.WriteString(`{"time":"2026-12-08T13:37:29Z","level":"ERROR","msg":"the models file cannot be read; refusing to start with providers the user did not configure","error":"config: read /home/test/.config/umbral/models.toml: the settings file is invalid: /home/test/.config/umbral/models.toml: mode 0664 is group- or world-writable (must not have 0022 bits)"}` + "\n")
+		os.Exit(1)
+	}
 	if os.Getenv(fakeDaemonEnv) == "silent" {
 		// Binds the socket and answers nothing: a daemon wedged during startup.
 		os.Exit(runSilentDaemon(socketFromArgs(os.Args)))
@@ -63,6 +68,19 @@ func buildSilentDaemon(t *testing.T, dir string) string {
 	}
 	stopFile, pidFile := registerFakeDaemonCleanup(t, dir, "silent-umbrald")
 	return writeLauncher(t, dir, "silent-umbrald", "silent", self, stopFile, pidFile)
+}
+
+// buildFailingDaemon writes a launcher that prints a structured slog startup error and
+// exits immediately with code 1, without binding the socket.
+func buildFailingDaemon(t *testing.T, dir string) string {
+	t.Helper()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate the test binary: %v", err)
+	}
+	stopFile, pidFile := registerFakeDaemonCleanup(t, dir, "failing-umbrald")
+	return writeLauncher(t, dir, "failing-umbrald", "fail_perm", self, stopFile, pidFile)
 }
 
 // registerFakeDaemonCleanup signals any detached fake daemon to exit when the test ends and

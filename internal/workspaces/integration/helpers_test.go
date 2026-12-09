@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ type fakeTerminals struct {
 	// second one.
 	launched []sessdomain.CreateParams
 	failOn   int
+	checkCWD bool
 	n        int
 }
 
@@ -43,6 +45,15 @@ func (f *fakeTerminals) Create(_ context.Context, params sessdomain.CreateParams
 	f.launched = append(f.launched, params)
 	if f.failOn != 0 && f.n == f.failOn {
 		return sessdomain.Session{}, fmt.Errorf("fake: refusing to start terminal %d", f.n)
+	}
+	if f.checkCWD && params.CWD != "" {
+		info, err := os.Stat(params.CWD)
+		if err != nil {
+			return sessdomain.Session{}, fmt.Errorf("%w: cwd %s: %w", sessdomain.ErrValidation, params.CWD, err)
+		}
+		if !info.IsDir() {
+			return sessdomain.Session{}, fmt.Errorf("%w: cwd %s is not a directory", sessdomain.ErrValidation, params.CWD)
+		}
 	}
 	// The prefix matches what store.NewID produces, so a pane's session_id is the shape
 	// the sessions foreign key would see.

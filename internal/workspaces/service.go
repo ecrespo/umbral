@@ -265,10 +265,14 @@ func (s *Service) attachPending(ctx context.Context, pane domain.Pane) (domain.P
 // error rather than returned terminal-less, because a client that asked for a shell and got
 // a pane would have no way to tell the difference until it typed into it.
 func (s *Service) attach(ctx context.Context, pane domain.Pane) (domain.Pane, error) {
+	return s.attachPane(ctx, pane, false)
+}
+
+func (s *Service) attachPane(ctx context.Context, pane domain.Pane, allowCWDFallback bool) (domain.Pane, error) {
 	if s.terminals == nil {
 		return pane, nil
 	}
-	session, err := s.terminals.Create(ctx, sessdomain.CreateParams{
+	params := sessdomain.CreateParams{
 		Shell: s.shell, CWD: pane.CWD, Env: pane.Env, Size: defaultPaneSize,
 		Pane:    location(pane),
 		Command: pane.Command,
@@ -276,7 +280,18 @@ func (s *Service) attach(ctx context.Context, pane domain.Pane) (domain.Pane, er
 		// inject a bootstrap into; the sessions module says so too, and asking for it here
 		// would be asking for something the answer to is always no.
 		ShellIntegration: len(pane.Command) == 0,
-	})
+	}
+	var (
+		session      sessdomain.Session
+		effectiveCWD string
+		err          error
+	)
+	if allowCWDFallback {
+		session, effectiveCWD, err = s.createTerminalWithCWDFallback(ctx, pane.ID, params)
+	} else {
+		session, err = s.terminals.Create(ctx, params)
+		effectiveCWD = pane.CWD
+	}
 	if err != nil {
 		return domain.Pane{}, fmt.Errorf("workspaces: start the pane's terminal: %w", err)
 	}
@@ -287,6 +302,7 @@ func (s *Service) attach(ctx context.Context, pane domain.Pane) (domain.Pane, er
 		return domain.Pane{}, err
 	}
 	pane.SessionID = session.ID
+	pane.CWD = effectiveCWD
 	return pane, nil
 }
 
@@ -474,7 +490,7 @@ func (s *Service) CreateTab(ctx context.Context, workspaceID, label string, focu
 	if err != nil {
 		return domain.Tab{}, domain.Pane{}, err
 	}
-	if pane, err = s.attach(ctx, pane); err != nil {
+	if pane, err = s.attachPane(ctx, pane, true); err != nil {
 		return domain.Tab{}, domain.Pane{}, err
 	}
 
@@ -567,7 +583,8 @@ func (s *Service) SplitPane(ctx context.Context, params domain.SplitParams) (dom
 	// to, so the layout operation below uses the pane's current identifier and not the one
 	// the caller happened to hold.
 	params.PaneID = origin.ID
-	if params.CWD == "" {
+	inheritedCWD := params.CWD == ""
+	if inheritedCWD {
 		params.CWD = origin.CWD
 	}
 
@@ -588,7 +605,7 @@ func (s *Service) SplitPane(ctx context.Context, params domain.SplitParams) (dom
 	if err != nil {
 		return domain.Pane{}, domain.Layout{}, err
 	}
-	if pane, err = s.attach(ctx, pane); err != nil {
+	if pane, err = s.attachPane(ctx, pane, inheritedCWD); err != nil {
 		return domain.Pane{}, domain.Layout{}, err
 	}
 
