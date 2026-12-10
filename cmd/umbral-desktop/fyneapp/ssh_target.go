@@ -138,17 +138,59 @@ func (v *ThreadsView) showTargetSelectorDialog() {
 	saved, discovered, _ := v.RefreshSSHHosts()
 
 	var dlg dialog.Dialog
+	dismiss := func() {
+		if dlg != nil {
+			dlg.Hide()
+		}
+	}
+	body := v.BuildTargetSelectorBody(dismiss, saved, discovered)
+	dlg = dialog.NewCustom(v.tr("target.title", "Execution Target"), v.tr("about.close", "Close"), body, win)
+	dlg.Resize(fyne.NewSize(560, 460))
+	dlg.Show()
+}
+
+// BuildTargetSelectorBody constructs the Execution Target dialog body with local target
+// selection, quick local Folder/Files/Images context pickers, and a properly bounded
+// scrollable SSH hosts list (REQ-DSK-009, REQ-DSK-011).
+func (v *ThreadsView) BuildTargetSelectorBody(
+	onDismiss func(), saved, discovered []desktop.SSHHostView,
+) fyne.CanvasObject {
+	dismiss := func() {
+		if onDismiss != nil {
+			onDismiss()
+		}
+	}
+	v.mu.RLock()
+	win := v.win
+	v.mu.RUnlock()
+
 	localTitle := v.tr("target.local", "This Computer")
 	localDesc := v.tr("target.local_desc", "Runs on this machine")
 	localBtn := widget.NewButton(localTitle+" — "+localDesc, func() {
 		v.SetExecutionTarget(executionTargetLocal)
-		if dlg != nil {
-			dlg.Hide()
-		}
+		dismiss()
 	})
 	if v.ExecutionTarget() == executionTargetLocal {
 		localBtn.Importance = widget.HighImportance
 	}
+
+	localCtxLabel := widget.NewLabel(v.tr("target.local_context", "Attach local context on this computer:"))
+	folderBtn := widget.NewButton("📁 "+v.tr("context.folder", "Folder (Repository)"), func() {
+		v.SetExecutionTarget(executionTargetLocal)
+		dismiss()
+		v.openFolderPicker()
+	})
+	fileBtn := widget.NewButton("📄 "+v.tr("context.files", "Files"), func() {
+		v.SetExecutionTarget(executionTargetLocal)
+		dismiss()
+		v.openFilePicker(ctxKindFile)
+	})
+	imageBtn := widget.NewButton("🖼 "+v.tr("context.images", "Images"), func() {
+		v.SetExecutionTarget(executionTargetLocal)
+		dismiss()
+		v.openFilePicker(ctxKindImage)
+	})
+	localCtxRow := container.NewGridWithColumns(3, folderBtn, fileBtn, imageBtn)
 
 	sshHeader := widget.NewLabelWithStyle(
 		v.tr("target.ssh", "SSH Host")+" > — "+v.tr("target.ssh_desc", "Run terminal & agent on a remote SSH server"),
@@ -163,11 +205,12 @@ func (v *ThreadsView) showTargetSelectorDialog() {
 			label := fmt.Sprintf("%s (%s:%d · %s)", host.Name, host.Hostname, host.Port, host.State)
 			selectBtn := widget.NewButton("Select", func() {
 				v.SetExecutionTarget("ssh:" + host.Name)
-				if dlg != nil {
-					dlg.Hide()
-				}
+				dismiss()
 			})
 			testBtn := widget.NewButton("Test", func() {
+				if win == nil {
+					return
+				}
 				res, err := v.TestSSHHost(host.Name)
 				if err != nil {
 					dialog.ShowError(err, win)
@@ -189,9 +232,7 @@ func (v *ThreadsView) showTargetSelectorDialog() {
 					if v.ExecutionTarget() == "ssh:"+host.Name {
 						v.SetExecutionTarget(executionTargetLocal)
 					}
-					if dlg != nil {
-						dlg.Hide()
-					}
+					dismiss()
 					v.showTargetSelectorDialog()
 				}
 			})
@@ -206,7 +247,9 @@ func (v *ThreadsView) showTargetSelectorDialog() {
 		}
 	}
 	if len(onlyDiscovered) > 0 {
-		listBox.Add(widget.NewSeparator())
+		if len(saved) > 0 {
+			listBox.Add(widget.NewSeparator())
+		}
 		listBox.Add(widget.NewLabel(v.tr("target.discovered", "Discovered in ~/.ssh/config")))
 		for _, d := range onlyDiscovered {
 			cand := d
@@ -219,35 +262,33 @@ func (v *ThreadsView) showTargetSelectorDialog() {
 					IdentityFile: cand.IdentityFile,
 					Mode:         "direct",
 				}); err != nil {
-					dialog.ShowError(err, win)
+					if win != nil {
+						dialog.ShowError(err, win)
+					}
 					return
 				}
 				v.SetExecutionTarget("ssh:" + cand.Name)
-				if dlg != nil {
-					dlg.Hide()
-				}
+				dismiss()
 			})
 			listBox.Add(impBtn)
 		}
 	}
 
 	addBtn := widget.NewButton(v.tr("target.add_ssh", "+ Add SSH Host…"), func() {
-		if dlg != nil {
-			dlg.Hide()
+		dismiss()
+		if win != nil {
+			v.showAddSSHHostDialog(win)
 		}
-		v.showAddSSHHostDialog(win)
 	})
 
-	body := container.NewVBox(
+	topSection := container.NewVBox(
 		localBtn,
+		localCtxLabel,
+		localCtxRow,
 		widget.NewSeparator(),
 		sshHeader,
-		container.NewVScroll(listBox),
-		addBtn,
 	)
-	dlg = dialog.NewCustom(v.tr("target.title", "Execution Target"), v.tr("about.close", "Close"), body, win)
-	dlg.Resize(fyne.NewSize(540, 420))
-	dlg.Show()
+	return container.NewBorder(topSection, addBtn, nil, nil, container.NewVScroll(listBox))
 }
 
 func (v *ThreadsView) showAddSSHHostDialog(win fyne.Window) {

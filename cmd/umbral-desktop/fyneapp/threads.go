@@ -148,9 +148,57 @@ type ThreadsView struct {
 	chatBox      *fyne.Container
 	chatScroll   *container.Scroll
 	approvalBox  *fyne.Container
+	approvalArea fyne.CanvasObject
 	detailBottom *fyne.Container
 	promptEntry  *widget.Entry
 	detailView   *fyne.Container
+}
+
+// boundedScrollLayout wraps a VScroll so its MinSize tracks its content height up to maxHeight
+// (instead of Fyne's 32px scroll default or unbounded growth that can push fixed composer
+// controls off-screen).
+type boundedScrollLayout struct {
+	content   fyne.CanvasObject
+	maxHeight float32
+}
+
+func (l boundedScrollLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var minW float32
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		if w := o.MinSize().Width; w > minW {
+			minW = w
+		}
+	}
+	if l.content == nil || !l.content.Visible() {
+		return fyne.NewSize(minW, 0)
+	}
+	cm := l.content.MinSize()
+	if cm.Width > minW {
+		minW = cm.Width
+	}
+	h := cm.Height
+	if l.maxHeight > 0 && h > l.maxHeight {
+		h = l.maxHeight
+	}
+	return fyne.NewSize(minW, h)
+}
+
+func (l boundedScrollLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+}
+
+func newBoundedVScroll(content fyne.CanvasObject, maxHeight float32) *fyne.Container {
+	sc := container.NewVScroll(content)
+	return container.New(boundedScrollLayout{content: content, maxHeight: maxHeight}, sc)
 }
 
 // NewThreadsView constructs the Threads side-panel view over bridge.
@@ -161,6 +209,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	chatBox := container.NewVBox()
 	chatScroll := container.NewVScroll(chatBox)
 	approvalBox := container.NewVBox()
+	approvalArea := newBoundedVScroll(approvalBox, 210)
+	approvalArea.Hide()
 
 	v := &ThreadsView{
 		bridge:           bridge,
@@ -171,6 +221,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		chatBox:          chatBox,
 		chatScroll:       chatScroll,
 		approvalBox:      approvalBox,
+		approvalArea:     approvalArea,
 		chatFollowBottom: true,
 	}
 	v.chatScroll.OnScrolled = func(pos fyne.Position) {
@@ -181,6 +232,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry.SetPlaceHolder("Message the agent")
 	v.promptEntry.SetMinRowsVisible(2)
 	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
+	v.chipsBox.Hide()
 	v.executionTarget = executionTargetLocal
 	v.targetBtn = widget.NewButton("This Computer ▾", func() {
 		v.showTargetSelectorDialog()
@@ -203,16 +255,23 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	cancelBtn := widget.NewButton("Cancel", func() {
 		_ = v.Cancel()
 	})
+	promptRow := container.NewBorder(nil, nil, nil, container.NewVBox(sendBtn, cancelBtn), v.promptEntry)
+	bottomBar := container.NewBorder(
+		nil, nil,
+		container.NewHBox(v.targetBtn, v.addContextBtn),
+		container.NewHBox(prevBtn, nextBtn),
+		nil,
+	)
 	composerBg := canvas.NewRectangle(colorDarkBg)
 	composerBody := container.NewVBox(
-		v.approvalBox,
 		widget.NewSeparator(),
 		v.chipsBox,
-		v.promptEntry,
-		container.NewHBox(v.targetBtn, v.addContextBtn, sendBtn, cancelBtn, prevBtn, nextBtn),
+		promptRow,
+		bottomBar,
 	)
 	v.detailBottom = container.NewStack(composerBg, composerBody)
-	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
+	centerArea := container.NewBorder(nil, v.approvalArea, nil, nil, v.chatScroll)
+	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, centerArea)
 	v.root = container.NewStack(v.scroll)
 	return v
 }
@@ -1219,12 +1278,13 @@ func (v *ThreadsView) renderDetail() {
 		chatObjs = append(chatObjs, line)
 	}
 
-	// Pin pending approval cards directly above the fixed composer so they are ALWAYS visible
-	// without scrolling and never clipped behind the transcript.
+	// Pin pending approval cards in a bounded area above the fixed composer so their
+	// Approve/Deny buttons and the bottom composer toolbar are ALWAYS visible on screen
+	// even when a command summary or diff spans dozens of lines.
 	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals))
 	for _, ap := range approvals {
 		aprID := ap.ID
-		card := container.NewVBox(
+		header := container.NewVBox(
 			widget.NewSeparator(),
 			widget.NewLabelWithStyle(
 				fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
@@ -1234,23 +1294,31 @@ func (v *ThreadsView) renderDetail() {
 		if ap.Reason != "" {
 			r := widget.NewLabel(SanitizeLine(ap.Reason, 200))
 			r.Wrapping = fyne.TextWrapWord
-			card.Add(r)
+			header.Add(r)
 		}
+		preview := container.NewVBox()
 		if ap.Summary != "" {
 			s := widget.NewLabelWithStyle(SanitizeMultiline(ap.Summary), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 			s.Wrapping = fyne.TextWrapWord
-			card.Add(s)
+			preview.Add(s)
 		}
 		if ap.Diff != "" {
 			df := widget.NewLabelWithStyle(SanitizeMultiline(ap.Diff), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 			df.Wrapping = fyne.TextWrapWord
-			card.Add(df)
+			preview.Add(df)
 		}
 		onceBtn := widget.NewButton("Approve once", func() { _ = v.RespondApproval(aprID, "approve", "once") })
 		onceBtn.Importance = widget.HighImportance
 		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
-		card.Add(container.NewHBox(onceBtn, threadBtn, denyBtn))
+		actions := container.NewHBox(onceBtn, threadBtn, denyBtn)
+
+		var card fyne.CanvasObject
+		if len(preview.Objects) > 0 {
+			card = container.NewBorder(header, actions, nil, nil, newBoundedVScroll(preview, 110))
+		} else {
+			card = container.NewVBox(header, actions)
+		}
 		approvalObjs = append(approvalObjs, card)
 	}
 
@@ -1258,6 +1326,12 @@ func (v *ThreadsView) renderDetail() {
 	v.detailTop.Refresh()
 	v.approvalBox.Objects = approvalObjs
 	v.approvalBox.Refresh()
+	if len(approvalObjs) > 0 {
+		v.approvalArea.Show()
+	} else {
+		v.approvalArea.Hide()
+	}
+	v.approvalArea.Refresh()
 	v.detailBottom.Refresh()
 	v.chatBox.Objects = chatObjs
 	v.chatBox.Refresh()
