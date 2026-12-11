@@ -186,6 +186,14 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 			},
 		},
 		PaletteItem{
+			ID: "action.context", Category: "Agent", Title: "Inspect Context Usage", Subtitle: cmdContext, Shortcut: cmdContext,
+			Run: func() {
+				if s.threads != nil && s.threads.ActiveThreadID() != "" {
+					_, _ = s.threads.InspectActiveThreadContext(true)
+				}
+			},
+		},
+		PaletteItem{
 			ID: "action.compact", Category: "Agent", Title: "Compact Active Thread Context", Subtitle: cmdCompact, Shortcut: cmdCompact,
 			Run: func() {
 				if s.threads != nil && s.threads.ActiveThreadID() != "" {

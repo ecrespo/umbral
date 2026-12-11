@@ -343,6 +343,12 @@ Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-T
 - **REQ-RMT-011** · MUST · event — WHEN the user invokes `ssh.forward.add` (`userOnly`, `cli`/`tui`/`desktop`) or clicks a detected port badge in `umbral-desktop`, THE SYSTEM SHALL open an authenticated local TCP forwarder (`127.0.0.1:<local_port>` → remote `<remote_host>:<remote_port>`) over the existing pooled SSH connection (`internal/ssh`), SHALL bind strictly to `127.0.0.1` (never `0.0.0.0`), SHALL restrict `remote_host` to loopback (`127.0.0.1`, `localhost`, `::1`), SHALL expose `ssh.forward.list` and `ssh.forward.remove` (and `umb forward list|add|remove`), and SHALL tear down all tunnels cleanly on SSH disconnect or daemon shutdown.
 - **REQ-DSK-016** · MUST · event — `umbral-desktop` SHALL support Drag & Drop of local files, folders, and images onto the chat composer (attaching context chips, with 1-by-1 write approval for folders) and onto a local terminal pane (inserting shell-escaped paths), and SHALL provide a read-only Terminal & Protocol Inspector modal (`Ctrl+Shift+I` / Command Palette) displaying `vtframe` metrics, OSC states, active ports, SSH forwards, and daemon health.
 
+### 6.22 Context Usage Inspector (CTX) — v0.2
+
+Delta `2026-12-context-usage-inspector` (`DD-037`, `T-TUX-13`).
+
+- **REQ-CTX-008** · MUST · event — WHEN the user inspects a thread's context usage (`thread.context`, `umb thread context`, `/context` or `Alt+C` / Command Palette in `umbral-code`, or `/context`, header `Context` button, or Command Palette in `umbral-desktop`), THE SYSTEM SHALL compute a read-only, real-time token breakdown of the thread's context window by category (`user_messages`, `agent_responses`, `tool_calls`, `system_prompt`, `system_tools`, `rules`, `workspace`, `skills`, `mcp_tools`, optional `compaction_summary`, and `free_space`), SHALL report the effective model context window, auto-compact threshold, and itemized loaded skill files, auto-loaded rules files, and attached workspace items with estimated token counts, and SHALL render a visual proportional grid (`●` used categories, `□` free space) alongside the category legend and file lists in both `umbral-code` and `umbral-desktop`.
+
 ## 7. Non-functional requirements
 
 | ID | Requirement | Target |

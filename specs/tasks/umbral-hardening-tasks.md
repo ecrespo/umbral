@@ -1430,6 +1430,13 @@ its matrix lists commands.
 - **Depends on:** T-TUX-07, T-TUX-11
 - **Done:** `TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016` passes under `-race`.
 
+### [x] 2026-12-11 T-TUX-13 · Context Usage Visual Inspector (`thread.context`, `umb thread context`, Umbral Code `/context`, Umbral Desktop `/context`)
+- **What:** Implement read-only `InspectContext` in `internal/agents/context_inspect.go`, expose `thread.context` (API v1.79 §5.60) and `umb thread context <id>`, and build the visual Context Usage view (color-coded proportional dot/square grid, model & auto-compact summary, category token breakdown, and loaded skill/rules/workspace file lists) in both `umbral-code` (`/context`, `Alt+C`, Command Palette) and `umbral-desktop` (`/context`, header `Context` button, Command Palette) (DD-037).
+- **REQ:** REQ-CTX-008
+- **Files:** `internal/agents/context_inspect.go`, `internal/agents/context_inspect_test.go`, `internal/agents/ports/ports.go`, `internal/api/threads.go`, `internal/api/threads_wire_test.go`, `cmd/umb/thread.go`, `cmd/umb/thread_test.go`, `internal/tui/context_view.go`, `internal/tui/context_view_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/context_usage.go`, `cmd/umbral-desktop/fyneapp/context_usage_test.go`
+- **Depends on:** T-TUX-12
+- **Done:** `TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008`, `TestThreadContextRPCWire_REQ_CTX_008`, `TestUmbralCodeContextUsageOverlay_REQ_CTX_008`, and `TestDesktopContextUsageModal_REQ_CTX_008` pass under `-race`.
+
 ### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
@@ -1601,6 +1608,7 @@ its matrix lists commands.
 | REQ-RMT-010 | T-TUX-09, T-TUX-11 | TestListeningTCPPortsDiscoveryAndCap_REQ_RMT_010 |
 | REQ-RMT-011 | T-TUX-10, T-TUX-11 | TestSSHPortForwardLoopbackOnlyAndTeardown_REQ_RMT_011, TestSSHForwardRPCUserOnlyAndCLI_REQ_RMT_011, TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011 |
 | REQ-DSK-016 | T-TUX-12 | TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016 |
+| REQ-CTX-008 | T-TUX-13 | TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008, TestThreadContextRPCWire_REQ_CTX_008, TestUmbralCodeContextUsageOverlay_REQ_CTX_008, TestDesktopContextUsageModal_REQ_CTX_008 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

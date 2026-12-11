@@ -190,6 +190,51 @@ type CompactThreads interface {
 	Compact(ctx context.Context, p CompactParams) (CompactResult, error)
 }
 
+// ContextCategory is one bucket of a thread's estimated context window usage (`thread.context`, API §5.60).
+type ContextCategory struct {
+	Key     string
+	Label   string
+	Tokens  int64
+	Percent float64
+}
+
+// ContextFileEntry is one loaded skill, rules file, or workspace context item reported by `thread.context`.
+type ContextFileEntry struct {
+	Kind           string
+	Name           string
+	Path           string
+	Detail         string
+	Tokens         int64
+	Lines          int
+	TruncatedBytes int64
+}
+
+// ContextInspectResult is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008).
+type ContextInspectResult struct {
+	ThreadID              string
+	Model                 string
+	ModelClass            string
+	WindowTokens          int64
+	UsedTokens            int64
+	FreeTokens            int64
+	UsedPercent           float64
+	ReserveTokens         int64
+	AutoCompactTokens     int64
+	AutoCompactPercent    float64
+	AutoCompactConfigured bool
+	ThreadBudgetTokens    int64
+	ThreadTokensUsed      int64
+	Categories            []ContextCategory
+	SkillFiles            []ContextFileEntry
+	SystemFiles           []ContextFileEntry
+	WorkspaceFiles        []ContextFileEntry
+}
+
+// InspectContextThreads is optionally implemented by Threads to serve `thread.context` (API §5.60).
+type InspectContextThreads interface {
+	InspectContext(ctx context.Context, threadID string) (ContextInspectResult, error)
+}
+
 // Threads is the module's inbound port, which internal/api serves as thread.*.
 type Threads interface {
 	Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error)

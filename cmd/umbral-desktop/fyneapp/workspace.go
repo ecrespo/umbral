@@ -36,6 +36,7 @@ const (
 	progressIndeterminate = "indeterminate"
 	progressPaused        = "paused"
 	cmdCompact            = "/compact"
+	cmdContext            = "/context"
 	catTerminal           = "Terminal"
 	catView               = "View"
 	kindThread            = "thread"

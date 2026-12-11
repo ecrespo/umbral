@@ -36,6 +36,7 @@ func (m *Model) openActivityView() tea.Cmd {
 	m.agent.contextPicker = nil
 	m.agent.about = nil
 	m.agent.palette = nil
+	m.agent.contextUsage = nil
 	m.agent.sshTarget = nil
 
 	m.agent.activity = &activityView{

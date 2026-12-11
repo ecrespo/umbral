@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.78 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.79 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -1961,6 +1961,13 @@ Manages authenticated localhost-only TCP port forwards over existing pooled dire
 - `ssh.forward.add` params: `{host, remote_port, remote_host?, local_port?}` (`userOnly`; `remote_host` defaults to `"127.0.0.1"`; `local_port = 0` allocates an ephemeral loopback port). **Result:** `{forward: SSHForward}`. Emits `ssh.forward_changed`.
 - `ssh.forward.remove` params: `{id}` (`userOnly`). Stops the local listener, closes active tunnel streams, and removes the forward. **Result:** `{removed: bool}`. Emits `ssh.forward_changed`.
 
+### 5.60 `thread.context` — REQ-CTX-008
+**Params:** `{thread_id}`.
+**Result:** `{thread_id, model, model_class, window_tokens, used_tokens, free_tokens, used_percent, reserve_tokens, auto_compact_tokens, auto_compact_percent, auto_compact_configured, thread_budget_tokens, thread_tokens_used, categories: [ContextCategory], skill_files: [ContextFileEntry], system_files: [ContextFileEntry], workspace_files: [ContextFileEntry]}` where `ContextCategory` has `{key, label, tokens, percent}` and `ContextFileEntry` has `{kind, name, path, detail?, tokens, lines?, truncated_bytes?}`.
+
+Read-only inspection of a native thread's live context window breakdown (DD-037, delta `2026-12-context-usage-inspector`). Callable by `cli`, `tui`, and `desktop` (§2); never mutates thread history or invokes a model. Computes per-category estimates (`user_messages`, `agent_responses`, `tool_calls`, `system_prompt`, `system_tools`, `rules`, `workspace`, `skills`, `mcp_tools`, optional `compaction_summary`, and `free_space`) from the thread's real prompt assembly (`SystemInput`, exposed tools, post-checkpoint history, and compaction budget), plus itemized loaded skill files, auto-loaded rules files, and workspace context attachments.
+- **Errors:** `NOT_FOUND` (unknown thread), `VALIDATION_ERROR` (missing `thread_id` or hosted ACP thread).
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2230,3 +2237,4 @@ printf '%s\n' \
 | 1.76 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-proactive-context-compaction`: §5.58 adds `thread.compact` (`userOnly`, `cli`/`tui`/`desktop`) for on-demand cache-safe compaction of an idle thread into a persisted `system_note` checkpoint (REQ-CTX-004, REQ-HRN-004) |
 | 1.77 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-terminal-palette-and-osc-protocols` (`DD-035`, `T-TUX-01` … `T-TUX-06`): §4 `Pane` gains optional `progress_state` and `progress_percent` from native OSC 9;4 (coalesced ≤10 Hz on `pane.updated`, `REQ-INT-008`); native OSC 7501 status reports surface under `state_source: "osc:7501"` on `pane.state_changed` (`REQ-INT-007`) |
 | 1.78 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-TUX-12`): §4 `Pane` gains optional `listening_ports` (`REQ-RMT-010`); new §5.59 `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`) and §6 `ssh.forward_changed` (`REQ-RMT-011`) |
+| 1.79 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-context-usage-inspector` (`DD-037`, `T-TUX-13`): new §5.60 `thread.context` (`cli`/`tui`/`desktop`, read-only) returning per-category token breakdown, auto-compact threshold, and loaded skill/rules/workspace file entries (`REQ-CTX-008`) |

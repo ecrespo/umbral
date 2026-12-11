@@ -299,6 +299,41 @@ func TestUmbThreadCompact_REQ_CLI_009(t *testing.T) {
 	}
 }
 
+func TestUmbThreadContext_REQ_CTX_008(t *testing.T) {
+	t.Parallel()
+	var asked map[string]any
+	d := serveRecordingDaemon(t, map[string]fakeReply{
+		"thread.context": func(params map[string]any) (any, string) {
+			asked = params
+			return map[string]any{
+				"thread_id":           "thr_1",
+				"model":               "google/gemini-2.5-pro",
+				"window_tokens":       1000000,
+				"used_tokens":         60500,
+				"free_tokens":         939500,
+				"used_percent":        6.1,
+				"auto_compact_tokens": 64000,
+				"categories": []map[string]any{
+					{"key": "user_messages", "label": "User messages", "tokens": 483, "percent": 0.0},
+					{"key": "free_space", "label": "Free space", "tokens": 939500, "percent": 94.0},
+				},
+				"skill_files":  []map[string]any{{"path": "builtin:umbral/core/SKILL.md", "tokens": 22}},
+				"system_files": []map[string]any{{"path": "/repo/AGENTS.md", "tokens": 320}},
+			}, ""
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	requireExit(t, run([]string{"thread", "context", "thr_1", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if asked["thread_id"] != "thr_1" {
+		t.Fatalf("thread.context got params %v", asked)
+	}
+	for _, want := range []string{"Context Usage", "google/gemini-2.5-pro", "User messages", "Skill files", "AGENTS.md"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stdout missing %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
 // TestAHostedThreadBehindItsRelaySaysWhatItReaches_REQ_ACP_007: a thread whose agent is
 // confined behind its relay says its model calls go through Umbral and are recorded, that it
 // reaches nothing else but its own port — and that port's limit on each system — and that its

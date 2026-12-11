@@ -22,11 +22,12 @@ const (
 	threadCancel  = "cancel"
 	threadFork    = "fork"
 	threadCompact = "compact"
+	threadContext = "context"
 )
 
 const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] | " +
 	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
-	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT]"
+	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT] | context THREAD"
 
 // defaultThreadWait is how long `send --wait` and `wait` wait when --timeout is not given. API
 // §8 allows 1 s to 1 h; a turn of a local model on a real task takes minutes.
@@ -141,6 +142,12 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		}
 		// Summarization calls a model, so allow more than the 10s control timeout.
 		callFor = 2 * time.Minute
+	case threadContext:
+		if len(pos) != 1 {
+			stderr.println("umb thread context: expected one THREAD, e.g. umb thread context thr_01K5…")
+			return exitFailure
+		}
+		method, params["thread_id"] = "thread.context", pos[0]
 	default:
 		stderr.println(threadUsage)
 		return exitFailure
@@ -220,6 +227,8 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		} else {
 			stdout.printf("not compacted %s: fewer than 4 messages since last checkpoint (%.0f tokens)\n", printable(pos[0]), before)
 		}
+	case threadContext:
+		printThreadContext(stdout, result)
 	}
 	return exitOK
 }
@@ -280,5 +289,43 @@ func printThread(out *printer, result map[string]any) {
 		role, _ := obj["role"].(string)
 		content, _ := obj["content"].(string)
 		out.printf("%s: %s\n", printable(role), strings.ReplaceAll(printableText(content), "\n", "\n  "))
+	}
+}
+
+func printThreadContext(out *printer, result map[string]any) {
+	model, _ := result["model"].(string)
+	used, _ := result["used_tokens"].(float64)
+	win, _ := result["window_tokens"].(float64)
+	pct, _ := result["used_percent"].(float64)
+	acTok, _ := result["auto_compact_tokens"].(float64)
+	out.printf("Context Usage · %s · %.0f/%.0f tokens (%.1f%%) · auto-compact %.0f\n",
+		printable(model), used, win, pct, acTok)
+	if cats, ok := result["categories"].([]any); ok {
+		for _, item := range cats {
+			m, _ := item.(map[string]any)
+			label, _ := m["label"].(string)
+			tok, _ := m["tokens"].(float64)
+			cpct, _ := m["percent"].(float64)
+			out.printf("  - %s: %.0f tokens (%.1f%%)\n", printable(label), tok, cpct)
+		}
+	}
+	for _, sec := range []struct {
+		key, title string
+	}{
+		{"skill_files", "Skill files"},
+		{"system_files", "System files"},
+		{"workspace_files", "Workspace files"},
+	} {
+		files, _ := result[sec.key].([]any)
+		if len(files) == 0 {
+			continue
+		}
+		out.printf("%s:\n", sec.title)
+		for _, item := range files {
+			m, _ := item.(map[string]any)
+			p, _ := m["path"].(string)
+			tok, _ := m["tokens"].(float64)
+			out.printf("  └ %s: %.0f tokens\n", printable(p), tok)
+		}
 	}
 }

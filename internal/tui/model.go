@@ -239,6 +239,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case threadCompactedMsg:
 		m.threadCompacted(msg)
+		if m.agent.contextUsage != nil && m.agent.threadID != "" && msg.err == nil {
+			m.agent.contextUsage.loading = true
+			return m, m.inspectContextCmd(m.agent.threadID)
+		}
+		return m, nil
+
+	case contextUsageLoadedMsg:
+		m.contextUsageLoaded(msg)
 		return m, nil
 
 	case respondFailedMsg:
@@ -458,7 +466,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil || m.agent.activity != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil || m.agent.activity != nil || m.agent.contextUsage != nil {
 			return nil
 		}
 		agentX := rightX + 1

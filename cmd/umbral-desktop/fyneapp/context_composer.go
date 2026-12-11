@@ -469,6 +469,9 @@ func (v *ThreadsView) showActionsMenu() {
 		})
 	}
 	items := []*fyne.MenuItem{
+		fyne.NewMenuItem("/context — Inspect context window usage breakdown", func() {
+			_, _ = v.InspectActiveThreadContext(true)
+		}),
 		fyne.NewMenuItem("/compact — Compact session context into a checkpoint", func() {
 			setPrompt("/compact ")
 		}),
