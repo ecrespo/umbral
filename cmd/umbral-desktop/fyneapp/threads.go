@@ -30,6 +30,7 @@ const (
 	defaultMode     = "normal"
 	modeAsk         = "ask"
 	modeAutoEdit    = "auto-edit"
+	roleStatus      = "status"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -259,7 +260,16 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		v.promptEntry.SetText(v.HistoryNext(v.promptEntry.Text))
 	})
 	sendBtn := widget.NewButton("Send", func() {
-		if err := v.SendPrompt(v.promptEntry.Text); err == nil {
+		raw := v.promptEntry.Text
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact ") {
+			v.promptEntry.SetText("")
+			go func() {
+				_ = v.SendPrompt(trimmed)
+			}()
+			return
+		}
+		if err := v.SendPrompt(raw); err == nil {
 			v.promptEntry.SetText("")
 		}
 	})
@@ -863,6 +873,18 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if v.bridge == nil {
 		return nil
 	}
+	if text == "/compact" || strings.HasPrefix(text, "/compact ") {
+		focus := strings.TrimSpace(strings.TrimPrefix(text, "/compact"))
+		v.mu.Lock()
+		v.recordPromptLocked(text)
+		if v.drafts != nil {
+			delete(v.drafts, threadID)
+		}
+		v.mu.Unlock()
+		v.FlushDrafts()
+		_, err := v.CompactActiveThread(focus)
+		return err
+	}
 	v.mu.RLock()
 	pending := make([]PendingAttachment, len(v.pendingAttachments))
 	copy(pending, v.pendingAttachments)
@@ -993,7 +1015,7 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	v.activeDetail.State = stateIdle
 	if p.StopReason != "" && p.StopReason != "end_turn" {
 		v.messages = append(v.messages, ThreadMessage{
-			Role: "status",
+			Role: roleStatus,
 			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
 		})
 	}
@@ -1058,6 +1080,74 @@ func (v *ThreadsView) ForkActiveThread() error {
 		return v.OpenThread(forkedID)
 	}
 	return nil
+}
+
+// CompactActiveThread invokes `thread.compact` (API §5.58) on the currently open thread,
+// optionally guided by focus, and appends a status note to the chat transcript.
+func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultView, error) {
+	tid := v.ActiveThreadID()
+	if tid == "" || v.bridge == nil {
+		return desktop.CompactResultView{}, nil
+	}
+	if v.status != nil {
+		v.status.SetStatus("Compacting context…")
+	}
+	res, err := v.bridge.CompactThread(tid, focus)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return desktop.CompactResultView{}, err
+	}
+	var note string
+	if res.Compacted {
+		note = fmt.Sprintf("✦ Context compacted: %s → %s tokens", formatTokenCount(res.BeforeTokens), formatTokenCount(res.AfterTokens))
+		if v.status != nil {
+			v.status.SetStatus(note)
+		}
+	} else {
+		note = fmt.Sprintf("✦ Context already compact (< 4 messages, %s tokens)", formatTokenCount(res.BeforeTokens))
+		if v.status != nil {
+			v.status.SetStatus(note)
+		}
+	}
+	v.mu.Lock()
+	if v.activeThreadID == tid {
+		v.appendCompactionNoteLocked(note)
+	}
+	v.mu.Unlock()
+	v.renderDetail()
+	return res, nil
+}
+
+// HandleContextCompacted appends a live status note when the daemon emits `context.compacted`
+// (either automatically mid-turn or via `thread.compact`, API §6).
+func (v *ThreadsView) HandleContextCompacted(raw json.RawMessage) {
+	var p struct {
+		ThreadID     string `json:"thread_id"`
+		BeforeTokens int64  `json:"before_tokens"`
+		AfterTokens  int64  `json:"after_tokens"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
+		return
+	}
+	note := fmt.Sprintf("✦ Context compacted: %s → %s tokens", formatTokenCount(p.BeforeTokens), formatTokenCount(p.AfterTokens))
+	v.mu.Lock()
+	if p.ThreadID != v.activeThreadID {
+		v.mu.Unlock()
+		return
+	}
+	v.appendCompactionNoteLocked(note)
+	v.mu.Unlock()
+	v.renderDetail()
+}
+
+func (v *ThreadsView) appendCompactionNoteLocked(note string) {
+	if n := len(v.messages); n > 0 && v.messages[n-1].Role == roleStatus && v.messages[n-1].Text == note {
+		return
+	}
+	v.chatFollowBottom = true
+	v.messages = append(v.messages, ThreadMessage{Role: roleStatus, Text: note})
 }
 
 // refreshBudgetStats refreshes only tokens_used and budget_tokens for the open thread so live
@@ -1399,7 +1489,7 @@ func (v *ThreadsView) renderDetail() {
 	chatObjs := make([]fyne.CanvasObject, 0, len(msgs))
 	for _, m := range msgs {
 		var line *widget.Label
-		if m.Role == "tool" || m.Role == "status" {
+		if m.Role == "tool" || m.Role == roleStatus {
 			line = widget.NewLabelWithStyle(m.Text, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 		} else {
 			line = widget.NewLabel(fmt.Sprintf("%s: %s", m.Role, m.Text))
@@ -1417,6 +1507,11 @@ func (v *ThreadsView) renderDetail() {
 			_ = v.ExtendBudget(defaultBudgetExtensionStep)
 		})
 		extendBtn.Importance = widget.HighImportance
+		compactBtn := widget.NewButton("Compact", func() {
+			go func() {
+				_, _ = v.CompactActiveThread("")
+			}()
+		})
 		forkBtn := widget.NewButton("Fork thread", func() {
 			_ = v.ForkActiveThread()
 		})
@@ -1426,7 +1521,7 @@ func (v *ThreadsView) renderDetail() {
 				fmt.Sprintf("⚠ Token budget reached (%s / %s tok)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
 				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
 			),
-			container.NewHBox(extendBtn, forkBtn),
+			container.NewHBox(extendBtn, compactBtn, forkBtn),
 		)
 		approvalObjs = append(approvalObjs, budgetCard)
 	}

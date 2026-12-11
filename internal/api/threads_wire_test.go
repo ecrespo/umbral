@@ -36,6 +36,21 @@ type fakeThreads struct {
 	unfocused chan string
 	focused   string
 	focusErr  error
+
+	compacted  []agentsports.CompactParams
+	compactRes agentsports.CompactResult
+	compactErr error
+}
+
+func (f *fakeThreads) Compact(_ context.Context, p agentsports.CompactParams) (agentsports.CompactResult, error) {
+	f.compacted = append(f.compacted, p)
+	if f.compactErr != nil {
+		return agentsports.CompactResult{}, f.compactErr
+	}
+	if p.ThreadID != f.thread.ID {
+		return agentsports.CompactResult{}, fmt.Errorf("%w: %s", agentsdomain.ErrNotFound, p.ThreadID)
+	}
+	return f.compactRes, nil
 }
 
 func (f *fakeThreads) Focus(_ context.Context, viewer, threadID string) error {
@@ -707,5 +722,56 @@ func TestAnApprovalsHunksReachTheWire_REQ_DSK_002(t *testing.T) {
 	}
 	if resp := c.call(5, "approval.respond", map[string]any{"approval_id": "apr_1", "decision": "approve", "scope": "always", "hunks": []string{id}}); resp.Error == nil || resp.Error.Code != codeValidationError {
 		t.Errorf("hunks with a rule: %+v", resp.Error)
+	}
+}
+
+func TestThreadCompactWireAndAgentTerminalRefusal_REQ_CTX_004(t *testing.T) {
+	t.Parallel()
+	svc := &fakeThreads{
+		thread: agentsdomain.Thread{ID: "thr_1", State: agentsdomain.StateIdle},
+		compactRes: agentsports.CompactResult{
+			BeforeTokens:   42000,
+			AfterTokens:    1800,
+			Compacted:      true,
+			SummaryPreview: "kept file paths and pending tasks",
+		},
+	}
+	s := testServerWithConfig(t, Config{Threads: svc, Bus: bus.New()})
+
+	// CLI and interactive clients may call thread.compact.
+	cli := dial(t, s)
+	if resp := cli.hello(s.Token(), ClientCLI); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	resp := cli.call(2, "thread.compact", map[string]any{"thread_id": "thr_1", "focus": "keep file paths"})
+	if resp.Error != nil {
+		t.Fatalf("thread.compact = %+v", resp.Error)
+	}
+	var got compactThreadResult
+	decodeResult(t, resp, &got)
+	if !got.Compacted || got.BeforeTokens != 42000 || got.AfterTokens != 1800 || got.SummaryPreview != "kept file paths and pending tasks" {
+		t.Fatalf("compact result = %+v", got)
+	}
+	if len(svc.compacted) != 1 || svc.compacted[0].Focus != "keep file paths" {
+		t.Fatalf("runtime got %+v", svc.compacted)
+	}
+
+	// Missing thread_id is VALIDATION_ERROR.
+	if resp := cli.call(3, "thread.compact", map[string]any{}); resp.Error == nil || resp.Error.Code != codeValidationError {
+		t.Fatalf("empty thread_id = %+v, want VALIDATION_ERROR", resp.Error)
+	}
+
+	// Agent-terminal peer is refused with PERMISSION_DENIED (userOnly).
+	agentSrv := testServerWithConfig(t, Config{
+		Threads:   svc,
+		Bus:       bus.New(),
+		AgentPeer: func(int) bool { return true },
+	})
+	peer := dial(t, agentSrv)
+	if resp := peer.hello(agentSrv.Token(), ClientCLI); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	if resp := peer.call(2, "thread.compact", map[string]any{"thread_id": "thr_1"}); resp.Error == nil || resp.Error.Code != codePermissionDenied {
+		t.Fatalf("agent-terminal thread.compact = %+v, want PERMISSION_DENIED", resp.Error)
 	}
 }

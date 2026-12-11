@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 const (
@@ -153,6 +154,31 @@ func (b *Bridge) ForkThread(threadID string) (string, error) {
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// CompactResultView is what `thread.compact` returns (API §5.58).
+type CompactResultView struct {
+	BeforeTokens   int64  `json:"before_tokens"`
+	AfterTokens    int64  `json:"after_tokens"`
+	Compacted      bool   `json:"compacted"`
+	SummaryPreview string `json:"summary_preview,omitempty"`
+}
+
+// CompactThread proactively compacts an idle thread's context into a persisted system_note
+// checkpoint (`thread.compact`, API §5.58, REQ-CTX-004).
+func (b *Bridge) CompactThread(threadID, focus string) (CompactResultView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	params := map[string]any{paramThreadID: threadID}
+	if f := strings.TrimSpace(focus); f != "" {
+		params["focus"] = f
+	}
+	var out CompactResultView
+	if err := b.current().Call(ctx, "thread.compact", params, &out); err != nil {
+		return CompactResultView{}, err
+	}
+	out.SummaryPreview = printable(out.SummaryPreview)
+	return out, nil
 }
 
 // AddMcpServer registers a new untrusted MCP server (`mcp.server.add`, API §5.27).

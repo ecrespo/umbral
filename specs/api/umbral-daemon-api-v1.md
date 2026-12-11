@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.74 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.76 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.compact`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
 
 ### An agent's terminal
 
@@ -157,7 +157,7 @@ its POSIX session — the methods that would
 land, drop or approve the agent's own work, change what decides for it, or start a process
 outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, delta `2026-10-full-auto`):
 `worktree.merge`, `worktree.discard`, `worktree.close_group`, `worktree.reject_hunks`,
-`worktree.write_file`, `approval.respond`, `thread.update`,
+`worktree.write_file`, `approval.respond`, `thread.update`, `thread.compact`,
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
 `mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
@@ -1931,6 +1931,16 @@ Manages direct SSH execution targets (`ssh_hosts` table, migration `0019`, delta
 - `ssh.host.test` params: `{name}` (`userOnly`). Performs an authenticated SSH handshake verifying `known_hosts`; returns `{ok, fingerprint, unknown_host_key?, host_key_mismatch?, message}` so clients can prompt explicit SHA-256 TOFU confirmation when `unknown_host_key` is true. **Result:** `{name, ok, fingerprint?, unknown_host_key?, host_key_mismatch?, message}`. Emits `ssh.host_state_changed`.
 - `ssh.host.trust_fingerprint` params: `{name, fingerprint}` (`userOnly`). Verifies the presented SHA-256 host key matches `fingerprint` (explicit user TOFU confirmation), persists it to `known_hosts` and `ssh_hosts.known_host_fingerprint`. **Result:** `{host: SSHHost}`. Emits `ssh.host_state_changed`.
 
+### 5.58 `thread.compact` — REQ-CTX-004, REQ-HRN-004
+**Params:** `{thread_id, focus?}` where `focus` is optional user guidance (at most 1000 characters) highlighting what the summary should preserve.
+**Result:** `{before_tokens, after_tokens, compacted, summary_preview?}`.
+
+Proactively compacts an idle thread's conversation history into a persisted `system_note` checkpoint (delta `2026-12-proactive-context-compaction`). Every client kind (`tui`, `desktop`, `cli`) may call it (§2), and it is `userOnly` (refused to an agent's terminal with `PERMISSION_DENIED`).
+
+- When fewer than 4 messages exist after the latest compaction checkpoint, nothing is summarized or persisted and `compacted` is `false` with `before_tokens == after_tokens`.
+- Otherwise, the daemon summarizes the post-checkpoint conversation (and any prior summary) via the `fast` class, falling back to the thread's own model if `fast` is unavailable, persists the result as a `system_note` message (DD-007), and emits `context.compacted` (§6). Subsequent turns reuse the persisted checkpoint without re-sending pre-checkpoint history (`REQ-HRN-004`).
+- **Errors:** `NOT_FOUND` (unknown thread), `CONFLICT` (a turn is currently running, queued, or awaiting approval), `VALIDATION_ERROR` (missing `thread_id`, `focus` over 1000 characters, or a hosted ACP thread), `PROVIDER_UNAVAILABLE` (no model available to summarize).
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2196,3 +2206,4 @@ printf '%s\n' \
 | 1.73 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.27 — `mcp.server.tools` and `mcp.server.trust`; a server is added untrusted and its tools are held until trusted, pinned to a digest; `McpServer.held`; §2 — both for `cli`, `trust` refused to an agent's terminal |
 | 1.74 | 2026-12-02 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum J (T-HRD-41): §5.41 — `worktree.diff` and `worktree.reject_hunks` carry optional `warnings` when the diff adds or modifies a file under `core.hooksPath` or named by `core.fsmonitor` inside the repository |
 | 1.75 | 2026-12-10 | Additive within `protocol_version = 1`. §5.22 `thread.update` gains optional positive `budget_tokens` (`userOnly`) so users can extend a thread's token budget after `BUDGET_EXCEEDED` (REQ-AGT-008) |
+| 1.76 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-proactive-context-compaction`: §5.58 adds `thread.compact` (`userOnly`, `cli`/`tui`/`desktop`) for on-demand cache-safe compaction of an idle thread into a persisted `system_note` checkpoint (REQ-CTX-004, REQ-HRN-004) |

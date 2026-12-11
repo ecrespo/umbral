@@ -64,6 +64,9 @@ type Settings struct {
 	// DefaultBudgetTokens is `[agents] default_budget_tokens`: per-thread token budget when
 	// thread.create omits budget_tokens (REQ-AGT-008). Zero keeps the runtime default (400,000).
 	DefaultBudgetTokens int64
+	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
+	// window in tokens (REQ-CTX-004). Zero uses the runtime's budget-aware automatic default.
+	CompactThresholdTokens int64
 	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
 	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
 	ACP ACP
@@ -121,6 +124,12 @@ const (
 const (
 	MinDefaultBudgetTokens int64 = 1000
 	MaxDefaultBudgetTokens int64 = 100_000_000
+)
+
+// The bounds of `[agents] compact_threshold_tokens`.
+const (
+	MinCompactThresholdTokens int64 = 8_000
+	MaxCompactThresholdTokens int64 = 10_000_000
 )
 
 // DefaultWorktreeCommitTimeoutS is REQ-WT-004's default, in seconds.
@@ -332,6 +341,13 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, key, value, MinDefaultBudgetTokens, MaxDefaultBudgetTokens)
 			}
 			settings.DefaultBudgetTokens = n
+		case "agents.compact_threshold_tokens":
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < MinCompactThresholdTokens || n > MaxCompactThresholdTokens {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinCompactThresholdTokens, MaxCompactThresholdTokens)
+			}
+			settings.CompactThresholdTokens = n
 		case "active_ai.enabled":
 			on, err := strconv.ParseBool(value)
 			if err != nil {

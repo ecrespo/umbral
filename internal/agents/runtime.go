@@ -78,6 +78,9 @@ type Config struct {
 	// applied when thread.create omits budget_tokens (REQ-AGT-008). Zero keeps
 	// domain.DefaultBudgetTokens (400,000).
 	DefaultBudgetTokens int64
+	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
+	// window in tokens (REQ-CTX-004). Zero uses the budget-aware automatic threshold.
+	CompactThresholdTokens int64
 	// Harness is the optional composable Loop 1/2 middleware pipeline (REQ-HRN-001…005).
 	Harness        harnessports.Runner
 	HarnessProfile harnessdomain.Profile

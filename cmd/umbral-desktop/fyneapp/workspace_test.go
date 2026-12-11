@@ -31,6 +31,7 @@ type fakeBridge struct {
 	setThreadModeFn   func(string, string) error
 	setThreadBudgetFn func(string, int64) error
 	forkThreadFn      func(string) (string, error)
+	compactThreadFn   func(string, string) (desktop.CompactResultView, error)
 	skillsFn          func() ([]desktop.SkillView, error)
 	inspectSkillFn    func(string) (desktop.SkillManifestView, error)
 	installSkillFn    func(string, string, bool) error
@@ -220,6 +221,16 @@ func (f *fakeBridge) ForkThread(threadID string) (string, error) {
 		return "", nil
 	}
 	return fn(threadID)
+}
+
+func (f *fakeBridge) CompactThread(threadID, focus string) (desktop.CompactResultView, error) {
+	f.mu.Lock()
+	fn := f.compactThreadFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.CompactResultView{}, nil
+	}
+	return fn(threadID, focus)
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -481,6 +482,30 @@ func (d *Daemon) TakeOver(ctx context.Context, threadID string) (string, error) 
 // HandBack gives the thread's terminal back to its agent (API Spec §5.43).
 func (d *Daemon) HandBack(ctx context.Context, threadID string) error {
 	return d.current().Call(ctx, "thread.hand_back", map[string]any{paramThreadID: threadID}, nil)
+}
+
+// CompactThread compacts an idle thread's context into a persisted checkpoint (`thread.compact`,
+// API Spec §5.58, REQ-CTX-004).
+func (d *Daemon) CompactThread(ctx context.Context, threadID, focus string) (ports.CompactResult, error) {
+	params := map[string]any{paramThreadID: threadID}
+	if f := strings.TrimSpace(focus); f != "" {
+		params["focus"] = f
+	}
+	var out struct {
+		BeforeTokens   int64  `json:"before_tokens"`
+		AfterTokens    int64  `json:"after_tokens"`
+		Compacted      bool   `json:"compacted"`
+		SummaryPreview string `json:"summary_preview"`
+	}
+	if err := d.current().Call(ctx, "thread.compact", params, &out); err != nil {
+		return ports.CompactResult{}, err
+	}
+	return ports.CompactResult{
+		BeforeTokens:   out.BeforeTokens,
+		AfterTokens:    out.AfterTokens,
+		Compacted:      out.Compacted,
+		SummaryPreview: out.SummaryPreview,
+	}, nil
 }
 
 const (
@@ -1205,6 +1230,22 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 			return ports.Event{}, false
 		}
 		return ports.Event{Kind: ports.EventTurnFinished, ThreadID: p.ThreadID, StopReason: p.StopReason}, true
+
+	case "context.compacted":
+		var p struct {
+			ThreadID     string `json:"thread_id"`
+			BeforeTokens int64  `json:"before_tokens"`
+			AfterTokens  int64  `json:"after_tokens"`
+		}
+		if err := n.Decode(&p); err != nil || p.ThreadID == "" {
+			return ports.Event{}, false
+		}
+		return ports.Event{
+			Kind:         ports.EventContextCompacted,
+			ThreadID:     p.ThreadID,
+			BeforeTokens: p.BeforeTokens,
+			AfterTokens:  p.AfterTokens,
+		}, true
 
 	case "thread.plan_updated":
 		var p struct {

@@ -421,6 +421,9 @@ func (v *ThreadsView) showActionsMenu() {
 		})
 	}
 	items := []*fyne.MenuItem{
+		fyne.NewMenuItem("/compact — Compact session context into a checkpoint", func() {
+			setPrompt("/compact ")
+		}),
 		fyne.NewMenuItem("/update-deps — Update dependencies across attached repos", func() {
 			setPrompt("Update dependencies across all attached workspace repositories, adapt any breaking API changes, and verify all tests pass.")
 		}),

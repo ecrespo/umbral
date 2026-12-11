@@ -407,6 +407,9 @@ const (
 	// EventPlanUpdated is a thread's structured plan checklist updating (`thread.plan_updated`,
 	// REQ-HRN-006).
 	EventPlanUpdated
+	// EventContextCompacted reports automatic or on-demand context compaction
+	// (`context.compacted`, API §6, REQ-CTX-004).
+	EventContextCompacted
 )
 
 // Event is one thing that happened, flattened so the model does not decode JSON.
@@ -452,6 +455,9 @@ type Event struct {
 	Sound string
 	// PlanSteps is the updated structured checklist for EventPlanUpdated (REQ-HRN-006).
 	PlanSteps []PlanStep
+	// BeforeTokens and AfterTokens are reported by EventContextCompacted (REQ-CTX-004).
+	BeforeTokens int64
+	AfterTokens  int64
 }
 
 // TraceTurn is a compact local trace summary displayed in the TUI alt+t overlay (REQ-TRC-002).
@@ -598,6 +604,19 @@ type SSHHostManager interface {
 	SSHHostAdd(ctx context.Context, host SSHHost) (SSHHost, error)
 	SSHHostTest(ctx context.Context, name string) (SSHTestResult, error)
 	SSHHostTrustFingerprint(ctx context.Context, name, fingerprint string) (SSHHost, error)
+}
+
+// CompactResult is `thread.compact`'s answer for the TUI `/compact` command (API §5.58).
+type CompactResult struct {
+	BeforeTokens   int64
+	AfterTokens    int64
+	Compacted      bool
+	SummaryPreview string
+}
+
+// ThreadCompactor is an optional daemon port serving `thread.compact` (API §5.58, REQ-CTX-004).
+type ThreadCompactor interface {
+	CompactThread(ctx context.Context, threadID, focus string) (CompactResult, error)
 }
 
 // TraceDetail is the full trace inspected in the TUI.

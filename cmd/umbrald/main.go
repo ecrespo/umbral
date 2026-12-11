@@ -639,10 +639,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
-		stallLocal:          time.Duration(settings.Stall.LocalS) * time.Second,
-		stallRemote:         time.Duration(settings.Stall.RemoteS) * time.Second,
-		maxTurns:            settings.MaxConcurrentTurns,
-		defaultBudgetTokens: settings.DefaultBudgetTokens,
+		stallLocal:             time.Duration(settings.Stall.LocalS) * time.Second,
+		stallRemote:            time.Duration(settings.Stall.RemoteS) * time.Second,
+		maxTurns:               settings.MaxConcurrentTurns,
+		defaultBudgetTokens:    settings.DefaultBudgetTokens,
+		compactThresholdTokens: settings.CompactThresholdTokens,
 	})
 	if err != nil {
 		logger.Error("cannot build the agent runtime", slog.Any("error", err))
