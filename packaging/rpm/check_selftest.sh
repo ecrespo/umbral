@@ -111,7 +111,7 @@ if [[ -n "$desk_rpm" ]]; then
   rebuild_mutant "$desk_rpm" "desktop missing libglvnd-glx" "sed -i '/^Requires: libglvnd-glx$/d' \"$work/m/rpmbuild/SPECS/mutant.spec\""
   rebuild_mutant "$desk_rpm" "desktop requiring webkitgtk6.0" "sed -i '/^AutoReqProv:/a Requires: webkitgtk6.0' \"$work/m/rpmbuild/SPECS/mutant.spec\""
   rebuild_mutant "$desk_rpm" "desktop shipping conflicting TUI .desktop" ":" "cp usr/share/applications/$ID-desktop.desktop usr/share/applications/$ID.desktop"
-  rebuild_mutant "$desk_rpm" "desktop .desktop running umbral-tui" ":" "sed -i 's/^Exec=.*/Exec=umbral-tui/' usr/share/applications/$ID-desktop.desktop"
+  rebuild_mutant "$desk_rpm" "desktop .desktop running umbral-code" ":" "sed -i 's/^Exec=.*/Exec=umbral-code/' usr/share/applications/$ID-desktop.desktop"
 fi
 
 version_of() { "$here/build.sh" --version-of "$1"; }

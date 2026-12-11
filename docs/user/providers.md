@@ -170,7 +170,7 @@ strictly refused while `router.offline = true`.
   every configured provider's live auth status, enter API keys through a masked password input,
   start or cancel OAuth 2.0 logins with live polling, run **Test** probes, revoke credentials, and
   trigger **Reload Config**.
-- **Bubble Tea TUI (`umbral-tui`):** enter agent mode (`ctrl+space`) and press `alt+p` to open the
+- **Bubble Tea TUI (`umbral-code`):** enter agent mode (`ctrl+space`) and press `alt+p` to open the
   **Providers & Auth** view. Use `up`/`down` to pick a provider, `k` for masked API key entry, `l`
   for OAuth login (`c` to cancel), `t` to test connectivity, `d` to delete key / logout, `r` to
   reload configuration, and `esc` to close.

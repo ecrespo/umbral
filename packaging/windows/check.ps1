@@ -35,7 +35,7 @@ try {
   }
 
   Write-Host "windows-check: 2/5 installed files, Start Menu shortcuts, and HKCU PATH"
-  foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-tui.exe', 'umbral-desktop.exe', 'ghostty-vt.dll', 'LICENSE', 'unins000.exe')) {
+  foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-code.exe', 'umbral-desktop.exe', 'ghostty-vt.dll', 'LICENSE', 'unins000.exe')) {
     $p = Join-Path $InstallDir $f
     if (-not (Test-Path $p)) {
       throw "installed file missing: $p"
@@ -46,7 +46,7 @@ try {
     throw "HKCU Environment Path ($userPath) does not contain $InstallDir"
   }
   $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Umbral'
-  foreach ($lnk in @('Umbral.lnk', 'Umbral (TUI).lnk')) {
+  foreach ($lnk in @('Umbral.lnk', 'Umbral Code.lnk')) {
     if (-not (Test-Path (Join-Path $startMenuDir $lnk))) {
       throw "Start Menu shortcut missing: $lnk"
     }

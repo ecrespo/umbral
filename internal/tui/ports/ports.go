@@ -1,5 +1,5 @@
 // Package ports is what the TUI model renders from. The implementation lives in
-// `internal/tui/adapters/`, and `cmd/umbral-tui` is the only place that picks one.
+// `internal/tui/adapters/`, and `cmd/umbral-code` is the only place that picks one.
 package ports
 
 import (
@@ -43,7 +43,7 @@ type Screen interface {
 	Close() error
 }
 
-// ScreenFactory builds a screen of a given size. `cmd/umbral-tui` supplies it, so the
+// ScreenFactory builds a screen of a given size. `cmd/umbral-code` supplies it, so the
 // model never names an implementation and the tests can hand it a fake.
 type ScreenFactory func(size sessdomain.Size) (Screen, error)
 

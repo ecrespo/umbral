@@ -26,7 +26,7 @@ umb mcp remove github
 ### How MCP trust works
 
 1. **Untrusted by default:** Adding an MCP server does **not** expose its tools to the agent. Until you review and trust the server, the agent cannot invoke any tool it offers.
-2. **Digest-pinned:** `umb mcp trust` (or `ctrl+w` in `umbral-tui`, or the MCP trust dialog in `umbral-desktop`) computes a cryptographic digest over the server's tool names, descriptions, and schemas. If an upstream update changes any tool definition, the digest no longer matches and Umbral automatically revokes trust until you review the new manifest.
+2. **Digest-pinned:** `umb mcp trust` (or `ctrl+w` in `umbral-code`, or the MCP trust dialog in `umbral-desktop`) computes a cryptographic digest over the server's tool names, descriptions, and schemas. If an upstream update changes any tool definition, the digest no longer matches and Umbral automatically revokes trust until you review the new manifest.
 3. **Host-side only:** Calls to `mcp.server.add`, `mcp.server.trust`, and `mcp.server.remove` are rejected with `PERMISSION_DENIED` if invoked from inside an agent's terminal.
 
 ## Skills (`SKILL.md`)
@@ -54,7 +54,7 @@ Security properties of Umbral skills:
 
 ## Declarative plugins
 
-Declarative plugins bundle custom pane commands, optional keyboard shortcuts (`ctrl+alt+<key>` in `umbral-tui`), and optional MCP server or skill contributions without running arbitrary code inside `umbrald`.
+Declarative plugins bundle custom pane commands, optional keyboard shortcuts (`ctrl+alt+<key>` in `umbral-code`), and optional MCP server or skill contributions without running arbitrary code inside `umbrald`.
 
 ```bash
 # Preview what a plugin declares before installing

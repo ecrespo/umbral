@@ -1,24 +1,24 @@
 # TUI and Desktop Clients
 
 Umbral ships two interactive clients over the same `umbrald` daemon:
-- **`umbral-tui`**: a fast terminal client built with Bubble Tea v2 and `libghostty-vt`.
+- **`umbral-code`**: a fast terminal client built with Bubble Tea v2 and `libghostty-vt`.
 - **`umbral-desktop`**: a native pure-Go Fyne v2 window (OpenGL/X11/Wayland on Linux, Cocoa on macOS, Win32 on Windows — zero WebView/WebKitGTK/WebView2) with Umbral's dark theme by default, per-hunk diff review, a file tree editor, and MCP digest-pinned trust.
 
 Both clients stay thin: `umbrald` owns all PTYs, blocks, workspaces, and agent threads. Closing either client leaves your sessions running, and both automatically reconnect across a live daemon handoff (`umbrald --takeover`).
 
 ---
 
-## `umbral-tui`
+## `umbral-code`
 
 Start the TUI:
 
 ```bash
-umbral-tui [--socket PATH] [--daemon-path PATH] [--no-autostart] [--version]
+umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--version]
 ```
 
 ### Terminal mode shortcuts
 
-All control chords below are handled by `umbral-tui`; every other keystroke goes straight to the focused shell.
+All control chords below are handled by `umbral-code`; every other keystroke goes straight to the focused shell.
 
 | Shortcut | Action |
 |---|---|
@@ -33,7 +33,7 @@ All control chords below are handled by `umbral-tui`; every other keystroke goes
 | `alt+s` | Accept an Active AI suggestion on a failed command (when shown) |
 | `ctrl+space` | Toggle the agent panel (switch between terminal and agent mode) |
 | `ctrl+alt+<key>` | Run an installed plugin's key binding (types its command at the shell prompt) |
-| `ctrl+q` | Quit `umbral-tui` (sessions remain alive in `umbrald`) |
+| `ctrl+q` | Quit `umbral-code` (sessions remain alive in `umbrald`) |
 
 ### Agent panel shortcuts
 

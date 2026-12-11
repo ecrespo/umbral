@@ -313,7 +313,13 @@ Delta `2026-12-session-recording` (`T-REC-01` … `T-REC-06`).
 Delta `2026-12-execution-target-and-ssh-agent` (`T-SSH-06`, `T-SSH-07`, `T-SSH-08`).
 
 - **REQ-DSK-011** · MUST · event — WHEN the user opens the Antigravity-style execution target selector in `umbral-desktop`'s composer, THE SYSTEM SHALL display localized (`en`/`es`) `This Computer` and `SSH Host >` options (including saved hosts, `~/.ssh/config` discovered hosts, `+ Add SSH Host…`, and SHA-256 TOFU fingerprint confirmation), bind new threads/sessions to the selected `execution_target`, and show a prominent `[SSH: <host>]` badge on the composer and remote approval dialogs.
-- **REQ-TUI-008** · MUST · event — WHEN the user presses `alt+h` in `umbral-tui`, THE SYSTEM SHALL open an interactive execution target selector (`This Computer` vs saved & `~/.ssh/config` SSH hosts, add/test/trust host), switch the active thread/pane `execution_target`, and render a clear `[SSH: <host>]` badge in the composer and approval prompts.
+- **REQ-TUI-008** · MUST · event — WHEN the user presses `alt+h` in `umbral-code` (formerly `umbral-tui`), THE SYSTEM SHALL open an interactive execution target selector (`This Computer` vs saved & `~/.ssh/config` SSH hosts, add/test/trust host), switch the active thread/pane `execution_target`, and render a clear `[SSH: <host>]` badge in the composer and approval prompts.
+
+### 6.19 Umbral Code product identity (TUI) — Pre-0.1.0
+
+Delta `2026-12-rebrand-umbral-code` (`DD-034`, `T-RBD-01`).
+
+- **REQ-TUI-009** · MUST · ubiquitous — THE SYSTEM SHALL ship the interactive terminal client binary as `umbral-code` (product name **Umbral Code**) across all distribution formats (`.deb`, `.rpm`, Flatpak, Snap, AppImage, macOS `.dmg`, Windows `.exe`/installer, and `.tar.gz`), SHALL identify itself as `Umbral Code` in the terminal window title, startup welcome banner, and `/about` overlay while retaining `client_kind: "tui"` on the JSON-RPC v1 wire (`protocol_version = 1`), and SHALL accept the existing `--socket`, `--daemon-path`, `--no-autostart`, `--resume`, `--session`, and `--version` flags unchanged.
 
 ## 7. Non-functional requirements
 

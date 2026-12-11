@@ -40,7 +40,7 @@ arch="${FLATPAK_ARCH:-$(uname -m)}"
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || date +%s)}"
 
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   [[ -x "$bin_dir/$bin" ]] || { echo "flatpak build: $bin_dir/$bin is missing or not executable" >&2; exit 1; }
 done
 
@@ -59,7 +59,7 @@ sdk=org.freedesktop.Sdk/$arch/24.08
 command=umbral-launch
 EOF
 
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   install -m 0755 "$bin_dir/$bin" "$appdir/files/bin/$bin"
 done
 install -m 0755 "$here/umbral-launch" "$appdir/files/bin/umbral-launch"

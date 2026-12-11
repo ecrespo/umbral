@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Linux release binaries (umbrald, umb, umbral-tui, and umbral-desktop) inside the
+# Builds the Linux release binaries (umbrald, umb, umbral-code, and umbral-desktop) inside the
 # Debian 12 (glibc 2.36) OpenGL container so one binary set runs cleanly across Debian stable
 # (12/13), Ubuntu LTS (24.04/26.04), and Fedora (REQ-PKG-010, REQ-PKG-011, REQ-PKG-014).
 #
@@ -34,13 +34,13 @@ docker run --rm \
   -e VERSION="$version" -e REL_OUT="$rel_out" -e MAX_GLIBC="$max_glibc" \
   -u "$(id -u):$(id -g)" umbral-desktop-build \
   bash -euo pipefail -c '
-    for bin in umbrald umb umbral-tui; do
+    for bin in umbrald umb umbral-code; do
       /goroot/bin/go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "/src/$REL_OUT/$bin" "./cmd/$bin"
     done
     ( cd /src/cmd/umbral-desktop && \
       /goroot/bin/go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "/src/$REL_OUT/umbral-desktop" . )
 
-    for bin in umbrald umb umbral-tui umbral-desktop; do
+    for bin in umbrald umb umbral-code umbral-desktop; do
       path="/src/$REL_OUT/$bin"
       max="$(objdump -T "$path" | grep -o "GLIBC_[0-9.]*" | sed "s/GLIBC_//" | sort -uV | tail -1 || true)"
       if [ -n "$max" ] && ! dpkg --compare-versions "$max" le "$MAX_GLIBC"; then

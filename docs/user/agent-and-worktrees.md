@@ -91,7 +91,7 @@ See [Model Relay for Hosted Agents](model-relay.md) and the `[acp]` section of t
 
 ## Active AI (opt-in error hints)
 
-When `[active_ai] enabled = true` (or toggled with `alt+s` in `umbral-tui`), Umbral asks a **local `fast` model** for a one-line hint whenever a user command finishes with a non-zero exit code (other than `130` / Ctrl+C). Active AI:
+When `[active_ai] enabled = true` (or toggled with `alt+s` in `umbral-code`), Umbral asks a **local `fast` model** for a one-line hint whenever a user command finishes with a non-zero exit code (other than `130` / Ctrl+C). Active AI:
 
 - Never sends command output to a remote provider.
 - Never persists suggestions to disk.

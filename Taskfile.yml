@@ -197,11 +197,11 @@ tasks:
 
   # --- build ------------------------------------------------------------------
   build:
-    desc: Build umbrald, umb and umbral-tui into ./bin
+    desc: Build umbrald, umb and umbral-code into ./bin
     cmds:
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbrald ./cmd/umbrald
       - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umb ./cmd/umb
-      - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbral-tui ./cmd/umbral-tui
+      - go build -ldflags '{{.LDFLAGS}}' -o {{.BIN}}/umbral-code ./cmd/umbral-code
 
   deb:
     desc: 'T-PKG-03/09: build umbral (and umbral-desktop when built) .deb packages into ./dist and verify them (REQ-PKG-001/002/003/010)'

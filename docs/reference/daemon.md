@@ -1,6 +1,6 @@
 # Daemon & TUI Reference
 
-This page documents command-line flags, exit codes, filesystem paths, injected environment variables, and service units for `umbrald` and `umbral-tui`.
+This page documents command-line flags, exit codes, filesystem paths, injected environment variables, and service units for `umbrald` and `umbral-code`.
 
 ## `umbrald`
 
@@ -28,7 +28,7 @@ This page documents command-line flags, exit codes, filesystem paths, injected e
 
 ---
 
-## `umbral-tui`
+## `umbral-code`
 
 ### Flags
 

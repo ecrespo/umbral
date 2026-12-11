@@ -48,7 +48,7 @@ if [[ -n "$desk_deb" ]]; then
   mutant_on "$desk_deb" "desktop missing libgl1 dependency" "sed -i -E 's/, libgl1//' DEBIAN/control"
   mutant_on "$desk_deb" "desktop depending on libwebkitgtk-6.0-4" "sed -i -E 's/^(Depends:.*)/\\1, libwebkitgtk-6.0-4/' DEBIAN/control"
   mutant_on "$desk_deb" "desktop shipping conflicting TUI .desktop" "cp usr/share/applications/$ID-desktop.desktop usr/share/applications/$ID.desktop"
-  mutant_on "$desk_deb" "desktop .desktop running umbral-tui" "sed -i 's/^Exec=.*/Exec=umbral-tui/' usr/share/applications/$ID-desktop.desktop"
+  mutant_on "$desk_deb" "desktop .desktop running umbral-code" "sed -i 's/^Exec=.*/Exec=umbral-code/' usr/share/applications/$ID-desktop.desktop"
   mutant_on "$desk_deb" "desktop requiring glibc 2.39" "sed -i -E 's/libc6 \\(>= [0-9.]+\\)/libc6 (>= 2.39)/' DEBIAN/control"
 fi
 

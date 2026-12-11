@@ -5,7 +5,7 @@
 #
 # It unpacks the archive and checks
 #   1. one top directory named as the archive and no AppleDouble (`._*`) entries, holding bin/
-#      with umbrald, umb and umbral-tui, each of which prints the archive's version when the
+#      with umbrald, umb and umbral-code, each of which prints the archive's version when the
 #      archive was built for this machine;
 #   2. on a linux archive, the kit's share/ tree — the 11 hicolor files of REQ-PKG-001 and the
 #      .desktop file of REQ-PKG-002 — byte for byte the kit's;
@@ -47,7 +47,7 @@ tops="$(cd "$work" && ls -A)"
 root="$work/$top"
 host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 host_arch="$(uname -m)"; host_arch="${host_arch/x86_64/amd64}"; host_arch="${host_arch/aarch64/arm64}"
-for bin in umbrald umb umbral-tui; do
+for bin in umbrald umb umbral-code; do
   if [[ ! -x "$root/bin/$bin" ]]; then
     fail "bin/$bin is missing or not executable"
     continue

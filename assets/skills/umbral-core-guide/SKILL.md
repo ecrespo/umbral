@@ -6,12 +6,12 @@ version: 1.0.0
 
 # Umbral Core Guide
 
-Use this skill to operate Umbral reliably through its daemon (`umbrald`), scriptable CLI (`umb`), TUI (`umbral-tui`), and pure-Go Fyne desktop client (`umbral-desktop`).
+Use this skill to operate Umbral reliably through its daemon (`umbrald`), scriptable CLI (`umb`), TUI (`umbral-code`), and pure-Go Fyne desktop client (`umbral-desktop`).
 
 ## Architecture Mental Model
 
 - **One daemon (`umbrald`) owns all state:** durable PTY sessions (`libghostty-vt`), command blocks (OSC 133), workspace/tab/pane trees, agent threads, approvals, model routing, and SQLite WAL storage.
-- **Thin clients:** `umb`, `umbral-tui`, and `umbral-desktop` speak versioned JSON-RPC 2.0 over a `0600` local socket (or owner-only Windows named pipe). Closing a client never kills a running terminal session.
+- **Thin clients:** `umb`, `umbral-code`, and `umbral-desktop` speak versioned JSON-RPC 2.0 over a `0600` local socket (or owner-only Windows named pipe). Closing a client never kills a running terminal session.
 - **Structural identifiers:** Address workspaces, tabs, and panes with short stable names: `w1`, `w1:t1`, `w1:p2`. Every other entity uses type-prefixed ULIDs (`ses_`, `blk_`, `thr_`, `wt_`, `skl_`, `trn_`, `bgj_`).
 
 ## Core Workflows
@@ -65,4 +65,4 @@ Use this skill to operate Umbral reliably through its daemon (`umbrald`), script
 
 Load these on demand with `skill_load` when detailed lookups are needed:
 - `references/cli-cheatsheet.md` — complete `umb` command families and JSON/exit-code conventions (`0`, `1`, `69`).
-- `references/shortcuts.md` — keyboard shortcuts across `umbral-tui` and `umbral-desktop`.
+- `references/shortcuts.md` — keyboard shortcuts across `umbral-code` and `umbral-desktop`.

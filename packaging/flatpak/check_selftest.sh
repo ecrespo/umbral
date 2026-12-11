@@ -51,7 +51,7 @@ mutant() {
 mutant "missing 64 px icon" "rm files/share/icons/hicolor/64x64/apps/$ID.png"
 mutant "altered symbolic icon" "echo '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>' > files/share/icons/hicolor/symbolic/apps/$ID-symbolic.svg"
 mutant "missing metainfo" "rm files/share/metainfo/$ID.metainfo.xml"
-mutant "desktop Entry with wrong Exec" "sed -i 's/^Exec=.*/Exec=umbral-tui/' files/share/applications/$ID.desktop"
+mutant "desktop Entry with wrong Exec" "sed -i 's/^Exec=.*/Exec=umbral-code/' files/share/applications/$ID.desktop"
 mutant "missing umbral-desktop binary" "rm files/bin/umbral-desktop"
 
 [[ $failed -eq 0 ]] || exit 1

@@ -39,7 +39,7 @@ func (f *fakeDaemon) SetThreadModel(_ context.Context, _, model string) error {
 }
 
 // TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001 verifies that
-// launching umbral-tui displays the Umbral threshold arch welcome banner (like Claude Code /
+// launching umbral-code displays the Umbral Code threshold arch welcome banner (like Claude Code /
 // agy) inside exact window dimensions and dismisses it cleanly when the user runs a command
 // or opens the agent panel, resizing the daemon PTY to reclaim the rows.
 func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t *testing.T) {
@@ -50,8 +50,8 @@ func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t 
 
 	v := h.m.View()
 	plain := ansi.Strip(v.Content)
-	if !strings.Contains(plain, "Umbral") || !strings.Contains(plain, ">_") || !strings.Contains(plain, "alt+p") || !strings.Contains(plain, "alt+t") {
-		t.Fatalf("expected Umbral logo welcome banner on launch:\n%s", plain)
+	if !strings.Contains(plain, "Umbral Code") || !strings.Contains(plain, ">_") || !strings.Contains(plain, "alt+p") || !strings.Contains(plain, "alt+t") {
+		t.Fatalf("expected Umbral Code logo welcome banner on launch:\n%s", plain)
 	}
 	rows := strings.Split(strings.TrimSuffix(v.Content, "\n"), "\n")
 	if len(rows) != h.m.height {
@@ -71,6 +71,31 @@ func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t 
 	}
 	if h.screen.size.Rows <= rowsBefore {
 		t.Fatalf("expected pane rows to grow after banner dismissed: before=%d after=%d", rowsBefore, h.screen.size.Rows)
+	}
+}
+
+// TestUmbralCodeBranding_REQ_TUI_009 verifies that the interactive terminal client brands its
+// window title, welcome banner, and /about overlay as "Umbral Code" (DD-034).
+func TestUmbralCodeBranding_REQ_TUI_009(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.m.SetRichChrome(true)
+	h.openSession()
+
+	v := h.m.View()
+	if !strings.HasPrefix(v.WindowTitle, "Umbral Code") {
+		t.Fatalf("WindowTitle = %q, want prefix \"Umbral Code\"", v.WindowTitle)
+	}
+	if plain := ansi.Strip(v.Content); !strings.Contains(plain, "Umbral Code") {
+		t.Fatalf("welcome banner missing Umbral Code branding:\n%s", plain)
+	}
+
+	// Open /about overlay and verify heading carries Umbral Code.
+	h.step(ctrlSpace())
+	h.m.openAboutView()
+	aboutView := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(aboutView, "About Umbral Code") {
+		t.Fatalf("About overlay missing Umbral Code heading:\n%s", aboutView)
 	}
 }
 

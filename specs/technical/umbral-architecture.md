@@ -742,6 +742,11 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Native builds eliminate cross-compilation blind spots and allow every package's smoke test, icon check, and binary version check to execute directly on its target CPU architecture while keeping Sigstore `--deny-self-hosted-runners` attestations intact across all 22 release packages.
 - **Consequence:** Release `SHA256SUMS`, SLSA build provenance, and CycloneDX SBOM attestations expand from 11 to 22 verified packages; CycloneDX SBOM generation stays scoped to `ubuntu-latest` so exactly one `.cdx.json` artifact is produced per tag.
 
+#### DD-034 · Rebranding `umbral-tui` → Umbral Code (`2026-12-rebrand-umbral-code`)
+- **Decision:** Rename the interactive Bubble Tea v2 terminal/coding client entrypoint and binary from `cmd/umbral-tui` (`umbral-tui`) to `cmd/umbral-code` (`umbral-code`, `umbral-code.exe` on Windows), brand its window title, startup banner, and `/about` overlay as **Umbral Code** (`REQ-TUI-009`), and update all build/CI/packaging scripts while keeping `client_kind: "tui"` unchanged on the JSON-RPC v1 wire (`protocol_version = 1`).
+- **Rationale:** Establishes a clear three-tier product lineup before `v0.1.0` (`umbrald` daemon, `umbral-desktop` **Umbral**, `umbral-code` **Umbral Code**, `umb` scripting CLI) with zero legacy alias debt and zero protocol breakage.
+- **Consequence:** `.go-arch-lint.yml`'s `cmd/**` component rule continues to cover `cmd/umbral-code` unchanged; every distribution format ships `umbral-code` alongside `umbrald` and `umb`.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -749,7 +754,7 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 ```
 cmd/umbrald/                 # composition root (the only place with wiring)
 cmd/umb/                     # CLI
-cmd/umbral-tui/              # Bubble Tea v2 client
+cmd/umbral-code/             # Bubble Tea v2 client (Umbral Code)
 internal/<module>/domain/    # pure types and rules
 internal/<module>/ports/     # published interfaces
 internal/<module>/adapters/  # implementations
@@ -2880,3 +2885,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.132 | 2026-12-06 | E. Crespo (assisted draft) | Approved delta `2026-12-security-audit-pass2` (`T-HRD-43` … `T-HRD-55`): adds DD-025 covering all remaining 13 deferred surfaces of the 2026-11-30 security audit in High, Medium, and Low phases |
 | 1.133 | 2026-12-07 | E. Crespo (assisted draft) | Approved delta `2026-12-multiarch-packaging` (`T-PKG-16` … `T-PKG-19`): adds DD-033 and updates §9 for native multi-architecture packaging across Linux `arm64`, macOS Intel `amd64`, and Windows `arm64` (22 attested release packages) |
 | 1.134 | 2026-12-08 | E. Crespo (assisted draft) | Approved delta `2026-12-desktop-auto-cwd-and-ux-polish`: refines DD-024 — `umbral-desktop` `Threads` list removes upfront `CWD:` input in favor of automatic resolution (SSH remote CWD → existing `workspace_context` folder → existing pane CWD → `$HOME`) + `+ Add Context`; inherited pane restore/tab/split falls back to `$HOME` on `os.ErrNotExist`; `internal/client` autostart fails fast on early `umbrald` exit and surfaces `umbrald.log` diagnostics |
+| 1.135 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-rebrand-umbral-code` (`T-RBD-01`): adds DD-034 — renames `cmd/umbral-tui` (`umbral-tui`) to `cmd/umbral-code` (`umbral-code`, product name **Umbral Code**) across code, TUI chrome, CI, and all 8 packagers while keeping `client_kind: "tui"` on the JSON-RPC v1 wire (`REQ-TUI-009`) |

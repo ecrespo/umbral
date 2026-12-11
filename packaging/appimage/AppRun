@@ -1,7 +1,7 @@
 #!/bin/sh
 # AppImage entrypoint for Umbral (T-PKG-13, REQ-PKG-014).
 # Bundles libffi.so.8 in $APPDIR/usr/lib so umbrald runs on minimal distros without libffi8.
-# Dispatches via ARGV0 basename (umb/umbrald/umbral-tui/umbral-desktop) or first subcommand,
+# Dispatches via ARGV0 basename (umb/umbrald/umbral-code/umbral-desktop) or first subcommand,
 # defaulting to umbral-desktop.
 set -eu
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -10,13 +10,13 @@ export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 invoked="$(basename -- "${ARGV0:-$0}")"
 case "$invoked" in
-  umb | umbrald | umbral-tui | umbral-desktop)
+  umb | umbrald | umbral-code | umbral-desktop)
     exec "$HERE/usr/bin/$invoked" "$@"
     ;;
 esac
 
 case "${1:-}" in
-  umb | umbrald | umbral-tui | umbral-desktop)
+  umb | umbrald | umbral-code | umbral-desktop)
     cmd="$1"
     shift
     exec "$HERE/usr/bin/$cmd" "$@"

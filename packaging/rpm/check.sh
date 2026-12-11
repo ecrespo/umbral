@@ -100,7 +100,7 @@ case "$pkg_name" in
     [[ $icons -eq 11 ]] || fail "$icons icon files where REQ-PKG-001 names 11"
 
     echo "rpm(umbral): 2/5 headless binaries and dependencies"
-    for bin in umbrald umb umbral-tui; do
+    for bin in umbrald umb umbral-code; do
       [[ -x "$work/root/usr/bin/$bin" ]] || fail "usr/bin/$bin is missing or not executable"
     done
     if [[ -e "$work/root/usr/bin/umbral-desktop" ]]; then
@@ -119,7 +119,7 @@ case "$pkg_name" in
       fail "desktop-file-validate is not installed"
     elif [[ -f "$desktop" ]]; then
       desktop-file-validate "$desktop" || fail "desktop-file-validate rejects $desktop"
-      for line in "Icon=$ID" "StartupWMClass=$ID" "Exec=umbral-tui" "Terminal=true"; do
+      for line in "Icon=$ID" "StartupWMClass=$ID" "Exec=umbral-code" "Terminal=true"; do
         grep -qxF "$line" "$desktop" || fail "the packaged .desktop lacks $line"
       done
     fi
