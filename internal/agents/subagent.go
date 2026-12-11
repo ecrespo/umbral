@@ -145,6 +145,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	var stop domain.StopReason
 	var childUsage domain.Usage
 	var childTainted bool
+	var resolvedModel string
 	func() {
 		defer close(ct.done)
 		defer cancel()
@@ -155,7 +156,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 			}
 			r.mu.Unlock()
 		}()
-		stop, _, childUsage, childTainted = r.runTurnDetailed(childCtx, child, msg, nil, nil)
+		stop, _, childUsage, childTainted, resolvedModel = r.runTurnDetailed(childCtx, child, msg, nil, nil)
 		ct.stop = stop
 	}()
 
@@ -165,6 +166,16 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		_ = r.cfg.Store.FinishTurn(context.WithoutCancel(ctx), parent.ID, parent.State, false, childUsage, r.now())
 	}
 
+	if resolvedModel == "" {
+		resolvedModel = child.Model
+		if resolvedModel == "" && child.Agent != "" {
+			resolvedModel = "acp/" + child.Agent
+		}
+		if resolvedModel == "" {
+			resolvedModel = child.ModelClass
+		}
+	}
+
 	summary := r.distillChildSummary(context.WithoutCancel(ctx), child.ID, stop)
 	status := "ok"
 	if stop != domain.StopEndTurn {
@@ -172,6 +183,8 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	}
 	endSpan(status, map[string]any{
 		"child_thread_id": child.ID,
+		"agent_profile":   child.AgentProfile,
+		"model":           resolvedModel,
 		"stop_reason":     string(stop),
 		"tainted":         childTainted,
 		"tokens_used":     childUsage.InTokens + childUsage.OutTokens,

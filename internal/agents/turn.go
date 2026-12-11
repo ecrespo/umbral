@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
@@ -85,6 +86,7 @@ type turnRun struct {
 	lastAnswer  string
 	htc         *harnessdomain.TurnContext
 	abortReason domain.StopReason
+	profile     *agentdefsdomain.Profile
 }
 
 // runTurn is the turn's loop: a model call, then the tools it asked for, until the model
@@ -92,11 +94,11 @@ type turnRun struct {
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
 func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64) {
-	stop, ended, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
+	stop, ended, _, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
 	return stop, ended
 }
 
-func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool) {
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
@@ -138,7 +140,7 @@ func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg
 	r.ends.add(thread.ID, turnID, endState)
 	r.mu.Unlock()
 	r.publish(ports.TurnFinished{ThreadID: thread.ID, TurnID: turnID, StopReason: stop, Usage: totalUsage, EndState: endState})
-	return stop, ended, totalUsage, t.tainted
+	return stop, ended, totalUsage, t.tainted, t.model
 }
 
 func (t *turnRun) run(ctx context.Context) domain.StopReason {
@@ -307,6 +309,11 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		return storageErr(err)
 	}
 	t.cwd, t.writeRoot, t.mode = place.Cwd, place.WriteRoot, place.Mode
+	if t.thread.AgentProfile != "" && cfg.Profiles != nil {
+		if prof, pErr := t.r.resolveProfile(ctx, t.thread.AgentProfile, t.cwd); pErr == nil {
+			t.profile = prof
+		}
+	}
 	if err := t.loadWorkspaceContext(ctx); err != nil {
 		return storageErr(err)
 	}
@@ -319,7 +326,8 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	for _, spec := range cfg.Tools.Specs() {
 		t.known[spec.Name] = true
 		// REQ-AGT-009: `ask` offers only ReadOnly tools; the policy refuses the rest anyway.
-		if secdomain.Exposed(t.mode, spec.Risk) {
+		// REQ-AGP-004: declarative profile tool allowlist/denylist/MCP filter narrows exposed tools.
+		if secdomain.Exposed(t.mode, spec.Risk) && profileAllowsTool(t.profile, spec.Name) {
 			t.tools = append(t.tools, llm.ToolSpec{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema})
 		}
 	}
@@ -341,10 +349,15 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		if in.Skills, err = cfg.Skills.Catalog(ctx); err != nil {
 			return err
 		}
+		in.Skills = filterSkillsForProfile(t.profile, in.Skills)
 	}
 	t.gatherWorkspacePromptContext(ctx, &in)
 	t.system, err = ctxdomain.RenderSystem(in)
-	return err
+	if err != nil {
+		return err
+	}
+	t.system = appendProfileSystemPrompt(t.system, t.profile)
+	return nil
 }
 
 // loadHistory rebuilds what the model reads from the stored messages and tool calls: each
@@ -391,11 +404,14 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 	if t.overCostCap() {
 		return nil, errBudget
 	}
-	stream, err := t.stream(ctx, ports.ModelCall{
-		ThreadID: t.thread.ID, TurnID: t.turnID, StepIndex: t.stepIdx, Class: t.thread.ModelClass, Model: t.thread.Model, Request: req,
-	})
-	if err != nil {
-		return nil, err
+	if t.profile != nil && t.profile.ReasoningEffort != "" && req.Reasoning == "" {
+		req.Reasoning = t.profile.ReasoningEffort
+	}
+
+	allCandidates := t.r.modelCandidates(t.thread, t.profile)
+	candidates, localOnly := t.r.filterLocalCandidates(ctx, allCandidates, t.profile)
+	if localOnly && len(candidates) == 0 {
+		return nil, fmt.Errorf("%w: agent profile %q requires local_only provider (Art. 4)", domain.ErrProviderUnavailable, t.profile.Name)
 	}
 
 	var answer strings.Builder
@@ -415,37 +431,76 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		}
 		return nil
 	}
-	for ev, err := range stream {
-		if err != nil {
-			return nil, err
+
+	var lastErr error
+	var succeeded bool
+	for idx, cand := range candidates {
+		if len(candidates) > 1 && idx < len(candidates)-1 && !cfg.Models.Available(ctx, cand.Class, cand.Model) {
+			lastErr = fmt.Errorf("%w: model %q unavailable", domain.ErrProviderUnavailable, cand.Model)
+			continue
 		}
-		switch ev.Kind {
-		case llm.EventTextDelta:
-			if messageID == "" {
-				if err := ensureMessage(ev.Text); err != nil {
-					return nil, err
+		stream, sErr := t.stream(ctx, ports.ModelCall{
+			ThreadID: t.thread.ID, TurnID: t.turnID, StepIndex: t.stepIdx, Class: cand.Class, Model: cand.Model, Request: req,
+		})
+		if sErr != nil {
+			if ctx.Err() != nil {
+				return nil, sErr
+			}
+			lastErr = sErr
+			continue
+		}
+		var streamErr error
+		for ev, err := range stream {
+			if err != nil {
+				streamErr = err
+				break
+			}
+			switch ev.Kind {
+			case llm.EventTextDelta:
+				if messageID == "" {
+					if err := ensureMessage(ev.Text); err != nil {
+						return nil, err
+					}
+				} else if err := cfg.Store.AppendContent(ctx, messageID, ev.Text); err != nil {
+					return nil, storageErr(err)
 				}
-			} else if err := cfg.Store.AppendContent(ctx, messageID, ev.Text); err != nil {
-				return nil, storageErr(err)
+				answer.WriteString(ev.Text)
+				t.r.publish(ports.ThreadDelta{ThreadID: t.thread.ID, TurnID: t.turnID, Kind: "text", Text: ev.Text})
+			case llm.EventReasoningDelta:
+				// Reasoning is shown, not kept: it is not part of the history a model reads back.
+				t.r.publish(ports.ThreadDelta{ThreadID: t.thread.ID, TurnID: t.turnID, Kind: "reasoning", Text: ev.Text})
+			case llm.EventToolCall:
+				asked = append(asked, ev.ToolCall)
+			case llm.EventUsage:
+				t.usage.InTokens += ev.Usage.InputTokens
+				t.usage.OutTokens += ev.Usage.OutputTokens
+				t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
+				t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
+				t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
+				if ev.Usage.Model != "" {
+					t.model = ev.Usage.Model
+				}
+			case llm.EventDone:
 			}
-			answer.WriteString(ev.Text)
-			t.r.publish(ports.ThreadDelta{ThreadID: t.thread.ID, TurnID: t.turnID, Kind: "text", Text: ev.Text})
-		case llm.EventReasoningDelta:
-			// Reasoning is shown, not kept: it is not part of the history a model reads back.
-			t.r.publish(ports.ThreadDelta{ThreadID: t.thread.ID, TurnID: t.turnID, Kind: "reasoning", Text: ev.Text})
-		case llm.EventToolCall:
-			asked = append(asked, ev.ToolCall)
-		case llm.EventUsage:
-			t.usage.InTokens += ev.Usage.InputTokens
-			t.usage.OutTokens += ev.Usage.OutputTokens
-			t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
-			t.usage.ReasoningTokens += ev.Usage.ReasoningTokens
-			t.usage.CostMicroUSD += ev.Usage.CostMicroUSD
-			if ev.Usage.Model != "" {
-				t.model = ev.Usage.Model
-			}
-		case llm.EventDone:
 		}
+		if streamErr == nil {
+			if t.model == "" && cand.Model != "" {
+				t.model = cand.Model
+			}
+			succeeded = true
+			break
+		}
+		// Only fail over to a fallback provider if nothing was emitted yet for this step.
+		if ctx.Err() != nil || messageID != "" || len(asked) > 0 || errors.Is(streamErr, errStorage) {
+			return nil, streamErr
+		}
+		lastErr = streamErr
+	}
+	if !succeeded {
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("%w: no model candidate succeeded", domain.ErrProviderUnavailable)
 	}
 	if len(asked) > 0 {
 		if err := ensureMessage(""); err != nil {
@@ -735,7 +790,7 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 		grant  toolsdomain.Grant
 	}
 	isParallelReadOnly := func(c domain.ToolCall) (readyReadOnly, bool) {
-		if t.notJSON[c.ID] {
+		if t.notJSON[c.ID] || !profileAllowsTool(t.profile, c.Tool) {
 			return readyReadOnly{}, false
 		}
 		in := toolsdomain.Call{Tool: c.Tool, Input: c.Args}
@@ -898,6 +953,11 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 		return storageErr(err)
 	}
 	t.r.publish(ports.ThreadToolCall{Call: c})
+
+	if !profileAllowsTool(t.profile, c.Tool) {
+		c.Decision = domain.DecisionDeny
+		return t.finishTool(ctx, c, domain.ToolDeniedByPolicy, fmt.Sprintf("denied by agent profile %q tool policy", t.profile.Name), "", false)
+	}
 
 	_, endPolicy := t.startSpan(ctx, "policy", "security.decide", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
 	decision := cfg.Policy().Decide(action, t.mode, t.rules, t.tainted)

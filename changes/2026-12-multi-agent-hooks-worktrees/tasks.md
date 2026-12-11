@@ -33,7 +33,7 @@
 
 ## Phase 2 — Heterogeneous Multi-Provider Orchestration & Subagent Worktrees
 
-### [ ] T-AGH-04 · Independent per-agent/subagent provider, model, fallback chain, `local_only` & ACP routing
+### [x] 2026-12-11 T-AGH-04 · Independent per-agent/subagent provider, model, fallback chain, `local_only` & ACP routing
 - **What:** Wire `agentdefs/ports.Registry` into `internal/agents` so threads and `delegate_subagent` resolve their own `provider/model`, `model_class`, ordered cross-provider `fallback_models[]`, `local_only` zero-egress enforcement, `reasoning_effort`, or `runtime: acp` (`acp_agent`), with per-provider/per-model trace and cost attribution.
 - **REQ:** REQ-AGP-002, REQ-AGP-006
 - **Files:** `internal/agents/runtime.go`, `internal/agents/turn.go`, `internal/agents/subagent.go`, `internal/agents/context_inspect.go`, `internal/agents/subagent_profiles_test.go`

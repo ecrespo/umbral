@@ -34,7 +34,7 @@ func New(st *store.Store) (*Store, error) {
 const threadColumns = `id, title, mode, COALESCE(model, ''), model_class, cwd, state, attention_state,
 	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at,
 	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile,
-	COALESCE(parent_thread_id, ''), plan_json, harness_profile, execution_target`
+	COALESCE(parent_thread_id, ''), plan_json, harness_profile, execution_target, agent_profile, isolation`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -44,7 +44,7 @@ func scanThread(row scanner) (domain.Thread, error) {
 	err := row.Scan(&t.ID, &t.Title, &mode, &t.Model, &t.ModelClass, &t.Cwd, &state, &t.AttentionState,
 		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt,
 		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile,
-		&t.ParentThreadID, &planRaw, &t.HarnessProfile, &t.ExecutionTarget)
+		&t.ParentThreadID, &planRaw, &t.HarnessProfile, &t.ExecutionTarget, &t.AgentProfile, &t.Isolation)
 	t.Mode, t.State = secdomain.Mode(mode), domain.State(state)
 	if planRaw != "" {
 		_ = json.Unmarshal([]byte(planRaw), &t.Plan)
@@ -65,14 +65,20 @@ func (s *Store) CreateThread(ctx context.Context, t domain.Thread) error {
 		profile = "default"
 	}
 	execTarget := t.EffectiveExecutionTarget()
+	isolation := t.Isolation
+	if isolation == "" {
+		isolation = "inherit"
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO threads(id, title, mode, model, model_class, cwd, state, attention_state, ephemeral,
 		                    max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at, workspace_id,
-		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile, execution_target)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                    agent, egress_visibility, parent_thread_id, plan_json, harness_profile, execution_target,
+		                    agent_profile, isolation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.Title, string(t.Mode), nullable(t.Model), t.ModelClass, t.Cwd, string(t.State), t.AttentionState,
 		t.Ephemeral, t.MaxSteps, t.BudgetTokens, t.CreatedAt, t.UpdatedAt, nullable(t.WorkspaceID),
-		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile, execTarget)
+		nullable(t.Agent), egressVisibility(t.EgressVisibility), nullable(t.ParentThreadID), string(planBytes), profile, execTarget,
+		t.AgentProfile, isolation)
 	if err != nil {
 		return fmt.Errorf("threadstore: create thread: %w", err)
 	}
@@ -156,6 +162,25 @@ func (s *Store) SetNetworkProfile(ctx context.Context, threadID, profile string)
 	return nil
 }
 
+// ChildThreads lists child subagent threads created under parentThreadID, oldest first (REQ-AGP-006).
+func (s *Store) ChildThreads(ctx context.Context, parentThreadID string) ([]domain.Thread, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+threadColumns+` FROM threads
+		WHERE parent_thread_id = ? ORDER BY created_at ASC, id ASC`, parentThreadID)
+	if err != nil {
+		return nil, fmt.Errorf("threadstore: list child threads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, fmt.Errorf("threadstore: list child threads: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ThreadsInWorkspace lists a workspace's threads, ephemeral ones included, oldest first.
 func (s *Store) ThreadsInWorkspace(ctx context.Context, workspaceID string) ([]domain.Thread, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+threadColumns+` FROM threads
@@ -226,6 +251,9 @@ func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdatePara
 	}
 	if p.BudgetTokens != nil {
 		sets, args = append(sets, "budget_tokens = ?"), append(args, *p.BudgetTokens)
+	}
+	if p.AgentProfile != nil {
+		sets, args = append(sets, "agent_profile = ?"), append(args, strings.TrimSpace(*p.AgentProfile))
 	}
 	where := "id = ?"
 	if p.Mode != nil {

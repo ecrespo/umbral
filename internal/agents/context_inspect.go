@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
@@ -56,7 +57,14 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		summaryTokens = ctxdomain.EstimateText(ctxdomain.SummaryHeader() + prevSummary)
 	}
 
-	systemToolsTokens, mcpToolsTokens := r.estimateToolCategories(mode)
+	var activeProfile *agentdefsdomain.Profile
+	if th.AgentProfile != "" && r.cfg.Profiles != nil {
+		if prof, pErr := r.resolveProfile(ctx, th.AgentProfile, cwd); pErr == nil {
+			activeProfile = prof
+		}
+	}
+
+	systemToolsTokens, mcpToolsTokens := r.estimateToolCategories(mode, activeProfile)
 
 	baseIn := ctxdomain.SystemInput{Cwd: cwd, Mode: string(mode)}
 	var rules []ctxdomain.RulesFile
@@ -69,6 +77,7 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		}
 	}
 	basePrompt, _ := ctxdomain.RenderSystem(baseIn)
+	basePrompt = appendProfileSystemPrompt(basePrompt, activeProfile)
 	systemPromptTokens := ctxdomain.EstimateText(basePrompt)
 
 	rulesTokens, systemFiles := estimateRulesCategory(baseIn, systemPromptTokens, rules)
@@ -118,8 +127,11 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		modelLabel = th.ModelClass
 	}
 
+	subagents := r.inspectChildSubagents(ctx, th.ID)
+
 	return ports.ContextInspectResult{
 		ThreadID:              th.ID,
+		AgentProfile:          th.AgentProfile,
 		Model:                 modelLabel,
 		ModelClass:            th.ModelClass,
 		WindowTokens:          windowTokens,
@@ -136,6 +148,7 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		SkillFiles:            skillFiles,
 		SystemFiles:           systemFiles,
 		WorkspaceFiles:        workspaceFiles,
+		Subagents:             subagents,
 	}, nil
 }
 
@@ -156,12 +169,12 @@ func estimateHistoryCategories(history []llm.Message) (userTokens, agentTokens, 
 	return userTokens, agentTokens, toolCallTokens
 }
 
-func (r *Runtime) estimateToolCategories(mode secdomain.Mode) (systemTools, mcpTools int64) {
+func (r *Runtime) estimateToolCategories(mode secdomain.Mode, prof *agentdefsdomain.Profile) (systemTools, mcpTools int64) {
 	if r.cfg.Tools == nil {
 		return 0, 0
 	}
 	for _, spec := range r.cfg.Tools.Specs() {
-		if !secdomain.Exposed(mode, spec.Risk) {
+		if !secdomain.Exposed(mode, spec.Risk) || !profileAllowsTool(prof, spec.Name) {
 			continue
 		}
 		tok := ctxdomain.EstimateText(spec.Name) + ctxdomain.EstimateText(spec.Description)
@@ -333,6 +346,39 @@ func (r *Runtime) estimateWorkspaceCategory(ctx context.Context, workspaceID str
 		}
 	}
 	return delta + imageTokens, entries
+}
+
+func (r *Runtime) inspectChildSubagents(ctx context.Context, parentID string) []ports.ContextSubagentEntry {
+	cs, ok := r.cfg.Store.(ports.ChildThreadStore)
+	if !ok {
+		return []ports.ContextSubagentEntry{}
+	}
+	children, err := cs.ChildThreads(ctx, parentID)
+	if err != nil || len(children) == 0 {
+		return []ports.ContextSubagentEntry{}
+	}
+	out := make([]ports.ContextSubagentEntry, 0, len(children))
+	for _, ch := range children {
+		model := ch.Model
+		if model == "" && ch.Agent != "" {
+			model = "acp/" + ch.Agent
+		}
+		if model == "" {
+			model = ch.ModelClass
+		}
+		out = append(out, ports.ContextSubagentEntry{
+			ThreadID:     ch.ID,
+			Title:        ch.Title,
+			AgentProfile: ch.AgentProfile,
+			Model:        model,
+			ModelClass:   ch.ModelClass,
+			WorktreeID:   ch.WorktreeID,
+			State:        string(ch.State),
+			TokensUsed:   ch.TokensUsed,
+			CostMicroUSD: ch.CostMicroUSD,
+		})
+	}
+	return out
 }
 
 func makeContextCategory(key, label string, tokens, window int64) ports.ContextCategory {
