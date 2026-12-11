@@ -71,7 +71,6 @@ type Shell struct {
 	settings       *SettingsView
 	sideTabs       *container.AppTabs
 	threadsTab     *container.TabItem
-	approvalsTab   *container.TabItem
 	worktreesTab   *container.TabItem
 	filesTab       *container.TabItem
 	mcpTab         *container.TabItem
@@ -338,7 +337,6 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 
 	usageTab := container.NewTabItem(s.i18n.T("tab.usage"), uv.Object())
 	threadsTab := container.NewTabItem(s.i18n.T("tab.threads"), tv.Object())
-	approvalsTab := container.NewTabItem(s.i18n.T("tab.approvals"), av.Object())
 	worktreesTab := container.NewTabItem(s.i18n.T("tab.worktrees"), wv.Object())
 	filesTab := container.NewTabItem(s.i18n.T("tab.files"), fv.Object())
 	mcpTab := container.NewTabItem(s.i18n.T("tab.mcp"), mv.Object())
@@ -367,7 +365,6 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 
 	sideTabs := container.NewAppTabs(
 		threadsTab,
-		approvalsTab,
 		worktreesTab,
 		filesTab,
 		mcpTab,
@@ -378,6 +375,10 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		blocksTab,
 		settingsTab,
 	)
+	tv.SetOnApprovalsCount(func(count int) {
+		s.approvalsCount = count
+		s.updateTabBadges()
+	})
 	av.SetOnBadge(func(count int) {
 		s.approvalsCount = count
 		s.updateTabBadges()
@@ -394,9 +395,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			} else {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 				_ = tv.RefreshModels(false)
+				tv.RefreshApprovals()
 			}
-		case approvalsTab:
-			_ = av.Refresh()
 		case worktreesTab:
 			_ = wv.Refresh(ws.FocusedWorkspaceID())
 		case filesTab:
@@ -438,7 +438,6 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.settings = setv
 	s.sideTabs = sideTabs
 	s.threadsTab = threadsTab
-	s.approvalsTab = approvalsTab
 	s.worktreesTab = worktreesTab
 	s.filesTab = filesTab
 	s.mcpTab = mcpTab
@@ -470,12 +469,12 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 }
 
 func (s *Shell) updateTabBadges() {
-	if s.approvalsTab != nil {
-		base := s.i18n.T("tab.approvals")
+	if s.threadsTab != nil {
+		base := s.i18n.T("tab.threads")
 		if s.approvalsCount > 0 {
-			s.approvalsTab.Text = fmt.Sprintf("%s (%d)", base, s.approvalsCount)
+			s.threadsTab.Text = fmt.Sprintf("%s (⚠ %d)", base, s.approvalsCount)
 		} else {
-			s.approvalsTab.Text = base
+			s.threadsTab.Text = base
 		}
 	}
 	if s.mcpTab != nil {

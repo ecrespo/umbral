@@ -117,5 +117,20 @@ ln -s /Applications "$stage/Applications"
 
 dmg="$out_dir/Umbral-${clean_ver}-darwin-${arch}.dmg"
 rm -f "$dmg"
-hdiutil create -volname "Umbral" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+# GitHub macOS runners occasionally fail `hdiutil create` with "Resource busy" when Spotlight
+# or diskimages-helper holds the newly populated staging directory; retry up to 5 times.
+dmg_ok=0
+for attempt in 1 2 3 4 5; do
+  rm -f "$dmg"
+  if hdiutil create -volname "Umbral" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null; then
+    dmg_ok=1
+    break
+  fi
+  echo "macos-dmg: hdiutil create attempt $attempt failed; retrying in ${attempt}s" >&2
+  sleep "$attempt"
+done
+if [[ "$dmg_ok" -ne 1 ]]; then
+  echo "macos-dmg: hdiutil create failed after 5 attempts" >&2
+  exit 1
+fi
 echo "$dmg"

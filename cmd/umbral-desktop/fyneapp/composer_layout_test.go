@@ -103,7 +103,12 @@ func TestDesktopComposerPinsBottomButtonsOutsideApprovalScroll_REQ_DSK_009(t *te
 
 	var promptPlaced *placedObject
 	buttons := make(map[string]placedObject)
+	promptWidget := tv.PromptEntry()
 	for i := range placed {
+		if any(placed[i].obj) == any(promptWidget) {
+			promptPlaced = &placed[i]
+			continue
+		}
 		switch obj := placed[i].obj.(type) {
 		case *widget.Entry:
 			if strings.Contains(obj.PlaceHolder, "Message") {

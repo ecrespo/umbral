@@ -3,6 +3,7 @@ package fyneapp
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -51,6 +52,10 @@ func (b *brandTrigger) Cursor() fynedesktop.Cursor {
 // StatusBar renders the top chrome bar (sidebar toggle, clickable brand logo, live status/notice/reconnect
 // line, and version).
 type StatusBar struct {
+	mu           sync.Mutex
+	lastNormal   string
+	showingError bool
+
 	sidebarBtn   *widget.Button
 	logo         *canvas.Image
 	brand        *widget.Label
@@ -173,17 +178,42 @@ func (s *StatusBar) VersionText() string { return s.version.Text }
 // StatusText returns the current status text.
 func (s *StatusBar) StatusText() string { return s.status.Text }
 
-// SetStatus sets sanitized status text.
+// SetStatus sets sanitized status text and clears any displayed error state.
 func (s *StatusBar) SetStatus(msg string) {
-	s.status.SetText(SanitizeLine(msg, 240))
+	clean := SanitizeLine(msg, 240)
+	s.mu.Lock()
+	s.lastNormal = clean
+	s.showingError = false
+	s.mu.Unlock()
+	s.status.SetText(clean)
 }
 
-// ShowError displays an error message in the status bar.
+// ShowError displays an error message in the status bar while remembering the previous
+// normal status so ClearError can restore it on the next successful action.
 func (s *StatusBar) ShowError(err error) {
 	if err == nil {
 		return
 	}
-	s.SetStatus("error: " + err.Error())
+	s.mu.Lock()
+	s.showingError = true
+	s.mu.Unlock()
+	s.status.SetText(SanitizeLine("error: "+err.Error(), 240))
+}
+
+// ClearError restores the previous non-error status if an error is currently displayed.
+func (s *StatusBar) ClearError() {
+	s.mu.Lock()
+	if !s.showingError {
+		s.mu.Unlock()
+		return
+	}
+	restore := s.lastNormal
+	if restore == "" {
+		restore = "connected"
+	}
+	s.showingError = false
+	s.mu.Unlock()
+	s.status.SetText(restore)
 }
 
 // ShowNotice displays a foreground notification.posted event (REQ-NTF-001).
@@ -209,10 +239,10 @@ func (s *StatusBar) ShowReconnecting() {
 // ShowReconnected displays completion of live-handoff reconnection (REQ-HND-001).
 func (s *StatusBar) ShowReconnected(lost []string) {
 	if len(lost) == 0 {
-		s.status.SetText("connected")
+		s.SetStatus("connected")
 		return
 	}
-	s.status.SetText(fmt.Sprintf("reconnected (%d session(s) lost)", len(lost)))
+	s.SetStatus(fmt.Sprintf("reconnected (%d session(s) lost)", len(lost)))
 }
 
 // ShowDisconnected displays daemon disconnection.
