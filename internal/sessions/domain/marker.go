@@ -29,6 +29,10 @@ const (
 	EventCWD
 	// EventAltScreen reports the alternate screen being entered or left (REQ-BLK-004).
 	EventAltScreen
+	// EventProgramStatus reports an OSC 7501 Program Status sequence (REQ-INT-007).
+	EventProgramStatus
+	// EventProgress reports an OSC 9;4 progress bar sequence (REQ-INT-008).
+	EventProgress
 )
 
 // Event is one item in a scanned stream: either a run of ordinary bytes or a marker.
@@ -42,6 +46,10 @@ type Event struct {
 	ExitCode *int
 	// On is the payload of EventAltScreen.
 	On bool
+	// Status is the payload of EventProgramStatus (OSC 7501, REQ-INT-007).
+	Status ProgramStatus
+	// Progress is the payload of EventProgress (OSC 9;4, REQ-INT-008).
+	Progress Progress
 }
 
 // IsMarker reports whether the event came from shell integration, which is what

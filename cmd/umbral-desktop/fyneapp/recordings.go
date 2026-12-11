@@ -134,7 +134,7 @@ func (s *Shell) ShowRecordingsDialog() {
 				btns = append(btns, widget.NewButton(tr.T("rec.pause"), func() {
 					_, _ = s.recBridge.RecordingPause(rec.ID)
 				}))
-			case "paused":
+			case progressPaused:
 				btns = append(btns, widget.NewButton(tr.T("rec.resume"), func() {
 					_, _ = s.recBridge.RecordingResume(rec.ID)
 				}))

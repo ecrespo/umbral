@@ -1247,6 +1247,54 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 			AfterTokens:  p.AfterTokens,
 		}, true
 
+	case "pane.updated":
+		var p struct {
+			ID              string  `json:"id"`
+			SessionID       *string `json:"session_id"`
+			AttentionState  string  `json:"attention_state"`
+			StateSource     *string `json:"state_source"`
+			ProgressState   string  `json:"progress_state"`
+			ProgressPercent *int    `json:"progress_percent"`
+		}
+		if err := n.Decode(&p); err != nil || p.ID == "" {
+			return ports.Event{}, false
+		}
+		ev := ports.Event{
+			Kind:           ports.EventPaneUpdated,
+			PaneID:         p.ID,
+			AttentionState: p.AttentionState,
+			ProgressState:  p.ProgressState,
+		}
+		if p.SessionID != nil {
+			ev.SessionID = *p.SessionID
+		}
+		if p.StateSource != nil {
+			ev.StateSource = *p.StateSource
+		}
+		if p.ProgressPercent != nil {
+			ev.ProgressPercent = *p.ProgressPercent
+		}
+		return ev, true
+
+	case "pane.state_changed":
+		var p struct {
+			PaneID         string  `json:"pane_id"`
+			AttentionState string  `json:"attention_state"`
+			StateSource    *string `json:"state_source"`
+		}
+		if err := n.Decode(&p); err != nil || p.PaneID == "" {
+			return ports.Event{}, false
+		}
+		ev := ports.Event{
+			Kind:           ports.EventPaneStateChanged,
+			PaneID:         p.PaneID,
+			AttentionState: p.AttentionState,
+		}
+		if p.StateSource != nil {
+			ev.StateSource = *p.StateSource
+		}
+		return ev, true
+
 	case "thread.plan_updated":
 		var p struct {
 			ThreadID string `json:"thread_id"`

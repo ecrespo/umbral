@@ -95,12 +95,19 @@ type tab struct {
 
 // pane is one session, its screen, and the block list that belongs to it.
 type pane struct {
+	paneID    string
 	sessionID string
 	// cwd is where a thread created from this pane works: the directory of the pane's
 	// last command, or the session's starting one before it has run any.
 	cwd    string
 	screen ports.Screen
 	size   sessdomain.Size
+
+	// OSC 7501 attention status and OSC 9;4 progress bar state (REQ-INT-007, REQ-INT-008, REQ-TUI-011).
+	attentionState  string
+	stateSource     string
+	progressState   string
+	progressPercent int
 
 	blocks   []sessdomain.Block
 	selected int
@@ -451,7 +458,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil {
 			return nil
 		}
 		agentX := rightX + 1

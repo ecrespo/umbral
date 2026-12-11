@@ -711,7 +711,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// The integration surface (T-F1-25): external state reports and `pane.state_changed`.
 	paneStates, err := newIntegrations(ctx, db, eventBus, workspaceService,
-		blockedNotifier{sink: notifications, logger: logger}, metrics.ReportRateLimited, logger)
+		blockedNotifier{sink: notifications, logger: logger}, metrics.ReportRateLimited,
+		workspaceService.AnnounceSessionUpdate, logger)
 	if err != nil {
 		logger.Error("cannot build the integration surface", slog.Any("error", err))
 		return exitCantCreate

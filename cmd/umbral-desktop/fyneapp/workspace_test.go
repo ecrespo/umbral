@@ -903,3 +903,79 @@ func assertNoUnsafeRunes(t *testing.T, s string) {
 		}
 	}
 }
+
+func TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"seq": 1,
+			"focused": {"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"},
+			"workspaces": [{"id":"w1","label":"main","attention_state":"working"}],
+			"tabs": [{"id":"w1:t1","workspace_id":"w1","label":"dev"}],
+			"panes": [
+				{"id":"w1:p1","tab_id":"w1:t1","session_id":"ses_run","label":"build","cwd":"/tmp","attention_state":"idle"},
+				{"id":"w1:p2","tab_id":"w1:t1","session_id":"ses_idle","label":"shell","cwd":"/tmp","attention_state":"idle"}
+			],
+			"layouts": [{"tab_id":"w1:t1","focused_pane_id":"w1:p1","root":{"type":"pane","pane_id":"w1:p1"}}]
+		}`), nil
+	}
+	fb.handlers["block.list"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if p.SessionID == "ses_run" {
+			return json.RawMessage(`{"items":[{"id":"blk_run","command":"make build","state":"running"}]}`), nil
+		}
+		return json.RawMessage(`{"items":[{"id":"blk_done","command":"ls","state":"finished","exit_code":0}]}`), nil
+	}
+
+	var closedPanes []string
+	fb.handlers["pane.close"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			PaneID string `json:"pane_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		closedPanes = append(closedPanes, p.PaneID)
+		return json.RawMessage(`{}`), nil
+	}
+
+	ws := fyneapp.NewWorkspaceView(fb, fyneapp.NewStatusBar("test"), "/tmp")
+	if err := ws.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	var prompted []string
+	var pendingConfirm func()
+	ws.SetConfirmClose(func(title, _ string, onConfirm func()) {
+		prompted = append(prompted, title)
+		pendingConfirm = onConfirm
+	})
+
+	// 1. Closing a pane with a running OSC 133 block MUST prompt and NOT close until confirmed.
+	ws.ClosePane("w1:p1")
+	if len(prompted) != 1 {
+		t.Fatalf("expected 1 safe-close prompt for running pane, got %d", len(prompted))
+	}
+	if len(closedPanes) != 0 {
+		t.Fatalf("pane closed without confirmation: %v", closedPanes)
+	}
+
+	// Confirming proceeds with pane.close.
+	pendingConfirm()
+	if len(closedPanes) != 1 || closedPanes[0] != "w1:p1" {
+		t.Fatalf("closedPanes after confirm = %v, want [w1:p1]", closedPanes)
+	}
+
+	// 2. Closing an idle pane does NOT prompt and closes immediately.
+	ws.ClosePane("w1:p2")
+	if len(prompted) != 1 {
+		t.Fatalf("idle pane should not prompt, prompts=%d", len(prompted))
+	}
+	if len(closedPanes) != 2 || closedPanes[1] != "w1:p2" {
+		t.Fatalf("closedPanes = %v, want [w1:p1 w1:p2]", closedPanes)
+	}
+}

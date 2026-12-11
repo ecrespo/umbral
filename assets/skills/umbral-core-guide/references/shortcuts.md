@@ -7,8 +7,9 @@
 | `f2` / `ctrl+space` / `ctrl+@` | Global | Toggle focus between shell and agent panel |
 | `ctrl+t` / `ctrl+n` | Shell | New tab / cycle tabs |
 | `ctrl+s` / `ctrl+o` | Shell | Split pane / cycle panes |
-| `ctrl+b` / `ctrl+p` / `ctrl+g` | Shell | Toggle block list / jump previous or next block |
-| `alt+a` | Block list | Attach selected `@block:<id>` to agent prompt |
+| `ctrl+b` / `ctrl+p` / `ctrl+g` | Shell | Toggle block list / jump previous or next block (`ctrl+shift+up/down` also supported) |
+| `alt+f` / `alt+a` | Global / Block list | Attach last failed (or selected) `@block:<id>` directly to agent prompt |
+| `alt+k` / `f1` / `/palette` | Global / Agent | Open fuzzy Command Palette (actions, panes, threads, skills, slash commands) |
 | `ctrl+a` | Agent panel | Open **+ Add Context** overlay (Folders, Files, Images, Blocks) |
 | `alt+m` | Global / Agent | Open Provider & Model picker |
 | `alt+p` | Global / Agent | Open Providers & Auth manager (API keys & OAuth) |
@@ -26,6 +27,10 @@
 |---|---|
 | Click **Umbral logo** (top bar) | Open localized About Umbral dialog (`en`/`es`) + Copy Diagnostics |
 | `Ctrl+B` or `«` / `»` button | Collapse / expand left workspace sidebar |
+| `Ctrl+K` / `Ctrl+Shift+P` (`Cmd` on macOS) | Open fuzzy Command Palette (workspaces, tabs, panes, threads, actions) |
+| `Ctrl+Shift+F` | Open terminal scrollback & block output search bar |
+| `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks + 1-click **Send to Agent** (`@block:<id>`) |
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Send prompt in agent composer |
 | `+ Add Context` button | Attach Files, Folders (Repositories), Images, `@ Mentions`, `/ Actions` (including `/skill`) |
 | Click `[RO]` / `[RW]` on folder chip | Toggle 1-by-1 write approval for that attached repository |
 | Right-hand tabs | `Threads`, `Approvals`, `Worktrees`, `Files`, `MCP`, `Skills`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |

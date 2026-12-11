@@ -264,3 +264,40 @@ func TestAScannerResumesInsideAMarker_REQ_HND_001(t *testing.T) {
 		t.Fatal("a state no scanner wrote was accepted")
 	}
 }
+
+func TestScannerExtractsOSC7501And94_REQ_INT_007(t *testing.T) {
+	t.Parallel()
+
+	stream := "hi\x1b]7501;state=working;message=Running tests;agent=codex\x07mid\x1b]9;4;1;65\x1b\\end\x1b]9;4;0\x07\x1b]7501;clear\x07"
+	sc := NewScanner()
+	var got collected
+	for _, ev := range sc.Scan([]byte(stream)) {
+		if ev.Kind == domain.EventOutput {
+			got.output = append(got.output, ev.Data...)
+			continue
+		}
+		if ev.IsMarker() {
+			t.Fatalf("OSC 7501 / 9;4 must not count as an OSC 133 shell marker: %+v", ev)
+		}
+		got.events = append(got.events, ev)
+	}
+	if string(got.output) != "himidend" {
+		t.Fatalf("output = %q, want %q", got.output, "himidend")
+	}
+	if len(got.events) != 4 {
+		t.Fatalf("got %d events (%+v), want 4", len(got.events), got.events)
+	}
+	if got.events[0].Kind != domain.EventProgramStatus || got.events[0].Status.State != "working" ||
+		got.events[0].Status.Message != "Running tests" || got.events[0].Status.Agent != "codex" {
+		t.Fatalf("event[0] = %+v", got.events[0])
+	}
+	if got.events[1].Kind != domain.EventProgress || got.events[1].Progress.State != domain.ProgressNormal || got.events[1].Progress.Percent != 65 {
+		t.Fatalf("event[1] = %+v", got.events[1])
+	}
+	if got.events[2].Kind != domain.EventProgress || got.events[2].Progress.State != domain.ProgressNone {
+		t.Fatalf("event[2] = %+v", got.events[2])
+	}
+	if got.events[3].Kind != domain.EventProgramStatus || !got.events[3].Status.Clear {
+		t.Fatalf("event[3] = %+v", got.events[3])
+	}
+}

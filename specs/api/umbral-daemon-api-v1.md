@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.76 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.77 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -368,6 +368,7 @@ method and the ordering that produced it, so one handed to a different method is
  "attention_state":"working","state_source":"umbral:agent",
  "metadata":{"title":"go test","tokens":{"summary":"unit"}},
  "detected_agent":null,
+ "progress_state":"normal","progress_percent":42,
  "created_at":1757592000000,"closed_at":null}
 ```
 - `attention_state`: `blocked` | `working` | `done` | `idle` | `unknown`. `unknown` is the
@@ -393,6 +394,13 @@ method and the ordering that produced it, so one handed to a different method is
   `hooks`, `acp` or `none`: how the agent could report, not that it does. It is a label only —
   never an input of `attention_state` or `state_source` above (DD-012) — kept in the daemon's
   memory and found again after a restart. §5.39 explains it.
+- `progress_state` and `progress_percent`: ephemeral progress reported by a process inside the
+  pane's live PTY via OSC 9;4 (REQ-INT-008, DD-035). `progress_state` is `normal`, `error`,
+  `indeterminate`, or `paused` (omitted when `none` / absent); `progress_percent` is `0..100`
+  (omitted when `progress_state` is absent or `indeterminate`). Updates are announced through
+  `pane.updated` coalesced at ≤10 Hz per pane. Native OSC 7501 status reports (REQ-INT-007) flow
+  through the integration authority as `state_source: "osc:7501"` and announce `pane.state_changed`
+  and `workspace.updated` when effective state changes.
 - `command_pending`: the pane has a `command` that Umbral has not run. Set by `layout.apply` and
   by a restart, never by `pane.split` — a client asking for a command now is asking for it to run,
   while a layout and a restart replay an intention from another time, and REQ-TERM-011 forbids
@@ -2207,3 +2215,4 @@ printf '%s\n' \
 | 1.74 | 2026-12-02 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum J (T-HRD-41): §5.41 — `worktree.diff` and `worktree.reject_hunks` carry optional `warnings` when the diff adds or modifies a file under `core.hooksPath` or named by `core.fsmonitor` inside the repository |
 | 1.75 | 2026-12-10 | Additive within `protocol_version = 1`. §5.22 `thread.update` gains optional positive `budget_tokens` (`userOnly`) so users can extend a thread's token budget after `BUDGET_EXCEEDED` (REQ-AGT-008) |
 | 1.76 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-proactive-context-compaction`: §5.58 adds `thread.compact` (`userOnly`, `cli`/`tui`/`desktop`) for on-demand cache-safe compaction of an idle thread into a persisted `system_note` checkpoint (REQ-CTX-004, REQ-HRN-004) |
+| 1.77 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-terminal-palette-and-osc-protocols` (`DD-035`, `T-TUX-01` … `T-TUX-06`): §4 `Pane` gains optional `progress_state` and `progress_percent` from native OSC 9;4 (coalesced ≤10 Hz on `pane.updated`, `REQ-INT-008`); native OSC 7501 status reports surface under `state_source: "osc:7501"` on `pane.state_changed` (`REQ-INT-007`) |

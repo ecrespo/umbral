@@ -1346,6 +1346,48 @@ its matrix lists commands.
 - **Depends on:** T-ABT-02, T-PKG-16
 - **Done:** `TestUmbralCodeBranding_REQ_TUI_009` passes with `-race`, `task specs` / `task schema` / `task arch` / `task lint` are green, and every OS package builds and verifies `umbral-code`.
 
+### [x] 2026-12-11 T-TUX-01 · Pure OSC 7501 (Program Status) & OSC 9;4 (Progress Bar) parser
+- **What:** Add `internal/sessions/domain/osc_status.go` with strict, sanitized parsers for OSC 7501 (`state`, `message`, `agent`, `clear`) and OSC 9;4 (`none`/`normal`/`error`/`indeterminate`/`paused`, `0..100`) and integrate them into `internal/sessions/adapters/shellinteg/scanner.go` without falsely counting them as OSC 133 shell integration markers (DD-035, delta `2026-12-terminal-palette-and-osc-protocols`).
+- **REQ:** REQ-INT-007, REQ-INT-008
+- **Files:** `internal/sessions/domain/osc_status.go`, `internal/sessions/domain/osc_status_test.go`, `internal/sessions/domain/marker.go`, `internal/sessions/adapters/shellinteg/scanner.go`, `internal/sessions/adapters/shellinteg/scanner_test.go`
+- **Depends on:** T-RBD-01
+- **Done:** `TestParseOSC7501_REQ_INT_007`, `TestParseOSC94_REQ_INT_008`, and `TestScannerExtractsOSC7501And94_REQ_INT_007` pass under `-race`.
+
+### [x] 2026-12-11 T-TUX-02 · Wire OSC 7501 to `integrations` (`osc:7501`) and OSC 9;4 to `Pane` + coalesced `pane.updated`
+- **What:** Emit `SessionProgramStatus` and ≤10 Hz coalesced `SessionProgress` from `internal/sessions`, route OSC 7501 reports into `internal/integrations` under `osc:7501` (respecting `REQ-INT-006`), expose `Pane.progress_state` and `Pane.progress_percent` on `internal/workspaces` and `internal/api` (API v1.77), and emit `pane.updated` on progress updates (DD-035).
+- **REQ:** REQ-INT-007, REQ-INT-008
+- **Files:** `internal/sessions/ports/events.go`, `internal/sessions/blocks.go`, `internal/sessions/service.go`, `internal/workspaces/domain/tree.go`, `internal/workspaces/service.go`, `internal/api/workspaces.go`, `cmd/umbrald/integrations.go`, `cmd/umbrald/main.go`
+- **Depends on:** T-TUX-01
+- **Done:** `TestOSC7501UpdatesPaneAuthorityWithoutOverridingOwnAgent_REQ_INT_007`, `TestOSC94CoalescesAndPopulatesPaneProgress_REQ_INT_008`, and `task schema` pass under `-race`.
+
+### [x] 2026-12-11 T-TUX-03 · Umbral Desktop Command Palette (`Ctrl+K` / `Ctrl+Shift+P`)
+- **What:** Add a keyboard-navigable fuzzy Command Palette overlay in `cmd/umbral-desktop/fyneapp/palette.go` bound to `Ctrl+K` and `Ctrl+Shift+P` (`Cmd+K` / `Cmd+Shift+P` on macOS) indexing workspaces, tabs, panes, threads, and built-in actions with keybinding hints (DD-035).
+- **REQ:** REQ-DSK-012
+- **Files:** `cmd/umbral-desktop/fyneapp/palette.go`, `cmd/umbral-desktop/fyneapp/palette_test.go`, `cmd/umbral-desktop/fyneapp/app.go`, `cmd/umbral-desktop/fyneapp/i18n.go`
+- **Depends on:** T-TUX-02
+- **Done:** `TestDesktopCommandPaletteFuzzySearchAndExecute_REQ_DSK_012` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-04 · Umbral Desktop Scrollback Search (`Ctrl+Shift+F`), OSC 133 Jump-to-Prompt, Block-to-Agent & OSC 9;4 Progress Bar
+- **What:** Add a non-intrusive scrollback search bar (`Ctrl+Shift+F`) with next/prev navigation, `Ctrl+Shift+Up/Down` OSC 133 block navigation with 1-click "Send to Agent" (`@block:<id>`), and a compact `OSC 9;4` progress bar in pane headers (DD-035).
+- **REQ:** REQ-DSK-013
+- **Files:** `cmd/umbral-desktop/fyneapp/terminal_search.go`, `cmd/umbral-desktop/fyneapp/terminal_search_test.go`, `cmd/umbral-desktop/fyneapp/workspace.go`, `cmd/umbral-desktop/fyneapp/blocks.go`, `cmd/umbral-desktop/fyneapp/threads.go`, `cmd/umbral-desktop/fyneapp/app.go`
+- **Depends on:** T-TUX-02
+- **Done:** `TestDesktopScrollbackSearchBlockJumpAndProgressBar_REQ_DSK_013` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-05 · Umbral Desktop Safe Close Confirmation for Running Panes/Tabs
+- **What:** Before closing a pane or tab whose latest OSC 133 block is `running` or whose associated thread is actively running, prompt for explicit user confirmation before invoking `pane.close` / `tab.close` (DD-035).
+- **REQ:** REQ-DSK-014
+- **Files:** `cmd/umbral-desktop/fyneapp/workspace.go`, `cmd/umbral-desktop/fyneapp/workspace_test.go`
+- **Depends on:** T-TUX-04
+- **Done:** `TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-06 · Umbral Code Command Palette (`Alt+K` / `F1`), 1-Key Failed-Block Attach (`Alt+F`) & OSC 7501/9;4 Tab Badges
+- **What:** Add a fuzzy Command Palette overlay (`Alt+K`, `F1`, `/palette`) to `internal/tui`, add `Ctrl+Shift+Up/Down` block navigation and 1-key `Alt+F` attach of the latest failed/selected block (`@block:<id>`), and render live `OSC 7501` status icons and `OSC 9;4` progress percentages in the top tab strip (DD-035).
+- **REQ:** REQ-TUI-010, REQ-TUI-011
+- **Files:** `internal/tui/palette.go`, `internal/tui/palette_test.go`, `internal/tui/model.go`, `internal/tui/update.go`, `internal/tui/style.go`, `internal/tui/agent.go`, `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`
+- **Depends on:** T-TUX-02
+- **Done:** `TestUmbralCodeCommandPalette_REQ_TUI_010` and `TestUmbralCodeBlockAttachAndOSCBadges_REQ_TUI_011` pass under `-race`.
+
 ### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
@@ -1505,6 +1547,13 @@ its matrix lists commands.
 | REQ-DSK-011 | T-SSH-06 | TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011 |
 | REQ-TUI-008 | T-SSH-07 | TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008 |
 | REQ-TUI-009 | T-RBD-01 | TestUmbralCodeBranding_REQ_TUI_009 |
+| REQ-INT-007 | T-TUX-01, T-TUX-02 | TestParseOSC7501_REQ_INT_007, TestScannerExtractsOSC7501And94_REQ_INT_007, TestOSC7501UpdatesPaneAuthorityWithoutOverridingOwnAgent_REQ_INT_007 |
+| REQ-INT-008 | T-TUX-01, T-TUX-02 | TestParseOSC94_REQ_INT_008, TestOSC94CoalescesAndPopulatesPaneProgress_REQ_INT_008 |
+| REQ-DSK-012 | T-TUX-03 | TestDesktopCommandPaletteFuzzySearchAndExecute_REQ_DSK_012 |
+| REQ-DSK-013 | T-TUX-04 | TestDesktopScrollbackSearchBlockJumpAndProgressBar_REQ_DSK_013 |
+| REQ-DSK-014 | T-TUX-05 | TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014 |
+| REQ-TUI-010 | T-TUX-06 | TestUmbralCodeCommandPalette_REQ_TUI_010 |
+| REQ-TUI-011 | T-TUX-06 | TestUmbralCodeBlockAttachAndOSCBadges_REQ_TUI_011 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

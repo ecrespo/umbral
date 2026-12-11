@@ -86,6 +86,8 @@ type Shell struct {
 	centerRight    *container.Split
 	sidebarBody    *fyne.Container
 	sidebarOffset  float64
+	palette        *CommandPalette
+	termSearch     *TerminalSearchBar
 	root           fyne.CanvasObject
 }
 
@@ -130,6 +132,160 @@ func (s *Shell) SettingsView() *SettingsView { return s.settings }
 
 // Translator returns the active UI translator for the shell.
 func (s *Shell) Translator() *Translator { return s.i18n }
+
+// CommandPalette returns the desktop Command Palette controller (REQ-DSK-012).
+func (s *Shell) CommandPalette() *CommandPalette { return s.palette }
+
+// TerminalSearchBar returns the desktop scrollback search & OSC 133 block strip (REQ-DSK-013).
+func (s *Shell) TerminalSearchBar() *TerminalSearchBar { return s.termSearch }
+
+// OpenCommandPalette builds fresh entries from live workspaces, tabs, panes, threads, and
+// built-in actions and displays the Command Palette overlay (REQ-DSK-012).
+func (s *Shell) OpenCommandPalette() {
+	if s.palette == nil {
+		s.palette = NewCommandPalette()
+	}
+	items := s.buildPaletteItems()
+	s.palette.Open(s.window, "Command Palette", "", items)
+}
+
+func (s *Shell) buildPaletteItems() []PaletteItem {
+	var items []PaletteItem
+	items = append(items,
+		PaletteItem{
+			ID: "action.sidebar", Category: "View", Title: "Toggle Workspace Sidebar", Shortcut: "Ctrl+B",
+			Run: func() { _ = s.ToggleSidebar() },
+		},
+		PaletteItem{
+			ID: "action.search", Category: catTerminal, Title: "Search Terminal Scrollback", Shortcut: "Ctrl+Shift+F",
+			Run: func() {
+				if s.termSearch != nil {
+					s.termSearch.OpenSearch()
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.block.prev", Category: catTerminal, Title: "Jump to Previous OSC 133 Block", Shortcut: "Ctrl+Shift+Up",
+			Run: func() {
+				if s.termSearch != nil {
+					s.termSearch.JumpBlock(-1)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.block.next", Category: catTerminal, Title: "Jump to Next OSC 133 Block", Shortcut: "Ctrl+Shift+Down",
+			Run: func() {
+				if s.termSearch != nil {
+					s.termSearch.JumpBlock(+1)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.compact", Category: "Agent", Title: "Compact Active Thread Context", Subtitle: cmdCompact, Shortcut: cmdCompact,
+			Run: func() {
+				if s.threads != nil && s.threads.ActiveThreadID() != "" {
+					_, _ = s.threads.CompactActiveThread("")
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
+			Run: func() { _ = s.ToggleRecording() },
+		},
+		PaletteItem{
+			ID: "action.about", Category: "Help", Title: "About Umbral",
+			Run: func() { s.ShowAboutDialog() },
+		},
+	)
+
+	if s.sideTabs != nil {
+		for _, ti := range s.sideTabs.Items {
+			tabItem := ti
+			items = append(items, PaletteItem{
+				ID: "tab." + tabItem.Text, Category: "Panel", Title: "Open " + tabItem.Text,
+				Run: func() { s.sideTabs.Select(tabItem) },
+			})
+		}
+	}
+
+	if s.settings != nil {
+		for _, preset := range ThemePresetNames() {
+			themeName := preset
+			items = append(items, PaletteItem{
+				ID: "theme." + themeName, Category: "Theme", Title: "Switch Theme: " + themeName,
+				Run: func() { _ = s.settings.SetTheme(themeName) },
+			})
+		}
+	}
+
+	if s.workspace != nil {
+		snap := s.workspace.Snapshot()
+		for _, ws := range snap.Workspaces {
+			if ws.ClosedAt != nil {
+				continue
+			}
+			wsID := ws.ID
+			title := SanitizeLine(ws.Label, 48)
+			if title == "" {
+				title = wsID
+			}
+			items = append(items, PaletteItem{
+				ID: "ws." + wsID, Category: "Workspace", Title: title, Subtitle: wsID,
+				Run: func() {
+					if s.workspace != nil && s.workspace.bridge != nil {
+						_ = callJSON(s.workspace.bridge, "workspace.focus", map[string]string{paramWorkspaceID: wsID}, nil)
+						_ = s.workspace.Refresh()
+					}
+				},
+			})
+		}
+		for _, tab := range snap.Tabs {
+			if tab.ClosedAt != nil {
+				continue
+			}
+			tabID := tab.ID
+			title := SanitizeLine(tab.Label, 48)
+			if title == "" {
+				title = tabID
+			}
+			items = append(items, PaletteItem{
+				ID: "tab." + tabID, Category: "Tab", Title: title, Subtitle: tab.WorkspaceID,
+				Run: func() { s.workspace.FocusTab(tabID) },
+			})
+		}
+		for _, pane := range snap.Panes {
+			paneID := pane.ID
+			title := SanitizeLine(pane.Label, 48)
+			if title == "" {
+				title = paneID
+			}
+			items = append(items, PaletteItem{
+				ID: "pane." + paneID, Category: "Pane", Title: title, Subtitle: SanitizeLine(pane.CWD, 48),
+				Run: func() { s.workspace.FocusPane(paneID) },
+			})
+		}
+	}
+
+	if s.threads != nil {
+		for _, thr := range s.threads.Rows() {
+			thrID := thr.ID
+			title := SanitizeLine(thr.Title, 48)
+			if title == "" {
+				title = thrID
+			}
+			items = append(items, PaletteItem{
+				ID: "thread." + thrID, Category: "Thread", Title: title, Subtitle: thr.Attention,
+				Run: func() {
+					if s.sideTabs != nil && s.threadsTab != nil {
+						s.sideTabs.Select(s.threadsTab)
+					}
+					_ = s.threads.OpenThread(thrID)
+				},
+			})
+		}
+	}
+	return items
+}
 
 // SetSavePrefs replaces the persistence writer used by Settings and sidebar toggle (for tests).
 func (s *Shell) SetSavePrefs(fn func(desktop.Prefs) error) {
@@ -416,7 +572,27 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		}
 	}
 
-	centerRight := container.NewHSplit(ws.PanesObject(), sideTabs)
+	sendBlockToAgent := func(blockID, cmd string) {
+		if sideTabs != nil && threadsTab != nil {
+			sideTabs.Select(threadsTab)
+		}
+		tv.AttachBlockMention(blockID, cmd)
+	}
+	bv.SetOnSendToAgent(sendBlockToAgent)
+	ws.SetWindow(w)
+	ws.SetThreadRunningChecker(tv.IsThreadRunning)
+
+	termSearch := NewTerminalSearchBar(
+		bridge,
+		s.status,
+		ws.FocusedSessionID,
+		ws.FocusedTerminalPlainText,
+		sendBlockToAgent,
+	)
+	termSearch.SetWindow(w)
+	centerPaneArea := container.NewBorder(termSearch.Object(), nil, nil, nil, ws.PanesObject())
+
+	centerRight := container.NewHSplit(centerPaneArea, sideTabs)
 	centerRight.SetOffset(0.72)
 
 	mainSplit := container.NewHSplit(ws.TreeObject(), centerRight)
@@ -451,6 +627,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.centerRight = centerRight
 	s.sidebarBody = sidebarBody
 	s.sidebarOffset = 0.16
+	s.palette = NewCommandPalette()
+	s.termSearch = termSearch
 	s.root = root
 
 	s.status.BindSidebarToggle(func() {
@@ -460,6 +638,40 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		&fynedesktop.CustomShortcut{KeyName: fyne.KeyB, Modifier: fyne.KeyModifierShortcutDefault},
 		func(_ fyne.Shortcut) {
 			_ = s.ToggleSidebar()
+		},
+	)
+	// REQ-DSK-012: Command Palette (Ctrl+K / Ctrl+Shift+P, Cmd on macOS).
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierShortcutDefault},
+		func(_ fyne.Shortcut) { s.OpenCommandPalette() },
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { s.OpenCommandPalette() },
+	)
+	// REQ-DSK-013: Scrollback search (Ctrl+Shift+F) and OSC 133 jump-to-prompt (Ctrl+Shift+Up/Down).
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyF, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) {
+			if s.termSearch != nil {
+				s.termSearch.OpenSearch()
+			}
+		},
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyUp, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) {
+			if s.termSearch != nil {
+				s.termSearch.JumpBlock(-1)
+			}
+		},
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyDown, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) {
+			if s.termSearch != nil {
+				s.termSearch.JumpBlock(+1)
+			}
 		},
 	)
 
