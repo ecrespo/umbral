@@ -10,7 +10,7 @@ description: |
   remote model gateways, and digest-pinned MCP server trust.
 
   This classic-confinement snap bundles umbral-desktop (pure-Go Fyne v2, zero
-  WebKitGTK), umbral-tui, umb, and umbrald. Classic confinement is required so
+  WebKitGTK), umbral-code, umb, and umbrald. Classic confinement is required so
   terminal sessions can invoke user shells, compilers, git, and host toolchains.
 grade: stable
 confinement: classic
@@ -27,8 +27,8 @@ apps:
   umbral:
     command: bin/umbral-desktop
     desktop: usr/share/applications/io.github.ecrespo.Umbral-desktop.desktop
-  tui:
-    command: bin/umbral-tui
+  code:
+    command: bin/umbral-code
   umb:
     command: bin/umb
   umbrald:
@@ -45,7 +45,7 @@ parts:
     override-build: |
       install -D -m 0755 bin/umbrald "$CRAFT_PART_INSTALL/bin/umbrald"
       install -D -m 0755 bin/umb "$CRAFT_PART_INSTALL/bin/umb"
-      install -D -m 0755 bin/umbral-tui "$CRAFT_PART_INSTALL/bin/umbral-tui"
+      install -D -m 0755 bin/umbral-code "$CRAFT_PART_INSTALL/bin/umbral-code"
       install -D -m 0755 bin/umbral-desktop "$CRAFT_PART_INSTALL/bin/umbral-desktop"
       install -D -m 0644 packaging/desktop/io.github.ecrespo.Umbral-desktop.desktop \
         "$CRAFT_PART_INSTALL/usr/share/applications/io.github.ecrespo.Umbral-desktop.desktop"

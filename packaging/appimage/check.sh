@@ -41,7 +41,7 @@ appdir="$work/squashfs-root"
 
 echo "appimage: 2/5 AppRun, binaries, bundled libffi.so.8, and zero WebKitGTK"
 [[ -x "$appdir/AppRun" ]] || fail "AppRun is missing or not executable"
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   [[ -x "$appdir/usr/bin/$bin" ]] || fail "usr/bin/$bin is missing or not executable"
 done
 [[ -s "$appdir/usr/lib/libffi.so.8" ]] || fail "usr/lib/libffi.so.8 is missing or empty (REQ-PKG-014)"

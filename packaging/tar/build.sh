@@ -3,7 +3,7 @@
 #
 #   packaging/tar/build.sh BIN_DIR VERSION OUT_DIR
 #
-# BIN_DIR holds umbrald, umb and umbral-tui built for GOOS/GOARCH (the host's unless set);
+# BIN_DIR holds umbrald, umb and umbral-code built for GOOS/GOARCH (the host's unless set);
 # VERSION is what `git describe` printed, without a leading v. The archive holds one directory
 # of the same name: bin/ with the binaries, LICENSE, a README, and
 #   linux:  share/ with the kit's .desktop file and hicolor icons, as they are (REQ-PKG-006);
@@ -32,7 +32,7 @@ trap 'rm -rf "$stage"' EXIT
 dir="$stage/$name"
 
 install -d "$dir/bin"
-for bin in umbrald umb umbral-tui; do
+for bin in umbrald umb umbral-code; do
   install -m 0755 "$bin_dir/$bin" "$dir/bin/$bin"
 done
 install -m 0644 "$root/LICENSE" "$dir/LICENSE"
@@ -53,7 +53,7 @@ else
   cat > "$dir/README" <<TXT
 Umbral: copy bin/* to /usr/local/bin, which may need creating and sudo. The binaries are
 unsigned in 0.1; a downloaded copy is quarantined until you run
-  xattr -d com.apple.quarantine /usr/local/bin/umbrald /usr/local/bin/umb /usr/local/bin/umbral-tui
+  xattr -d com.apple.quarantine /usr/local/bin/umbrald /usr/local/bin/umb /usr/local/bin/umbral-code
 \`umb\` starts umbrald when it is not running. To start it at login instead, as a launchd agent:
 
   cp share/launchd/$LABEL.plist ~/Library/LaunchAgents/

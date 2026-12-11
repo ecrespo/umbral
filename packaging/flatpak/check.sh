@@ -107,7 +107,7 @@ if [[ -f "$bmeta" ]]; then
 fi
 
 echo "flatpak: 5/5 bundled binaries, zero WebKitGTK, and live daemon status check"
-for bin in umbrald umb umbral-tui umbral-desktop umbral-launch; do
+for bin in umbrald umb umbral-code umbral-desktop umbral-launch; do
   [[ -x "$work/app/files/bin/$bin" ]] || fail "bundle missing executable bin/$bin"
 done
 if readelf -d "$work/app/files/bin/umbral-desktop" 2>/dev/null | grep -qiE 'webkit|gtk'; then

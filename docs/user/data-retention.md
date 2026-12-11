@@ -24,7 +24,7 @@ daemon starts and then once a day. It also optimizes the database and the search
 | Metadata external tools report on a pane | until its own TTL, 24 hours at most, and never past a restart | — |
 
 Change a window in `~/.config/umbral/config.toml`, then restart the daemon (`pkill -INT umbrald`;
-the next `umb` or `umbral-tui` starts it again):
+the next `umb` or `umbral-code` starts it again):
 
 ```toml
 [retention]

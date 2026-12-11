@@ -2,7 +2,7 @@
 // move between them (REQ-TUI-001).
 //
 // It knows no wire format. Everything it needs from `umbrald` is the narrow `ports.Daemon`
-// interface, and everything it draws comes from `ports.Screen`; `cmd/umbral-tui` picks the
+// interface, and everything it draws comes from `ports.Screen`; `cmd/umbral-code` picks the
 // implementations, the same way `cmd/umbrald` wires the daemon's adapters.
 package tui
 
@@ -48,7 +48,7 @@ type Model struct {
 	// showBlocks toggles the block list column.
 	showBlocks bool
 	// richChrome turns on ANSI-styled Umbral chrome, vertical dividers, and the startup
-	// welcome banner (enabled by cmd/umbral-tui unless NO_COLOR is set).
+	// welcome banner (enabled by cmd/umbral-code unless NO_COLOR is set).
 	richChrome bool
 	// showWelcome renders the startup Umbral arch logo banner until the first command or panel open.
 	showWelcome bool
@@ -151,7 +151,7 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 }
 
 // SetRichChrome enables or disables Umbral's styled ANSI chrome, vertical column dividers,
-// and startup threshold-arch welcome banner. cmd/umbral-tui enables this by default unless
+// and startup threshold-arch welcome banner. cmd/umbral-code enables this by default unless
 // NO_COLOR is set.
 func (m *Model) SetRichChrome(on bool) {
 	m.richChrome = on

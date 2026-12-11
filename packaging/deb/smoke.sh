@@ -42,7 +42,7 @@ for image in "${images[@]}"; do
       # 1. Headless package alone, without Recommends: must resolve libc6 + libffi8 cleanly
       #    and MUST NOT pull GTK, WebKitGTK, or OpenGL libraries (REQ-PKG-010).
       apt-get install -y -qq --no-install-recommends "$DEB" >/dev/null
-      for bin in umbrald umb umbral-tui; do command -v "$bin" >/dev/null; done
+      for bin in umbrald umb umbral-code; do command -v "$bin" >/dev/null; done
       if dpkg-query -W -f="\${Package}\n" | grep -qiE "^(libgtk-4|libwebkitgtk|libgl1)"; then
         echo "smoke($SMOKE_IMAGE): headless umbral pulled GUI packages!" >&2
         exit 1

@@ -35,7 +35,7 @@ try {
   }
 
   Write-Host "windows-check: 2/5 installed files, Start Menu shortcuts, and HKCU PATH"
-  foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-tui.exe', 'umbral-desktop.exe', 'ghostty-vt.dll', 'LICENSE', 'unins000.exe')) {
+  foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-code.exe', 'umbral-desktop.exe', 'ghostty-vt.dll', 'LICENSE', 'unins000.exe')) {
     $p = Join-Path $InstallDir $f
     if (-not (Test-Path $p)) {
       throw "installed file missing: $p"

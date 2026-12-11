@@ -61,7 +61,7 @@ MILESTONES = {
 
 AREA_RULES = [
     (r"internal/(sessions|agents|context|tools|llmgw|mcp|security|store|api|obs|config|workspaces|waits|integrations|notify)\b", None),
-    (r"cmd/umbral-tui|internal/tui", "tui"),
+    (r"cmd/umbral-code|internal/tui", "tui"),
     (r"cmd/umb\b|cmd/umb/", "cli"),
     (r"shell/|testdata/vt", "sessions"),
     (r"\.github/|Taskfile|\.golangci|go-arch-lint", "ci"),

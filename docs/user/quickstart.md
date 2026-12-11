@@ -25,14 +25,14 @@ You do not need any configuration file to use Umbral as a terminal.
 ## 2. Launch the TUI
 
 ```bash
-umbral-tui
+umbral-code
 ```
 
 You immediately get a durable shell session backed by `libghostty-vt`. Try:
 - Run a couple of shell commands (`ls`, `git status`). Umbral's shell integration (bash, zsh, fish) automatically captures each command as a **block** with its command line, working directory, exit code, duration, and output.
 - Press `ctrl+b` to toggle the **block list**; use `ctrl+p` and `ctrl+g` to jump between blocks.
 - Press `ctrl+s` to split the pane or `ctrl+t` to open a new tab.
-- Press `ctrl+q` to quit the TUI. Your shells keep running inside `umbrald` — open `umbral-tui` again or inspect them with `umb workspace list`.
+- Press `ctrl+q` to quit the TUI. Your shells keep running inside `umbrald` — open `umbral-code` again or inspect them with `umb workspace list`.
 
 ## 3. Connect a local model (Ollama)
 
@@ -83,9 +83,9 @@ umb block last --json | umb ai "Why did this command fail?"
 
 `umb ai` streams the answer to `stdout`, never modifies files, and exits `0` on `end_turn` or `1` on error.
 
-## 5. Use the agent panel in `umbral-tui`
+## 5. Use the agent panel in `umbral-code`
 
-1. Inside `umbral-tui`, press `ctrl+space` to open the **agent panel**.
+1. Inside `umbral-code`, press `ctrl+space` to open the **agent panel**.
 2. Type a request (for example: *"Add a unit test for the parser"*) and press `enter`.
 3. When the agent wants to edit a file or run a command, it pauses and requests an **approval**:
    - Press `ctrl+e` to view the unified diff.

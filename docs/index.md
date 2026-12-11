@@ -2,12 +2,12 @@
 
 > *Umbral* is Spanish for **threshold**: the stone step under a door, the exact point between inside and outside.
 
-Umbral is a **local-first agentic terminal** written in Go. A single background daemon (`umbrald`) owns durable PTY sessions, VT emulation (`libghostty-vt`), command blocks, workspaces, git worktrees, the permissioned agent runtime, the model gateway, and MCP/ACP integrations. Thin clients — `umbral-tui` (Bubble Tea v2), `umb` (scriptable CLI), and `umbral-desktop` (pure-Go Fyne v2) — connect over a local `0600` JSON-RPC 2.0 socket or Windows named pipe.
+Umbral is a **local-first agentic terminal** written in Go. A single background daemon (`umbrald`) owns durable PTY sessions, VT emulation (`libghostty-vt`), command blocks, workspaces, git worktrees, the permissioned agent runtime, the model gateway, and MCP/ACP integrations. Thin clients — `umbral-code` (Bubble Tea v2), `umb` (scriptable CLI), and `umbral-desktop` (pure-Go Fyne v2) — connect over a local `0600` JSON-RPC 2.0 socket or Windows named pipe.
 
 ```mermaid
 flowchart LR
   subgraph Clients
-    TUI["umbral-tui"]
+    TUI["umbral-code"]
     CLI["umb"]
     GUI["umbral-desktop"]
   end
@@ -47,7 +47,7 @@ flowchart LR
 | Guide | What you will learn |
 |---|---|
 | [Installation](user/installation.md) | System requirements, signed release verification, packages (Debian/Ubuntu `.deb`, Fedora `.rpm`, Flatpak, Snap, AppImage, Windows `.exe`, macOS `.dmg`/`.tar.gz`), and building from source. |
-| [Quickstart](user/quickstart.md) | Launch `umbral-tui`, connect a local Ollama model, inspect command blocks, run `umb ai`, and approve an agent action. |
+| [Quickstart](user/quickstart.md) | Launch `umbral-code`, connect a local Ollama model, inspect command blocks, run `umb ai`, and approve an agent action. |
 | [TUI and Desktop Clients](user/tui-and-desktop.md) | Keyboard shortcuts, tabs, splits, block list, agent panel, MCP trust, terminal take-over (`ctrl+]`), and the pure-Go Fyne v2 desktop window. |
 
 ### User guides
@@ -68,7 +68,7 @@ flowchart LR
 | Reference | Scope |
 |---|---|
 | [CLI Reference (`umb`)](reference/cli.md) | Every `umb` command, subcommand, flag, exit code, and JSON scripting pattern. |
-| [Daemon & TUI Reference](reference/daemon.md) | `umbrald` and `umbral-tui` flags, exit codes, per-OS paths, injected environment variables, and service units. |
+| [Daemon & TUI Reference](reference/daemon.md) | `umbrald` and `umbral-code` flags, exit codes, per-OS paths, injected environment variables, and service units. |
 | [Configuration Reference](reference/configuration.md) | Complete schema, defaults, and bounds for `config.toml` and `models.toml`. |
 | [Protocol Reference](reference/protocol.md) | JSON-RPC 2.0 transport, authentication, client kinds, frame limits, and live schema export (`umb api schema --json`). |
 

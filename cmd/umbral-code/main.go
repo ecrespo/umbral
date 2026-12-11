@@ -1,5 +1,5 @@
-// Command umbral-tui is Umbral's terminal client: tabs, splits and a block list over the
-// sessions `umbrald` owns (REQ-TUI-001).
+// Command umbral-code (Umbral Code) is Umbral's interactive terminal and coding client: tabs,
+// splits, agent panel, and a block list over the sessions `umbrald` owns (REQ-TUI-001, REQ-TUI-009).
 //
 // It is the composition root for the client, the way cmd/umbrald is for the daemon: the
 // only place that picks a renderer and a transport. Art. 3 allows no other package to
@@ -47,7 +47,7 @@ func report(w io.Writer, format string, args ...any) {
 }
 
 func run(args []string, stderr *os.File) int {
-	fs := flag.NewFlagSet("umbral-tui", flag.ContinueOnError)
+	fs := flag.NewFlagSet("umbral-code", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	socket := fs.String("socket", "", "path to the daemon socket")
 	daemonPath := fs.String("daemon-path", "", "path to the umbrald binary to autostart")
@@ -77,7 +77,7 @@ func run(args []string, stderr *os.File) int {
 		ClientKind: client.ClientKindTUI,
 	})
 	if err != nil {
-		report(stderr, "umbral-tui: %v\n", err)
+		report(stderr, "umbral-code: %v\n", err)
 		if errors.Is(err, client.ErrDaemonUnavailable) || errors.Is(err, client.ErrNoSocket) {
 			return exitUnavailable
 		}
@@ -118,7 +118,7 @@ func run(args []string, stderr *os.File) int {
 
 	p := tea.NewProgram(model, tea.WithContext(ctx))
 	if _, err := p.Run(); err != nil {
-		report(stderr, "umbral-tui: %v\n", err)
+		report(stderr, "umbral-code: %v\n", err)
 		return exitFailure
 	}
 	return exitOK

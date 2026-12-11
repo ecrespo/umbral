@@ -7,7 +7,7 @@
 // the daemon recorded from the same stream. The VT conformance suite of T-F0-07 covers
 // this implementation for free; it would cover nothing of a second one.
 //
-// The price is that `umbral-tui` links cgo and needs `task deps:ghostty`, which is
+// The price is that `umbral-code` links cgo and needs `task deps:ghostty`, which is
 // recorded in `changes/2026-09-tui-renderer/`.
 package ghosttyvt
 

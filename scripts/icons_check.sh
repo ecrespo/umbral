@@ -75,7 +75,7 @@ fi
 # REQ-PKG-002 and REQ-PKG-003, asserted rather than left to the validator, which does not
 # know which binary release 0.1 ships.
 for required in \
-  'Exec=umbral-tui' \
+  'Exec=umbral-code' \
   'Terminal=true' \
   'Icon=io.github.ecrespo.Umbral' \
   'StartupWMClass=io.github.ecrespo.Umbral'

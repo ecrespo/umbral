@@ -1339,6 +1339,13 @@ its matrix lists commands.
 - **Depends on:** T-SSH-05, T-SSH-06, T-SSH-07
 - **Done:** `TestSSHRecordingAndAgentEndToEnd_REQ_RMT_008` passes with `-race` and all gates green.
 
+### [x] 2026-12-11 T-RBD-01 · Rebrand `umbral-tui` to Umbral Code (`umbral-code`)
+- **What:** Move `cmd/umbral-tui` to `cmd/umbral-code`, brand the Bubble Tea v2 terminal client window title, welcome banner, and `/about` overlay as **Umbral Code**, and update `Taskfile.yml`, CI/release workflows, all 8 OS packagers + selftests, docs, and specs while preserving `client_kind: "tui"` on the JSON-RPC v1 wire (DD-034, delta `2026-12-rebrand-umbral-code`).
+- **REQ:** REQ-TUI-009
+- **Files:** `cmd/umbral-code/main.go`, `internal/tui/style.go`, `internal/tui/about.go`, `internal/tui/ux_test.go`, `Taskfile.yml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `packaging/**`, `README.md`
+- **Depends on:** T-ABT-02, T-PKG-16
+- **Done:** `TestUmbralCodeBranding_REQ_TUI_009` passes with `-race`, `task specs` / `task schema` / `task arch` / `task lint` are green, and every OS package builds and verifies `umbral-code`.
+
 ### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
@@ -1497,6 +1504,7 @@ its matrix lists commands.
 | REQ-RMT-009 | T-SSH-01 | TestExecutionTargetValueObject_REQ_RMT_009 |
 | REQ-DSK-011 | T-SSH-06 | TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011 |
 | REQ-TUI-008 | T-SSH-07 | TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008 |
+| REQ-TUI-009 | T-RBD-01 | TestUmbralCodeBranding_REQ_TUI_009 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

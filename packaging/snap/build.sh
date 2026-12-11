@@ -18,7 +18,7 @@ KIT="$root/assets/branding/umbral-icons/linux/share"
 DESKTOP_ENTRY="$root/packaging/desktop/io.github.ecrespo.Umbral-desktop.desktop"
 ID="io.github.ecrespo.Umbral"
 
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   [[ -x "$bin_dir/$bin" ]] || { echo "snap build: $bin_dir/$bin is missing or not executable" >&2; exit 1; }
 done
 
@@ -40,7 +40,7 @@ trap 'rm -rf "$stage"' EXIT
 chmod 0755 "$stage"
 
 install -d -m 0755 "$stage/bin" "$stage/meta/gui" "$stage/usr/share/applications" "$stage/usr/share/doc/umbral"
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   install -m 0755 "$bin_dir/$bin" "$stage/bin/$bin"
 done
 ( cd "$KIT" && find icons/hicolor -type f ) | while IFS= read -r file; do
@@ -57,7 +57,7 @@ version: "$snap_ver"
 summary: Local-first agentic terminal with durable sessions and worktrees
 description: |
   Umbral is a local-first agentic terminal written in Go bundling umbral-desktop
-  (pure-Go Fyne v2, zero WebKitGTK), umbral-tui, umb, and umbrald.
+  (pure-Go Fyne v2, zero WebKitGTK), umbral-code, umb, and umbrald.
 base: core22
 grade: stable
 confinement: classic
@@ -67,8 +67,8 @@ apps:
   umbral:
     command: bin/umbral-desktop
     desktop: usr/share/applications/$ID-desktop.desktop
-  tui:
-    command: bin/umbral-tui
+  code:
+    command: bin/umbral-code
   umb:
     command: bin/umb
   umbrald:

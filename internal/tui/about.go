@@ -48,7 +48,7 @@ func (m *Model) renderAboutLines(width, room int) []string {
 	}
 	info := av.info
 	lines := []string{
-		truncate("About Umbral  (esc / q close)", width),
+		truncate("About Umbral Code  (esc / q close)", width),
 		"",
 		truncate("   ╭───╮", width),
 		truncate("   │ ▓ │   "+info.Name+" "+info.Version, width),

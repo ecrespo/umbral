@@ -1,6 +1,6 @@
 # Umbral Keyboard Shortcuts
 
-## Bubble Tea TUI (`umbral-tui`)
+## Umbral Code (`umbral-code`)
 
 | Shortcut | Scope | Action |
 |---|---|---|

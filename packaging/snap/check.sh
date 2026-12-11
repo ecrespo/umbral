@@ -31,8 +31,8 @@ for f in snap/snapcraft.yaml "$work/root/meta/snap.yaml"; do
   done
 done
 
-echo "snap: 2/5 binaries (umbrald, umb, umbral-tui, umbral-desktop) and zero WebKitGTK"
-for bin in umbrald umb umbral-tui umbral-desktop; do
+echo "snap: 2/5 binaries (umbrald, umb, umbral-code, umbral-desktop) and zero WebKitGTK"
+for bin in umbrald umb umbral-code umbral-desktop; do
   [[ -x "$work/root/bin/$bin" ]] || fail "bin/$bin is missing or not executable"
 done
 if readelf -d "$work/root/bin/umbral-desktop" 2>/dev/null | grep -qiE 'webkit|gtk'; then

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds reproducible Fedora x86_64/aarch64 RPM packages from pre-built Linux binaries (T-PKG-10, T-PKG-16, REQ-PKG-011, REQ-PKG-017):
-#   - umbral-<rpm_version>-1.<arch>.rpm          (headless: umbrald, umb, umbral-tui, icons, TUI .desktop, systemd --user unit)
+#   - umbral-<rpm_version>-1.<arch>.rpm          (headless: umbrald, umb, umbral-code, icons, TUI .desktop, systemd --user unit)
 #   - umbral-desktop-<rpm_version>-1.<arch>.rpm  (pure-Go Fyne v2 desktop GUI depending on umbral + OpenGL/X11/Wayland)
 #
 #   packaging/rpm/build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR
@@ -94,7 +94,7 @@ build_one_rpm() {
 }
 
 # --- 1. Headless package: umbral --------------------------------------------------------
-glibc="$(max_glibc_of "$bin_dir/umbrald" "$bin_dir/umb" "$bin_dir/umbral-tui")"
+glibc="$(max_glibc_of "$bin_dir/umbrald" "$bin_dir/umb" "$bin_dir/umbral-code")"
 [[ -n "$glibc" ]] || { echo "rpm build.sh: no GLIBC symbol version found in headless binaries" >&2; exit 1; }
 
 cat > "$topdir/SPECS/umbral.spec" <<EOF
@@ -111,14 +111,14 @@ Recommends:     git
 
 %description
 Umbral is a terminal whose daemon, umbrald, owns PTY sessions, command blocks,
-an agent with local or remote models, and MCP servers. umbral-tui and umb are
+an agent with local or remote models, and MCP servers. umbral-code and umb are
 thin clients of that daemon.
 
 %install
 install -d -m 0755 %{buildroot}/usr/bin
 install -m 0755 "$bin_dir/umbrald" %{buildroot}/usr/bin/umbrald
 install -m 0755 "$bin_dir/umb" %{buildroot}/usr/bin/umb
-install -m 0755 "$bin_dir/umbral-tui" %{buildroot}/usr/bin/umbral-tui
+install -m 0755 "$bin_dir/umbral-code" %{buildroot}/usr/bin/umbral-code
 ( cd "$KIT" && find applications icons/hicolor -type f ) | while IFS= read -r file; do
   install -D -m 0644 "$KIT/\$file" "%{buildroot}/usr/share/\$file"
 done
@@ -145,7 +145,7 @@ fi
 %files
 /usr/bin/umbrald
 /usr/bin/umb
-/usr/bin/umbral-tui
+/usr/bin/umbral-code
 /usr/share/applications/io.github.ecrespo.Umbral.desktop
 /usr/share/icons/hicolor/scalable/apps/io.github.ecrespo.Umbral.svg
 /usr/share/icons/hicolor/symbolic/apps/io.github.ecrespo.Umbral-symbolic.svg

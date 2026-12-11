@@ -33,7 +33,7 @@ mutant "missing 64 px icon" "rm usr/share/icons/hicolor/64x64/apps/$ID.png"
 mutant "altered meta/gui/icon.png" "printf 'bad' > meta/gui/icon.png"
 mutant "missing umbrald app" "sed -i '/^  umbrald:/,+1d' meta/snap.yaml"
 mutant "missing bin/umbral-desktop" "rm bin/umbral-desktop"
-mutant "invalid desktop Exec" "sed -i 's/^Exec=.*/Exec=umbral-tui/' meta/gui/umbral.desktop"
+mutant "invalid desktop Exec" "sed -i 's/^Exec=.*/Exec=umbral-code/' meta/gui/umbral.desktop"
 
 [[ $failed -eq 0 ]] || exit 1
 echo "snap selftest: OK"
