@@ -2,6 +2,8 @@ package fyneapp
 
 import (
 	"encoding/json"
+	"fmt"
+	"image/color"
 	"math"
 	"path/filepath"
 	"slices"
@@ -9,20 +11,32 @@ import (
 	"sync"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
 )
 
 const (
-	defaultSplitRatio = 0.5
-	minSplitRatio     = 0.1
-	maxSplitRatio     = 0.9
-	defaultAttachCols = 80
-	defaultAttachRows = 24
-	paramPaneID       = "pane_id"
-	paramCWD          = "cwd"
+	defaultSplitRatio     = 0.5
+	minSplitRatio         = 0.1
+	maxSplitRatio         = 0.9
+	defaultAttachCols     = 80
+	defaultAttachRows     = 24
+	paramPaneID           = "pane_id"
+	paramCWD              = "cwd"
+	paramSessionID        = "session_id"
+	paramLimit            = "limit"
+	paramWorkspaceID      = "workspace_id"
+	stateRunning          = "running"
+	stateWorking          = "working"
+	progressIndeterminate = "indeterminate"
+	progressPaused        = "paused"
+	cmdCompact            = "/compact"
+	catTerminal           = "Terminal"
+	recStartLabel         = "● REC"
 )
 
 // Snapshot mirrors the `session.snapshot` payload returned by umbrald (API §5.3).
@@ -65,13 +79,17 @@ type DetectedAgent struct {
 
 // PaneInfo is one pane in session.snapshot.
 type PaneInfo struct {
-	ID             string         `json:"id"`
-	TabID          string         `json:"tab_id"`
-	SessionID      string         `json:"session_id"`
-	Label          string         `json:"label"`
-	CWD            string         `json:"cwd"`
-	AttentionState string         `json:"attention_state"`
-	DetectedAgent  *DetectedAgent `json:"detected_agent"`
+	ID              string         `json:"id"`
+	TabID           string         `json:"tab_id"`
+	SessionID       string         `json:"session_id"`
+	ThreadID        string         `json:"thread_id,omitempty"`
+	Label           string         `json:"label"`
+	CWD             string         `json:"cwd"`
+	AttentionState  string         `json:"attention_state"`
+	StateSource     string         `json:"state_source,omitempty"`
+	DetectedAgent   *DetectedAgent `json:"detected_agent"`
+	ProgressState   string         `json:"progress_state,omitempty"`
+	ProgressPercent *int           `json:"progress_percent,omitempty"`
 }
 
 // LayoutInfo holds one tab's split layout tree.
@@ -115,6 +133,9 @@ type WorkspaceView struct {
 	onWorkspaceFocus   func(workspaceID string)
 	onPaneFocus        func(paneID, sessionID string)
 	onDaemonNotify     func(method string, params []byte)
+	window             fyne.Window
+	confirmClose       func(title, body string, onConfirm func())
+	isThreadRunning    func(threadID string) bool
 
 	treeBox    *fyne.Container
 	treeScroll *container.Scroll
@@ -156,6 +177,46 @@ func (v *WorkspaceView) SetOnDaemonNotification(fn func(method string, params []
 	v.mu.Lock()
 	v.onDaemonNotify = fn
 	v.mu.Unlock()
+}
+
+// SetWindow attaches the host window used for safe-close confirmation dialogs (REQ-DSK-014).
+func (v *WorkspaceView) SetWindow(w fyne.Window) {
+	v.mu.Lock()
+	v.window = w
+	v.mu.Unlock()
+}
+
+// SetConfirmClose overrides the safe-close confirmation callback (primarily for headless tests).
+func (v *WorkspaceView) SetConfirmClose(fn func(title, body string, onConfirm func())) {
+	v.mu.Lock()
+	v.confirmClose = fn
+	v.mu.Unlock()
+}
+
+// SetThreadRunningChecker wires a predicate reporting whether threadID is actively running (REQ-DSK-014).
+func (v *WorkspaceView) SetThreadRunningChecker(fn func(threadID string) bool) {
+	v.mu.Lock()
+	v.isThreadRunning = fn
+	v.mu.Unlock()
+}
+
+// Snapshot returns a copy of the latest daemon workspace snapshot for Command Palette and Activity views.
+func (v *WorkspaceView) Snapshot() Snapshot {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.snap
+}
+
+// FocusedTerminalPlainText returns the visible plain text of the currently focused terminal pane.
+func (v *WorkspaceView) FocusedTerminalPlainText() string {
+	sid := v.FocusedSessionID()
+	if sid == "" {
+		return ""
+	}
+	if term := v.Terminal(sid); term != nil {
+		return term.PlainText()
+	}
+	return ""
 }
 
 // TreeObject returns the sidebar widget showing workspaces and tabs.
@@ -452,7 +513,7 @@ func (v *WorkspaceView) rebuildTree() {
 		wsID := ws.ID
 		wsBtn := widget.NewButton(label, func() {
 			if v.bridge != nil {
-				if err := callJSON(v.bridge, "workspace.focus", map[string]string{"workspace_id": wsID}, nil); err != nil && v.status != nil {
+				if err := callJSON(v.bridge, "workspace.focus", map[string]string{paramWorkspaceID: wsID}, nil); err != nil && v.status != nil {
 					v.status.ShowError(err)
 					return
 				}
@@ -485,7 +546,7 @@ func (v *WorkspaceView) rebuildTree() {
 
 		addTabBtn := widget.NewButton("+ tab", func() {
 			if v.bridge != nil {
-				if err := callJSON(v.bridge, "tab.create", map[string]string{"workspace_id": wsID}, nil); err != nil && v.status != nil {
+				if err := callJSON(v.bridge, "tab.create", map[string]string{paramWorkspaceID: wsID}, nil); err != nil && v.status != nil {
 					v.status.ShowError(err)
 					return
 				}
@@ -607,13 +668,22 @@ func (v *WorkspaceView) buildLayoutNode(
 		if p.AttentionState != "" && p.AttentionState != "unknown" && p.AttentionState != stateIdle {
 			title += " · " + SanitizeLine(p.AttentionState, 24)
 		}
+		if badge := FormatPaneProgressBadge(p.ProgressState, p.ProgressPercent); badge != "" {
+			title += " · " + badge
+		}
 	}
 
 	headLabel := widget.NewLabel(title)
 	splitRight := widget.NewButton("⇥", func() { v.splitPane(paneID, "right") })
 	splitDown := widget.NewButton("⇣", func() { v.splitPane(paneID, "down") })
-	closeBtn := widget.NewButton("×", func() { v.closePane(paneID) })
-	header := container.NewBorder(nil, nil, nil, container.NewHBox(splitRight, splitDown, closeBtn), headLabel)
+	closeBtn := widget.NewButton("×", func() { v.ClosePane(paneID) })
+	headerRow := container.NewBorder(nil, nil, nil, container.NewHBox(splitRight, splitDown, closeBtn), headLabel)
+	header := fyne.CanvasObject(headerRow)
+	if ok {
+		if bar := buildPaneProgressStrip(p.ProgressState, p.ProgressPercent); bar != nil {
+			header = container.NewVBox(headerRow, bar)
+		}
+	}
 
 	var body fyne.CanvasObject
 	if ok && p.SessionID != "" {
@@ -677,11 +747,191 @@ func (v *WorkspaceView) splitPane(paneID, direction string) {
 	_ = v.Refresh()
 }
 
-func (v *WorkspaceView) closePane(paneID string) {
+// FormatPaneProgressBadge formats a compact OSC 9;4 progress indicator for a pane header (REQ-DSK-013).
+func FormatPaneProgressBadge(state string, pct *int) string {
+	switch state {
+	case "normal":
+		if pct != nil {
+			return fmt.Sprintf("%d%%", *pct)
+		}
+		return "0%"
+	case "error":
+		if pct != nil {
+			return fmt.Sprintf("!%d%%", *pct)
+		}
+		return "!err"
+	case progressIndeterminate:
+		return "⏳"
+	case progressPaused:
+		if pct != nil {
+			return fmt.Sprintf("⏸%d%%", *pct)
+		}
+		return "⏸"
+	default:
+		return ""
+	}
+}
+
+func buildPaneProgressStrip(state string, pct *int) fyne.CanvasObject {
+	if state == "" || state == "none" {
+		return nil
+	}
+	fillColor := colorAccent
+	switch state {
+	case "error":
+		fillColor = color.NRGBA{R: 0xF8, G: 0x71, B: 0x71, A: 0xFF}
+	case progressPaused:
+		fillColor = color.NRGBA{R: 0xFB, G: 0xBF, B: 0x24, A: 0xFF}
+	}
+	bar := canvas.NewRectangle(fillColor)
+	bar.SetMinSize(fyne.NewSize(0, 3))
+	if state == progressIndeterminate || pct == nil {
+		return bar
+	}
+	clamped := *pct
+	if clamped < 0 {
+		clamped = 0
+	}
+	if clamped > 100 {
+		clamped = 100
+	}
+	if clamped == 100 {
+		return bar
+	}
+	track := canvas.NewRectangle(color.NRGBA{R: 0x33, G: 0x41, B: 0x55, A: 0x80})
+	track.SetMinSize(fyne.NewSize(0, 3))
+	split := container.NewHSplit(bar, track)
+	ratio := float64(clamped) / 100.0
+	if ratio < 0.02 {
+		ratio = 0.02
+	}
+	split.SetOffset(ratio)
+	return split
+}
+
+// IsPaneBusy reports whether paneID has a running OSC 133 command block, active OSC 9;4
+// progress, working attention state, or an actively running associated thread (REQ-DSK-014).
+func (v *WorkspaceView) IsPaneBusy(paneID string) bool {
+	v.mu.RLock()
+	var pane *PaneInfo
+	for i := range v.snap.Panes {
+		if v.snap.Panes[i].ID == paneID {
+			cp := v.snap.Panes[i]
+			pane = &cp
+			break
+		}
+	}
+	threadChecker := v.isThreadRunning
+	v.mu.RUnlock()
+
+	if pane == nil {
+		return false
+	}
+	if pane.AttentionState == stateWorking || pane.ProgressState == "normal" || pane.ProgressState == progressIndeterminate {
+		return true
+	}
+	if pane.ThreadID != "" && threadChecker != nil && threadChecker(pane.ThreadID) {
+		return true
+	}
+	if pane.SessionID != "" && v.bridge != nil {
+		var resp blockListResponse
+		if err := callJSON(v.bridge, "block.list", map[string]any{
+			paramSessionID: pane.SessionID,
+			paramLimit:     1,
+		}, &resp); err == nil && len(resp.Items) > 0 {
+			st := resp.Items[0].State
+			if st == stateRunning || st == "interactive" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsTabBusy reports whether any live pane inside tabID is currently busy (REQ-DSK-014).
+func (v *WorkspaceView) IsTabBusy(tabID string) bool {
+	v.mu.RLock()
+	var paneIDs []string
+	for _, p := range v.snap.Panes {
+		if p.TabID == tabID {
+			paneIDs = append(paneIDs, p.ID)
+		}
+	}
+	v.mu.RUnlock()
+	for _, pid := range paneIDs {
+		if v.IsPaneBusy(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// ClosePane closes paneID, prompting for explicit confirmation first when a command or
+// associated thread is actively running (REQ-DSK-014).
+func (v *WorkspaceView) ClosePane(paneID string) {
+	if !v.IsPaneBusy(paneID) {
+		v.closePaneNow(paneID)
+		return
+	}
+	v.confirmSafeClose(
+		"Close active pane?",
+		"This pane has a running command or active agent thread. Close it anyway?",
+		func() { v.closePaneNow(paneID) },
+	)
+}
+
+// CloseTab closes tabID, prompting for explicit confirmation first when any pane in the tab
+// has a running command or active agent thread (REQ-DSK-014).
+func (v *WorkspaceView) CloseTab(tabID string) {
+	if !v.IsTabBusy(tabID) {
+		v.closeTabNow(tabID)
+		return
+	}
+	v.confirmSafeClose(
+		"Close active tab?",
+		"One or more panes in this tab have a running command or active agent thread. Close it anyway?",
+		func() { v.closeTabNow(tabID) },
+	)
+}
+
+func (v *WorkspaceView) confirmSafeClose(title, body string, onConfirm func()) {
+	v.mu.RLock()
+	cb := v.confirmClose
+	win := v.window
+	v.mu.RUnlock()
+	if cb != nil {
+		cb(title, body, onConfirm)
+		return
+	}
+	if win != nil {
+		dialog.ShowConfirm(title, body, func(ok bool) {
+			if ok && onConfirm != nil {
+				onConfirm()
+			}
+		}, win)
+		return
+	}
+	// Headless fallback with no window or confirm handler: refuse unsafe close silently.
+}
+
+func (v *WorkspaceView) closePaneNow(paneID string) {
 	if v.bridge == nil {
 		return
 	}
 	if err := callJSON(v.bridge, "pane.close", map[string]string{paramPaneID: paneID}, nil); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return
+	}
+	_ = v.Refresh()
+}
+
+func (v *WorkspaceView) closeTabNow(tabID string) {
+	if v.bridge == nil {
+		return
+	}
+	if err := callJSON(v.bridge, "tab.close", map[string]string{"tab_id": tabID}, nil); err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}

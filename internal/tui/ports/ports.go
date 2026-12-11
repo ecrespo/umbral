@@ -410,6 +410,12 @@ const (
 	// EventContextCompacted reports automatic or on-demand context compaction
 	// (`context.compacted`, API §6, REQ-CTX-004).
 	EventContextCompacted
+	// EventPaneUpdated reports live pane updates including OSC 9;4 progress and OSC 7501 state
+	// (`pane.updated`, API §6, REQ-INT-007, REQ-INT-008, REQ-TUI-011).
+	EventPaneUpdated
+	// EventPaneStateChanged reports a pane's effective attention state change
+	// (`pane.state_changed`, API §6, REQ-INT-007, REQ-TUI-011).
+	EventPaneStateChanged
 )
 
 // Event is one thing that happened, flattened so the model does not decode JSON.
@@ -458,6 +464,13 @@ type Event struct {
 	// BeforeTokens and AfterTokens are reported by EventContextCompacted (REQ-CTX-004).
 	BeforeTokens int64
 	AfterTokens  int64
+	// PaneID, AttentionState, StateSource, ProgressState, and ProgressPercent are carried by
+	// EventPaneUpdated / EventPaneStateChanged (REQ-INT-007, REQ-INT-008, REQ-TUI-011).
+	PaneID          string
+	AttentionState  string
+	StateSource     string
+	ProgressState   string
+	ProgressPercent int
 }
 
 // TraceTurn is a compact local trace summary displayed in the TUI alt+t overlay (REQ-TRC-002).

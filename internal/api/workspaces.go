@@ -68,8 +68,12 @@ type Pane struct {
 	// DetectedAgent is the third-party agent running in the pane, null for none (REQ-XAG-001).
 	// It is a label: nothing decides the pane's state from it.
 	DetectedAgent *DetectedAgent `json:"detected_agent"`
-	CreatedAt     int64          `json:"created_at"`
-	ClosedAt      *int64         `json:"closed_at"`
+	// ProgressState and ProgressPercent carry ephemeral OSC 9;4 progress bar state when active
+	// (REQ-INT-008, DD-035). Omitted when inactive.
+	ProgressState   string `json:"progress_state,omitempty"`
+	ProgressPercent *int   `json:"progress_percent,omitempty"`
+	CreatedAt       int64  `json:"created_at"`
+	ClosedAt        *int64 `json:"closed_at"`
 }
 
 func toWireWorkspace(w wsdomain.Workspace) Workspace {
@@ -161,14 +165,25 @@ func toWirePane(p wsdomain.Pane) Pane {
 	if aliases == nil {
 		aliases = []string{}
 	}
+	var progressState string
+	var progressPct *int
+	if p.ProgressState != "" && p.ProgressState != "none" {
+		progressState = p.ProgressState
+		if p.ProgressState != "indeterminate" {
+			pct := p.ProgressPercent
+			progressPct = &pct
+		}
+	}
 	return Pane{
 		ID: p.ID, TabID: p.TabID, WorkspaceID: p.WorkspaceID,
 		SessionID: emptyAsNull(p.SessionID), ThreadID: emptyAsNull(p.ThreadID),
 		Label: p.Label, CWD: p.CWD, Command: p.Command, CommandPending: p.CommandPending, Env: p.Env,
 		Aliases: aliases, AttentionState: string(p.AttentionState),
 		StateSource: emptyAsNull(p.StateSource), Metadata: toWireMetadata(p.Metadata),
-		DetectedAgent: toWireDetectedAgent(p.DetectedAgent),
-		CreatedAt:     p.CreatedAt.UnixMilli(), ClosedAt: millisPtr(p.ClosedAt),
+		DetectedAgent:   toWireDetectedAgent(p.DetectedAgent),
+		ProgressState:   progressState,
+		ProgressPercent: progressPct,
+		CreatedAt:       p.CreatedAt.UnixMilli(), ClosedAt: millisPtr(p.ClosedAt),
 	}
 }
 

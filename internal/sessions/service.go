@@ -198,6 +198,10 @@ type liveSession struct {
 	promptReady bool
 	// prompts counts the prompts drawn, so a write can wait for the next one; guarded by mu.
 	prompts uint64
+	// progress holds the latest OSC 9;4 progress snapshot for this session, and
+	// lastProgressEmit enforces the ≤10 Hz coalescing ceiling (REQ-INT-008); guarded by mu.
+	progress         domain.Progress
+	lastProgressEmit time.Time
 	// interactLine is what terminal_interact typed at the prompt and has not entered yet
 	// (REQ-FTU-003); guarded by mu.
 	interactLine string
@@ -475,6 +479,24 @@ func (s *Service) LiveCWD(id string) (string, bool) {
 		return "", false
 	}
 	return processCWD(pid)
+}
+
+// LiveProgress reports the active OSC 9;4 progress state and percentage (0..100) for session
+// id, returning ok=false when no active progress is reported (REQ-INT-008, DD-035).
+func (s *Service) LiveProgress(id string) (string, int, bool) {
+	s.mu.RLock()
+	live := s.live[id]
+	s.mu.RUnlock()
+	if live == nil {
+		return "", 0, false
+	}
+	live.mu.RLock()
+	p := live.progress
+	live.mu.RUnlock()
+	if p.State == "" || p.State == domain.ProgressNone {
+		return "", 0, false
+	}
+	return string(p.State), p.Percent, true
 }
 
 // AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API

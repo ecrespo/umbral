@@ -364,7 +364,7 @@ func (v *ThreadsView) submitComposer() {
 	if trimmed == "" {
 		return
 	}
-	if trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact ") {
+	if trimmed == cmdCompact || strings.HasPrefix(trimmed, cmdCompact+" ") {
 		v.promptEntry.SetText("")
 		go func() {
 			_ = v.SendPrompt(trimmed)
@@ -408,6 +408,66 @@ func (v *ThreadsView) ActiveThreadID() string {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	return v.activeThreadID
+}
+
+// IsThreadRunning reports whether threadID is currently executing a turn (REQ-DSK-014).
+func (v *ThreadsView) IsThreadRunning(threadID string) bool {
+	if threadID == "" {
+		return false
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.activeThreadID == threadID && (v.activeDetail.State == stateRunning || v.activeDetail.AttentionState == stateWorking) {
+		return true
+	}
+	for _, r := range v.rows {
+		if r.ID == threadID && (r.State == stateRunning || r.Attention == stateWorking) {
+			return true
+		}
+	}
+	return false
+}
+
+// AttachBlockMention queues `@block:<id>` as a pending attachment and preloads the mention
+// into the thread composer (REQ-DSK-013).
+func (v *ThreadsView) AttachBlockMention(blockID, label string) {
+	blockID = strings.TrimSpace(blockID)
+	if blockID == "" {
+		return
+	}
+	display := SanitizeLine(label, 36)
+	if display == "" {
+		display = blockID
+	}
+	v.mu.Lock()
+	exists := false
+	for _, existing := range v.pendingAttachments {
+		if existing.Kind == "block" && existing.Ref == blockID {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		v.pendingAttachments = append(v.pendingAttachments, PendingAttachment{
+			Kind:  "block",
+			Ref:   blockID,
+			Label: "@block:" + display,
+		})
+	}
+	entry := v.promptEntry
+	v.mu.Unlock()
+
+	if entry != nil {
+		mention := "@block:" + blockID
+		cur := entry.Text
+		if !strings.Contains(cur, mention) {
+			if cur != "" && !strings.HasSuffix(cur, " ") && !strings.HasSuffix(cur, "\n") {
+				cur += " "
+			}
+			entry.SetText(cur + mention + " ")
+		}
+	}
+	v.renderContextChips()
 }
 
 // Messages returns the loaded messages for the currently opened thread.
@@ -827,7 +887,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 		params := map[string]any{
 			paramThreadID:      threadID,
 			"include_messages": true,
-			"limit":            threadPageLimit,
+			paramLimit:         threadPageLimit,
 		}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -928,8 +988,8 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if v.bridge == nil {
 		return nil
 	}
-	if text == "/compact" || strings.HasPrefix(text, "/compact ") {
-		focus := strings.TrimSpace(strings.TrimPrefix(text, "/compact"))
+	if text == cmdCompact || strings.HasPrefix(text, cmdCompact+" ") {
+		focus := strings.TrimSpace(strings.TrimPrefix(text, cmdCompact))
 		v.mu.Lock()
 		v.recordPromptLocked(text)
 		if v.drafts != nil {
@@ -973,7 +1033,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		delete(v.drafts, threadID)
 	}
 	if v.activeThreadID == threadID {
-		v.activeDetail.State = "running"
+		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
 			Role: "user",

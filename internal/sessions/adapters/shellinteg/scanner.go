@@ -257,6 +257,18 @@ func parseOSC(payload string) (domain.Event, bool) {
 		return domain.Event{}, false
 	case "7":
 		return domain.Event{Kind: domain.EventCWD, Text: parseFileURL(rest)}, true
+	case "7501":
+		if st, ok := domain.ParseOSC7501(rest); ok {
+			return domain.Event{Kind: domain.EventProgramStatus, Status: st}, true
+		}
+		return domain.Event{}, false
+	case "9":
+		if sub, args, ok := strings.Cut(rest, ";"); ok && sub == "4" {
+			if p, ok := domain.ParseOSC94(args); ok {
+				return domain.Event{Kind: domain.EventProgress, Progress: p}, true
+			}
+		}
+		return domain.Event{}, false
 	default:
 		return domain.Event{}, false
 	}

@@ -59,10 +59,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
-	case "ctrl+p":
+	case "ctrl+p", "ctrl+shift+up":
 		return m, m.jumpBlock(-1)
 
-	case "ctrl+g":
+	case "ctrl+g", "ctrl+shift+down":
 		return m, m.jumpBlock(+1)
 
 	case "ctrl+space", "ctrl+@", "f2":
@@ -100,6 +100,16 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyAltI:
 		if !m.agent.mode {
 			return m, m.openAgentOverlay(m.openAboutView)
+		}
+
+	case keyAltK, keyF1:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openPaletteView)
+		}
+
+	case keyAltF:
+		if !m.agent.mode {
+			return m, m.attachFailedOrSelectedBlock()
 		}
 
 	case keyAltH:
@@ -438,6 +448,12 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 			m.status += " — " + ev.Text
 		}
 
+	case ports.EventPaneUpdated:
+		m.applyPaneStatus(ev)
+
+	case ports.EventPaneStateChanged:
+		m.applyPaneStatus(ev)
+
 	case ports.EventDisconnected:
 		m.disconnected = true
 		if ev.Err != nil {
@@ -504,6 +520,44 @@ func (m *Model) applySubscription(msg subscribedMsg) {
 	p.pending = nil
 	for _, ev := range pending {
 		m.applyOutput(ev)
+	}
+}
+
+// applyPaneStatus records OSC 7501 attention state and OSC 9;4 progress on the matching
+// pane so the top tab strip renders live status icons and progress percentages (REQ-TUI-011).
+func (m *Model) applyPaneStatus(ev ports.Event) {
+	var target *pane
+	if ev.SessionID != "" {
+		target = m.paneByID(ev.SessionID)
+	}
+	if target == nil && ev.PaneID != "" {
+		for _, t := range m.tabs {
+			for _, p := range t.panes {
+				if p.paneID == ev.PaneID {
+					target = p
+					break
+				}
+			}
+			if target != nil {
+				break
+			}
+		}
+	}
+	if target == nil {
+		return
+	}
+	if ev.PaneID != "" {
+		target.paneID = ev.PaneID
+	}
+	if ev.AttentionState != "" {
+		target.attentionState = ev.AttentionState
+	}
+	if ev.StateSource != "" || ev.Kind == ports.EventPaneStateChanged {
+		target.stateSource = ev.StateSource
+	}
+	if ev.Kind == ports.EventPaneUpdated {
+		target.progressState = ev.ProgressState
+		target.progressPercent = ev.ProgressPercent
 	}
 }
 

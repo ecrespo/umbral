@@ -116,6 +116,49 @@ func tabDirLabel(t *tab) string {
 	return base
 }
 
+func tabOSCBadge(t *tab) string {
+	if t == nil || len(t.panes) == 0 {
+		return ""
+	}
+	var statusIcon, progressTag string
+	for _, p := range t.panes {
+		if statusIcon == "" || p.attentionState == stateBlocked {
+			switch p.attentionState {
+			case stateBlocked:
+				statusIcon = "⚠"
+			case "working":
+				if statusIcon != "⚠" {
+					statusIcon = "●"
+				}
+			case "done":
+				if statusIcon == "" {
+					statusIcon = "✓"
+				}
+			}
+		}
+		if progressTag == "" && p.progressState != "" && p.progressState != progressStateOff {
+			switch p.progressState {
+			case "normal":
+				progressTag = fmt.Sprintf("%d%%", p.progressPercent)
+			case "error":
+				progressTag = fmt.Sprintf("!%d%%", p.progressPercent)
+			case "indeterminate":
+				progressTag = "⏳"
+			case "paused":
+				progressTag = fmt.Sprintf("⏸%d%%", p.progressPercent)
+			}
+		}
+	}
+	switch {
+	case statusIcon != "" && progressTag != "":
+		return statusIcon + " " + progressTag
+	case statusIcon != "":
+		return statusIcon
+	default:
+		return progressTag
+	}
+}
+
 // renderStyledTabBar renders the full-width top chrome with the Umbral brand mark, styled
 // tab pills showing each tab's directory, and live connection/panel indicators.
 func (m *Model) renderStyledTabBar() string {
@@ -134,6 +177,9 @@ func (m *Model) renderStyledTabBar() string {
 			label := fmt.Sprintf("[%d]", i+1)
 			if dir != "" {
 				label = fmt.Sprintf("[%d] %s", i+1, truncate(dir, 18))
+			}
+			if osc := tabOSCBadge(t); osc != "" {
+				label += " " + osc
 			}
 			if i == m.current {
 				left.WriteString(bgTabAct + sgrBold + fgWhite + " " + label + " " + sgrReset)

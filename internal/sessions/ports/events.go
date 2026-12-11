@@ -108,3 +108,29 @@ type SessionIntegration struct {
 
 // EventKind implements bus.Event.
 func (SessionIntegration) EventKind() bus.Kind { return KindSessionIntegration }
+
+// Internal bus event kinds for native OSC 7501 program status and OSC 9;4 progress bars
+// (REQ-INT-007, REQ-INT-008, DD-035). Consumed by the daemon's integration/workspace wiring
+// and surfaced to clients through `pane.state_changed`, `workspace.updated`, and `pane.updated`.
+const (
+	KindSessionProgramStatus bus.Kind = "session.program_status"
+	KindSessionProgress      bus.Kind = "session.progress"
+)
+
+// SessionProgramStatus reports a parsed OSC 7501 status emitted by a PTY process (REQ-INT-007).
+type SessionProgramStatus struct {
+	SessionID string
+	Status    domain.ProgramStatus
+}
+
+// EventKind implements bus.Event.
+func (SessionProgramStatus) EventKind() bus.Kind { return KindSessionProgramStatus }
+
+// SessionProgress reports a rate-coalesced OSC 9;4 progress update emitted by a PTY process (REQ-INT-008).
+type SessionProgress struct {
+	SessionID string
+	Progress  domain.Progress
+}
+
+// EventKind implements bus.Event.
+func (SessionProgress) EventKind() bus.Kind { return KindSessionProgress }

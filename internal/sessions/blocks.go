@@ -17,6 +17,9 @@ import (
 // output waits on more output to arrive.
 const chunkFlushBytes = 64 << 10
 
+// progressMinInterval caps OSC 9;4 pane.updated announcements to ≤10 Hz per pane (REQ-INT-008).
+const progressMinInterval = 100 * time.Millisecond
+
 // recordOutput turns one chunk of PTY output into blocks (REQ-BLK-001 … REQ-BLK-004).
 //
 // It runs on the drain goroutine, after the chunk has already been published, so a slow
@@ -27,6 +30,7 @@ func (s *Service) recordOutput(live *liveSession, chunk []byte) {
 	}
 
 	events := live.scanner.Scan(chunk)
+	s.noteOSCStatus(live, events)
 	notePromptReady(live, events)
 	// A pane restored with a stored command shows it once the shell is ready to be typed
 	// into, which is the first prompt that ends (REQ-TERM-011).
@@ -46,6 +50,45 @@ func (s *Service) recordOutput(live *liveSession, chunk []byte) {
 	}
 	s.releaseAbandoned(live, events)
 	s.noteIntegration(live)
+}
+
+// noteOSCStatus forwards OSC 7501 program-status reports and ≤10 Hz coalesced OSC 9;4
+// progress updates onto the daemon bus (REQ-INT-007, REQ-INT-008, DD-035).
+func (s *Service) noteOSCStatus(live *liveSession, events []domain.Event) {
+	if s.cfg.Bus == nil {
+		return
+	}
+	for _, e := range events {
+		switch e.Kind {
+		case domain.EventProgramStatus:
+			s.cfg.Bus.Publish(ports.SessionProgramStatus{
+				SessionID: live.session.ID,
+				Status:    e.Status,
+			})
+		case domain.EventProgress:
+			now := time.Now()
+			live.mu.Lock()
+			prev := live.progress
+			if e.Progress == prev {
+				live.mu.Unlock()
+				continue
+			}
+			stateChanged := e.Progress.State != prev.State
+			live.progress = e.Progress
+			shouldEmit := stateChanged || now.Sub(live.lastProgressEmit) >= progressMinInterval
+			if shouldEmit {
+				live.lastProgressEmit = now
+			}
+			sessionID := live.session.ID
+			live.mu.Unlock()
+			if shouldEmit {
+				s.cfg.Bus.Publish(ports.SessionProgress{
+					SessionID: sessionID,
+					Progress:  e.Progress,
+				})
+			}
+		}
+	}
 }
 
 // notePromptReady follows whether the shell waits at its prompt: the last of a command start

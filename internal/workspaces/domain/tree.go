@@ -123,8 +123,12 @@ type Pane struct {
 	// none (REQ-XAG-001). It labels the pane and decides nothing: ResolveAttention never
 	// reads it.
 	DetectedAgent *DetectedAgent
-	CreatedAt     time.Time
-	ClosedAt      *time.Time
+	// ProgressState and ProgressPercent are the pane's live OSC 9;4 progress bar snapshot
+	// (REQ-INT-008, DD-035). Both are ephemeral runtime observations, never persisted.
+	ProgressState   string
+	ProgressPercent int
+	CreatedAt       time.Time
+	ClosedAt        *time.Time
 }
 
 // DetectedAgent is a pane's `detected_agent` (API Spec §4): the agent's name and the state
