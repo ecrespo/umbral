@@ -58,7 +58,7 @@
 
 ## Phase 3 — Declarative Hooks Engine (`internal/hooks`) + Trust Pinning
 
-### [ ] T-AGH-07 · Hexagonal `internal/hooks` domain, TOML loader, Claude/Gemini importer & SHA-256 trust pinning
+### [x] 2026-12-11 T-AGH-07 · Hexagonal `internal/hooks` domain, TOML loader, Claude/Gemini importer & SHA-256 trust pinning
 - **What:** Implement `internal/hooks/{domain,ports,adapters/{tomlconfig,sqlstore}}` + `service.go` supporting all 13 lifecycle events, glob/regex matchers, canonical SHA-256 digest over hook definition + local script bytes, default `held` (`untrusted`) state for project/imported hooks, re-holding on any file edit, and CRUD + trust pinning.
 - **REQ:** REQ-HOK-001, REQ-HOK-004, REQ-HOK-005
 - **Files:** `internal/hooks/domain/*`, `internal/hooks/ports/*`, `internal/hooks/adapters/*`, `internal/hooks/service.go`, `internal/hooks/trust_test.go`
