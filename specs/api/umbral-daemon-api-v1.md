@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.77 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.78 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -369,6 +369,7 @@ method and the ordering that produced it, so one handed to a different method is
  "metadata":{"title":"go test","tokens":{"summary":"unit"}},
  "detected_agent":null,
  "progress_state":"normal","progress_percent":42,
+ "listening_ports":[3000,8080],
  "created_at":1757592000000,"closed_at":null}
 ```
 - `attention_state`: `blocked` | `working` | `done` | `idle` | `unknown`. `unknown` is the
@@ -401,6 +402,9 @@ method and the ordering that produced it, so one handed to a different method is
   `pane.updated` coalesced at ≤10 Hz per pane. Native OSC 7501 status reports (REQ-INT-007) flow
   through the integration authority as `state_source: "osc:7501"` and announce `pane.state_changed`
   and `workspace.updated` when effective state changes.
+- `listening_ports`: ephemeral sorted list of up to 16 unique local TCP ports currently listened on
+  by the pane's live PTY process tree (REQ-RMT-010, DD-036). Omitted when empty. Updates are
+  announced through `pane.updated`.
 - `command_pending`: the pane has a `command` that Umbral has not run. Set by `layout.apply` and
   by a restart, never by `pane.split` — a client asking for a command now is asking for it to run,
   while a layout and a restart replay an intention from another time, and REQ-TERM-011 forbids
@@ -1949,6 +1953,14 @@ Proactively compacts an idle thread's conversation history into a persisted `sys
 - Otherwise, the daemon summarizes the post-checkpoint conversation (and any prior summary) via the `fast` class, falling back to the thread's own model if `fast` is unavailable, persists the result as a `system_note` message (DD-007), and emits `context.compacted` (§6). Subsequent turns reuse the persisted checkpoint without re-sending pre-checkpoint history (`REQ-HRN-004`).
 - **Errors:** `NOT_FOUND` (unknown thread), `CONFLICT` (a turn is currently running, queued, or awaiting approval), `VALIDATION_ERROR` (missing `thread_id`, `focus` over 1000 characters, or a hosted ACP thread), `PROVIDER_UNAVAILABLE` (no model available to summarize).
 
+### 5.59 `ssh.forward.list`, `ssh.forward.add`, `ssh.forward.remove` — REQ-RMT-011
+
+Manages authenticated localhost-only TCP port forwards over existing pooled direct SSH connections (DD-036, delta `2026-12-activity-mode-and-port-forwarding`). `cli`, `tui`, and `desktop` may call all three methods; `ssh.forward.add` and `ssh.forward.remove` are `userOnly` (§2, refused to agent-terminal peers with `PERMISSION_DENIED`). Local listeners bind strictly to `127.0.0.1` (never `0.0.0.0`), `remote_host` is restricted to loopback (`127.0.0.1`, `localhost`, or `::1`), and all tunnels tear down cleanly on SSH disconnect, host removal, or daemon shutdown.
+
+- `ssh.forward.list` params: `{host?}`. **Result:** `{forwards: [SSHForward]}` where `SSHForward` has `{id, host, local_addr, remote_host, remote_port, state, created_at}`.
+- `ssh.forward.add` params: `{host, remote_port, remote_host?, local_port?}` (`userOnly`; `remote_host` defaults to `"127.0.0.1"`; `local_port = 0` allocates an ephemeral loopback port). **Result:** `{forward: SSHForward}`. Emits `ssh.forward_changed`.
+- `ssh.forward.remove` params: `{id}` (`userOnly`). Stops the local listener, closes active tunnel streams, and removes the forward. **Result:** `{removed: bool}`. Emits `ssh.forward_changed`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -1988,6 +2000,7 @@ Proactively compacts an idle thread's conversation history into a persisted `sys
 | `plugin.changed` | `{name, change}` — `change` `installed` or `removed` — once the change is stored (§5.45) | REQ-PLG-001 |
 | `rules.update_rejected` | `{reason, version, source}` — `reason` as §5.34's `last_rejection`, `version` the bundle's own when its signature verified and 0 otherwise — unverified bytes are never parsed — `source` `"remote"`. Sent to every client once per bundle: a bundle already rejected is not announced again. The daemon also raises a user notification for it under its own source `umbral:rules` (§5.35) | REQ-SEC-013 |
 | `limits.notification_dropped` | `{method, size_bytes, limit_bytes}` — in place of a notification over the frame limit, under that notification's `seq` (§1) | REQ-API-005 |
+| `ssh.forward_changed` | `{id, host, local_addr, remote_host, remote_port, state}` — emitted when a localhost SSH TCP port forward starts, closes, or is removed (§5.59) | REQ-RMT-011 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same
@@ -2216,3 +2229,4 @@ printf '%s\n' \
 | 1.75 | 2026-12-10 | Additive within `protocol_version = 1`. §5.22 `thread.update` gains optional positive `budget_tokens` (`userOnly`) so users can extend a thread's token budget after `BUDGET_EXCEEDED` (REQ-AGT-008) |
 | 1.76 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-proactive-context-compaction`: §5.58 adds `thread.compact` (`userOnly`, `cli`/`tui`/`desktop`) for on-demand cache-safe compaction of an idle thread into a persisted `system_note` checkpoint (REQ-CTX-004, REQ-HRN-004) |
 | 1.77 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-terminal-palette-and-osc-protocols` (`DD-035`, `T-TUX-01` … `T-TUX-06`): §4 `Pane` gains optional `progress_state` and `progress_percent` from native OSC 9;4 (coalesced ≤10 Hz on `pane.updated`, `REQ-INT-008`); native OSC 7501 status reports surface under `state_source: "osc:7501"` on `pane.state_changed` (`REQ-INT-007`) |
+| 1.78 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-TUX-12`): §4 `Pane` gains optional `listening_ports` (`REQ-RMT-010`); new §5.59 `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`) and §6 `ssh.forward_changed` (`REQ-RMT-011`) |

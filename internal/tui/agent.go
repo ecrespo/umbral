@@ -142,6 +142,8 @@ type agentPanel struct {
 	about *aboutView
 	// palette is the open Command Palette overlay (alt+k / f1 / /palette), nil when closed (palette.go, REQ-TUI-010).
 	palette *paletteView
+	// activity is the open Activity Switcher overlay (alt+w / /activity / alt+a), nil when closed (activity.go, REQ-TUI-012).
+	activity *activityView
 	// sshTarget is the open Execution Target selector overlay (alt+h, REQ-TUI-008).
 	sshTarget       *sshTargetView
 	executionTarget string
@@ -363,6 +365,9 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.palette != nil {
 		return m.handlePaletteKey(msg)
 	}
+	if a.activity != nil {
+		return m.handleActivityKey(msg)
+	}
 	if a.sshTarget != nil {
 		return m.handleTargetSelectorKey(msg)
 	}
@@ -370,6 +375,8 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case keyAltK, keyF1:
 		return m.openPaletteView()
+	case keyAltW:
+		return m.openActivityView()
 	case keyAltF:
 		return m.attachFailedOrSelectedBlock()
 	case keyAltH:
@@ -576,6 +583,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openPaletteView()
+	}
+	if text == "/activity" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openActivityView()
 	}
 	if text == "/target" {
 		a.clearInput()
@@ -1006,7 +1018,7 @@ func (m *Model) planLines(width int) []string {
 	for _, s := range steps {
 		icon := "[ ]"
 		switch s.Status {
-		case "done":
+		case stateDone:
 			icon = "[x]"
 			done++
 		case "in_progress":
@@ -1367,7 +1379,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	case a.thinking:
 		state = "thinking"
 	case a.running:
-		state = "working"
+		state = stateWorking
 	}
 	header := "agent · " + state
 	if a.threadID != "" {
@@ -1471,6 +1483,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderAboutLines(width, room)
 	case a.palette != nil:
 		body = m.renderPaletteLines(width, room)
+	case a.activity != nil:
+		body = m.renderActivityLines(width, room)
 	case a.sshTarget != nil:
 		body = m.renderTargetSelectorLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:

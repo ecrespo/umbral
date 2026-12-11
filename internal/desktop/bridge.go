@@ -46,9 +46,9 @@ const (
 var Methods = []string{
 	"system.status", "session.snapshot",
 	"workspace.create", "workspace.focus",
-	"tab.create", "tab.focus",
+	"tab.create", "tab.focus", "tab.close",
 	"pane.split", "pane.focus", "pane.close",
-	"block.list", "block.get",
+	"block.list", "block.get", "block.search",
 	"thread.create", "thread.send", "thread.cancel", "thread.get", "thread.focus",
 	"approval.list", "approval.respond",
 	"worktree.list", "worktree.diff", "worktree.merge", "worktree.discard",

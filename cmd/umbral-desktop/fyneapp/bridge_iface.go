@@ -69,6 +69,9 @@ type BridgeClient interface {
 	SSHHostRemove(name string) (bool, error)
 	SSHHostTest(name string) (desktop.SSHHostTestView, error)
 	SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error)
+	SSHForwardList(host string) ([]desktop.SSHForwardView, error)
+	SSHForwardAdd(host string, remotePort int, remoteHost string, localPort int) (desktop.SSHForwardView, error)
+	SSHForwardRemove(id string) (bool, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

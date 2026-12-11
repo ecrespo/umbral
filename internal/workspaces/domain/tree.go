@@ -127,8 +127,11 @@ type Pane struct {
 	// (REQ-INT-008, DD-035). Both are ephemeral runtime observations, never persisted.
 	ProgressState   string
 	ProgressPercent int
-	CreatedAt       time.Time
-	ClosedAt        *time.Time
+	// ListeningPorts holds up to 16 sorted local TCP ports currently listened on by the
+	// pane's live PTY process tree (REQ-RMT-010, DD-036). Ephemeral, never persisted.
+	ListeningPorts []int
+	CreatedAt      time.Time
+	ClosedAt       *time.Time
 }
 
 // DetectedAgent is a pane's `detected_agent` (API Spec §4): the agent's name and the state

@@ -333,6 +333,16 @@ Delta `2026-12-terminal-palette-and-osc-protocols` (`DD-035`, `T-TUX-01` … `T-
 - **REQ-TUI-010** · MUST · event — WHEN the user presses `Alt+K` or `F1` (or submits `/palette` in agent mode) in `umbral-code`, THE SYSTEM SHALL open a fuzzy Command Palette overlay listing panes, threads, skills, slash commands (`/compact`, `/record`, `/target`, `/about`), and all active keybindings while preserving `Ctrl+P`/`Ctrl+G` for block navigation.
 - **REQ-TUI-011** · MUST · event — WHEN the user navigates blocks in `umbral-code` (`Ctrl+P`/`Ctrl+G` or `Ctrl+Shift+Up`/`Ctrl+Shift+Down`), THE SYSTEM SHALL highlight OSC 133 command blocks and provide a 1-key action (`Alt+F` for the latest failed/selected block, `Alt+A` inside the blocks list) to attach `@block:<id>` directly into the agent composer; `umbral-code` SHALL also render `OSC 7501` status icons and `OSC 9;4` progress percentages in its top tab strip.
 
+### 6.21 Activity Mode, Active TCP Ports, SSH Port Forwarding & Desktop Ergonomics — v0.2
+
+Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-TUX-12`).
+
+- **REQ-DSK-015** · MUST · event — WHEN the user switches the left rail in `umbral-desktop` from `Workspaces` to `Activity`, THE SYSTEM SHALL group and sort all live threads and panes by urgency (`blocked` first, then `working`, then unread `done`), showing agent/tool status and 1-click focus that preserves unsent chat drafts.
+- **REQ-TUI-012** · MUST · event — WHEN the user opens the Activity Switcher in `umbral-code` (`Alt+W` or `/activity`), THE SYSTEM SHALL open an Activity Switcher overlay listing all threads and panes with active or waiting agents sorted by urgency (`blocked → working → done`), jumping directly to the chosen pane or thread on `Enter`.
+- **REQ-RMT-010** · MUST · ubiquitous — THE SYSTEM SHALL periodically inspect listening TCP ports belonging to local managed PTY process trees (read-only `/proc/net/tcp*` on Linux, safe OS-native fallback elsewhere) and report active ports on `Pane.listening_ports` (capped at 16 sorted unique TCP ports per pane, localhost/loopback metadata only).
+- **REQ-RMT-011** · MUST · event — WHEN the user invokes `ssh.forward.add` (`userOnly`, `cli`/`tui`/`desktop`) or clicks a detected port badge in `umbral-desktop`, THE SYSTEM SHALL open an authenticated local TCP forwarder (`127.0.0.1:<local_port>` → remote `<remote_host>:<remote_port>`) over the existing pooled SSH connection (`internal/ssh`), SHALL bind strictly to `127.0.0.1` (never `0.0.0.0`), SHALL restrict `remote_host` to loopback (`127.0.0.1`, `localhost`, `::1`), SHALL expose `ssh.forward.list` and `ssh.forward.remove` (and `umb forward list|add|remove`), and SHALL tear down all tunnels cleanly on SSH disconnect or daemon shutdown.
+- **REQ-DSK-016** · MUST · event — `umbral-desktop` SHALL support Drag & Drop of local files, folders, and images onto the chat composer (attaching context chips, with 1-by-1 write approval for folders) and onto a local terminal pane (inserting shell-escaped paths), and SHALL provide a read-only Terminal & Protocol Inspector modal (`Ctrl+Shift+I` / Command Palette) displaying `vtframe` metrics, OSC states, active ports, SSH forwards, and daemon health.
+
 ## 7. Non-functional requirements
 
 | ID | Requirement | Target |

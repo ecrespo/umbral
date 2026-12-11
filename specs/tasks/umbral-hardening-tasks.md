@@ -1388,6 +1388,48 @@ its matrix lists commands.
 - **Depends on:** T-TUX-02
 - **Done:** `TestUmbralCodeCommandPalette_REQ_TUI_010` and `TestUmbralCodeBlockAttachAndOSCBadges_REQ_TUI_011` pass under `-race`.
 
+### [x] 2026-12-11 T-TUX-07 · Umbral Desktop Activity Mode (`Workspaces | Activity` Rail Toggle)
+- **What:** Add a `Workspaces | Activity` toggle to `umbral-desktop`'s left rail that groups and sorts live threads and panes by urgency (`blocked → working → done`), displays agent/tool status, and performs 1-click focus while preserving unsent chat drafts (DD-036, delta `2026-12-activity-mode-and-port-forwarding`).
+- **REQ:** REQ-DSK-015
+- **Files:** `cmd/umbral-desktop/fyneapp/activity.go`, `cmd/umbral-desktop/fyneapp/activity_test.go`, `cmd/umbral-desktop/fyneapp/app.go`
+- **Depends on:** T-TUX-03
+- **Done:** `TestDesktopActivityModeUrgencyOrderingAndFocus_REQ_DSK_015` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-08 · Umbral Code Activity Switcher Overlay (`Alt+W` / `/activity` / `Alt+A`)
+- **What:** Add an Activity Switcher overlay to `internal/tui` listing all active or waiting threads and panes sorted by urgency (`blocked → working → done`) and jumping directly to the selected thread or pane on `Enter` (DD-036).
+- **REQ:** REQ-TUI-012
+- **Files:** `internal/tui/activity.go`, `internal/tui/activity_test.go`, `internal/tui/agent.go`, `internal/tui/update.go`, `internal/tui/model.go`, `internal/tui/palette.go`
+- **Depends on:** T-TUX-06
+- **Done:** `TestUmbralCodeActivitySwitcher_REQ_TUI_012` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-09 · OS-Native Read-Only Listening TCP Port Discovery (`Pane.listening_ports`)
+- **What:** Add pure-stdlib read-only listening TCP port discovery for local managed PTY process trees (`/proc/<pid>/fd` + `/proc/net/tcp{,6}` on Linux, safe fallback elsewhere), capped at 16 sorted unique ports per pane, exposed on `Pane.listening_ports` (API v1.78) and announced via `pane.updated` when changed (DD-036).
+- **REQ:** REQ-RMT-010
+- **Files:** `internal/sessions/ports_linux.go`, `internal/sessions/ports_other.go`, `internal/sessions/ports_linux_test.go`, `internal/sessions/service.go`, `internal/workspaces/domain/tree.go`, `internal/workspaces/service.go`, `internal/api/workspaces.go`
+- **Depends on:** T-TUX-02
+- **Done:** `TestListeningTCPPortsDiscoveryAndCap_REQ_RMT_010` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-10 · Localhost-Only SSH TCP Port Forwarder (`ssh.forward.*` + `umb forward`)
+- **What:** Add `DialTCP` to `internal/ssh/ports` + `sshclient`, implement localhost-only (`127.0.0.1`) loopback-restricted TCP port forwarding in `internal/ssh/forward.go` with clean teardown on disconnect/shutdown, expose `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`), and `ssh.forward_changed` in `internal/api/ssh.go` (API v1.78 §5.59), add typed `internal/desktop/ssh.go` methods, and add `umb forward list|add|remove` in `cmd/umb/forward.go` (DD-036).
+- **REQ:** REQ-RMT-011
+- **Files:** `internal/ssh/domain/forward.go`, `internal/ssh/ports/ports.go`, `internal/ssh/adapters/sshclient/client.go`, `internal/ssh/forward.go`, `internal/ssh/forward_test.go`, `internal/api/ssh.go`, `internal/api/notify.go`, `internal/api/schema.go`, `internal/desktop/ssh.go`, `cmd/umb/forward.go`, `cmd/umb/forward_test.go`
+- **Depends on:** T-TUX-09
+- **Done:** `TestSSHPortForwardLoopbackOnlyAndTeardown_REQ_RMT_011`, `TestSSHForwardRPCUserOnlyAndCLI_REQ_RMT_011`, and `task schema` pass under `-race`.
+
+### [x] 2026-12-11 T-TUX-11 · Umbral Desktop Port Badges (`:3000`) & 1-Click Open / SSH Forward
+- **What:** Surface `Pane.listening_ports` as clickable `:PORT` badges in `umbral-desktop` pane headers (opening `http://127.0.0.1:<port>` for local panes or invoking `ssh.forward.add` for SSH panes) and show active SSH forwards in the Inspector/Actions (DD-036).
+- **REQ:** REQ-RMT-010, REQ-RMT-011
+- **Files:** `cmd/umbral-desktop/fyneapp/workspace.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/workspace_test.go`
+- **Depends on:** T-TUX-09, T-TUX-10
+- **Done:** `TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011` passes under `-race`.
+
+### [x] 2026-12-11 T-TUX-12 · Umbral Desktop Drag & Drop (`dnd.go`) & Read-Only Terminal/Protocol Inspector (`inspector.go`)
+- **What:** Wire window-level Drag & Drop of local files, folders (with 1-by-1 write approval), and images onto the chat composer or shell-escaped paths onto a local terminal pane, and add a read-only Terminal & Protocol Inspector modal (`Ctrl+Shift+I` / Command Palette) showing `vtframe` metrics, OSC states, active ports, SSH forwards, and daemon health (DD-036).
+- **REQ:** REQ-DSK-016
+- **Files:** `cmd/umbral-desktop/fyneapp/dnd.go`, `cmd/umbral-desktop/fyneapp/inspector.go`, `cmd/umbral-desktop/fyneapp/dnd_inspector_test.go`, `cmd/umbral-desktop/fyneapp/app.go`
+- **Depends on:** T-TUX-07, T-TUX-11
+- **Done:** `TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016` passes under `-race`.
+
 ### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
@@ -1554,6 +1596,11 @@ its matrix lists commands.
 | REQ-DSK-014 | T-TUX-05 | TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014 |
 | REQ-TUI-010 | T-TUX-06 | TestUmbralCodeCommandPalette_REQ_TUI_010 |
 | REQ-TUI-011 | T-TUX-06 | TestUmbralCodeBlockAttachAndOSCBadges_REQ_TUI_011 |
+| REQ-DSK-015 | T-TUX-07 | TestDesktopActivityModeUrgencyOrderingAndFocus_REQ_DSK_015 |
+| REQ-TUI-012 | T-TUX-08 | TestUmbralCodeActivitySwitcher_REQ_TUI_012 |
+| REQ-RMT-010 | T-TUX-09, T-TUX-11 | TestListeningTCPPortsDiscoveryAndCap_REQ_RMT_010 |
+| REQ-RMT-011 | T-TUX-10, T-TUX-11 | TestSSHPortForwardLoopbackOnlyAndTeardown_REQ_RMT_011, TestSSHForwardRPCUserOnlyAndCLI_REQ_RMT_011, TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011 |
+| REQ-DSK-016 | T-TUX-12 | TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |

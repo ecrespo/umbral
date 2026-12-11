@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,9 @@ const (
 	progressPaused        = "paused"
 	cmdCompact            = "/compact"
 	catTerminal           = "Terminal"
+	catView               = "View"
+	kindThread            = "thread"
+	stateUnknown          = "unknown"
 	recStartLabel         = "● REC"
 )
 
@@ -90,6 +94,7 @@ type PaneInfo struct {
 	DetectedAgent   *DetectedAgent `json:"detected_agent"`
 	ProgressState   string         `json:"progress_state,omitempty"`
 	ProgressPercent *int           `json:"progress_percent,omitempty"`
+	ListeningPorts  []int          `json:"listening_ports,omitempty"`
 }
 
 // LayoutInfo holds one tab's split layout tree.
@@ -136,6 +141,8 @@ type WorkspaceView struct {
 	window             fyne.Window
 	confirmClose       func(title, body string, onConfirm func())
 	isThreadRunning    func(threadID string) bool
+	onOpenURL          func(rawURL string)
+	sshHostProvider    func() string
 
 	treeBox    *fyne.Container
 	treeScroll *container.Scroll
@@ -198,6 +205,61 @@ func (v *WorkspaceView) SetThreadRunningChecker(fn func(threadID string) bool) {
 	v.mu.Lock()
 	v.isThreadRunning = fn
 	v.mu.Unlock()
+}
+
+// SetOnOpenURL overrides the browser-open handler invoked when clicking a local port badge (REQ-RMT-010/011).
+func (v *WorkspaceView) SetOnOpenURL(fn func(rawURL string)) {
+	v.mu.Lock()
+	v.onOpenURL = fn
+	v.mu.Unlock()
+}
+
+// SetSSHHostProvider supplies the active SSH host alias (or "" for local) for 1-click port forwarding (REQ-RMT-011).
+func (v *WorkspaceView) SetSSHHostProvider(fn func() string) {
+	v.mu.Lock()
+	v.sshHostProvider = fn
+	v.mu.Unlock()
+}
+
+// HandlePortBadgeClick opens http://127.0.0.1:<port> for local panes, or establishes a
+// localhost-only SSH TCP forward (`ssh.forward.add`) when targeting an SSH host (REQ-RMT-011).
+func (v *WorkspaceView) HandlePortBadgeClick(_ string, port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", fmt.Errorf("invalid port %d", port)
+	}
+	v.mu.RLock()
+	sshProvider := v.sshHostProvider
+	openFn := v.onOpenURL
+	v.mu.RUnlock()
+
+	targetURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if sshProvider != nil {
+		if host := strings.TrimSpace(sshProvider()); host != "" && v.bridge != nil {
+			fwd, err := v.bridge.SSHForwardAdd(host, port, "127.0.0.1", 0)
+			if err != nil {
+				if v.status != nil {
+					v.status.ShowError(err)
+				}
+				return "", err
+			}
+			targetURL = "http://" + fwd.LocalAddr
+			if v.status != nil {
+				v.status.SetStatus(fmt.Sprintf("Forwarding %s -> %s:%d", fwd.LocalAddr, host, port))
+			}
+		}
+	}
+
+	if openFn != nil {
+		openFn(targetURL)
+	} else if app := fyne.CurrentApp(); app != nil {
+		if u, err := url.Parse(targetURL); err == nil {
+			_ = app.OpenURL(u)
+		}
+	}
+	if v.status != nil && (sshProvider == nil || strings.TrimSpace(sshProvider()) == "") {
+		v.status.SetStatus("Opened " + targetURL)
+	}
+	return targetURL, nil
 }
 
 // Snapshot returns a copy of the latest daemon workspace snapshot for Command Palette and Activity views.
@@ -665,7 +727,7 @@ func (v *WorkspaceView) buildLayoutNode(
 		if p.DetectedAgent != nil && p.DetectedAgent.Name != "" {
 			title += " [" + SanitizeLine(p.DetectedAgent.Name, 24) + "]"
 		}
-		if p.AttentionState != "" && p.AttentionState != "unknown" && p.AttentionState != stateIdle {
+		if p.AttentionState != "" && p.AttentionState != stateUnknown && p.AttentionState != stateIdle {
 			title += " · " + SanitizeLine(p.AttentionState, 24)
 		}
 		if badge := FormatPaneProgressBadge(p.ProgressState, p.ProgressPercent); badge != "" {
@@ -674,10 +736,25 @@ func (v *WorkspaceView) buildLayoutNode(
 	}
 
 	headLabel := widget.NewLabel(title)
+	controls := make([]fyne.CanvasObject, 0, 8)
+	if ok && len(p.ListeningPorts) > 0 {
+		shown := min(len(p.ListeningPorts), 4)
+		for i := 0; i < shown; i++ {
+			portNum := p.ListeningPorts[i]
+			pBtn := widget.NewButton(fmt.Sprintf(":%d", portNum), func() {
+				_, _ = v.HandlePortBadgeClick(paneID, portNum)
+			})
+			controls = append(controls, pBtn)
+		}
+		if extra := len(p.ListeningPorts) - shown; extra > 0 {
+			controls = append(controls, widget.NewLabel(fmt.Sprintf("+%d", extra)))
+		}
+	}
 	splitRight := widget.NewButton("⇥", func() { v.splitPane(paneID, "right") })
 	splitDown := widget.NewButton("⇣", func() { v.splitPane(paneID, "down") })
 	closeBtn := widget.NewButton("×", func() { v.ClosePane(paneID) })
-	headerRow := container.NewBorder(nil, nil, nil, container.NewHBox(splitRight, splitDown, closeBtn), headLabel)
+	controls = append(controls, splitRight, splitDown, closeBtn)
+	headerRow := container.NewBorder(nil, nil, nil, container.NewHBox(controls...), headLabel)
 	header := fyne.CanvasObject(headerRow)
 	if ok {
 		if bar := buildPaneProgressStrip(p.ProgressState, p.ProgressPercent); bar != nil {
@@ -959,7 +1036,7 @@ func formatWorkspaceSummary(ws WorkspaceInfo) string {
 	if name == "" {
 		name = ws.ID
 	}
-	if ws.AttentionState != "" && ws.AttentionState != stateIdle && ws.AttentionState != "unknown" {
+	if ws.AttentionState != "" && ws.AttentionState != stateIdle && ws.AttentionState != stateUnknown {
 		return name + " [" + SanitizeLine(ws.AttentionState, 24) + "]"
 	}
 	return name

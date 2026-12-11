@@ -73,6 +73,8 @@ var dispatchedKinds = []bus.Kind{
 	ctxports.KindSkillChanged,
 	plgports.KindPluginChanged,
 	recports.KindRecordingStateChanged,
+	sshports.KindHostStateChanged,
+	sshports.KindForwardChanged,
 	mcpports.KindServerState,
 	intports.KindPaneStateChanged,
 	secports.KindRuleUpdateRejected,
@@ -211,6 +213,15 @@ func toNotification(event bus.Event) (string, any) {
 			State:       e.State,
 			Fingerprint: e.Fingerprint,
 			LastError:   e.LastError,
+		}
+	case sshports.ForwardChanged:
+		return "ssh.forward_changed", sshForwardChangedPayload{
+			ID:         e.ID,
+			Host:       e.Host,
+			LocalAddr:  e.LocalAddr,
+			RemoteHost: e.RemoteHost,
+			RemotePort: e.RemotePort,
+			State:      e.State,
 		}
 	case agentsports.ThreadStalled:
 		return "thread.stalled", threadStalledPayload{ThreadID: e.ThreadID, TurnID: e.TurnID, IdleMS: e.IdleMS, LastEvent: e.LastEvent}

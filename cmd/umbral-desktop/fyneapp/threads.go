@@ -1415,7 +1415,7 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 			if len(chosen) < picker.Total() {
 				params["hunks"] = chosen
 			}
-		case "thread":
+		case kindThread:
 			if len(chosen) < picker.Total() {
 				err := errors.New("approve for thread applies to whole calls only: check every hunk or use Approve once")
 				if v.status != nil {

@@ -717,6 +717,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger.Error("cannot build the integration surface", slog.Any("error", err))
 		return exitCantCreate
 	}
+	// Periodically scan local PTY trees for listening TCP ports (REQ-RMT-010, DD-036).
+	sessionService.StartPortWatcher(ctx, 3*time.Second, workspaceService.AnnounceSessionUpdate)
 
 	// The plugin store (T-F2-60), whose servers and skills go through the MCP client and the
 	// skill store, and whose detection manifests the detector reads below.

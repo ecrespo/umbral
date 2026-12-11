@@ -126,11 +126,11 @@ func tabOSCBadge(t *tab) string {
 			switch p.attentionState {
 			case stateBlocked:
 				statusIcon = "⚠"
-			case "working":
+			case stateWorking:
 				if statusIcon != "⚠" {
 					statusIcon = "●"
 				}
-			case "done":
+			case stateDone:
 				if statusIcon == "" {
 					statusIcon = "✓"
 				}

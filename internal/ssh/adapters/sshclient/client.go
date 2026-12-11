@@ -420,6 +420,19 @@ func (c *Client) openSFTP(ctx context.Context, host domain.Host) (*sftp.Client, 
 	return sc, nil
 }
 
+// DialTCP opens a direct-tcpip stream to addr through the pooled SSH connection for host (REQ-RMT-011).
+func (c *Client) DialTCP(ctx context.Context, host domain.Host, addr string) (net.Conn, error) {
+	pc, err := c.getOrDial(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := pc.client.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: dial %s via %s: %w", domain.ErrUnavailable, addr, host.Name, err)
+	}
+	return conn, nil
+}
+
 // Connected reports whether a pooled SSH connection is currently held for host name.
 func (c *Client) Connected(name string) bool {
 	c.mu.Lock()

@@ -216,6 +216,7 @@ var notificationShapes = map[string]any{
 	"workspace.context_changed": workspaceContextChangedPayload{},
 	"recording.state_changed":   recordingStateChangedPayload{},
 	"ssh.host_state_changed":    sshHostStateChangedPayload{},
+	"ssh.forward_changed":       sshForwardChangedPayload{},
 	"tab.created":               Tab{},
 	"tab.closed":                Tab{},
 	"tab.focused":               Tab{},

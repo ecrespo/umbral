@@ -56,6 +56,7 @@ type fakeBridge struct {
 	recSeq            int
 	sshHosts          map[string]desktop.SSHHostView
 	sshDiscovered     []desktop.SSHHostView
+	sshForwards       []desktop.SSHForwardView
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -657,6 +658,53 @@ func (f *fakeBridge) SSHHostTrustFingerprint(name, fingerprint string) (desktop.
 	return h, nil
 }
 
+func (f *fakeBridge) SSHForwardList(host string) ([]desktop.SSHForwardView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.SSHForwardView, 0, len(f.sshForwards))
+	for _, fwd := range f.sshForwards {
+		if host != "" && fwd.Host != host {
+			continue
+		}
+		out = append(out, fwd)
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) SSHForwardAdd(host string, remotePort int, remoteHost string, localPort int) (desktop.SSHForwardView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if remoteHost == "" {
+		remoteHost = "127.0.0.1"
+	}
+	if localPort == 0 {
+		localPort = 43210 + len(f.sshForwards)
+	}
+	fwd := desktop.SSHForwardView{
+		ID:         fmt.Sprintf("fwd_%d", len(f.sshForwards)+1),
+		Host:       host,
+		LocalAddr:  fmt.Sprintf("127.0.0.1:%d", localPort),
+		RemoteHost: remoteHost,
+		RemotePort: remotePort,
+		State:      "active",
+		CreatedAt:  1,
+	}
+	f.sshForwards = append(f.sshForwards, fwd)
+	return fwd, nil
+}
+
+func (f *fakeBridge) SSHForwardRemove(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, fwd := range f.sshForwards {
+		if fwd.ID == id {
+			f.sshForwards = append(f.sshForwards[:i], f.sshForwards[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeBridge) callCount(method string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -977,5 +1025,52 @@ func TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014(t *testing.T) {
 	}
 	if len(closedPanes) != 2 || closedPanes[1] != "w1:p2" {
 		t.Fatalf("closedPanes = %v, want [w1:p1 w1:p2]", closedPanes)
+	}
+}
+
+func TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"seq": 1,
+			"focused": {"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"},
+			"workspaces": [{"id":"w1","label":"dev","attention_state":"idle"}],
+			"tabs": [{"id":"w1:t1","workspace_id":"w1","label":"web"}],
+			"panes": [
+				{"id":"w1:p1","tab_id":"w1:t1","session_id":"ses_1","label":"vite","cwd":"/repo","attention_state":"idle","listening_ports":[3000,8080]}
+			],
+			"layouts": [{"tab_id":"w1:t1","focused_pane_id":"w1:p1","root":{"type":"pane","pane_id":"w1:p1"}}]
+		}`), nil
+	}
+
+	ws := fyneapp.NewWorkspaceView(fb, fyneapp.NewStatusBar("test"), "/tmp")
+	if err := ws.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened []string
+	ws.SetOnOpenURL(func(rawURL string) { opened = append(opened, rawURL) })
+
+	// 1. Local pane click opens http://127.0.0.1:3000 directly without creating an SSH forward.
+	gotURL, err := ws.HandlePortBadgeClick("w1:p1", 3000)
+	if err != nil || gotURL != "http://127.0.0.1:3000" {
+		t.Fatalf("local port click = (%q, %v), want http://127.0.0.1:3000", gotURL, err)
+	}
+	if len(opened) != 1 || opened[0] != "http://127.0.0.1:3000" {
+		t.Fatalf("opened URLs = %v", opened)
+	}
+
+	// 2. When targeting an SSH host, clicking :8080 triggers SSHForwardAdd and opens the forwarded loopback URL.
+	ws.SetSSHHostProvider(func() string { return "prod-api" })
+	gotURL, err = ws.HandlePortBadgeClick("w1:p1", 8080)
+	if err != nil || !strings.HasPrefix(gotURL, "http://127.0.0.1:") {
+		t.Fatalf("ssh port click = (%q, %v)", gotURL, err)
+	}
+	fwds, err := fb.SSHForwardList("prod-api")
+	if err != nil || len(fwds) != 1 || fwds[0].RemotePort != 8080 {
+		t.Fatalf("forwards = %+v (err=%v), want 1 forward to 8080", fwds, err)
 	}
 }
