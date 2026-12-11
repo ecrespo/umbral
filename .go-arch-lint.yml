@@ -39,6 +39,8 @@ components:
   shellscripts: { in: shell }
   # First-party embedded Umbral base skills (DD-030, REQ-SKL-008..010). Leaf embed package.
   builtinskills: { in: assets/skills }
+  # First-party embedded Umbral default agent profiles (DD-038, REQ-AGP-005). Leaf embed package.
+  builtinagents: { in: assets/agents }
 
   # --- packaging checks ---------------------------------------------------------
   # packaging/desktop holds only the test of the Windows resource objects generated from the
@@ -115,6 +117,9 @@ components:
   recordings-service: { in: internal/recordings }
   # Direct SSH hosts, PTY, and remote agent target executor (T-SSH-01..08, DD-032).
   ssh-service: { in: internal/ssh }
+  # Declarative multi-agent profiles registry (T-AGH-03, DD-038).
+  agentdefs-service: { in: internal/agentdefs }
+  agentdefs-integration: { in: internal/agentdefs/integration }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -269,6 +274,11 @@ components:
   ssh-domain:            { in: internal/ssh/domain }
   ssh-ports:             { in: internal/ssh/ports }
   ssh-adapters:          { in: internal/ssh/adapters/** }
+
+  # --- multi-agent profiles (DD-038, T-AGH-03) --------------------------------
+  agentdefs-domain:      { in: internal/agentdefs/domain }
+  agentdefs-ports:       { in: internal/agentdefs/ports }
+  agentdefs-adapters:    { in: internal/agentdefs/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -446,6 +456,10 @@ deps:
     anyVendorDeps: false
     mayDependOn:
       - context-domain
+  builtinagents:
+    anyVendorDeps: false
+    mayDependOn:
+      - agentdefs-domain
 
   sessions-adapters:
     anyVendorDeps: true
@@ -656,6 +670,9 @@ deps:
       # background.* (T-F3-03): persistent worktree-isolated background jobs.
       - background-ports
       - background-domain
+      # agent.profile.* (T-AGH-10, DD-038): declarative multi-agent profiles.
+      - agentdefs-ports
+      - agentdefs-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -721,6 +738,8 @@ deps:
       - security-domain
       - harness-ports
       - harness-domain
+      - agentdefs-ports
+      - agentdefs-domain
       - bus
       # max_concurrent_turns (T-F2-04).
       - slots
@@ -924,6 +943,12 @@ deps:
       - ssh-ports
       - ssh-adapters
       - ssh-domain
+      # Declarative multi-agent profiles (T-AGH-03, DD-038).
+      - builtinagents
+      - agentdefs-service
+      - agentdefs-ports
+      - agentdefs-adapters
+      - agentdefs-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1482,3 +1507,40 @@ deps:
       - tools-domain
       - llmgw-domain
       - security-domain
+
+  # --- Declarative multi-agent profiles (T-AGH-03, DD-038) --------------------
+  agentdefs-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - agentdefs-domain
+      - security-domain
+  agentdefs-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - agentdefs-domain
+  agentdefs-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - store
+      - builtinagents
+      - agentdefs-ports
+      - agentdefs-domain
+      - security-domain
+  agentdefs-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - builtinagents
+      - agentdefs-ports
+      - agentdefs-domain
+      - security-domain
+  agentdefs-integration:
+    anyVendorDeps: false
+    mayDependOn:
+      - store
+      - bus
+      - agentdefs-service
+      - agentdefs-ports
+      - agentdefs-domain
+      - agentdefs-adapters

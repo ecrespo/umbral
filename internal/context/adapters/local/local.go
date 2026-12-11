@@ -39,6 +39,9 @@ type Config struct {
 	Git string
 	// GitTimeout bounds each git command.
 	GitTimeout time.Duration
+	// ConfigDir is Umbral's user config directory (`$XDG_CONFIG_HOME/umbral`), used to load
+	// the optional lowest-precedence global AGENTS.md (REQ-CTX-009). Empty skips global rules.
+	ConfigDir string
 }
 
 // Local implements ports.Gatherer.
@@ -46,13 +49,14 @@ type Local struct {
 	blocks     ports.Blocks
 	git        string
 	gitTimeout time.Duration
+	configDir  string
 }
 
 var _ ports.Gatherer = (*Local)(nil)
 
 // New builds the adapter.
 func New(cfg Config) *Local {
-	l := &Local{blocks: cfg.Blocks, git: cfg.Git, gitTimeout: cfg.GitTimeout}
+	l := &Local{blocks: cfg.Blocks, git: cfg.Git, gitTimeout: cfg.GitTimeout, configDir: cfg.ConfigDir}
 	if l.git == "" {
 		l.git = "git"
 	}
@@ -79,6 +83,7 @@ func (l *Local) Rules(ctx context.Context, cwd string) ([]domain.RulesFile, erro
 		realRoot = root
 	}
 	var out []domain.RulesFile
+	seenTargets := make(map[string]struct{})
 	for _, path := range domain.RulesCandidates(root, cwd) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,7 +103,24 @@ func (l *Local) Rules(ctx context.Context, cwd string) ([]domain.RulesFile, erro
 		if a.Binary {
 			continue
 		}
+		seenTargets[target] = struct{}{}
 		out = append(out, domain.RulesFile{Path: path, Content: a.Content, TruncatedBytes: a.TruncatedBytes})
+	}
+	if globalPath := domain.GlobalRulesPath(l.configDir); globalPath != "" && ctx.Err() == nil {
+		realCfg, rErr := filepath.EvalSymlinks(l.configDir)
+		if rErr != nil {
+			realCfg = filepath.Clean(l.configDir)
+		}
+		if target, err := filepath.EvalSymlinks(globalPath); err == nil && within(realCfg, target) {
+			if _, dup := seenTargets[target]; !dup {
+				if head, total, err := readHead(target); err == nil {
+					a := domain.NewAttachment(domain.KindFile, globalPath, head, total)
+					if !a.Binary {
+						out = append(out, domain.RulesFile{Path: globalPath, Content: a.Content, TruncatedBytes: a.TruncatedBytes})
+					}
+				}
+			}
+		}
 	}
 	return out, nil
 }

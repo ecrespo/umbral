@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// rulesNames are the rules files REQ-CTX-001 names, in their precedence at equal depth.
-var rulesNames = []string{"AGENTS", "CLAUDE", "WARP", "CRUSH"}
+// rulesNames are the rules files REQ-CTX-001 and REQ-CTX-009 name, in their precedence at equal depth.
+var rulesNames = []string{"AGENTS", "CLAUDE", "GEMINI", "WARP", "CRUSH"}
 
 // RulesFile is one rules file found for a cwd.
 type RulesFile struct {
@@ -21,9 +21,9 @@ type RulesFile struct {
 }
 
 // RulesCandidates lists every path a rules file may have for a cwd, highest precedence
-// first (REQ-CTX-001): directories from the cwd up to root, the closest first, and within
-// each AGENTS → CLAUDE → WARP → CRUSH with each `.local.md` above its own file. A root that
-// is not the cwd or one of its ancestors searches the cwd alone.
+// first (REQ-CTX-001, REQ-CTX-009): directories from the cwd up to root, the closest first,
+// and within each AGENTS → CLAUDE → GEMINI → WARP → CRUSH with each `.local.md` above its
+// own file. A root that is not the cwd or one of its ancestors searches the cwd alone.
 func RulesCandidates(root, cwd string) []string {
 	root, cwd = filepath.Clean(root), filepath.Clean(cwd)
 	if !within(root, cwd) {
@@ -38,6 +38,16 @@ func RulesCandidates(root, cwd string) []string {
 			return out
 		}
 	}
+}
+
+// GlobalRulesPath returns the lowest-precedence user-global AGENTS.md path under configDir
+// (REQ-CTX-009), or "" when configDir is empty.
+func GlobalRulesPath(configDir string) string {
+	configDir = strings.TrimSpace(configDir)
+	if configDir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(configDir), "AGENTS.md")
 }
 
 // within reports whether path is root or lies below it.
