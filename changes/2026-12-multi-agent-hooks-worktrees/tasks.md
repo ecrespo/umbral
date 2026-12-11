@@ -101,7 +101,7 @@
 
 ## Phase 5 — Umbral Code & Umbral Desktop Interactive UIs, Examples & Spec Fold
 
-### [ ] T-AGH-12 · Umbral Code (`/agents`, `Alt+G`, `/hooks`, `/agent <name>`, `@agent:<name>`)
+### [x] 2026-12-11 T-AGH-12 · Umbral Code (`/agents`, `Alt+G`, `/hooks`, `/agent <name>`, `@agent:<name>`)
 - **What:** Add `AgentProfileClient` and `HookClient` daemon ports in `internal/tui/ports` & `adapters/daemon`, implement interactive `/agents` (`Alt+G`) and `/hooks` overlays in `internal/tui` (CRUD, provider/model/fallback & worktree selectors, SHA-256 trust confirmation, dry-run test), `/agent <name>` + `Tab` primary switching, `@agent:<name>` delegation, Command Palette entries, and subagent visibility in `/context`.
 - **REQ:** REQ-TUI-013, REQ-AGP-006
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/agents_manager.go`, `internal/tui/hooks_manager.go`, `internal/tui/context_view.go`, `internal/tui/palette.go`, `internal/tui/agents_hooks_test.go`

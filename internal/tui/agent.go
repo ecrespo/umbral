@@ -149,6 +149,13 @@ type agentPanel struct {
 	// sshTarget is the open Execution Target selector overlay (alt+h, REQ-TUI-008).
 	sshTarget       *sshTargetView
 	executionTarget string
+	// agentsMgr is the open Agents Manager overlay (/agents / alt+g, REQ-TUI-013).
+	agentsMgr *agentsManagerView
+	// hooksMgr is the open Hooks Manager overlay (/hooks, REQ-TUI-013).
+	hooksMgr *hooksManagerView
+	// activeProfile tracks the active primary agent profile for Tab cycling and header display.
+	activeProfile string
+	profilesCache []ports.AgentProfile
 	// workspaceContext holds persistent folders, files, and images attached to the focused workspace.
 	workspaceContext []ports.WorkspaceContextItem
 	// pendingAttachments holds per-message file, image, or block attachments queued via ctrl+a.
@@ -376,8 +383,21 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.sshTarget != nil {
 		return m.handleTargetSelectorKey(msg)
 	}
+	if a.agentsMgr != nil {
+		return m.handleAgentsManagerKey(msg)
+	}
+	if a.hooksMgr != nil {
+		return m.handleHooksManagerKey(msg)
+	}
 
 	switch key {
+	case keyAltG:
+		return m.openAgentsManagerView()
+	case keyTab:
+		if len(a.input) == 0 {
+			return m.cyclePrimaryAgentProfile()
+		}
+		return nil
 	case keyAltK, keyF1:
 		return m.openPaletteView()
 	case keyAltW:
@@ -606,6 +626,21 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openTargetSelectorView()
 	}
+	if text == "/agents" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openAgentsManagerView()
+	}
+	if text == "/hooks" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openHooksManagerView()
+	}
+	if text == "/agent" || strings.HasPrefix(text, "/agent ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.switchActiveAgentProfile(strings.TrimPrefix(text, "/agent"))
+	}
 	if text == "/record" || strings.HasPrefix(text, "/record ") {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -618,6 +653,7 @@ func (m *Model) sendInput() tea.Cmd {
 			m.status = "no active thread to compact"
 			return nil
 		}
+		text = expandAgentMention(text)
 		if a.running || a.queued != nil {
 			m.status = "a turn is running: wait for it before compacting"
 			return nil
@@ -636,6 +672,7 @@ func (m *Model) sendInput() tea.Cmd {
 			}
 		}
 	}
+	text = expandAgentMention(text)
 	if a.running || a.queued != nil {
 		m.status = "a turn is running: wait for it, or ctrl+c to stop it"
 		return nil
@@ -1501,6 +1538,10 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderContextUsageLines(width, room)
 	case a.sshTarget != nil:
 		body = m.renderTargetSelectorLines(width, room)
+	case a.agentsMgr != nil:
+		body = m.renderAgentsManagerLines(width, room)
+	case a.hooksMgr != nil:
+		body = m.renderHooksManagerLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:
