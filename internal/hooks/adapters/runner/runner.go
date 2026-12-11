@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 
@@ -127,12 +126,7 @@ func (e *Engine) redactPayload(p domain.Payload) domain.Payload {
 }
 
 func (e *Engine) runCommand(ctx context.Context, h domain.Hook, payload domain.Payload, stdinBytes []byte, start time.Time) (domain.ExecResult, error) {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/C", h.Command) //nolint:gosec // G204: trusted declarative hook command
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", h.Command) //nolint:gosec // G204: trusted declarative hook command
-	}
+	cmd := buildShellCommand(ctx, h.Command)
 	cwd := payload.WorktreePath
 	if strings.TrimSpace(cwd) == "" {
 		cwd = payload.Cwd

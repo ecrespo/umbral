@@ -78,7 +78,7 @@ func helperCommand(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
-	return fmt.Sprintf("%q -test.run=^TestHookHelperProcess$", exe)
+	return fmt.Sprintf(`"%s" -test.run=^TestHookHelperProcess$`, exe)
 }
 
 type fakePromptEval struct {
