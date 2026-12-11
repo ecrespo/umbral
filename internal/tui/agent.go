@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -154,9 +156,14 @@ type outgoing struct {
 
 // The messages the panel's commands send back.
 type (
-	threadCreatedMsg struct{ threadID string }
-	threadFailedMsg  struct{ err error }
-	sentMsg          struct{ err error }
+	threadCreatedMsg   struct{ threadID string }
+	threadFailedMsg    struct{ err error }
+	sentMsg            struct{ err error }
+	threadCompactedMsg struct {
+		threadID string
+		res      ports.CompactResult
+		err      error
+	}
 	// cancelledMsg is thread.cancel's answer; stopped is false when no turn was running.
 	cancelledMsg struct {
 		threadID string
@@ -565,6 +572,21 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.handleRecordSlashCommand(strings.TrimPrefix(text, "/record"))
+	}
+	if text == "/compact" || strings.HasPrefix(text, "/compact ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		if a.threadID == "" {
+			m.status = "no active thread to compact"
+			return nil
+		}
+		if a.running || a.queued != nil {
+			m.status = "a turn is running: wait for it before compacting"
+			return nil
+		}
+		focus := strings.TrimSpace(strings.TrimPrefix(text, "/compact"))
+		m.status = "compacting context…"
+		return m.compactThreadCmd(a.threadID, focus)
 	}
 	if rest, ok := strings.CutPrefix(text, "/skill "); ok {
 		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)
@@ -1126,6 +1148,47 @@ func (a *threadView) apply(ev ports.Event) {
 		}
 		a.turnTools, a.turnSkills = nil, nil
 		a.entries = append(a.entries, entry{kind: entryNote, text: "turn ended: " + ev.StopReason})
+
+	case ports.EventContextCompacted:
+		note := fmt.Sprintf("✦ context compacted: %d → %d tokens", ev.BeforeTokens, ev.AfterTokens)
+		if n := len(a.entries); n == 0 || a.entries[n-1].kind != entryNote || a.entries[n-1].text != note {
+			a.entries = append(a.entries, entry{kind: entryNote, text: note})
+		}
+	}
+}
+
+func (m *Model) compactThreadCmd(threadID, focus string) tea.Cmd {
+	compactor, ok := m.daemon.(ports.ThreadCompactor)
+	if !ok {
+		return func() tea.Msg {
+			return threadCompactedMsg{threadID: threadID, err: errors.New("daemon client does not support thread.compact")}
+		}
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		res, err := compactor.CompactThread(ctx, threadID, focus)
+		return threadCompactedMsg{threadID: threadID, res: res, err: err}
+	}
+}
+
+func (m *Model) threadCompacted(msg threadCompactedMsg) {
+	if msg.err != nil {
+		m.status = "compact failed: " + msg.err.Error()
+		m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: "compact failed: " + msg.err.Error()})
+		return
+	}
+	var note string
+	if msg.res.Compacted {
+		note = fmt.Sprintf("✦ context compacted: %d → %d tokens", msg.res.BeforeTokens, msg.res.AfterTokens)
+	} else {
+		note = fmt.Sprintf("✦ context already compact (< 4 messages, %d tokens)", msg.res.BeforeTokens)
+	}
+	m.status = note
+	if msg.threadID == m.agent.threadID {
+		if n := len(m.agent.entries); n == 0 || m.agent.entries[n-1].kind != entryNote || m.agent.entries[n-1].text != note {
+			m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: note})
+		}
 	}
 }
 

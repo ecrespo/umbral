@@ -376,3 +376,70 @@ func TestACancelDuringTheSummaryIsACancel_REQ_CTX_004(t *testing.T) {
 		t.Fatalf("a cancelled turn is not an overflow: %v", err)
 	}
 }
+
+func TestProactiveMicroPruneRunsBelowWindowLimit_REQ_HRN_004(t *testing.T) {
+	origSys := "STATIC SYSTEM"
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Text: "scan books"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "c1", Name: "run_command", Input: `{"command":"ls"}`}}},
+		{Role: llm.RoleTool, ToolCallID: "c1", ToolName: "run_command", Text: strings.Repeat("B", 15000)},
+		{Role: llm.RoleAssistant, Text: "listed"},
+		{Role: llm.RoleUser, Text: "step 2"},
+		{Role: llm.RoleAssistant, Text: "ok 2"},
+		{Role: llm.RoleUser, Text: "step 3"},
+		{Role: llm.RoleAssistant, Text: "ok 3"},
+		{Role: llm.RoleUser, Text: "step 4"},
+	}
+	rec := &recorder{summary: "should not be called"}
+	// Window is 64k (request ~5k fits comfortably), but ProactivePruneThreshold is 2000.
+	b := Budget{Window: 64000, Reserve: 8192, ProactivePruneThreshold: 2000}
+	out, compacted, err := CompactCacheSafe(t.Context(), llm.Request{System: origSys, Messages: msgs}, "", b, rec.summarize)
+	if err != nil {
+		t.Fatalf("CompactCacheSafe: %v", err)
+	}
+	if rec.calls != 0 {
+		t.Fatalf("proactive micro-prune must not call LLM summarizer, got %d calls", rec.calls)
+	}
+	if compacted == nil || compacted.AfterTokens >= compacted.BeforeTokens {
+		t.Fatalf("expected proactive micro-prune to shrink request: %+v", compacted)
+	}
+	if out.System != origSys {
+		t.Fatalf("req.System mutated: %q", out.System)
+	}
+	if !strings.Contains(out.Messages[2].Text, "[pruned ") {
+		t.Fatalf("expected stale tool output to be pruned, got len=%d", len(out.Messages[2].Text))
+	}
+}
+
+func TestCacheSafeCheckpointIsIdempotentAcrossSteps_REQ_HRN_004(t *testing.T) {
+	req := llm.Request{
+		System: "STATIC",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Text: "do work"},
+			{Role: llm.RoleAssistant, Text: "working"},
+		},
+	}
+	b := Budget{Window: 64000, Reserve: 8192}
+	first, _, err := CompactCacheSafe(t.Context(), req, "prior checkpoint", b, (&recorder{}).summarize)
+	if err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	// Passing first.Messages back into CompactCacheSafe must not duplicate the checkpoint message.
+	second, _, err := CompactCacheSafe(t.Context(), first, "prior checkpoint", b, (&recorder{}).summarize)
+	if err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	count := 0
+	for _, m := range second.Messages {
+		if strings.HasPrefix(m.Text, summaryHeader) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 checkpoint message, got %d: %+v", count, second.Messages)
+	}
+	stripped := StripSummaryCheckpoint(second.Messages)
+	if len(stripped) != 2 || stripped[0].Text != "do work" {
+		t.Fatalf("StripSummaryCheckpoint = %+v", stripped)
+	}
+}

@@ -230,6 +230,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelled(msg)
 		return m, nil
 
+	case threadCompactedMsg:
+		m.threadCompacted(msg)
+		return m, nil
+
 	case respondFailedMsg:
 		m.respondFailed(msg)
 		return m, nil

@@ -15,17 +15,18 @@ import (
 
 // The subcommands of `umb thread` (REQ-CLI-009, delta `2026-10-cli-thread-wait`).
 const (
-	threadCreate = "create"
-	threadSend   = "send"
-	threadWait   = "wait"
-	threadGet    = "get"
-	threadCancel = "cancel"
-	threadFork   = "fork"
+	threadCreate  = "create"
+	threadSend    = "send"
+	threadWait    = "wait"
+	threadGet     = "get"
+	threadCancel  = "cancel"
+	threadFork    = "fork"
+	threadCompact = "compact"
 )
 
 const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] | " +
 	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
-	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T]"
+	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT]"
 
 // defaultThreadWait is how long `send --wait` and `wait` wait when --timeout is not given. API
 // §8 allows 1 s to 1 h; a turn of a local model on a real task takes minutes.
@@ -55,6 +56,7 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 	until := fs.String("until", "", "wait: the states that end it, comma-separated: idle,done,blocked,stopped")
 	timeout := fs.Duration("timeout", defaultThreadWait, "send --wait and wait: how long to wait, 1s to 1h")
 	step := fs.Int("step", 0, "fork: 1-based assistant step cutoff (0 copies full history)")
+	focus := fs.String("focus", "", "compact: optional guidance on what the summary should preserve")
 	pos, rest, err := parseInterleaved(fs, args[1:])
 	if err != nil {
 		return exitFailure
@@ -128,6 +130,17 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		if *title != "" {
 			params[keyTitle] = *title
 		}
+	case threadCompact:
+		if len(pos) != 1 {
+			stderr.println("umb thread compact: expected one THREAD, e.g. umb thread compact thr_01K5… --focus \"keep remaining tasks\"")
+			return exitFailure
+		}
+		method, params["thread_id"] = "thread.compact", pos[0]
+		if strings.TrimSpace(*focus) != "" {
+			params["focus"] = strings.TrimSpace(*focus)
+		}
+		// Summarization calls a model, so allow more than the 10s control timeout.
+		callFor = 2 * time.Minute
 	default:
 		stderr.println(threadUsage)
 		return exitFailure
@@ -199,6 +212,14 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		printThread(stdout, result)
 	case threadCancel:
 		stdout.printf("cancelled %s\n", printable(pos[0]))
+	case threadCompact:
+		before, _ := result["before_tokens"].(float64)
+		after, _ := result["after_tokens"].(float64)
+		if compacted, _ := result["compacted"].(bool); compacted {
+			stdout.printf("compacted %s: %.0f -> %.0f tokens\n", printable(pos[0]), before, after)
+		} else {
+			stdout.printf("not compacted %s: fewer than 4 messages since last checkpoint (%.0f tokens)\n", printable(pos[0]), before)
+		}
 	}
 	return exitOK
 }

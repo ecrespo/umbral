@@ -1403,18 +1403,27 @@ runtime (T-F1-13).
   content are unaffected. "Not a
   repository", or no git, means no section; any other failure — a timeout, a `safe.directory`
   refusal — is a section saying the state could not be read, and why.
-- **Budget and compaction** (REQ-CTX-004, T-F1-12, `domain/budget.go`; delta
-  `2026-09-context-budget`): no model's tokenizer is loaded — a BPE table costs tens of MiB of the
+- **Budget and compaction** (REQ-CTX-004, REQ-HRN-004, T-F1-12, `domain/budget.go`; deltas
+  `2026-09-context-budget`, `2026-12-proactive-context-compaction`): no model's tokenizer is loaded — a BPE table costs tens of MiB of the
   daemon and covers one family — so everything sent is estimated at a token per three bytes of
   UTF-8, rounded up, plus four a message. That over-counts English and code and matches CJK, so the
   error compacts early rather than overflow; the router's looser four-characters filter (DD-004)
   then passes whatever was compacted to fit. The reserve is the call's `max_output_tokens`, or a
-  quarter of the window up to 8192, never over half of it; the window is the smallest known among
-  the thread's candidates. Over the window minus the reserve, the oldest messages are summarized
-  by the `fast` class and the newest that fit are kept, starting with the user's latest request
+  quarter of the window up to 8192, never over half of it. To prevent large-window models (e.g. 1M
+  context) or unknown-window models (`window == 0`) from burning a thread's token budget before
+  compacting, the runtime computes an effective compaction window bounded by `[agents]
+  compact_threshold_tokens` (when set) or a budget-aware soft cap `clamp(budget_tokens / 6, 24000,
+  64000)`, taking `min(modelWindow, soft)` when `modelWindow > 0`. In cache-safe mode
+  (`CompactCacheSafe`), stale tool outputs over 2 KiB outside the last 6 messages are micro-pruned
+  proactively once estimated history exceeds `min(16000, available/2)` with zero LLM calls and an
+  immutable `req.System`. Over the effective window minus the reserve, the oldest messages are
+  summarized by the `fast` class — falling back to the thread's own model when `fast` is
+  unavailable — and the newest that fit are kept, starting with the user's latest request
   (kept verbatim mid-turn) and never with a tool result apart from its call. The summary, at most
-  a fifth of the budget, rides in the system prompt under a header; it is persisted as a
-  `system_note`, and a later compaction replaces it by summarizing it again. What must stay not
+  a fifth of the budget, is persisted as a `system_note` checkpoint (and rides as a leading user
+  checkpoint message in cache-safe mode, or in the system prompt under a header in legacy mode),
+  and a later compaction replaces it by summarizing it again. Users may also trigger compaction on
+  demand on an idle thread via `thread.compact` (API §5.58). What must stay not
   fitting, or a summary that cannot be made, is `ErrContextOverflow`, with no request sent.
 - **Redaction** is not the context module's: the router redacts everything once before the first
   candidate (DD-004), attachments included.

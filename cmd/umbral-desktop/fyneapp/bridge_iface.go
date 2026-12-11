@@ -26,6 +26,7 @@ type BridgeClient interface {
 	SetThreadMode(threadID, mode string) error
 	SetThreadBudget(threadID string, budgetTokens int64) error
 	ForkThread(threadID string) (string, error)
+	CompactThread(threadID, focus string) (desktop.CompactResultView, error)
 	Skills() ([]desktop.SkillView, error)
 	InspectSkill(path string) (desktop.SkillManifestView, error)
 	InstallSkill(path, expectedSHA256 string, replace bool) error

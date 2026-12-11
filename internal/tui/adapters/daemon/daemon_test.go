@@ -163,6 +163,11 @@ func TestToEventMapsTheAgentsNotifications_REQ_TUI_001(t *testing.T) {
 	if !ok || ev.Kind != ports.EventTurnFinished || ev.ThreadID != "thr_x" || ev.StopReason != "end_turn" {
 		t.Fatalf("thread.turn_finished = %+v %v", ev, ok)
 	}
+	ev, ok = toEvent(client.Notification{Method: "context.compacted", Params: json.RawMessage(
+		`{"thread_id":"thr_x","before_tokens":42000,"after_tokens":1800}`)})
+	if !ok || ev.Kind != ports.EventContextCompacted || ev.ThreadID != "thr_x" || ev.BeforeTokens != 42000 || ev.AfterTokens != 1800 {
+		t.Fatalf("context.compacted = %+v %v", ev, ok)
+	}
 	// A closed block says where its command ran: the panel's thread starts there.
 	ev, ok = toEvent(client.Notification{Method: "block.closed", Params: json.RawMessage(
 		`{"id":"blk_x","session_id":"ses_x","command":"ls","cwd":"/work/scratch","state":"closed"}`)})

@@ -170,6 +170,26 @@ type ForkThreads interface {
 	Fork(ctx context.Context, p ForkParams) (domain.Thread, error)
 }
 
+// CompactParams configures on-demand cache-safe compaction (`thread.compact`, API §5.58).
+type CompactParams struct {
+	ThreadID string
+	// Focus is optional user guidance highlighting what the summary should preserve.
+	Focus string
+}
+
+// CompactResult is `thread.compact`'s answer.
+type CompactResult struct {
+	BeforeTokens   int64
+	AfterTokens    int64
+	Compacted      bool
+	SummaryPreview string
+}
+
+// CompactThreads is optionally implemented by Threads to serve `thread.compact` (API §5.58).
+type CompactThreads interface {
+	Compact(ctx context.Context, p CompactParams) (CompactResult, error)
+}
+
 // Threads is the module's inbound port, which internal/api serves as thread.*.
 type Threads interface {
 	Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error)

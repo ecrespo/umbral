@@ -67,6 +67,10 @@ type Budget struct {
 	Reserve int64
 	// SummaryInputTokens bounds the transcript handed to the summarizing model; 0 is no bound.
 	SummaryInputTokens int64
+	// ProactivePruneThreshold, when positive, triggers zero-cost micro-pruning of stale large
+	// tool outputs in CompactCacheSafe once estimated tokens exceed this threshold, even while
+	// the full request still fits under Available() (REQ-HRN-004).
+	ProactivePruneThreshold int64
 }
 
 // NewBudget is a model's budget: the reserve is the call's max output tokens when it sets
@@ -208,7 +212,8 @@ func withSummary(req llm.Request, summary string) llm.Request {
 }
 
 // withSummaryCheckpoint places summary in a leading user checkpoint message rather than
-// mutating req.System so KV prompt caches stay hot across steps (REQ-HRN-004).
+// mutating req.System so KV prompt caches stay hot across steps (REQ-HRN-004). It is
+// idempotent: if Messages[0] is already a summary checkpoint, it replaces it in place.
 func withSummaryCheckpoint(req llm.Request, summary string) llm.Request {
 	if summary == "" {
 		return req
@@ -217,11 +222,30 @@ func withSummaryCheckpoint(req llm.Request, summary string) llm.Request {
 		Role: llm.RoleUser,
 		Text: summaryHeader + summary,
 	}
-	msgs := make([]llm.Message, 0, len(req.Messages)+1)
+	base := StripSummaryCheckpoint(req.Messages)
+	msgs := make([]llm.Message, 0, len(base)+1)
 	msgs = append(msgs, checkpoint)
-	msgs = append(msgs, req.Messages...)
+	msgs = append(msgs, base...)
 	req.Messages = msgs
 	return req
+}
+
+// StripSummaryCheckpoint removes any leading synthetic compaction checkpoint message from msgs
+// so callers can persist or reuse raw conversation history without duplicating checkpoints.
+func StripSummaryCheckpoint(msgs []llm.Message) []llm.Message {
+	if len(msgs) > 0 && msgs[0].Role == llm.RoleUser && strings.HasPrefix(msgs[0].Text, summaryHeader) {
+		return msgs[1:]
+	}
+	return msgs
+}
+
+// SummaryHeader returns the canonical heading prefix used for checkpoint messages.
+func SummaryHeader() string { return summaryHeader }
+
+// SummaryInput builds the bounded transcript handed to the summarizing model, folding in any
+// previous summary and capping the total at limit tokens when limit > 0.
+func SummaryInput(msgs []llm.Message, previous string, limit int64) string {
+	return summaryInput(msgs, previous, limit)
 }
 
 // MicroPruneToolOutputs shrinks stale large tool results (all except the most recent
@@ -249,12 +273,29 @@ func MicroPruneToolOutputs(msgs []llm.Message, maxBytes, keepRecent int) ([]llm.
 //  2. Keeps req.System completely immutable (injecting any checkpoint summary as a leading
 //     user checkpoint message instead of mutating the system prompt).
 func CompactCacheSafe(ctx context.Context, req llm.Request, summary string, b Budget, summarize Summarize) (llm.Request, *Compacted, error) {
+	req.Messages = StripSummaryCheckpoint(req.Messages)
 	if b.Window <= 0 {
 		return withSummaryCheckpoint(req, summary), nil, nil
 	}
 	baseReq := withSummaryCheckpoint(req, summary)
 	before := EstimateRequest(baseReq)
 	if before <= b.Available() {
+		if b.ProactivePruneThreshold > 0 && before > b.ProactivePruneThreshold {
+			prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 2048, 6)
+			if prunedCount > 0 {
+				candidate := req
+				candidate.Messages = prunedMsgs
+				candidateWithSummary := withSummaryCheckpoint(candidate, summary)
+				if after := EstimateRequest(candidateWithSummary); after < before {
+					return candidateWithSummary, &Compacted{
+						BeforeTokens: before,
+						AfterTokens:  after,
+						Summarized:   0,
+						Summary:      summary,
+					}, nil
+				}
+			}
+		}
 		return baseReq, nil, nil
 	}
 

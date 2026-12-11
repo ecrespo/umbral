@@ -226,7 +226,47 @@ func threadMethods() map[string]method {
 		"thread.hand_back": {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
 		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
 		"thread.fork":      {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
+		"thread.compact":   {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
 	}
+}
+
+type compactThreadParams struct {
+	ThreadID string `json:"thread_id"`
+	Focus    string `json:"focus,omitempty" api:"optional"`
+}
+
+type compactThreadResult struct {
+	BeforeTokens   int64  `json:"before_tokens"`
+	AfterTokens    int64  `json:"after_tokens"`
+	Compacted      bool   `json:"compacted"`
+	SummaryPreview string `json:"summary_preview,omitempty"`
+}
+
+func handleThreadCompact(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.compact", ErrNotImplemented)
+	}
+	ct, ok := c.server.cfg.Threads.(agentsports.CompactThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.compact", ErrNotImplemented)
+	}
+	var p compactThreadParams
+	if err := decode(raw, &p, "thread.compact"); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(p.ThreadID) == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	res, err := ct.Compact(ctx, agentsports.CompactParams{ThreadID: p.ThreadID, Focus: p.Focus})
+	if err != nil {
+		return nil, err
+	}
+	return compactThreadResult{
+		BeforeTokens:   res.BeforeTokens,
+		AfterTokens:    res.AfterTokens,
+		Compacted:      res.Compacted,
+		SummaryPreview: res.SummaryPreview,
+	}, nil
 }
 
 type forkThreadParams struct {

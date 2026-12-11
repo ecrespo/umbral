@@ -311,6 +311,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			tv.HandleToolCall(params)
 		case "thread.plan_updated":
 			tv.HandlePlanUpdated(params)
+		case "context.compacted":
+			tv.HandleContextCompacted(params)
 		case "thread.turn_finished":
 			tv.HandleTurnFinished(params)
 			if tv.ActiveThreadID() == "" {

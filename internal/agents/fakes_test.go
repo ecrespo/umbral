@@ -452,6 +452,8 @@ type scripted struct {
 	local bool
 	// unavailable makes Available report no candidate.
 	unavailable bool
+	// fastUnavailable makes class "fast" unavailable so summarizer fallback is exercised.
+	fastUnavailable bool
 	// spans is the span each call's context carried.
 	spans []string
 }
@@ -501,6 +503,9 @@ func callTool(name, input string) []llm.Event {
 func (m *scripted) Stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[llm.Event, error], error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fastUnavailable && call.Class == summaryClass && call.Model == "" {
+		return nil, fmt.Errorf("%w: no fast model configured", llm.ErrNoCandidate)
+	}
 	m.calls = append(m.calls, call)
 	m.spans = append(m.spans, spanOf(ctx))
 	if len(m.scripts) == 0 {
@@ -548,7 +553,15 @@ func (m *scripted) Stream(ctx context.Context, call ports.ModelCall) (iter.Seq2[
 
 func (m *scripted) Window(context.Context, string, string) int64 { return m.window }
 
-func (m *scripted) Available(context.Context, string, string) bool { return !m.unavailable }
+func (m *scripted) Available(_ context.Context, class, model string) bool {
+	if m.unavailable {
+		return false
+	}
+	if m.fastUnavailable && class == summaryClass && model == "" {
+		return false
+	}
+	return true
+}
 
 func (m *scripted) Local(context.Context, string, string) bool { return m.local }
 
