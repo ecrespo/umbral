@@ -108,7 +108,7 @@
 - **Depends on:** T-AGH-10
 - **Done:** `TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013` passes under `-race`.
 
-### [ ] T-AGH-13 · Umbral Desktop `Agents` & `Hooks` management views + Bridge methods
+### [x] 2026-12-11 T-AGH-13 · Umbral Desktop `Agents` & `Hooks` management views + Bridge methods
 - **What:** Add typed `AgentProfile*` and `Hook*` methods to `internal/desktop`, build Fyne `AgentsView` and `HooksView` in `cmd/umbral-desktop/fyneapp` (CRUD forms, per-agent Provider/Model/Fallback/LocalOnly/Worktree controls, SHA-256 trust approval cards for held repo hooks, dry-run hook tester, jump-to-worktree diff/merge), and wire into Command Palette & `/agents` / `/hooks`.
 - **REQ:** REQ-DSK-017, REQ-AGP-006
 - **Files:** `internal/desktop/agents_hooks.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/agents_manager.go`, `cmd/umbral-desktop/fyneapp/hooks_manager.go`, `cmd/umbral-desktop/fyneapp/agents_hooks_test.go`, `cmd/umbral-desktop/fyneapp/app.go`

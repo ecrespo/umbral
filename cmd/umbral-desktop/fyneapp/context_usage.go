@@ -56,7 +56,19 @@ func (v *ThreadsView) showContextUsageModal(win fyne.Window, threadID string, in
 
 	var rebuild func(data desktop.ContextUsageView)
 	rebuild = func(data desktop.ContextUsageView) {
-		body := BuildContextUsageContent(
+		v.mu.RLock()
+		jumpFn := v.onJumpWorktree
+		v.mu.RUnlock()
+		var jumpCb func(string)
+		if jumpFn != nil {
+			jumpCb = func(wtID string) {
+				if d != nil {
+					d.Hide()
+				}
+				jumpFn(wtID)
+			}
+		}
+		body := BuildContextUsageContentWithActions(
 			data,
 			func() {
 				if _, err := v.CompactActiveThread(""); err == nil {
@@ -70,6 +82,7 @@ func (v *ThreadsView) showContextUsageModal(win fyne.Window, threadID string, in
 					fyne.Do(func() { rebuild(fresh) })
 				}
 			},
+			jumpCb,
 		)
 		holder.Objects = []fyne.CanvasObject{body}
 		holder.Refresh()
@@ -88,6 +101,12 @@ func (v *ThreadsView) showContextUsageModal(win fyne.Window, threadID string, in
 // breakdown on the right, and scrollable loaded skill, rules, and workspace file lists below
 // (DD-037, REQ-CTX-008).
 func BuildContextUsageContent(data desktop.ContextUsageView, onCompact, onRefresh func()) fyne.CanvasObject {
+	return BuildContextUsageContentWithActions(data, onCompact, onRefresh, nil)
+}
+
+// BuildContextUsageContentWithActions extends BuildContextUsageContent with an optional
+// worktree jump callback for delegated subagents (REQ-AGP-006, REQ-DSK-017).
+func BuildContextUsageContentWithActions(data desktop.ContextUsageView, onCompact, onRefresh func(), onJumpWorktree func(worktreeID string)) fyne.CanvasObject {
 	grid := newContextDotGrid(data.Categories, data.WindowTokens, contextGridRows, contextGridCols)
 
 	model := SanitizeLine(data.Model, 80)
@@ -114,8 +133,12 @@ func BuildContextUsageContent(data desktop.ContextUsageView, onCompact, onRefres
 	overrideLbl.Wrapping = fyne.TextWrapWord
 
 	catHdr := widget.NewLabelWithStyle("Token usage by category", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	catRows := make([]fyne.CanvasObject, 0, len(data.Categories)+4)
-	catRows = append(catRows, modelLbl, acLbl, overrideLbl, catHdr)
+	catRows := make([]fyne.CanvasObject, 0, len(data.Categories)+5)
+	catRows = append(catRows, modelLbl)
+	if data.AgentProfile != "" {
+		catRows = append(catRows, widget.NewLabel("Agent profile: "+SanitizeLine(data.AgentProfile, 60)))
+	}
+	catRows = append(catRows, acLbl, overrideLbl, catHdr)
 	for _, cat := range data.Categories {
 		catRows = append(catRows, newContextLegendRow(cat))
 	}
@@ -157,6 +180,30 @@ func BuildContextUsageContent(data desktop.ContextUsageView, onCompact, onRefres
 			lbl := widget.NewLabel(fmt.Sprintf("└ %s%s: %s tokens", SanitizeLine(f.Path, 140), tag, formatTokenCount(f.Tokens)))
 			lbl.Wrapping = fyne.TextWrapWord
 			fileObjs = append(fileObjs, lbl)
+		}
+	}
+	if len(data.Subagents) > 0 {
+		fileObjs = append(fileObjs, widget.NewLabelWithStyle("Subagents · delegated (REQ-AGP-006)", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		for _, s := range data.Subagents {
+			sub := s
+			modelStr := SanitizeLine(sub.Model, 60)
+			if modelStr == "" {
+				modelStr = "default"
+			}
+			summary := fmt.Sprintf("└ %s (%s) · %s · %s tokens",
+				SanitizeLine(sub.AgentProfile, 40), SanitizeLine(sub.State, 20), modelStr, formatTokenCount(sub.TokensUsed))
+			if sub.WorktreeID != "" {
+				summary += " · wt:" + SanitizeLine(sub.WorktreeID, 32)
+			}
+			lbl := widget.NewLabel(summary)
+			lbl.Wrapping = fyne.TextWrapWord
+			if sub.WorktreeID != "" && onJumpWorktree != nil {
+				wtID := sub.WorktreeID
+				jumpBtn := widget.NewButton("Inspect Worktree", func() { onJumpWorktree(wtID) })
+				fileObjs = append(fileObjs, container.NewBorder(nil, nil, nil, jumpBtn, lbl))
+			} else {
+				fileObjs = append(fileObjs, lbl)
+			}
 		}
 	}
 	if len(fileObjs) == 0 {

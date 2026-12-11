@@ -200,9 +200,23 @@ type ContextFileEntryView struct {
 	TruncatedBytes int64  `json:"truncated_bytes,omitempty"`
 }
 
-// ContextUsageView is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008).
+// ContextSubagentView summarizes one delegated child subagent thread in `thread.context` (REQ-AGP-006).
+type ContextSubagentView struct {
+	ThreadID     string `json:"thread_id"`
+	Title        string `json:"title,omitempty"`
+	AgentProfile string `json:"agent_profile"`
+	Model        string `json:"model,omitempty"`
+	ModelClass   string `json:"model_class,omitempty"`
+	WorktreeID   string `json:"worktree_id,omitempty"`
+	State        string `json:"state"`
+	TokensUsed   int64  `json:"tokens_used"`
+	CostMicroUSD int64  `json:"cost_micro_usd,omitempty"`
+}
+
+// ContextUsageView is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008, REQ-AGP-006).
 type ContextUsageView struct {
 	ThreadID              string                 `json:"thread_id"`
+	AgentProfile          string                 `json:"agent_profile,omitempty"`
 	Model                 string                 `json:"model"`
 	ModelClass            string                 `json:"model_class"`
 	WindowTokens          int64                  `json:"window_tokens"`
@@ -219,6 +233,7 @@ type ContextUsageView struct {
 	SkillFiles            []ContextFileEntryView `json:"skill_files"`
 	SystemFiles           []ContextFileEntryView `json:"system_files"`
 	WorkspaceFiles        []ContextFileEntryView `json:"workspace_files"`
+	Subagents             []ContextSubagentView  `json:"subagents,omitempty"`
 }
 
 // ThreadContext reads a live, read-only token breakdown of a thread's context window
@@ -230,6 +245,7 @@ func (b *Bridge) ThreadContext(threadID string) (ContextUsageView, error) {
 	if err := b.current().Call(ctx, "thread.context", map[string]any{paramThreadID: threadID}, &out); err != nil {
 		return ContextUsageView{}, err
 	}
+	out.AgentProfile = printable(out.AgentProfile)
 	out.Model = printable(out.Model)
 	out.ModelClass = printable(out.ModelClass)
 	for i := range out.Categories {
@@ -238,6 +254,14 @@ func (b *Bridge) ThreadContext(threadID string) (ContextUsageView, error) {
 	sanitizeContextFiles(out.SkillFiles)
 	sanitizeContextFiles(out.SystemFiles)
 	sanitizeContextFiles(out.WorkspaceFiles)
+	for i := range out.Subagents {
+		out.Subagents[i].Title = printable(out.Subagents[i].Title)
+		out.Subagents[i].AgentProfile = printable(out.Subagents[i].AgentProfile)
+		out.Subagents[i].Model = printable(out.Subagents[i].Model)
+		out.Subagents[i].ModelClass = printable(out.Subagents[i].ModelClass)
+		out.Subagents[i].WorktreeID = printable(out.Subagents[i].WorktreeID)
+		out.Subagents[i].State = printable(out.Subagents[i].State)
+	}
 	return out, nil
 }
 
