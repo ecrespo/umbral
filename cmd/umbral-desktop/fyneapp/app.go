@@ -2,6 +2,7 @@ package fyneapp
 
 import (
 	"fmt"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -86,6 +87,7 @@ type Shell struct {
 	centerRight    *container.Split
 	sidebarBody    *fyne.Container
 	sidebarOffset  float64
+	leftRail       *LeftRailView
 	palette        *CommandPalette
 	termSearch     *TerminalSearchBar
 	root           fyne.CanvasObject
@@ -139,6 +141,9 @@ func (s *Shell) CommandPalette() *CommandPalette { return s.palette }
 // TerminalSearchBar returns the desktop scrollback search & OSC 133 block strip (REQ-DSK-013).
 func (s *Shell) TerminalSearchBar() *TerminalSearchBar { return s.termSearch }
 
+// LeftRail returns the `Workspaces | Activity` left rail controller (REQ-DSK-015).
+func (s *Shell) LeftRail() *LeftRailView { return s.leftRail }
+
 // OpenCommandPalette builds fresh entries from live workspaces, tabs, panes, threads, and
 // built-in actions and displays the Command Palette overlay (REQ-DSK-012).
 func (s *Shell) OpenCommandPalette() {
@@ -153,7 +158,7 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 	var items []PaletteItem
 	items = append(items,
 		PaletteItem{
-			ID: "action.sidebar", Category: "View", Title: "Toggle Workspace Sidebar", Shortcut: "Ctrl+B",
+			ID: "action.sidebar", Category: catView, Title: "Toggle Workspace Sidebar", Shortcut: "Ctrl+B",
 			Run: func() { _ = s.ToggleSidebar() },
 		},
 		PaletteItem{
@@ -191,6 +196,26 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 		PaletteItem{
 			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
 			Run: func() { _ = s.ToggleRecording() },
+		},
+		PaletteItem{
+			ID: "action.activity", Category: catView, Title: "Switch Left Rail: Activity Mode",
+			Run: func() {
+				if s.leftRail != nil {
+					s.leftRail.SetMode(railModeActivity)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.workspaces", Category: catView, Title: "Switch Left Rail: Workspaces Tree",
+			Run: func() {
+				if s.leftRail != nil {
+					s.leftRail.SetMode(railModeWorkspaces)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.inspector", Category: catTerminal, Title: "Terminal & Protocol Inspector", Shortcut: "Ctrl+Shift+I",
+			Run: func() { s.ShowTerminalInspector() },
 		},
 		PaletteItem{
 			ID: "action.about", Category: "Help", Title: "About Umbral",
@@ -581,6 +606,32 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	bv.SetOnSendToAgent(sendBlockToAgent)
 	ws.SetWindow(w)
 	ws.SetThreadRunningChecker(tv.IsThreadRunning)
+	ws.SetSSHHostProvider(func() string {
+		target := tv.ExecutionTarget()
+		if host, ok := strings.CutPrefix(target, "ssh:"); ok {
+			return host
+		}
+		return ""
+	})
+
+	leftRail := NewLeftRailView(
+		ws,
+		tv,
+		func(threadID string) {
+			if sideTabs != nil && threadsTab != nil {
+				sideTabs.Select(threadsTab)
+			}
+			_ = tv.OpenThread(threadID)
+		},
+		func(tabID, paneID string) {
+			if tabID != "" {
+				ws.FocusTab(tabID)
+			}
+			if paneID != "" {
+				ws.FocusPane(paneID)
+			}
+		},
+	)
 
 	termSearch := NewTerminalSearchBar(
 		bridge,
@@ -595,7 +646,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	centerRight := container.NewHSplit(centerPaneArea, sideTabs)
 	centerRight.SetOffset(0.72)
 
-	mainSplit := container.NewHSplit(ws.TreeObject(), centerRight)
+	mainSplit := container.NewHSplit(leftRail.Object(), centerRight)
 	mainSplit.SetOffset(0.16)
 
 	sidebarBody := container.NewStack(mainSplit)
@@ -627,6 +678,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.centerRight = centerRight
 	s.sidebarBody = sidebarBody
 	s.sidebarOffset = 0.16
+	s.leftRail = leftRail
 	s.palette = NewCommandPalette()
 	s.termSearch = termSearch
 	s.root = root
@@ -674,6 +726,43 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			}
 		},
 	)
+	// REQ-DSK-016: Read-only Terminal & Protocol Inspector modal (Ctrl+Shift+I).
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyI, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { s.ShowTerminalInspector() },
+	)
+	// REQ-DSK-016: Window Drag & Drop (local files/folders/images -> composer or local terminal).
+	w.SetOnDropped(func(pos fyne.Position, uris []fyne.URI) {
+		paths := make([]string, 0, len(uris))
+		for _, u := range uris {
+			if u != nil && u.Path() != "" {
+				paths = append(paths, u.Path())
+			}
+		}
+		target := dropTargetComposer
+		winW := w.Canvas().Size().Width
+		if winW > 0 && pos.X < winW*0.65 {
+			target = dropTargetTerminal
+		}
+		sshHost := ""
+		if h, ok := strings.CutPrefix(tv.ExecutionTarget(), "ssh:"); ok {
+			sshHost = h
+		}
+		_, _, err := HandleDroppedPaths(paths, target, ws, tv, sshHost, func(folderPath string, decide func(approveWrite bool)) {
+			d := dialog.NewConfirm(
+				s.i18n.T("context.approve_title"),
+				fmt.Sprintf(s.i18n.T("context.approve_body"), folderPath),
+				decide,
+				w,
+			)
+			d.SetConfirmText(s.i18n.T("context.allow_write"))
+			d.SetDismissText(s.i18n.T("context.keep_readonly"))
+			d.Show()
+		})
+		if err != nil && s.status != nil {
+			s.status.ShowError(err)
+		}
+	})
 
 	s.applySidebarLayout()
 	s.applyLabels()

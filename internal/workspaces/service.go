@@ -101,14 +101,19 @@ type liveProgressReader interface {
 	LiveProgress(sessionID string) (string, int, bool)
 }
 
+type livePortsReader interface {
+	LiveListeningPorts(sessionID string) []int
+}
+
 // label fills a pane's DetectedAgent from what detection last found in its live session,
-// refreshes CWD from the live shell process when supported (DD-024), and attaches any
-// active OSC 9;4 progress snapshot (DD-035). All three are runtime observations, never
-// written over a stored layout, so every pane the service answers passes through here.
+// refreshes CWD from the live shell process when supported (DD-024), attaches any active
+// OSC 9;4 progress snapshot (DD-035), and attaches local listening TCP ports (DD-036).
+// All are runtime observations, never written over a stored layout.
 func (s *Service) label(p domain.Pane) domain.Pane {
 	p.DetectedAgent = nil
 	p.ProgressState = ""
 	p.ProgressPercent = 0
+	p.ListeningPorts = nil
 	if p.SessionID == "" || p.ClosedAt != nil {
 		return p
 	}
@@ -126,6 +131,11 @@ func (s *Service) label(p domain.Pane) domain.Pane {
 		if st, pct, ok := reader.LiveProgress(p.SessionID); ok {
 			p.ProgressState = st
 			p.ProgressPercent = pct
+		}
+	}
+	if reader, ok := s.terminals.(livePortsReader); ok {
+		if ports := reader.LiveListeningPorts(p.SessionID); len(ports) > 0 {
+			p.ListeningPorts = ports
 		}
 	}
 	return p

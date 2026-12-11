@@ -34,7 +34,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+t":
 		return m, tea.Batch(m.dismissWelcome(), m.openTabCmd())
 
-	case "ctrl+n":
+	case keyCtrlN:
 		if len(m.tabs) > 0 {
 			m.current = (m.current + 1) % len(m.tabs)
 			return m, m.loadBlocksForFocus()
@@ -59,7 +59,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
-	case "ctrl+p", "ctrl+shift+up":
+	case keyCtrlP, "ctrl+shift+up":
 		return m, m.jumpBlock(-1)
 
 	case "ctrl+g", "ctrl+shift+down":
@@ -105,6 +105,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyAltK, keyF1:
 		if !m.agent.mode {
 			return m, m.openAgentOverlay(m.openPaletteView)
+		}
+
+	case keyAltW:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openActivityView)
 		}
 
 	case keyAltF:

@@ -499,6 +499,72 @@ func (s *Service) LiveProgress(id string) (string, int, bool) {
 	return string(p.State), p.Percent, true
 }
 
+// LiveListeningPorts returns up to 16 sorted local TCP ports currently listened on by the
+// PTY process tree of session id (REQ-RMT-010, DD-036).
+func (s *Service) LiveListeningPorts(id string) []int {
+	pid, ok := s.ShellPID(id)
+	if !ok {
+		return nil
+	}
+	return listeningTCPPortsForSession(pid)
+}
+
+// StartPortWatcher periodically inspects live local PTY sessions for listening TCP port
+// changes and invokes onChange for any session whose sorted port list changed (REQ-RMT-010).
+func (s *Service) StartPortWatcher(ctx context.Context, interval time.Duration, onChange func(ctx context.Context, sessionID string)) {
+	if onChange == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = 3 * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		last := make(map[string][]int)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.mu.RLock()
+				ids := make([]string, 0, len(s.live))
+				for id := range s.live {
+					ids = append(ids, id)
+				}
+				s.mu.RUnlock()
+
+				active := make(map[string]struct{}, len(ids))
+				for _, id := range ids {
+					active[id] = struct{}{}
+					cur := s.LiveListeningPorts(id)
+					if !equalIntSlices(last[id], cur) {
+						last[id] = cur
+						onChange(ctx, id)
+					}
+				}
+				for id := range last {
+					if _, ok := active[id]; !ok {
+						delete(last, id)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func equalIntSlices(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API
 // refuses a client running inside one what an agent may not ask for its own work (REQ-ORC-004).
 //

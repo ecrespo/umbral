@@ -72,8 +72,11 @@ type Pane struct {
 	// (REQ-INT-008, DD-035). Omitted when inactive.
 	ProgressState   string `json:"progress_state,omitempty"`
 	ProgressPercent *int   `json:"progress_percent,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
-	ClosedAt        *int64 `json:"closed_at"`
+	// ListeningPorts lists up to 16 sorted local TCP ports owned by the pane's live PTY tree
+	// (REQ-RMT-010, DD-036). Omitted when empty.
+	ListeningPorts []int  `json:"listening_ports,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
+	ClosedAt       *int64 `json:"closed_at"`
 }
 
 func toWireWorkspace(w wsdomain.Workspace) Workspace {
@@ -183,6 +186,7 @@ func toWirePane(p wsdomain.Pane) Pane {
 		DetectedAgent:   toWireDetectedAgent(p.DetectedAgent),
 		ProgressState:   progressState,
 		ProgressPercent: progressPct,
+		ListeningPorts:  p.ListeningPorts,
 		CreatedAt:       p.CreatedAt.UnixMilli(), ClosedAt: millisPtr(p.ClosedAt),
 	}
 }

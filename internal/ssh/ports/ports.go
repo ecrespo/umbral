@@ -3,6 +3,7 @@ package ports
 
 import (
 	"context"
+	"net"
 	"time"
 
 	"github.com/ecrespo/umbral/internal/bus"
@@ -49,6 +50,7 @@ type Client interface {
 	ReadFile(ctx context.Context, host domain.Host, path string, maxBytes int64) ([]byte, bool, error)
 	WriteFile(ctx context.Context, host domain.Host, path string, data []byte) error
 	ListDir(ctx context.Context, host domain.Host, path string, maxEntries int) ([]DirEntry, error)
+	DialTCP(ctx context.Context, host domain.Host, addr string) (net.Conn, error)
 	Connected(name string) bool
 	CloseHost(name string)
 	Close() error
@@ -74,6 +76,22 @@ type HostStateChanged struct {
 // EventKind implements bus.Event.
 func (HostStateChanged) EventKind() bus.Kind { return KindHostStateChanged }
 
+// KindForwardChanged is the bus.Kind for ssh.forward_changed notifications (API §6, REQ-RMT-011).
+const KindForwardChanged bus.Kind = "ssh.forward_changed"
+
+// ForwardChanged is published whenever a localhost SSH TCP port forward starts, closes, or is removed.
+type ForwardChanged struct {
+	ID         string
+	Host       string
+	LocalAddr  string
+	RemoteHost string
+	RemotePort int
+	State      string
+}
+
+// EventKind implements bus.Event.
+func (ForwardChanged) EventKind() bus.Kind { return KindForwardChanged }
+
 // Service is the inbound port of the direct SSH module used by internal/api and internal/sessions.
 type Service interface {
 	List(ctx context.Context) ([]domain.Host, error)
@@ -84,5 +102,8 @@ type Service interface {
 	TrustFingerprint(ctx context.Context, name, fingerprint string) (domain.Host, error)
 	Get(ctx context.Context, name string) (domain.Host, error)
 	OpenPTY(ctx context.Context, target domain.ExecutionTarget, cols, rows uint16, env map[string]string) (sessports.PTY, error)
+	ForwardList(ctx context.Context, host string) ([]domain.Forward, error)
+	ForwardAdd(ctx context.Context, params domain.ForwardParams) (domain.Forward, error)
+	ForwardRemove(ctx context.Context, id string) (bool, error)
 	Close() error
 }

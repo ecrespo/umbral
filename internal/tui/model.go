@@ -458,7 +458,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil || m.agent.activity != nil {
 			return nil
 		}
 		agentX := rightX + 1

@@ -92,6 +92,65 @@ type sshHostStateChangedPayload struct {
 	LastError   string `json:"last_error,omitempty"`
 }
 
+// SSHForward is the wire shape of one localhost-only SSH TCP port forward (API §5.59, REQ-RMT-011).
+type SSHForward struct {
+	ID         string `json:"id"`
+	Host       string `json:"host"`
+	LocalAddr  string `json:"local_addr"`
+	RemoteHost string `json:"remote_host"`
+	RemotePort int    `json:"remote_port"`
+	State      string `json:"state"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+func toWireSSHForward(f sshdomain.Forward) SSHForward {
+	return SSHForward{
+		ID:         f.ID,
+		Host:       f.Host,
+		LocalAddr:  f.LocalAddr,
+		RemoteHost: f.RemoteHost,
+		RemotePort: f.RemotePort,
+		State:      f.State,
+		CreatedAt:  f.CreatedAt,
+	}
+}
+
+type sshForwardListParams struct {
+	Host string `json:"host" api:"optional"`
+}
+
+type sshForwardListResult struct {
+	Forwards []SSHForward `json:"forwards"`
+}
+
+type sshForwardAddParams struct {
+	Host       string `json:"host"`
+	RemotePort int    `json:"remote_port"`
+	RemoteHost string `json:"remote_host" api:"optional"`
+	LocalPort  int    `json:"local_port" api:"optional"`
+}
+
+type sshForwardResult struct {
+	Forward SSHForward `json:"forward"`
+}
+
+type sshForwardRemoveParams struct {
+	ID string `json:"id"`
+}
+
+type sshForwardRemoveResult struct {
+	Removed bool `json:"removed"`
+}
+
+type sshForwardChangedPayload struct {
+	ID         string `json:"id"`
+	Host       string `json:"host"`
+	LocalAddr  string `json:"local_addr"`
+	RemoteHost string `json:"remote_host"`
+	RemotePort int    `json:"remote_port"`
+	State      string `json:"state"`
+}
+
 func hasSSH(cfg Config) bool { return cfg.SSH != nil }
 
 func sshSvc(c *conn, method string) (sshports.Service, error) {
@@ -176,6 +235,29 @@ func sshMethods() map[string]method {
 			kinds:      treeClients,
 			params:     sshHostTrustParams{},
 			result:     sshHostResult{},
+			userOnly:   true,
+			capability: capabilitySSH,
+		},
+		"ssh.forward.list": {
+			handle:     handleSSHForwardList,
+			kinds:      treeClients,
+			params:     sshForwardListParams{},
+			result:     sshForwardListResult{},
+			capability: capabilitySSH,
+		},
+		"ssh.forward.add": {
+			handle:     handleSSHForwardAdd,
+			kinds:      treeClients,
+			params:     sshForwardAddParams{},
+			result:     sshForwardResult{},
+			userOnly:   true,
+			capability: capabilitySSH,
+		},
+		"ssh.forward.remove": {
+			handle:     handleSSHForwardRemove,
+			kinds:      treeClients,
+			params:     sshForwardRemoveParams{},
+			result:     sshForwardRemoveResult{},
 			userOnly:   true,
 			capability: capabilitySSH,
 		},
@@ -295,4 +377,63 @@ func handleSSHHostTrust(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		return nil, mapSSHError(err)
 	}
 	return sshHostResult{Host: toWireSSHHost(host)}, nil
+}
+
+func handleSSHForwardList(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := sshSvc(c, "ssh.forward.list")
+	if err != nil {
+		return nil, err
+	}
+	var p sshForwardListParams
+	if len(raw) > 0 && string(raw) != jsonNull {
+		if err := decode(raw, &p, "ssh.forward.list"); err != nil {
+			return nil, err
+		}
+	}
+	fwds, err := svc.ForwardList(ctx, p.Host)
+	if err != nil {
+		return nil, mapSSHError(err)
+	}
+	out := make([]SSHForward, 0, len(fwds))
+	for _, f := range fwds {
+		out = append(out, toWireSSHForward(f))
+	}
+	return sshForwardListResult{Forwards: out}, nil
+}
+
+func handleSSHForwardAdd(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := sshSvc(c, "ssh.forward.add")
+	if err != nil {
+		return nil, err
+	}
+	var p sshForwardAddParams
+	if err := decode(raw, &p, "ssh.forward.add"); err != nil {
+		return nil, err
+	}
+	fwd, err := svc.ForwardAdd(ctx, sshdomain.ForwardParams{
+		Host:       p.Host,
+		RemotePort: p.RemotePort,
+		RemoteHost: p.RemoteHost,
+		LocalPort:  p.LocalPort,
+	})
+	if err != nil {
+		return nil, mapSSHError(err)
+	}
+	return sshForwardResult{Forward: toWireSSHForward(fwd)}, nil
+}
+
+func handleSSHForwardRemove(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := sshSvc(c, "ssh.forward.remove")
+	if err != nil {
+		return nil, err
+	}
+	var p sshForwardRemoveParams
+	if err := decode(raw, &p, "ssh.forward.remove"); err != nil {
+		return nil, err
+	}
+	removed, err := svc.ForwardRemove(ctx, p.ID)
+	if err != nil {
+		return nil, mapSSHError(err)
+	}
+	return sshForwardRemoveResult{Removed: removed}, nil
 }

@@ -12,9 +12,14 @@ const (
 	keyAltK          = "alt+k"
 	keyF1            = "f1"
 	keyAltF          = "alt+f"
+	keyCtrlP         = "ctrl+p"
+	keyCtrlN         = "ctrl+n"
 	catSlash         = "Slash"
 	catOverlay       = "Overlay"
+	kindThread       = "Thread"
 	stateBlocked     = "blocked"
+	stateWorking     = "working"
+	stateDone        = "done"
 	progressStateOff = "none"
 )
 
@@ -45,6 +50,7 @@ func (m *Model) openPaletteView() tea.Cmd {
 	m.agent.usage = nil
 	m.agent.contextPicker = nil
 	m.agent.about = nil
+	m.agent.activity = nil
 	m.agent.sshTarget = nil
 
 	pv := &paletteView{
@@ -108,6 +114,10 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			run: func() tea.Cmd { return m.openAboutView() },
 		},
 		{
+			id: "cmd.activity", category: catSlash, title: "/activity — Activity Switcher (Blocked / Working / Done)", shortcut: "alt+w",
+			run: func() tea.Cmd { return m.openActivityView() },
+		},
+		{
 			id: "cmd.models", category: catOverlay, title: "Select Model & Provider", shortcut: "alt+m",
 			run: func() tea.Cmd { return m.openModelsView("") },
 		},
@@ -169,7 +179,7 @@ func (m *Model) buildPaletteItems() []paletteItem {
 		}
 		items = append(items, paletteItem{
 			id:       "thread." + thrID,
-			category: "Thread",
+			category: kindThread,
 			title:    title,
 			run: func() tea.Cmd {
 				m.agent.mode = true
@@ -281,12 +291,12 @@ func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) tea.Cmd {
 	case keyEsc, keyAltK, keyF1:
 		m.agent.palette = nil
 		return nil
-	case keyUp, "ctrl+p":
+	case keyUp, keyCtrlP:
 		if len(pv.filtered) > 0 {
 			pv.selected = (pv.selected - 1 + len(pv.filtered)) % len(pv.filtered)
 		}
 		return nil
-	case keyDown, "ctrl+n":
+	case keyDown, keyCtrlN:
 		if len(pv.filtered) > 0 {
 			pv.selected = (pv.selected + 1) % len(pv.filtered)
 		}
