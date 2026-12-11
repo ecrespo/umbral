@@ -22,6 +22,7 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	"github.com/ecrespo/umbral/internal/llmgw"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
@@ -72,6 +73,8 @@ type agentDeps struct {
 	agents agentsports.ExternalAgents
 	// profiles resolves declarative multi-agent profiles (DD-038, REQ-AGP-001..005).
 	profiles agentdefsports.Registry
+	// hooks dispatches declarative lifecycle hooks (DD-039, REQ-HOK-001..006).
+	hooks hooksports.Dispatcher
 	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
 	harness        harnessports.Runner
 	harnessProfile harnessdomain.Profile
@@ -133,6 +136,7 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Worktrees: d.worktrees,
 		Agents:    d.agents,
 		Profiles:  d.profiles,
+		Hooks:     d.hooks,
 
 		MaxCostMicroUSD: d.maxCost,
 		StallLocal:      d.stallLocal,

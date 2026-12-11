@@ -9,6 +9,7 @@ import (
 	"time"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/worktrees"
 	"github.com/ecrespo/umbral/internal/worktrees/adapters/gitcli"
@@ -23,13 +24,18 @@ import (
 // Every active worktree gone from disk is marked missing before anyone can ask for it
 // (REQ-WT-006). A git that cannot be run is logged and does not stop the daemon: worktrees
 // are refused then, and everything else works.
-func newWorktrees(ctx context.Context, db *store.Store, commitTimeout time.Duration, logger *slog.Logger) *worktrees.Service {
+func newWorktrees(ctx context.Context, db *store.Store, commitTimeout time.Duration, logger *slog.Logger, hooksDisp ...hooksports.Dispatcher) *worktrees.Service {
+	var hd hooksports.Dispatcher
+	if len(hooksDisp) > 0 {
+		hd = hooksDisp[0]
+	}
 	svc := worktrees.New(worktrees.Options{
 		Store:         sqlstore.New(db.DB()),
 		Git:           gitcli.New(gitcli.Options{}),
 		Root:          filepath.Join(filepath.Dir(db.Path()), "worktrees"),
 		CommitTimeout: commitTimeout,
 		NewID:         func() string { return store.NewID(store.PrefixWorktree) },
+		Hooks:         hd,
 	})
 	if err := svc.CheckAll(ctx); err != nil {
 		logger.Warn("cannot check the worktrees at start", slog.Any("error", err))

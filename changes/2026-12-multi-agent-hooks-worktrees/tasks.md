@@ -72,7 +72,7 @@
 - **Depends on:** T-AGH-07
 - **Done:** `TestHookJSONContractAndExitCodeSemantics_REQ_HOK_002`, `TestHookHandlersCommandPromptAndWasm_REQ_HOK_003`, and `TestHookRedactionTimeoutsAndFailModes_REQ_HOK_006` pass under `-race`.
 
-### [ ] T-AGH-09 · Wire `HookMiddleware` into `internal/harness`, `internal/agents`, `internal/worktrees` & `cmd/umbrald`
+### [x] 2026-12-11 T-AGH-09 · Wire `HookMiddleware` into `internal/harness`, `internal/agents`, `internal/worktrees` & `cmd/umbrald`
 - **What:** Add `HookMiddleware` to `internal/harness` (strictly subordinate to immutable `PolicyDecision`) and wire `SessionStart`, `UserPromptSubmit`, `BeforeTurn`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `SubagentStart`, `SubagentStop`, `WorktreeCreate`, `WorktreeRemove`, `Stop`, and `Notification` dispatch in `cmd/umbrald`.
 - **REQ:** REQ-HOK-004, REQ-WT-009
 - **Files:** `internal/harness/hooks.go`, `internal/harness/hooks_test.go`, `internal/agents/turn.go`, `internal/agents/subagent.go`, `internal/worktrees/worktrees.go`, `cmd/umbrald/main.go`

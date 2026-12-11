@@ -51,9 +51,9 @@ func (j routerRubricJudge) Grade(ctx context.Context, model, system, prompt stri
 }
 
 // newHarnessPipeline builds the ordered Loop 1 + Loop 2 middleware pipeline from [harness]
-// settings (REQ-HRN-001…005).
-func newHarnessPipeline(profile harnessdomain.Profile, dataDir string, router *llmgw.Router) *harness.Pipeline {
-	mws := make([]harnessports.Middleware, 0, 5)
+// settings plus optional extra middlewares such as HookMiddleware (REQ-HRN-001…005, REQ-HOK-004).
+func newHarnessPipeline(profile harnessdomain.Profile, dataDir string, router *llmgw.Router, extra ...harnessports.Middleware) *harness.Pipeline {
+	mws := make([]harnessports.Middleware, 0, 5+len(extra))
 	if profile.OffloadThresholdBytes > 0 && dataDir != "" {
 		offDir := filepath.Join(dataDir, "artifacts", "offload")
 		mws = append(mws, harness.NewOffloadMiddleware(harness.NewFileOffloadStore(offDir), profile.OffloadThresholdBytes))
@@ -77,5 +77,6 @@ func newHarnessPipeline(profile harnessdomain.Profile, dataDir string, router *l
 			MaxRetries: profile.MaxVerifyRetries,
 		}))
 	}
+	mws = append(mws, extra...)
 	return harness.NewPipeline(mws...)
 }
