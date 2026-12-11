@@ -15,7 +15,7 @@
 - **Depends on:** Delta `2026-12-multi-agent-hooks-worktrees` approval
 - **Done:** `TestRulesPrecedenceIncludesGeminiAndGlobalAgentsMD_REQ_CTX_009` passes under `-race`.
 
-### [ ] T-AGH-02 · SQLite migration `0020_agents_and_hooks.sql` and `.go-arch-lint.yml` boundaries
+### [x] 2026-12-11 T-AGH-02 · SQLite migration `0020_agents_and_hooks.sql` and `.go-arch-lint.yml` boundaries
 - **What:** Add forward-only migration `0020_agents_and_hooks.sql` (`agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation`), update `specs/data-model/umbral-schema.md`, and register `internal/agentdefs`, `internal/hooks`, and `assets/agents` components in `.go-arch-lint.yml` (Art. 3, Art. 6).
 - **REQ:** Art. 3, Art. 6
 - **Files:** `internal/store/migrations/0020_agents_and_hooks.sql`, `internal/store/migrations_test.go`, `.go-arch-lint.yml`, `specs/data-model/umbral-schema.md`
