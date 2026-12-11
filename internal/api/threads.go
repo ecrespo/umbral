@@ -875,10 +875,11 @@ func handleThreadList(ctx context.Context, c *conn, _ json.RawMessage) (any, err
 }
 
 type updateThreadParams struct {
-	ThreadID string  `json:"thread_id"`
-	Mode     *string `json:"mode" api:"optional"`
-	Model    *string `json:"model" api:"optional"`
-	Title    *string `json:"title" api:"optional"`
+	ThreadID     string  `json:"thread_id"`
+	Mode         *string `json:"mode" api:"optional"`
+	Model        *string `json:"model" api:"optional"`
+	Title        *string `json:"title" api:"optional"`
+	BudgetTokens *int64  `json:"budget_tokens" api:"optional"`
 }
 
 func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -893,7 +894,7 @@ func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if p.ThreadID == "" {
 		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
 	}
-	up := agentsdomain.UpdateParams{Model: p.Model, Title: p.Title}
+	up := agentsdomain.UpdateParams{Model: p.Model, Title: p.Title, BudgetTokens: p.BudgetTokens}
 	if p.Mode != nil {
 		mode := secdomain.Mode(*p.Mode)
 		up.Mode = &mode

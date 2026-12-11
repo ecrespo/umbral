@@ -45,6 +45,8 @@ type ThreadDetail struct {
 	Sandbox          string             `json:"sandbox"`
 	EgressVisibility string             `json:"egress_visibility"`
 	ParentThreadID   *string            `json:"parent_thread_id"`
+	BudgetTokens     int64              `json:"budget_tokens"`
+	TokensUsed       int64              `json:"tokens_used"`
 	Plan             []desktop.PlanStep `json:"plan"`
 }
 
@@ -863,6 +865,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
+		if strings.Contains(err.Error(), "BUDGET_EXCEEDED") {
+			v.refreshBudgetStats(threadID)
+		}
 		return err
 	}
 	v.mu.Lock()
@@ -970,7 +975,106 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		})
 	}
 	v.mu.Unlock()
+	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
+}
+
+// defaultBudgetExtensionStep is the token increment offered by the inline "+400k tokens" button.
+const defaultBudgetExtensionStep int64 = 400_000
+
+// ExtendBudget raises the active thread's token budget by delta above max(tokens_used, budget_tokens)
+// via `thread.update` (API §5.22, REQ-AGT-008) so a thread that hit BUDGET_EXCEEDED can continue.
+func (v *ThreadsView) ExtendBudget(delta int64) error {
+	if delta <= 0 {
+		delta = defaultBudgetExtensionStep
+	}
+	v.mu.RLock()
+	tid := v.activeThreadID
+	base := v.activeDetail.BudgetTokens
+	if v.activeDetail.TokensUsed > base {
+		base = v.activeDetail.TokensUsed
+	}
+	v.mu.RUnlock()
+	if tid == "" || v.bridge == nil {
+		return nil
+	}
+	nextBudget := base + delta
+	if err := v.bridge.SetThreadBudget(tid, nextBudget); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	v.mu.Lock()
+	if v.activeThreadID == tid {
+		v.activeDetail.BudgetTokens = nextBudget
+	}
+	v.mu.Unlock()
+	if v.status != nil {
+		v.status.SetStatus("budget updated: " + formatTokenCount(nextBudget) + " tokens")
+	}
+	v.renderDetail()
+	return nil
+}
+
+// ForkActiveThread forks the currently open thread with a fresh token budget and opens the
+// newly created child thread (`thread.fork`, REQ-HRN-008).
+func (v *ThreadsView) ForkActiveThread() error {
+	tid := v.ActiveThreadID()
+	if tid == "" || v.bridge == nil {
+		return nil
+	}
+	forkedID, err := v.bridge.ForkThread(tid)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	if forkedID != "" {
+		return v.OpenThread(forkedID)
+	}
+	return nil
+}
+
+// refreshBudgetStats refreshes only tokens_used and budget_tokens for the open thread so live
+// token counters and the inline BUDGET_EXCEEDED action banner stay accurate without wiping
+// streamed messages.
+func (v *ThreadsView) refreshBudgetStats(threadID string) {
+	if threadID == "" || v.bridge == nil {
+		return
+	}
+	var detail ThreadDetail
+	if err := callJSON(v.bridge, "thread.get", map[string]any{
+		paramThreadID:      threadID,
+		"include_messages": false,
+	}, &detail); err != nil || detail.BudgetTokens <= 0 {
+		return
+	}
+	v.mu.Lock()
+	changed := false
+	if v.activeThreadID == threadID {
+		if v.activeDetail.TokensUsed != detail.TokensUsed || v.activeDetail.BudgetTokens != detail.BudgetTokens {
+			v.activeDetail.TokensUsed = detail.TokensUsed
+			v.activeDetail.BudgetTokens = detail.BudgetTokens
+			changed = true
+		}
+	}
+	v.mu.Unlock()
+	if changed {
+		v.renderDetail()
+	}
+}
+
+func formatTokenCount(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%dk", n/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
 
 // HandleApprovalRequested displays an incoming approval inline in the chat when it belongs to
@@ -1193,6 +1297,9 @@ func (v *ThreadsView) renderDetail() {
 	))
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
+	if d.BudgetTokens > 0 {
+		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)))
+	}
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
@@ -1278,10 +1385,28 @@ func (v *ThreadsView) renderDetail() {
 		chatObjs = append(chatObjs, line)
 	}
 
-	// Pin pending approval cards in a bounded area above the fixed composer so their
-	// Approve/Deny buttons and the bottom composer toolbar are ALWAYS visible on screen
-	// even when a command summary or diff spans dozens of lines.
-	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals))
+	// Pin pending approval cards (and inline budget-exhausted recovery actions when the
+	// thread spent its token budget) in a bounded area above the fixed composer so action
+	// buttons and the bottom composer toolbar are ALWAYS visible on screen.
+	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals)+1)
+	if d.BudgetTokens > 0 && d.TokensUsed >= d.BudgetTokens {
+		extendBtn := widget.NewButton("+400k tokens", func() {
+			_ = v.ExtendBudget(defaultBudgetExtensionStep)
+		})
+		extendBtn.Importance = widget.HighImportance
+		forkBtn := widget.NewButton("Fork thread", func() {
+			_ = v.ForkActiveThread()
+		})
+		budgetCard := container.NewVBox(
+			widget.NewSeparator(),
+			widget.NewLabelWithStyle(
+				fmt.Sprintf("⚠ Token budget reached (%s / %s tok)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
+				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+			),
+			container.NewHBox(extendBtn, forkBtn),
+		)
+		approvalObjs = append(approvalObjs, budgetCard)
+	}
 	for _, ap := range approvals {
 		aprID := ap.ID
 		header := container.NewVBox(

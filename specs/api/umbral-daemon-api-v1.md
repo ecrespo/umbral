@@ -936,9 +936,10 @@ relaunch (REQ-ACP-006); the thread keeps its history.
 
 **Errors:** `NOT_FOUND` (an unknown thread), `VALIDATION_ERROR` (no `thread_id`).
 
-### 5.22 `thread.update` — REQ-AGT-010
-**Params:** `{thread_id, mode?, model?, title?}`.
+### 5.22 `thread.update` — REQ-AGT-010, REQ-AGT-008
+**Params:** `{thread_id, mode?, model?, title?, budget_tokens?}`.
 - A `model` change applies from the next turn.
+- `budget_tokens` (positive integer) updates the thread's token budget from the next turn, allowing a user to extend a thread that reached `BUDGET_EXCEEDED` without restarting; a non-positive value is `VALIDATION_ERROR` (`userOnly`, refused to `agent-terminal` peers).
 - `mode: "full-auto"` (REQ-ORC-004, delta `2026-10-full-auto`) sets the thread's `full_auto` flag
   and keeps its own mode beside it. It needs an active worktree, checked again in the write that
   sets the flag; a thread without one is `VALIDATION_ERROR`. While the flag is set and the
@@ -2194,3 +2195,4 @@ printf '%s\n' \
 | 1.72 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-layout-env-consent` (T-HRD-34): §5.8 — `apply_env`; without it a layout's `env` is dropped with a warning |
 | 1.73 | 2026-12-01 | Additive within `protocol_version = 1`. Delta `2026-12-mcp-trust-pin` (T-HRD-31): §5.27 — `mcp.server.tools` and `mcp.server.trust`; a server is added untrusted and its tools are held until trusted, pinned to a digest; `McpServer.held`; §2 — both for `cli`, `trust` refused to an agent's terminal |
 | 1.74 | 2026-12-02 | Additive within `protocol_version = 1`. Delta `2026-11-security-audit` addendum J (T-HRD-41): §5.41 — `worktree.diff` and `worktree.reject_hunks` carry optional `warnings` when the diff adds or modifies a file under `core.hooksPath` or named by `core.fsmonitor` inside the repository |
+| 1.75 | 2026-12-10 | Additive within `protocol_version = 1`. §5.22 `thread.update` gains optional positive `budget_tokens` (`userOnly`) so users can extend a thread's token budget after `BUDGET_EXCEEDED` (REQ-AGT-008) |

@@ -206,3 +206,104 @@ func buttonKeys(m map[string]placedObject) []string {
 	}
 	return out
 }
+
+// TestDesktopBudgetExceededBannerExtendsOrForksThread_REQ_AGT_008 verifies that when a thread
+// spends its token budget (e.g. 409445 / 400000), the header shows the live token counter,
+// the inline recovery banner surfaces "+400k tokens" and "Fork thread" inside the viewport,
+// tapping "+400k tokens" raises budget_tokens via SetThreadBudget and clears the banner, and
+// ForkActiveThread creates and opens the forked child thread.
+func TestDesktopBudgetExceededBannerExtendsOrForksThread_REQ_AGT_008(t *testing.T) {
+	a := test.NewTempApp(t)
+	homeDir := t.TempDir()
+
+	var extendedThread string
+	var extendedBudget int64
+	var forkedFrom string
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"focused":{"workspace_id":"w1"},"workspaces":[{"id":"w1","label":"books"}]}`), nil
+	}
+	fb.handlers["thread.get"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p map[string]any
+		_ = json.Unmarshal(raw, &p)
+		if p["thread_id"] == "thr_forked" {
+			return json.RawMessage(`{"id":"thr_forked","title":"fork: Books","state":"idle","mode":"normal","cwd":"` + homeDir + `","budget_tokens":400000,"tokens_used":0,"messages":[]}`), nil
+		}
+		return json.RawMessage(`{"id":"thr_budget","title":"Books","state":"idle","mode":"normal","cwd":"` + homeDir + `","budget_tokens":400000,"tokens_used":409445,"messages":[]}`), nil
+	}
+	fb.setThreadBudgetFn = func(tid string, budget int64) error {
+		extendedThread = tid
+		extendedBudget = budget
+		return nil
+	}
+	fb.forkThreadFn = func(tid string) (string, error) {
+		forkedFrom = tid
+		return "thr_forked", nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	shell.MountWorkspace(w, fb, homeDir)
+	tv := shell.ThreadsView()
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh(w1): %v", err)
+	}
+	if err := tv.OpenThread("thr_budget"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	const viewW, viewH float32 = 460, 620
+	detail := tv.DetailLayout()
+	w.SetContent(detail)
+	w.Resize(fyne.NewSize(viewW, viewH))
+	detail.Refresh()
+
+	var placed []placedObject
+	collectPlaced(detail, fyne.NewPos(0, 0), &placed)
+
+	var foundCounter bool
+	var extendBtn, forkBtn *widget.Button
+	for _, p := range placed {
+		switch obj := p.obj.(type) {
+		case *widget.Label:
+			if strings.Contains(obj.Text, "409k / 400k tok") {
+				foundCounter = true
+			}
+		case *widget.Button:
+			switch obj.Text {
+			case "+400k tokens":
+				extendBtn = obj
+			case "Fork thread":
+				forkBtn = obj
+			}
+		}
+	}
+	if !foundCounter {
+		t.Error("expected token usage counter '409k / 400k tok' in thread header")
+	}
+	if extendBtn == nil || forkBtn == nil {
+		t.Fatalf("expected inline budget buttons (+400k tokens=%v, Fork thread=%v)", extendBtn != nil, forkBtn != nil)
+	}
+
+	// Tap "+400k tokens": raises budget to 409445 + 400000 = 809445 and clears the banner.
+	test.Tap(extendBtn)
+	if extendedThread != "thr_budget" || extendedBudget != 809445 {
+		t.Fatalf("SetThreadBudget = (%q, %d), want (\"thr_budget\", 809445)", extendedThread, extendedBudget)
+	}
+
+	placed = nil
+	collectPlaced(detail, fyne.NewPos(0, 0), &placed)
+	for _, p := range placed {
+		if b, ok := p.obj.(*widget.Button); ok && b.Text == "+400k tokens" {
+			t.Error("budget warning button '+400k tokens' still visible after extending budget")
+		}
+	}
+
+	// ForkActiveThread calls ForkThread and switches to thr_forked.
+	if err := tv.ForkActiveThread(); err != nil {
+		t.Fatalf("ForkActiveThread: %v", err)
+	}
+	if forkedFrom != "thr_budget" || tv.ActiveThreadID() != "thr_forked" {
+		t.Fatalf("ForkActiveThread: forkedFrom=%q active=%q, want thr_budget -> thr_forked", forkedFrom, tv.ActiveThreadID())
+	}
+}

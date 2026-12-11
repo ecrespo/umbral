@@ -165,6 +165,9 @@ func (s *memStore) UpdateThread(_ context.Context, id string, p domain.UpdatePar
 	if p.Title != nil {
 		t.Title = *p.Title
 	}
+	if p.BudgetTokens != nil {
+		t.BudgetTokens = *p.BudgetTokens
+	}
 	t.UpdatedAt = now
 	s.threads[id] = t
 	return t, nil

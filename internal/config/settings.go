@@ -61,6 +61,9 @@ type Settings struct {
 	// threads, run at once; one over it is held, queued, until a turn ends (REQ-ORC-002).
 	// Read at start.
 	MaxConcurrentTurns int
+	// DefaultBudgetTokens is `[agents] default_budget_tokens`: per-thread token budget when
+	// thread.create omits budget_tokens (REQ-AGT-008). Zero keeps the runtime default (400,000).
+	DefaultBudgetTokens int64
 	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
 	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
 	ACP ACP
@@ -112,6 +115,12 @@ const DefaultMaxConcurrentTurns = 3
 const (
 	MinConcurrentTurns = 1
 	MaxConcurrentTurns = 64
+)
+
+// The bounds of `[agents] default_budget_tokens`.
+const (
+	MinDefaultBudgetTokens int64 = 1000
+	MaxDefaultBudgetTokens int64 = 100_000_000
 )
 
 // DefaultWorktreeCommitTimeoutS is REQ-WT-004's default, in seconds.
@@ -316,6 +325,13 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, key, value, MinConcurrentTurns, MaxConcurrentTurns)
 			}
 			settings.MaxConcurrentTurns = n
+		case "agents.default_budget_tokens":
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < MinDefaultBudgetTokens || n > MaxDefaultBudgetTokens {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinDefaultBudgetTokens, MaxDefaultBudgetTokens)
+			}
+			settings.DefaultBudgetTokens = n
 		case "active_ai.enabled":
 			on, err := strconv.ParseBool(value)
 			if err != nil {
