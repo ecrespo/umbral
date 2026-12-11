@@ -56,6 +56,8 @@ type agentDeps struct {
 	stallLocal, stallRemote time.Duration
 	// maxTurns is `[agents] max_concurrent_turns` (REQ-ORC-002).
 	maxTurns int
+	// defaultBudgetTokens is `[agents] default_budget_tokens` (REQ-AGT-008); zero keeps 400,000.
+	defaultBudgetTokens int64
 	// skills is the skill store: each turn's catalog and skill_load's reader (T-F1-36).
 	skills *skills.Service
 	// worktrees is the worktree engine a thread's turns run in (T-F2-03).
@@ -123,9 +125,10 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		StallLocal:      d.stallLocal,
 		StallRemote:     d.stallRemote,
 
-		MaxConcurrentTurns: d.maxTurns,
-		Harness:            d.harness,
-		HarnessProfile:     d.harnessProfile,
+		MaxConcurrentTurns:  d.maxTurns,
+		DefaultBudgetTokens: d.defaultBudgetTokens,
+		Harness:             d.harness,
+		HarnessProfile:      d.harnessProfile,
 	})
 	if err == nil {
 		rtRef.Store(rt)

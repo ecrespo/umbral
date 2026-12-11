@@ -8,6 +8,7 @@ import (
 const (
 	paramPath        = "path"
 	paramWorkspaceID = "workspace_id"
+	paramThreadID    = "thread_id"
 )
 
 // ModelView is one discovered model entry returned by `model.list` (API Spec §5.26).
@@ -111,8 +112,8 @@ func (b *Bridge) SetThreadModel(threadID, model string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	return b.current().Call(ctx, "thread.update", map[string]any{
-		"thread_id": threadID,
-		"model":     model,
+		paramThreadID: threadID,
+		"model":       model,
 	}, nil)
 }
 
@@ -122,9 +123,36 @@ func (b *Bridge) SetThreadMode(threadID, mode string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	return b.current().Call(ctx, "thread.update", map[string]any{
-		"thread_id": threadID,
-		"mode":      mode,
+		paramThreadID: threadID,
+		"mode":        mode,
 	}, nil)
+}
+
+// SetThreadBudget updates the token budget on an existing thread (`thread.update`, API §5.22,
+// REQ-AGT-008) so the user can extend a thread that reached BUDGET_EXCEEDED.
+func (b *Bridge) SetThreadBudget(threadID string, budgetTokens int64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	return b.current().Call(ctx, "thread.update", map[string]any{
+		paramThreadID:   threadID,
+		"budget_tokens": budgetTokens,
+	}, nil)
+}
+
+// ForkThread creates a child thread copying the conversation history with a fresh token budget
+// (`thread.fork`, API §5.22/REQ-HRN-008) and returns the new thread ID.
+func (b *Bridge) ForkThread(threadID string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := b.current().Call(ctx, "thread.fork", map[string]any{
+		paramThreadID: threadID,
+	}, &out); err != nil {
+		return "", err
+	}
+	return out.ID, nil
 }
 
 // AddMcpServer registers a new untrusted MCP server (`mcp.server.add`, API §5.27).

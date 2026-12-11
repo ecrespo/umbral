@@ -81,6 +81,9 @@ func run(ver string) error {
 		_ = shell.MCPView().Refresh()
 		_ = shell.SkillsView().Refresh()
 		defer func() {
+			if tv := shell.ThreadsView(); tv != nil {
+				tv.FlushDrafts()
+			}
 			dispatcher.Close()
 			_ = bridge.Close()
 		}()

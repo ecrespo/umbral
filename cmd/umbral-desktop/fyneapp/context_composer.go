@@ -524,6 +524,17 @@ func (v *ThreadsView) renderContextChips() {
 			chips = append(chips, rmBtn)
 		}
 		v.chipsBox.Objects = chips
+		if len(chips) > 0 {
+			v.chipsBox.Show()
+		} else {
+			v.chipsBox.Hide()
+		}
 		v.chipsBox.Refresh()
+		if v.detailBottom != nil {
+			v.detailBottom.Refresh()
+		}
+		if v.detailView != nil {
+			v.detailView.Refresh()
+		}
 	})
 }

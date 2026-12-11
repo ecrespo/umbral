@@ -224,6 +224,9 @@ func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdatePara
 	if p.Title != nil {
 		sets, args = append(sets, "title = ?"), append(args, *p.Title)
 	}
+	if p.BudgetTokens != nil {
+		sets, args = append(sets, "budget_tokens = ?"), append(args, *p.BudgetTokens)
+	}
 	where := "id = ?"
 	if p.Mode != nil {
 		where += " AND state NOT IN ('running', 'awaiting_approval')"

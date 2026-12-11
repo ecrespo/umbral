@@ -45,6 +45,8 @@ type ThreadDetail struct {
 	Sandbox          string             `json:"sandbox"`
 	EgressVisibility string             `json:"egress_visibility"`
 	ParentThreadID   *string            `json:"parent_thread_id"`
+	BudgetTokens     int64              `json:"budget_tokens"`
+	TokensUsed       int64              `json:"tokens_used"`
 	Plan             []desktop.PlanStep `json:"plan"`
 }
 
@@ -121,6 +123,13 @@ type ThreadsView struct {
 	histActive    bool
 	histDraft     string
 
+	// Per-thread unsent chat drafts persisted locally so closing umbral-desktop never loses
+	// an unsent prompt.
+	drafts         map[string]string
+	draftsLoaded   bool
+	loadingDraft   bool
+	draftSaveTimer *time.Timer
+
 	// Pending approvals belonging to the open thread, rendered inline above the composer.
 	pendingApprovals []approvalItem
 	onApprovalChange func()
@@ -148,9 +157,57 @@ type ThreadsView struct {
 	chatBox      *fyne.Container
 	chatScroll   *container.Scroll
 	approvalBox  *fyne.Container
+	approvalArea fyne.CanvasObject
 	detailBottom *fyne.Container
 	promptEntry  *widget.Entry
 	detailView   *fyne.Container
+}
+
+// boundedScrollLayout wraps a VScroll so its MinSize tracks its content height up to maxHeight
+// (instead of Fyne's 32px scroll default or unbounded growth that can push fixed composer
+// controls off-screen).
+type boundedScrollLayout struct {
+	content   fyne.CanvasObject
+	maxHeight float32
+}
+
+func (l boundedScrollLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var minW float32
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		if w := o.MinSize().Width; w > minW {
+			minW = w
+		}
+	}
+	if l.content == nil || !l.content.Visible() {
+		return fyne.NewSize(minW, 0)
+	}
+	cm := l.content.MinSize()
+	if cm.Width > minW {
+		minW = cm.Width
+	}
+	h := cm.Height
+	if l.maxHeight > 0 && h > l.maxHeight {
+		h = l.maxHeight
+	}
+	return fyne.NewSize(minW, h)
+}
+
+func (l boundedScrollLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+}
+
+func newBoundedVScroll(content fyne.CanvasObject, maxHeight float32) *fyne.Container {
+	sc := container.NewVScroll(content)
+	return container.New(boundedScrollLayout{content: content, maxHeight: maxHeight}, sc)
 }
 
 // NewThreadsView constructs the Threads side-panel view over bridge.
@@ -161,6 +218,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	chatBox := container.NewVBox()
 	chatScroll := container.NewVScroll(chatBox)
 	approvalBox := container.NewVBox()
+	approvalArea := newBoundedVScroll(approvalBox, 210)
+	approvalArea.Hide()
 
 	v := &ThreadsView{
 		bridge:           bridge,
@@ -171,6 +230,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		chatBox:          chatBox,
 		chatScroll:       chatScroll,
 		approvalBox:      approvalBox,
+		approvalArea:     approvalArea,
 		chatFollowBottom: true,
 	}
 	v.chatScroll.OnScrolled = func(pos fyne.Position) {
@@ -180,7 +240,11 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry = widget.NewMultiLineEntry()
 	v.promptEntry.SetPlaceHolder("Message the agent")
 	v.promptEntry.SetMinRowsVisible(2)
+	v.promptEntry.OnChanged = func(text string) {
+		v.onPromptChanged(text)
+	}
 	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
+	v.chipsBox.Hide()
 	v.executionTarget = executionTargetLocal
 	v.targetBtn = widget.NewButton("This Computer ▾", func() {
 		v.showTargetSelectorDialog()
@@ -203,16 +267,23 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	cancelBtn := widget.NewButton("Cancel", func() {
 		_ = v.Cancel()
 	})
+	promptRow := container.NewBorder(nil, nil, nil, container.NewVBox(sendBtn, cancelBtn), v.promptEntry)
+	bottomBar := container.NewBorder(
+		nil, nil,
+		container.NewHBox(v.targetBtn, v.addContextBtn),
+		container.NewHBox(prevBtn, nextBtn),
+		nil,
+	)
 	composerBg := canvas.NewRectangle(colorDarkBg)
 	composerBody := container.NewVBox(
-		v.approvalBox,
 		widget.NewSeparator(),
 		v.chipsBox,
-		v.promptEntry,
-		container.NewHBox(v.targetBtn, v.addContextBtn, sendBtn, cancelBtn, prevBtn, nextBtn),
+		promptRow,
+		bottomBar,
 	)
 	v.detailBottom = container.NewStack(composerBg, composerBody)
-	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, v.chatScroll)
+	centerArea := container.NewBorder(nil, v.approvalArea, nil, nil, v.chatScroll)
+	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, centerArea)
 	v.root = container.NewStack(v.scroll)
 	return v
 }
@@ -231,10 +302,12 @@ func (v *ThreadsView) SetCWDProvider(fn func() string) {
 	v.mu.Unlock()
 }
 
-// SetHomeDir records the user's home directory for expanding "~/" paths in the CWD entry.
+// SetHomeDir records the user's home directory and loads persisted per-thread drafts.
 func (v *ThreadsView) SetHomeDir(dir string) {
 	v.mu.Lock()
 	v.homeDir = dir
+	v.draftsLoaded = false
+	v.initDraftsFromDiskLocked()
 	v.mu.Unlock()
 }
 
@@ -723,6 +796,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 
 	notice := BuildConfinementNotice(detail)
 	v.mu.Lock()
+	v.initDraftsFromDiskLocked()
 	prev := v.activeThreadID
 	v.activeThreadID = threadID
 	v.activeDetail = detail
@@ -737,9 +811,12 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 		v.activeMode = detail.Mode
 	}
 	v.seedPromptHistoryLocked(msgs)
+	restoredDraft := v.drafts[threadID]
 	v.mu.Unlock()
 
 	if prev != threadID {
+		v.FlushDrafts()
+		v.restorePromptDraft(restoredDraft)
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
 	}
 	v.loadApprovalsForThread(threadID)
@@ -750,6 +827,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 
 // LeaveThread unfocuses the currently viewed thread so its turns stop ending idle on this client.
 func (v *ThreadsView) LeaveThread() {
+	v.FlushDrafts()
 	v.mu.Lock()
 	had := v.activeThreadID
 	v.activeThreadID = ""
@@ -759,6 +837,8 @@ func (v *ThreadsView) LeaveThread() {
 	v.confinement = ""
 	wsID := v.workspaceID
 	v.mu.Unlock()
+
+	v.restorePromptDraft("")
 
 	if had != "" && v.bridge != nil {
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: nil}, nil)
@@ -804,11 +884,17 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
+		if strings.Contains(err.Error(), "BUDGET_EXCEEDED") {
+			v.refreshBudgetStats(threadID)
+		}
 		return err
 	}
 	v.mu.Lock()
 	v.pendingAttachments = nil
 	v.recordPromptLocked(text)
+	if v.drafts != nil {
+		delete(v.drafts, threadID)
+	}
 	if v.activeThreadID == threadID {
 		v.activeDetail.State = "running"
 		v.chatFollowBottom = true
@@ -818,6 +904,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		})
 	}
 	v.mu.Unlock()
+	v.FlushDrafts()
 	v.renderContextChips()
 	v.renderDetail()
 	return nil
@@ -911,7 +998,106 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		})
 	}
 	v.mu.Unlock()
+	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
+}
+
+// defaultBudgetExtensionStep is the token increment offered by the inline "+400k tokens" button.
+const defaultBudgetExtensionStep int64 = 400_000
+
+// ExtendBudget raises the active thread's token budget by delta above max(tokens_used, budget_tokens)
+// via `thread.update` (API §5.22, REQ-AGT-008) so a thread that hit BUDGET_EXCEEDED can continue.
+func (v *ThreadsView) ExtendBudget(delta int64) error {
+	if delta <= 0 {
+		delta = defaultBudgetExtensionStep
+	}
+	v.mu.RLock()
+	tid := v.activeThreadID
+	base := v.activeDetail.BudgetTokens
+	if v.activeDetail.TokensUsed > base {
+		base = v.activeDetail.TokensUsed
+	}
+	v.mu.RUnlock()
+	if tid == "" || v.bridge == nil {
+		return nil
+	}
+	nextBudget := base + delta
+	if err := v.bridge.SetThreadBudget(tid, nextBudget); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	v.mu.Lock()
+	if v.activeThreadID == tid {
+		v.activeDetail.BudgetTokens = nextBudget
+	}
+	v.mu.Unlock()
+	if v.status != nil {
+		v.status.SetStatus("budget updated: " + formatTokenCount(nextBudget) + " tokens")
+	}
+	v.renderDetail()
+	return nil
+}
+
+// ForkActiveThread forks the currently open thread with a fresh token budget and opens the
+// newly created child thread (`thread.fork`, REQ-HRN-008).
+func (v *ThreadsView) ForkActiveThread() error {
+	tid := v.ActiveThreadID()
+	if tid == "" || v.bridge == nil {
+		return nil
+	}
+	forkedID, err := v.bridge.ForkThread(tid)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	if forkedID != "" {
+		return v.OpenThread(forkedID)
+	}
+	return nil
+}
+
+// refreshBudgetStats refreshes only tokens_used and budget_tokens for the open thread so live
+// token counters and the inline BUDGET_EXCEEDED action banner stay accurate without wiping
+// streamed messages.
+func (v *ThreadsView) refreshBudgetStats(threadID string) {
+	if threadID == "" || v.bridge == nil {
+		return
+	}
+	var detail ThreadDetail
+	if err := callJSON(v.bridge, "thread.get", map[string]any{
+		paramThreadID:      threadID,
+		"include_messages": false,
+	}, &detail); err != nil || detail.BudgetTokens <= 0 {
+		return
+	}
+	v.mu.Lock()
+	changed := false
+	if v.activeThreadID == threadID {
+		if v.activeDetail.TokensUsed != detail.TokensUsed || v.activeDetail.BudgetTokens != detail.BudgetTokens {
+			v.activeDetail.TokensUsed = detail.TokensUsed
+			v.activeDetail.BudgetTokens = detail.BudgetTokens
+			changed = true
+		}
+	}
+	v.mu.Unlock()
+	if changed {
+		v.renderDetail()
+	}
+}
+
+func formatTokenCount(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%dk", n/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
 
 // HandleApprovalRequested displays an incoming approval inline in the chat when it belongs to
@@ -1134,6 +1320,9 @@ func (v *ThreadsView) renderDetail() {
 	))
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
+	if d.BudgetTokens > 0 {
+		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)))
+	}
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
 	}
@@ -1219,12 +1408,31 @@ func (v *ThreadsView) renderDetail() {
 		chatObjs = append(chatObjs, line)
 	}
 
-	// Pin pending approval cards directly above the fixed composer so they are ALWAYS visible
-	// without scrolling and never clipped behind the transcript.
-	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals))
+	// Pin pending approval cards (and inline budget-exhausted recovery actions when the
+	// thread spent its token budget) in a bounded area above the fixed composer so action
+	// buttons and the bottom composer toolbar are ALWAYS visible on screen.
+	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals)+1)
+	if d.BudgetTokens > 0 && d.TokensUsed >= d.BudgetTokens {
+		extendBtn := widget.NewButton("+400k tokens", func() {
+			_ = v.ExtendBudget(defaultBudgetExtensionStep)
+		})
+		extendBtn.Importance = widget.HighImportance
+		forkBtn := widget.NewButton("Fork thread", func() {
+			_ = v.ForkActiveThread()
+		})
+		budgetCard := container.NewVBox(
+			widget.NewSeparator(),
+			widget.NewLabelWithStyle(
+				fmt.Sprintf("⚠ Token budget reached (%s / %s tok)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
+				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+			),
+			container.NewHBox(extendBtn, forkBtn),
+		)
+		approvalObjs = append(approvalObjs, budgetCard)
+	}
 	for _, ap := range approvals {
 		aprID := ap.ID
-		card := container.NewVBox(
+		header := container.NewVBox(
 			widget.NewSeparator(),
 			widget.NewLabelWithStyle(
 				fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
@@ -1234,23 +1442,31 @@ func (v *ThreadsView) renderDetail() {
 		if ap.Reason != "" {
 			r := widget.NewLabel(SanitizeLine(ap.Reason, 200))
 			r.Wrapping = fyne.TextWrapWord
-			card.Add(r)
+			header.Add(r)
 		}
+		preview := container.NewVBox()
 		if ap.Summary != "" {
 			s := widget.NewLabelWithStyle(SanitizeMultiline(ap.Summary), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 			s.Wrapping = fyne.TextWrapWord
-			card.Add(s)
+			preview.Add(s)
 		}
 		if ap.Diff != "" {
 			df := widget.NewLabelWithStyle(SanitizeMultiline(ap.Diff), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 			df.Wrapping = fyne.TextWrapWord
-			card.Add(df)
+			preview.Add(df)
 		}
 		onceBtn := widget.NewButton("Approve once", func() { _ = v.RespondApproval(aprID, "approve", "once") })
 		onceBtn.Importance = widget.HighImportance
 		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
-		card.Add(container.NewHBox(onceBtn, threadBtn, denyBtn))
+		actions := container.NewHBox(onceBtn, threadBtn, denyBtn)
+
+		var card fyne.CanvasObject
+		if len(preview.Objects) > 0 {
+			card = container.NewBorder(header, actions, nil, nil, newBoundedVScroll(preview, 110))
+		} else {
+			card = container.NewVBox(header, actions)
+		}
 		approvalObjs = append(approvalObjs, card)
 	}
 
@@ -1258,6 +1474,12 @@ func (v *ThreadsView) renderDetail() {
 	v.detailTop.Refresh()
 	v.approvalBox.Objects = approvalObjs
 	v.approvalBox.Refresh()
+	if len(approvalObjs) > 0 {
+		v.approvalArea.Show()
+	} else {
+		v.approvalArea.Hide()
+	}
+	v.approvalArea.Refresh()
 	v.detailBottom.Refresh()
 	v.chatBox.Objects = chatObjs
 	v.chatBox.Refresh()
