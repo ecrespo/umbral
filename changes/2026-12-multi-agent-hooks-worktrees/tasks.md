@@ -90,7 +90,7 @@
 - **Depends on:** T-AGH-03, T-AGH-07
 - **Done:** `TestAgentProfileAndHookRPCUserOnlyWire_REQ_AGP_003` and `TestHookTrustAndTestRPCWire_REQ_HOK_005` pass under `-race`; `task schema` green.
 
-### [ ] T-AGH-11 · `umb agent` and `umb hook` CLI commands
+### [x] 2026-12-11 T-AGH-11 · `umb agent` and `umb hook` CLI commands
 - **What:** Implement `cmd/umb/agent.go` (`umb agent list|show|create|update|enable|disable|rm|import`) and `cmd/umb/hook.go` (`umb hook list|show|create|update|enable|disable|trust|test|rm`) with `--json`, sanitized terminal output (`REQ-SEC-035`), and SHA-256 digest preview before trust confirmation.
 - **REQ:** REQ-CLI-012
 - **Files:** `cmd/umb/main.go`, `cmd/umb/agent.go`, `cmd/umb/hook.go`, `cmd/umb/agent_hook_test.go`
