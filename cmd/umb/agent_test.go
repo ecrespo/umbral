@@ -75,7 +75,7 @@ func TestUmbAgentExplain_REQ_XAG_003(t *testing.T) {
 	if code := run([]string{"agent", "explain", "--socket", socket, "--no-autostart"}, &stdout, &stderr); code != exitFailure {
 		t.Errorf("no pane: exit = %d", code)
 	}
-	if code := run([]string{"agent", "list"}, &stdout, &stderr); code != exitFailure {
+	if code := run([]string{"agent", "bogus-subcommand"}, &stdout, &stderr); code != exitFailure {
 		t.Errorf("unknown subcommand: exit = %d", code)
 	}
 }

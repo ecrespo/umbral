@@ -83,14 +83,14 @@
 
 ## Phase 4 — API v1.80 & CLI (`umb agent`, `umb hook`)
 
-### [ ] T-AGH-10 · JSON-RPC v1.80 `agent.profile.*` & `hook.*` handlers, `userOnly` guards & notifications
+### [x] 2026-12-11 T-AGH-10 · JSON-RPC v1.80 `agent.profile.*` & `hook.*` handlers, `userOnly` guards & notifications
 - **What:** Register §5.61 `agent.profile.*` and §5.62 `hook.*` in `internal/api`, add `thread.create.agent_profile`, wire `agent.profile_changed` / `hook.changed` / `hook.executed` notifications, update `agentpeer_wire_test.go` (`agentRefused`), and verify `api_schema_check.py`.
 - **REQ:** REQ-AGP-003, REQ-HOK-005
 - **Files:** `internal/api/agent_profiles.go`, `internal/api/hooks.go`, `internal/api/threads.go`, `internal/api/notify.go`, `internal/api/schema.go`, `internal/api/agentpeer_wire_test.go`, `internal/api/agents_hooks_wire_test.go`
 - **Depends on:** T-AGH-03, T-AGH-07
 - **Done:** `TestAgentProfileAndHookRPCUserOnlyWire_REQ_AGP_003` and `TestHookTrustAndTestRPCWire_REQ_HOK_005` pass under `-race`; `task schema` green.
 
-### [ ] T-AGH-11 · `umb agent` and `umb hook` CLI commands
+### [x] 2026-12-11 T-AGH-11 · `umb agent` and `umb hook` CLI commands
 - **What:** Implement `cmd/umb/agent.go` (`umb agent list|show|create|update|enable|disable|rm|import`) and `cmd/umb/hook.go` (`umb hook list|show|create|update|enable|disable|trust|test|rm`) with `--json`, sanitized terminal output (`REQ-SEC-035`), and SHA-256 digest preview before trust confirmation.
 - **REQ:** REQ-CLI-012
 - **Files:** `cmd/umb/main.go`, `cmd/umb/agent.go`, `cmd/umb/hook.go`, `cmd/umb/agent_hook_test.go`

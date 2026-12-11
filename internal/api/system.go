@@ -218,6 +218,16 @@ func (s *Server) registry() map[string]method {
 		m.available = hasSSH
 		table[name] = m
 	}
+	for name, m := range agentProfileMethods() {
+		m.available = hasAgentProfiles
+		m.capability = capabilityAgentProfiles
+		table[name] = m
+	}
+	for name, m := range hookMethods() {
+		m.available = hasHooks
+		m.capability = capabilityHooks
+		table[name] = m
+	}
 	return table
 }
 

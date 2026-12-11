@@ -8,8 +8,10 @@ import (
 
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 
+	agentdefsports "github.com/ecrespo/umbral/internal/agentdefs/ports"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	mcpports "github.com/ecrespo/umbral/internal/mcp/ports"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
 	recports "github.com/ecrespo/umbral/internal/recordings/ports"
@@ -79,6 +81,9 @@ var dispatchedKinds = []bus.Kind{
 	intports.KindPaneStateChanged,
 	secports.KindRuleUpdateRejected,
 	remoteports.KindHostState,
+	agentdefsports.KindProfileChanged,
+	hooksports.KindHookChanged,
+	hooksports.KindHookExecuted,
 }
 
 // Notify forwards module events to connected clients as JSON-RPC notifications
@@ -239,6 +244,19 @@ func toNotification(event bus.Event) (string, any) {
 		return notificationRemoteStateChanged, remoteStatePayload{Name: e.Name, State: string(e.State), LastError: emptyAsNull(e.LastError)}
 	case secports.RuleUpdateRejected:
 		return "rules.update_rejected", ruleUpdateRejectedPayload{Reason: string(e.Reason), Version: e.Version, Source: e.Source}
+	case agentdefsports.ProfileChanged:
+		return "agent.profile_changed", agentProfileChangedPayload{
+			ID: e.ID, Name: e.Name, Scope: string(e.Scope), Action: e.Action,
+		}
+	case hooksports.HookChanged:
+		return "hook.changed", hookChangedPayload{
+			ID: e.ID, Name: e.Name, Scope: string(e.Scope), Action: e.Action, TrustState: string(e.TrustState),
+		}
+	case hooksports.HookExecuted:
+		return "hook.executed", hookExecutedPayload{
+			HookID: e.HookID, Name: e.Name, Event: string(e.Event), ThreadID: e.ThreadID,
+			Decision: string(e.Decision), DurationMs: e.DurationMs, Blocked: e.Blocked,
+		}
 
 	default:
 		return "", nil

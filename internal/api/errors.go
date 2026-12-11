@@ -169,6 +169,8 @@ var moduleErrors = []func(error) (int, string, bool){
 	skillsDomainError,
 	worktreesDomainError,
 	remoteDomainError,
+	agentdefsDomainError,
+	hooksDomainError,
 }
 
 // workspaceDomainError maps the workspace tree's sentinels onto the §5.4 table.

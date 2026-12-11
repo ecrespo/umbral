@@ -11,11 +11,13 @@ import (
 
 // agentRefused is API §2 "An agent's terminal": every method a client inside one is refused.
 var agentRefused = []string{
+	"agent.profile.create", "agent.profile.delete", "agent.profile.import", "agent.profile.set_enabled", "agent.profile.update",
 	"approval.respond",
 	"auth.delete_key", "auth.logout", "auth.oauth.cancel", "auth.oauth.start", "auth.oauth.status", "auth.set_key", "auth.status",
 	"background.cancel", "background.get", "background.list", "background.pause", "background.resume", "background.submit",
 	"config.reload", "config.rollback",
 	"eval.compare", "eval.dataset.add_case", "eval.dataset.create", "eval.dataset.from_trace", "eval.dataset.list", "eval.results", "eval.run", "eval.runs",
+	"hook.create", "hook.delete", "hook.import", "hook.set_enabled", "hook.trust", "hook.update",
 	"layout.apply", "mcp.server.add", "mcp.server.remove", "mcp.server.trust", "pane.split", "plugin.install", "plugin.remove", "plugin.run",
 	"provider.test",
 	"recording.delete", "recording.export", "recording.pause", "recording.resume", "recording.start", "recording.stop",
