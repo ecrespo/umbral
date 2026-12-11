@@ -117,6 +117,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openAgentOverlay(m.openContextUsageView)
 		}
 
+	case keyAltG:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openAgentsManagerView)
+		}
+
 	case keyAltF:
 		if !m.agent.mode {
 			return m, m.attachFailedOrSelectedBlock()

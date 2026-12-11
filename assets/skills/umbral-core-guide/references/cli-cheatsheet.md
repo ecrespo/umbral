@@ -22,6 +22,8 @@ Pass `--json` to any supported subcommand for stable machine-readable output.
 | `auth` / `provider` / `model` | Keyring/OAuth auth, provider tests & model routing | `umb auth status`, `umb auth login gemini`, `umb model list`, `umb model route` |
 | `policy` / `rules` | Explain decisions & manage signed rule bundles | `umb policy explain`, `umb rules status` |
 | `skill` | Inspect, install, toggle & export Agent Skills | `umb skill list`, `umb skill export-builtins ~/.agents/skills` |
+| `agent` | Declarative multi-agent/subagent profiles & heterogeneous model routing | `umb agent list`, `umb agent create ...`, `umb agent import .claude/agents` |
+| `hook` | Declarative lifecycle hooks, SHA-256 trust pinning & dry-run tests | `umb hook list`, `umb hook trust <id> --sha256 <hex>`, `umb hook test <id>` |
 | `mcp` / `acp` | MCP client/server & ACP external agents | `umb mcp trust <name>`, `umb mcp serve`, `umb acp serve` |
 | `plugin` | Declarative & pure-Go WASM plugins | `umb plugin list`, `umb plugin install <path>` |
 | `config` | Live reload & strictly local Git history | `umb config reload`, `umb config log`, `umb config rollback <rev>` |

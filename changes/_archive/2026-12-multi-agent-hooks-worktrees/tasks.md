@@ -101,21 +101,21 @@
 
 ## Phase 5 — Umbral Code & Umbral Desktop Interactive UIs, Examples & Spec Fold
 
-### [ ] T-AGH-12 · Umbral Code (`/agents`, `Alt+G`, `/hooks`, `/agent <name>`, `@agent:<name>`)
+### [x] 2026-12-11 T-AGH-12 · Umbral Code (`/agents`, `Alt+G`, `/hooks`, `/agent <name>`, `@agent:<name>`)
 - **What:** Add `AgentProfileClient` and `HookClient` daemon ports in `internal/tui/ports` & `adapters/daemon`, implement interactive `/agents` (`Alt+G`) and `/hooks` overlays in `internal/tui` (CRUD, provider/model/fallback & worktree selectors, SHA-256 trust confirmation, dry-run test), `/agent <name>` + `Tab` primary switching, `@agent:<name>` delegation, Command Palette entries, and subagent visibility in `/context`.
 - **REQ:** REQ-TUI-013, REQ-AGP-006
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/agents_manager.go`, `internal/tui/hooks_manager.go`, `internal/tui/context_view.go`, `internal/tui/palette.go`, `internal/tui/agents_hooks_test.go`
 - **Depends on:** T-AGH-10
 - **Done:** `TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013` passes under `-race`.
 
-### [ ] T-AGH-13 · Umbral Desktop `Agents` & `Hooks` management views + Bridge methods
+### [x] 2026-12-11 T-AGH-13 · Umbral Desktop `Agents` & `Hooks` management views + Bridge methods
 - **What:** Add typed `AgentProfile*` and `Hook*` methods to `internal/desktop`, build Fyne `AgentsView` and `HooksView` in `cmd/umbral-desktop/fyneapp` (CRUD forms, per-agent Provider/Model/Fallback/LocalOnly/Worktree controls, SHA-256 trust approval cards for held repo hooks, dry-run hook tester, jump-to-worktree diff/merge), and wire into Command Palette & `/agents` / `/hooks`.
 - **REQ:** REQ-DSK-017, REQ-AGP-006
 - **Files:** `internal/desktop/agents_hooks.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, `cmd/umbral-desktop/fyneapp/agents_manager.go`, `cmd/umbral-desktop/fyneapp/hooks_manager.go`, `cmd/umbral-desktop/fyneapp/agents_hooks_test.go`, `cmd/umbral-desktop/fyneapp/app.go`
 - **Depends on:** T-AGH-10
 - **Done:** `TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017` passes under `-race`.
 
-### [ ] T-AGH-14 · Repo starter `.umbral/` examples, docs, spec fold & full CI verification
+### [x] 2026-12-11 T-AGH-14 · Repo starter `.umbral/` examples, docs, spec fold & full CI verification
 - **What:** Add curated starter examples in `docs/examples/umbral-multi-agent/`, update `assets/skills/umbral-core-guide/`, fold approved delta into `specs/prd/umbral-f2.md`, `specs/technical/umbral-architecture.md`, `specs/api/umbral-daemon-api-v1.md`, and `specs/tasks/umbral-hardening-tasks.md`, archive delta, and verify `task ci` 25/25 green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/examples/umbral-multi-agent/*`, `assets/skills/umbral-core-guide/*`, `specs/**`

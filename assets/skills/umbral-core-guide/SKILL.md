@@ -53,13 +53,28 @@ Use this skill to operate Umbral reliably through its daemon (`umbrald`), script
   ```
 
 ### 4. Version and Roll Back Local Configuration Safely
-- Umbral versions `$XDG_CONFIG_HOME/umbral` (`config.toml`, `models.toml`, `rules/`, `agents/`) in a **strictly local-only** pure-Go Git repository with zero remotes and mandatory secret-redaction checks before every commit:
+- Umbral versions `$XDG_CONFIG_HOME/umbral` (`config.toml`, `models.toml`, `rules/`, `agents/`, `hooks.toml`) in a **strictly local-only** pure-Go Git repository with zero remotes and mandatory secret-redaction checks before every commit:
   ```bash
   umb config log
   umb config diff
   umb config snapshot -m "before tuning harness"
   umb config rollback <rev>
   ```
+
+### 5. Manage Multi-Agent Profiles, Declarative Hooks & Subagent Worktrees
+- Manage declarative Markdown agent/subagent profiles (`.umbral/agents/*.md`, `$XDG_CONFIG_HOME/umbral/agents/*.md`, built-ins) with heterogeneous per-agent providers/models, ordered cross-provider fallbacks, `local_only`, `runtime: acp`, and `isolation: worktree`:
+  ```bash
+  umb agent list
+  umb agent create --name go-tdd-worker --scope project --mode subagent --model openai/o3 --isolation worktree --description "Test-first Go worker"
+  umb agent import .claude/agents --scope project
+  ```
+- Manage declarative lifecycle hooks (`.umbral/hooks.toml`, `$XDG_CONFIG_HOME/umbral/hooks.toml`); project-scoped hooks start **held** until pinned by exact SHA-256 digest:
+  ```bash
+  umb hook list
+  umb hook trust <hook_id> --sha256 <exact_sha256>
+  umb hook test <hook_id> --tool edit_file
+  ```
+- In **Umbral Code** and **Umbral Desktop**, use `/agents` (`Alt+G`), `/hooks`, `/agent <name>`, `@agent:<name>`, and `/context` (including delegated subagent models, tokens, and worktree links).
 
 ## Bundled References
 

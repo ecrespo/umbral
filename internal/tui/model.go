@@ -249,6 +249,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.contextUsageLoaded(msg)
 		return m, nil
 
+	case agentProfilesLoadedMsg:
+		m.agentProfilesLoaded(msg)
+		return m, nil
+
+	case agentProfileActionMsg:
+		return m, m.agentProfileActionDone(msg)
+
+	case hooksLoadedMsg:
+		m.hooksLoaded(msg)
+		return m, nil
+
+	case hookActionMsg:
+		return m, m.hookActionDone(msg)
+
+	case hookTestDoneMsg:
+		m.hookTestDone(msg)
+		return m, nil
+
 	case respondFailedMsg:
 		m.respondFailed(msg)
 		return m, nil

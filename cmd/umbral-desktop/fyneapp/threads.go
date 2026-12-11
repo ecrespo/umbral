@@ -157,6 +157,11 @@ type ThreadsView struct {
 	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
 	chatFollowBottom bool
 
+	// Navigation callbacks for `/agents`, `/hooks`, and subagent worktree inspection (REQ-DSK-017).
+	onOpenAgents   func()
+	onOpenHooks    func()
+	onJumpWorktree func(worktreeID string)
+
 	root         *fyne.Container
 	content      *fyne.Container
 	scroll       *container.Scroll
@@ -328,6 +333,27 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 func (v *ThreadsView) SetOnApprovalChange(fn func()) {
 	v.mu.Lock()
 	v.onApprovalChange = fn
+	v.mu.Unlock()
+}
+
+// SetOnOpenAgents registers a callback invoked when the user runs `/agents` in chat (REQ-DSK-017).
+func (v *ThreadsView) SetOnOpenAgents(fn func()) {
+	v.mu.Lock()
+	v.onOpenAgents = fn
+	v.mu.Unlock()
+}
+
+// SetOnOpenHooks registers a callback invoked when the user runs `/hooks` in chat (REQ-DSK-017).
+func (v *ThreadsView) SetOnOpenHooks(fn func()) {
+	v.mu.Lock()
+	v.onOpenHooks = fn
+	v.mu.Unlock()
+}
+
+// SetOnJumpWorktree registers a callback invoked from `/context` subagent worktree jump buttons (REQ-AGP-006).
+func (v *ThreadsView) SetOnJumpWorktree(fn func(worktreeID string)) {
+	v.mu.Lock()
+	v.onJumpWorktree = fn
 	v.mu.Unlock()
 }
 
@@ -1010,6 +1036,56 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.FlushDrafts()
 		_, err := v.InspectActiveThreadContext(true)
 		return err
+	}
+	if text == cmdAgents {
+		v.mu.RLock()
+		cb := v.onOpenAgents
+		v.mu.RUnlock()
+		if cb != nil {
+			cb()
+		}
+		return nil
+	}
+	if text == cmdHooks {
+		v.mu.RLock()
+		cb := v.onOpenHooks
+		v.mu.RUnlock()
+		if cb != nil {
+			cb()
+		}
+		return nil
+	}
+	if text == "/agent" || strings.HasPrefix(text, "/agent ") {
+		name := strings.TrimSpace(strings.TrimPrefix(text, "/agent"))
+		if name == "" {
+			v.mu.RLock()
+			cb := v.onOpenAgents
+			v.mu.RUnlock()
+			if cb != nil {
+				cb()
+			}
+			return nil
+		}
+		if err := v.bridge.SetThreadAgentProfile(threadID, name); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		if v.status != nil {
+			v.status.SetStatus("Active thread agent profile: " + name)
+		}
+		return nil
+	}
+	if rest, ok := strings.CutPrefix(text, "@agent:"); ok {
+		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)
+		if len(parts) > 0 && parts[0] != "" {
+			if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
+				text = fmt.Sprintf("Delegate to subagent profile `%s` via `delegate_subagent` with goal: %s", parts[0], strings.TrimSpace(parts[1]))
+			} else {
+				text = fmt.Sprintf("Delegate to subagent profile `%s` via `delegate_subagent`.", parts[0])
+			}
+		}
 	}
 	v.mu.RLock()
 	pending := make([]PendingAttachment, len(v.pendingAttachments))

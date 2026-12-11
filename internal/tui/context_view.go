@@ -46,6 +46,8 @@ func (m *Model) openContextUsageView() tea.Cmd {
 	m.agent.palette = nil
 	m.agent.activity = nil
 	m.agent.sshTarget = nil
+	m.agent.agentsMgr = nil
+	m.agent.hooksMgr = nil
 
 	if m.agent.threadID == "" {
 		m.agent.contextUsage = &contextUsageView{
@@ -205,6 +207,21 @@ func (m *Model) renderContextUsageLines(width, height int) []string {
 			fileLines = append(fileLines, fmt.Sprintf("  └ %s%s: %s tokens", oneLine(f.Path), tag, formatShortTokens(f.Tokens)))
 		}
 	}
+	if len(d.Subagents) > 0 {
+		fileLines = append(fileLines, "", paint(sgrBold+fgWhite, "Subagents · delegated (REQ-AGP-006)"))
+		for _, s := range d.Subagents {
+			wt := ""
+			if s.WorktreeID != "" {
+				wt = " · wt:" + oneLine(s.WorktreeID)
+			}
+			modelStr := oneLine(s.Model)
+			if modelStr == "" {
+				modelStr = "default"
+			}
+			fileLines = append(fileLines, fmt.Sprintf("  └ %s (%s) · %s · %s tokens%s",
+				oneLine(s.AgentProfile), oneLine(s.State), modelStr, formatShortTokens(s.TokensUsed), wt))
+		}
+	}
 
 	all := append(lines, fileLines...)
 	footer := paint(fgMuted, "[c] Compact now   [r] Refresh   [↑/↓] Scroll   [Esc] Close")
@@ -244,10 +261,15 @@ func buildContextLegendLines(d ports.ContextUsage, rich bool) []string {
 		acLine = fmt.Sprintf("Auto-compact at %s tokens (%.1f%%)",
 			formatShortTokens(d.AutoCompactTokens), d.AutoCompactPercent)
 	}
-	out := make([]string, 0, 4+len(d.Categories))
+	out := make([]string, 0, 5+len(d.Categories))
 	out = append(out,
 		paint(sgrBold+fgText, fmt.Sprintf("%s · %s/%s tokens (%.1f%%)",
 			oneLine(model), formatShortTokens(d.UsedTokens), formatShortTokens(d.WindowTokens), d.UsedPercent)),
+	)
+	if d.AgentProfile != "" {
+		out = append(out, paint(fgCyan, "Agent profile: "+oneLine(d.AgentProfile)))
+	}
+	out = append(out,
 		acLine,
 		paint(fgMuted, "Override: [agents] compact_threshold_tokens · /compact"),
 		paint(sgrBold+fgWhite, "Token usage by category"),

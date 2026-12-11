@@ -513,6 +513,7 @@ func (d *Daemon) CompactThread(ctx context.Context, threadID, focus string) (por
 func (d *Daemon) InspectThreadContext(ctx context.Context, threadID string) (ports.ContextUsage, error) {
 	var out struct {
 		ThreadID              string  `json:"thread_id"`
+		AgentProfile          string  `json:"agent_profile"`
 		Model                 string  `json:"model"`
 		ModelClass            string  `json:"model_class"`
 		WindowTokens          int64   `json:"window_tokens"`
@@ -534,6 +535,17 @@ func (d *Daemon) InspectThreadContext(ctx context.Context, threadID string) (por
 		SkillFiles     []wireContextFile `json:"skill_files"`
 		SystemFiles    []wireContextFile `json:"system_files"`
 		WorkspaceFiles []wireContextFile `json:"workspace_files"`
+		Subagents      []struct {
+			ThreadID     string `json:"thread_id"`
+			Title        string `json:"title"`
+			AgentProfile string `json:"agent_profile"`
+			Model        string `json:"model"`
+			ModelClass   string `json:"model_class"`
+			WorktreeID   string `json:"worktree_id"`
+			State        string `json:"state"`
+			TokensUsed   int64  `json:"tokens_used"`
+			CostMicroUSD int64  `json:"cost_micro_usd"`
+		} `json:"subagents"`
 	}
 	if err := d.current().Call(ctx, "thread.context", map[string]any{paramThreadID: threadID}, &out); err != nil {
 		return ports.ContextUsage{}, err
@@ -547,8 +559,23 @@ func (d *Daemon) InspectThreadContext(ctx context.Context, threadID string) (por
 			Percent: c.Percent,
 		})
 	}
+	subs := make([]ports.ContextSubagentEntry, 0, len(out.Subagents))
+	for _, s := range out.Subagents {
+		subs = append(subs, ports.ContextSubagentEntry{
+			ThreadID:     s.ThreadID,
+			Title:        s.Title,
+			AgentProfile: s.AgentProfile,
+			Model:        s.Model,
+			ModelClass:   s.ModelClass,
+			WorktreeID:   s.WorktreeID,
+			State:        s.State,
+			TokensUsed:   s.TokensUsed,
+			CostMicroUSD: s.CostMicroUSD,
+		})
+	}
 	return ports.ContextUsage{
 		ThreadID:              out.ThreadID,
+		AgentProfile:          out.AgentProfile,
 		Model:                 out.Model,
 		ModelClass:            out.ModelClass,
 		WindowTokens:          out.WindowTokens,
@@ -565,6 +592,7 @@ func (d *Daemon) InspectThreadContext(ctx context.Context, threadID string) (por
 		SkillFiles:            toPortContextFiles(out.SkillFiles),
 		SystemFiles:           toPortContextFiles(out.SystemFiles),
 		WorkspaceFiles:        toPortContextFiles(out.WorkspaceFiles),
+		Subagents:             subs,
 	}, nil
 }
 
