@@ -170,8 +170,11 @@ func TestDesktopLanguageSwitchingUpdatesUIAndPersists_REQ_DSK_007(t *testing.T) 
 		t.Fatalf("SetLanguage(es): %v", err)
 	}
 	esTabs := strings.Join(shell.TabTitles(), ",")
-	if !strings.Contains(esTabs, "Hilos") || !strings.Contains(esTabs, "Aprobaciones") || !strings.Contains(esTabs, "Ajustes") {
+	if !strings.Contains(esTabs, "Hilos") || !strings.Contains(esTabs, "Ajustes") {
 		t.Fatalf("expected Spanish tabs after switch, got %q", esTabs)
+	}
+	if strings.Contains(esTabs, "Aprobaciones") || strings.Contains(esTabs, "Approvals") {
+		t.Fatalf("Approvals tab should not be mounted, got %q", esTabs)
 	}
 	if sv.SectionHeading() != "Apariencia" || sv.LanguageLabelText() != "Idioma" {
 		t.Fatalf("settings labels not translated: heading=%q lang=%q", sv.SectionHeading(), sv.LanguageLabelText())

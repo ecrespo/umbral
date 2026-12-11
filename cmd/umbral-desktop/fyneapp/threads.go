@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
@@ -131,9 +132,14 @@ type ThreadsView struct {
 	loadingDraft   bool
 	draftSaveTimer *time.Timer
 
-	// Pending approvals belonging to the open thread, rendered inline above the composer.
-	pendingApprovals []approvalItem
-	onApprovalChange func()
+	// Pending approvals belonging to the open thread, rendered inline above the composer,
+	// alongside per-hunk pickers (REQ-DSK-002) and approvals waiting in other threads.
+	pendingApprovals       []approvalItem
+	otherApprovals         []approvalItem
+	otherApprovalsExpanded bool
+	approvalPickers        map[string]*HunkPicker
+	onApprovalChange       func()
+	onApprovalsCount       func(count int)
 
 	// Multi-root workspace context & Antigravity-style `+ Add Context` composer (REQ-DSK-009).
 	win                fyne.Window
@@ -160,8 +166,37 @@ type ThreadsView struct {
 	approvalBox  *fyne.Container
 	approvalArea fyne.CanvasObject
 	detailBottom *fyne.Container
-	promptEntry  *widget.Entry
+	promptEntry  *promptEntry
 	detailView   *fyne.Container
+}
+
+// promptEntry is a multi-line chat entry that submits on Ctrl+Enter (or Cmd+Enter on macOS)
+// while keeping plain Enter for newlines.
+type promptEntry struct {
+	widget.Entry
+	onSubmit func()
+}
+
+func newPromptEntry(onSubmit func()) *promptEntry {
+	e := &promptEntry{onSubmit: onSubmit}
+	e.MultiLine = true
+	e.Wrapping = fyne.TextWrapWord
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *promptEntry) TypedShortcut(s fyne.Shortcut) {
+	if cs, ok := s.(*fynedesktop.CustomShortcut); ok {
+		isEnter := cs.KeyName == fyne.KeyReturn || cs.KeyName == fyne.KeyEnter
+		hasMod := cs.Modifier&(fyne.KeyModifierControl|fyne.KeyModifierSuper) != 0
+		if isEnter && hasMod {
+			if e.onSubmit != nil {
+				e.onSubmit()
+			}
+			return
+		}
+	}
+	e.Entry.TypedShortcut(s)
 }
 
 // boundedScrollLayout wraps a VScroll so its MinSize tracks its content height up to maxHeight
@@ -238,8 +273,10 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		v.updateScrollFollow(pos)
 	}
 
-	v.promptEntry = widget.NewMultiLineEntry()
-	v.promptEntry.SetPlaceHolder("Message the agent")
+	v.promptEntry = newPromptEntry(func() {
+		v.submitComposer()
+	})
+	v.promptEntry.SetPlaceHolder("Message the agent (Ctrl+Enter to send)")
 	v.promptEntry.SetMinRowsVisible(2)
 	v.promptEntry.OnChanged = func(text string) {
 		v.onPromptChanged(text)
@@ -260,18 +297,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		v.promptEntry.SetText(v.HistoryNext(v.promptEntry.Text))
 	})
 	sendBtn := widget.NewButton("Send", func() {
-		raw := v.promptEntry.Text
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact ") {
-			v.promptEntry.SetText("")
-			go func() {
-				_ = v.SendPrompt(trimmed)
-			}()
-			return
-		}
-		if err := v.SendPrompt(raw); err == nil {
-			v.promptEntry.SetText("")
-		}
+		v.submitComposer()
 	})
 	sendBtn.Importance = widget.HighImportance
 	cancelBtn := widget.NewButton("Cancel", func() {
@@ -319,6 +345,35 @@ func (v *ThreadsView) SetHomeDir(dir string) {
 	v.draftsLoaded = false
 	v.initDraftsFromDiskLocked()
 	v.mu.Unlock()
+}
+
+// SetOnApprovalsCount registers a callback notified whenever total pending approvals across
+// all threads changes (driving the `Threads (⚠ N)` tab badge).
+func (v *ThreadsView) SetOnApprovalsCount(fn func(count int)) {
+	v.mu.Lock()
+	v.onApprovalsCount = fn
+	v.mu.Unlock()
+}
+
+// PromptEntry returns the composer entry as fyne.Shortcutable for shortcut testing.
+func (v *ThreadsView) PromptEntry() fyne.Shortcutable { return v.promptEntry }
+
+func (v *ThreadsView) submitComposer() {
+	raw := v.promptEntry.Text
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return
+	}
+	if trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact ") {
+		v.promptEntry.SetText("")
+		go func() {
+			_ = v.SendPrompt(trimmed)
+		}()
+		return
+	}
+	if err := v.SendPrompt(raw); err == nil {
+		v.promptEntry.SetText("")
+	}
 }
 
 // Object returns the top-level Threads widget.
@@ -926,6 +981,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		})
 	}
 	v.mu.Unlock()
+	if v.status != nil {
+		v.status.ClearError()
+	}
 	v.FlushDrafts()
 	v.renderContextChips()
 	v.renderDetail()
@@ -1191,34 +1249,86 @@ func formatTokenCount(n int64) string {
 }
 
 // HandleApprovalRequested displays an incoming approval inline in the chat when it belongs to
-// the currently open thread.
+// the currently open thread, or records it in the contextual other-thread approval strip.
 func (v *ThreadsView) HandleApprovalRequested(raw json.RawMessage) {
 	var item approvalItem
 	if err := json.Unmarshal(raw, &item); err != nil || item.ID == "" {
 		return
 	}
 	v.mu.Lock()
-	if v.activeThreadID == "" || (item.ThreadID != "" && item.ThreadID != v.activeThreadID) {
-		v.mu.Unlock()
-		return
+	if v.approvalPickers == nil {
+		v.approvalPickers = make(map[string]*HunkPicker)
 	}
-	replaced := false
-	for i := range v.pendingApprovals {
-		if v.pendingApprovals[i].ID == item.ID {
-			v.pendingApprovals[i] = item
-			replaced = true
-			break
+	if v.activeThreadID != "" && (item.ThreadID == "" || item.ThreadID == v.activeThreadID) {
+		upsertApprovalItem(&v.pendingApprovals, item)
+		if item.HunksSelectable && len(item.Hunks) > 0 {
+			v.approvalPickers[item.ID] = NewHunkPicker(item.Hunks, nil)
 		}
+	} else {
+		upsertApprovalItem(&v.otherApprovals, item)
 	}
-	if !replaced {
-		v.pendingApprovals = append(v.pendingApprovals, item)
-	}
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
+	hasActive := v.activeThreadID != ""
+	onCount := v.onApprovalsCount
 	v.mu.Unlock()
-	v.renderDetail()
+
+	if onCount != nil {
+		onCount(total)
+	}
+	if hasActive {
+		v.renderDetail()
+	}
 }
 
-// RespondApproval answers an inline chat approval via `approval.respond`, removes it from the
-// chat, and notifies the global Approvals badge.
+func upsertApprovalItem(list *[]approvalItem, item approvalItem) {
+	for i := range *list {
+		if (*list)[i].ID == item.ID {
+			(*list)[i] = item
+			return
+		}
+	}
+	*list = append(*list, item)
+}
+
+// SetInlineHunkChecked toggles a single hunk checkbox on an inline chat approval (REQ-DSK-002).
+func (v *ThreadsView) SetInlineHunkChecked(approvalID, hunkID string, checked bool) error {
+	v.mu.RLock()
+	picker := v.approvalPickers[approvalID]
+	v.mu.RUnlock()
+	if picker == nil {
+		return fmt.Errorf("approval %q has no selectable hunks", approvalID)
+	}
+	return picker.SetChecked(hunkID, checked)
+}
+
+// OtherPendingApprovals returns the thread IDs of other threads currently awaiting approval.
+func (v *ThreadsView) OtherPendingApprovals() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	seen := make(map[string]bool, len(v.otherApprovals))
+	out := make([]string, 0, len(v.otherApprovals))
+	for _, a := range v.otherApprovals {
+		if a.ThreadID != "" && !seen[a.ThreadID] {
+			seen[a.ThreadID] = true
+			out = append(out, a.ThreadID)
+		}
+	}
+	return out
+}
+
+// ToggleOtherApprovalsExpanded expands or collapses the multi-thread approval banner above chat.
+func (v *ThreadsView) ToggleOtherApprovalsExpanded() {
+	v.mu.Lock()
+	v.otherApprovalsExpanded = !v.otherApprovalsExpanded
+	hasActive := v.activeThreadID != ""
+	v.mu.Unlock()
+	if hasActive {
+		v.renderDetail()
+	}
+}
+
+// RespondApproval answers an inline chat approval via `approval.respond`, honoring per-hunk
+// selection (REQ-DSK-002), removes it from the chat, and updates the global Approvals badge.
 func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error {
 	if v.bridge == nil || approvalID == "" {
 		return nil
@@ -1227,6 +1337,33 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 		"approval_id": approvalID,
 		"decision":    decision,
 		"scope":       scope,
+	}
+	v.mu.RLock()
+	picker := v.approvalPickers[approvalID]
+	v.mu.RUnlock()
+	if decision == "approve" && picker != nil {
+		chosen := picker.CheckedIDs()
+		switch scope {
+		case "once":
+			if len(chosen) == 0 {
+				err := errors.New("no hunk is checked: deny the call instead")
+				if v.status != nil {
+					v.status.ShowError(err)
+				}
+				return err
+			}
+			if len(chosen) < picker.Total() {
+				params["hunks"] = chosen
+			}
+		case "thread":
+			if len(chosen) < picker.Total() {
+				err := errors.New("approve for thread applies to whole calls only: check every hunk or use Approve once")
+				if v.status != nil {
+					v.status.ShowError(err)
+				}
+				return err
+			}
+		}
 	}
 	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
 		if v.status != nil {
@@ -1242,9 +1379,18 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 		}
 	}
 	v.pendingApprovals = next
+	delete(v.approvalPickers, approvalID)
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
 	cb := v.onApprovalChange
+	onCount := v.onApprovalsCount
 	v.mu.Unlock()
 
+	if v.status != nil {
+		v.status.ClearError()
+	}
+	if onCount != nil {
+		onCount(total)
+	}
 	if cb != nil {
 		cb()
 	}
@@ -1252,19 +1398,18 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 	return nil
 }
 
-// RefreshApprovals reloads pending inline approvals for the currently open thread without
-// discarding live streamed assistant or tool-call messages.
+// RefreshApprovals reloads pending inline approvals for the currently open thread (and tracks
+// approvals waiting in other threads) without discarding live streamed messages.
 func (v *ThreadsView) RefreshApprovals() {
 	tid := v.ActiveThreadID()
-	if tid == "" {
-		return
-	}
 	v.loadApprovalsForThread(tid)
-	v.renderDetail()
+	if tid != "" {
+		v.renderDetail()
+	}
 }
 
 func (v *ThreadsView) loadApprovalsForThread(threadID string) {
-	if v.bridge == nil || threadID == "" {
+	if v.bridge == nil {
 		return
 	}
 	var resp approvalListResponse
@@ -1272,16 +1417,112 @@ func (v *ThreadsView) loadApprovalsForThread(threadID string) {
 		return
 	}
 	mine := make([]approvalItem, 0, len(resp.Items))
+	others := make([]approvalItem, 0, len(resp.Items))
 	for _, it := range resp.Items {
-		if it.ThreadID == "" || it.ThreadID == threadID {
+		if threadID != "" && (it.ThreadID == "" || it.ThreadID == threadID) {
 			mine = append(mine, it)
+		} else {
+			others = append(others, it)
 		}
 	}
 	v.mu.Lock()
+	if v.approvalPickers == nil {
+		v.approvalPickers = make(map[string]*HunkPicker)
+	}
 	if v.activeThreadID == threadID {
 		v.pendingApprovals = mine
+		v.otherApprovals = others
+		activeIDs := make(map[string]bool, len(mine))
+		for _, it := range mine {
+			activeIDs[it.ID] = true
+			if it.HunksSelectable && len(it.Hunks) > 0 {
+				if _, exists := v.approvalPickers[it.ID]; !exists {
+					v.approvalPickers[it.ID] = NewHunkPicker(it.Hunks, nil)
+				}
+			}
+		}
+		for id := range v.approvalPickers {
+			if !activeIDs[id] {
+				delete(v.approvalPickers, id)
+			}
+		}
 	}
+	total := len(mine) + len(others)
+	onCount := v.onApprovalsCount
 	v.mu.Unlock()
+	if onCount != nil {
+		onCount(total)
+	}
+}
+
+func (v *ThreadsView) buildOtherApprovalsStrip(others []approvalItem, rows []desktop.ThreadRow, expanded bool) fyne.CanvasObject {
+	if len(others) == 0 {
+		return nil
+	}
+	titles := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if t := SanitizeLine(r.Title, 40); t != "" {
+			titles[r.ID] = t
+		}
+	}
+	type waitingThread struct {
+		threadID string
+		title    string
+		tool     string
+	}
+	seen := make(map[string]bool, len(others))
+	waiting := make([]waitingThread, 0, len(others))
+	for _, a := range others {
+		if a.ThreadID == "" || seen[a.ThreadID] {
+			continue
+		}
+		seen[a.ThreadID] = true
+		label := titles[a.ThreadID]
+		if label == "" {
+			label = SanitizeLine(a.ThreadID, 24)
+		}
+		waiting = append(waiting, waitingThread{
+			threadID: a.ThreadID,
+			title:    label,
+			tool:     SanitizeLine(a.Tool, 32),
+		})
+	}
+	if len(waiting) == 0 {
+		return nil
+	}
+	if len(waiting) == 1 {
+		wt := waiting[0]
+		lbl := widget.NewLabelWithStyle(
+			fmt.Sprintf("⚠ Approval in %q (%s)", wt.title, wt.tool),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+		)
+		lbl.Truncation = fyne.TextTruncateEllipsis
+		openBtn := widget.NewButton("Open →", func() { _ = v.OpenThread(wt.threadID) })
+		openBtn.Importance = widget.HighImportance
+		return container.NewBorder(nil, nil, nil, openBtn, lbl)
+	}
+	toggleText := "▾ Show"
+	if expanded {
+		toggleText = "▴ Hide"
+	}
+	toggleBtn := widget.NewButton(toggleText, func() { v.ToggleOtherApprovalsExpanded() })
+	hdr := widget.NewLabelWithStyle(
+		fmt.Sprintf("⚠ %d other threads need approval", len(waiting)),
+		fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+	)
+	hdr.Truncation = fyne.TextTruncateEllipsis
+	box := container.NewVBox(container.NewBorder(nil, nil, nil, toggleBtn, hdr))
+	if expanded {
+		for _, wt := range waiting {
+			tid := wt.threadID
+			rowLbl := widget.NewLabel(fmt.Sprintf("• %s (%s)", wt.title, wt.tool))
+			rowLbl.Truncation = fyne.TextTruncateEllipsis
+			openBtn := widget.NewButton("Open →", func() { _ = v.OpenThread(tid) })
+			openBtn.Importance = widget.HighImportance
+			box.Add(container.NewBorder(nil, nil, nil, openBtn, rowLbl))
+		}
+	}
+	return box
 }
 
 func formatToolCallSummary(p threadToolCallPayload) string {
@@ -1393,9 +1634,15 @@ func (v *ThreadsView) renderDetail() {
 	copy(msgs, v.messages)
 	rows := append([]desktop.ThreadRow(nil), v.rows...)
 	approvals := append([]approvalItem(nil), v.pendingApprovals...)
+	others := append([]approvalItem(nil), v.otherApprovals...)
+	othersExpanded := v.otherApprovalsExpanded
+	pickers := make(map[string]*HunkPicker, len(v.approvalPickers))
+	for k, p := range v.approvalPickers {
+		pickers[k] = p
+	}
 	v.mu.RUnlock()
 
-	topObjs := make([]fyne.CanvasObject, 0, len(plan)+6)
+	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
 	title := SanitizeLine(d.Title, 100)
 	if title == "" {
 		title = d.ID
@@ -1408,6 +1655,9 @@ func (v *ThreadsView) renderDetail() {
 		nil,
 		titleLbl,
 	))
+	if banner := v.buildOtherApprovalsStrip(others, rows, othersExpanded); banner != nil {
+		topObjs = append(topObjs, banner)
+	}
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
 	if d.BudgetTokens > 0 {
@@ -1545,7 +1795,9 @@ func (v *ThreadsView) renderDetail() {
 			s.Wrapping = fyne.TextWrapWord
 			preview.Add(s)
 		}
-		if ap.Diff != "" {
+		if picker := pickers[aprID]; picker != nil {
+			preview.Add(picker.Object())
+		} else if ap.Diff != "" {
 			df := widget.NewLabelWithStyle(SanitizeMultiline(ap.Diff), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 			df.Wrapping = fyne.TextWrapWord
 			preview.Add(df)
@@ -1558,7 +1810,11 @@ func (v *ThreadsView) renderDetail() {
 
 		var card fyne.CanvasObject
 		if len(preview.Objects) > 0 {
-			card = container.NewBorder(header, actions, nil, nil, newBoundedVScroll(preview, 110))
+			maxPreviewH := float32(110)
+			if pickers[aprID] != nil {
+				maxPreviewH = 150
+			}
+			card = container.NewBorder(header, actions, nil, nil, newBoundedVScroll(preview, maxPreviewH))
 		} else {
 			card = container.NewVBox(header, actions)
 		}

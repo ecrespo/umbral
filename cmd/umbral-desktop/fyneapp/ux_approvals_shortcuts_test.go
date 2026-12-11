@@ -1,0 +1,267 @@
+package fyneapp_test
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	fynedesktop "fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
+	"github.com/ecrespo/umbral/internal/desktop"
+)
+
+func TestDesktopPromptCtrlEnterSubmitsAndClearsError_REQ_DSK_009(t *testing.T) {
+	a := test.NewTempApp(t)
+
+	var sentTexts []string
+	br := newFakeBridge()
+	br.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_key","title":"shortcuts","mode":"normal","state":"idle","cwd":"/tmp","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["thread.send"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		sentTexts = append(sentTexts, p.Text)
+		return json.RawMessage(`{"turn_id":"trn_1"}`), nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	sb.SetStatus("model: gemini/gemini-3.1-flash-lite")
+	sb.ShowError(errors.New("stale error"))
+	if !strings.Contains(sb.StatusText(), "stale error") {
+		t.Fatalf("expected error in status bar, got %q", sb.StatusText())
+	}
+
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_key"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	tv.SetPromptText("hello via ctrl+enter")
+	tv.PromptEntry().TypedShortcut(&fynedesktop.CustomShortcut{
+		KeyName:  fyne.KeyReturn,
+		Modifier: fyne.KeyModifierControl,
+	})
+	if len(sentTexts) != 1 || sentTexts[0] != "hello via ctrl+enter" {
+		t.Fatalf("Ctrl+Enter sent %v, want [hello via ctrl+enter]", sentTexts)
+	}
+	if tv.PromptText() != "" {
+		t.Fatalf("prompt should clear after Ctrl+Enter send, got %q", tv.PromptText())
+	}
+	if strings.Contains(sb.StatusText(), "error:") {
+		t.Fatalf("stale error should clear after successful send, got %q", sb.StatusText())
+	}
+	if sb.StatusText() != "model: gemini/gemini-3.1-flash-lite" {
+		t.Fatalf("expected restored normal status, got %q", sb.StatusText())
+	}
+
+	// Super+Enter (Cmd+Enter on macOS) also submits.
+	tv.SetPromptText("hello via cmd+enter")
+	tv.PromptEntry().TypedShortcut(&fynedesktop.CustomShortcut{
+		KeyName:  fyne.KeyReturn,
+		Modifier: fyne.KeyModifierSuper,
+	})
+	if len(sentTexts) != 2 || sentTexts[1] != "hello via cmd+enter" {
+		t.Fatalf("Cmd+Enter sent %v", sentTexts)
+	}
+	_ = a
+}
+
+func TestDesktopAttachDuplicateFolderIsIdempotent_REQ_DSK_009(t *testing.T) {
+	_ = test.NewTempApp(t)
+
+	br := newFakeBridge()
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	item1, err := tv.AttachWorkspaceFolder("/tmp/books", true)
+	if err != nil {
+		t.Fatalf("first AttachWorkspaceFolder: %v", err)
+	}
+	if !item1.WriteApproved {
+		t.Fatalf("expected WriteApproved=true, got %+v", item1)
+	}
+	// Re-attaching the same folder succeeds idempotently with a friendly status notice (no error).
+	item2, err := tv.AttachWorkspaceFolder("/tmp/books", false)
+	if err != nil {
+		t.Fatalf("second AttachWorkspaceFolder should be idempotent, got %v", err)
+	}
+	if item2.ID != item1.ID || !item2.WriteApproved {
+		t.Fatalf("expected existing item returned unchanged, got %+v", item2)
+	}
+	if strings.Contains(sb.StatusText(), "error:") || !strings.Contains(sb.StatusText(), "Folder already attached") {
+		t.Fatalf("unexpected status text: %q", sb.StatusText())
+	}
+}
+
+func TestDesktopInlineHunkApprovalAndOtherThreadStrip_REQ_DSK_002(t *testing.T) {
+	a := test.NewTempApp(t)
+
+	var responded map[string]any
+	br := newFakeBridge()
+	br.threadsFn = func(string) ([]desktop.ThreadRow, error) {
+		return []desktop.ThreadRow{
+			{ID: "thr_a", Title: "Alpha", State: "idle"},
+			{ID: "thr_b", Title: "Deploy API", State: "awaiting_approval"},
+			{ID: "thr_c", Title: "Docs Sync", State: "awaiting_approval"},
+		}, nil
+	}
+	br.handlers["session.snapshot"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"focused":{"workspace_id":"w1"},"workspaces":[{"id":"w1","label":"work"}]}`), nil
+	}
+	br.handlers["thread.get"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			ThreadID string `json:"thread_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		return json.RawMessage(`{"id":"` + p.ThreadID + `","title":"Alpha","mode":"normal","state":"idle","cwd":"/tmp","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+	br.handlers["approval.respond"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		_ = json.Unmarshal(raw, &responded)
+		return json.RawMessage(`{}`), nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	w.Resize(fyne.NewSize(1280, 720))
+	shell.MountWorkspace(w, br, t.TempDir())
+
+	// Approvals tab is no longer mounted in sideTabs.
+	for _, title := range shell.TabTitles() {
+		if strings.HasPrefix(title, "Approvals") {
+			t.Fatalf("Approvals tab should be removed, tabs=%v", shell.TabTitles())
+		}
+	}
+
+	tv := shell.ThreadsView()
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if err := tv.OpenThread("thr_a"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// 1. Inline approval with selectable hunks for the open thread (REQ-DSK-002).
+	tv.HandleApprovalRequested(json.RawMessage(`{
+		"id":"apr_hunks",
+		"thread_id":"thr_a",
+		"tool":"edit_file",
+		"risk":"WriteFS",
+		"summary":"main.go",
+		"hunks_selectable":true,
+		"hunks":[{
+			"path":"main.go",
+			"hunks":[
+				{"id":"h1","header":"@@ -1,2 +1,2 @@","lines":["-old1","+new1"]},
+				{"id":"h2","header":"@@ -10,2 +10,2 @@","lines":["-old2","+new2"]}
+			]
+		}]
+	}`))
+	if !strings.Contains(strings.Join(shell.TabTitles(), ","), "Threads (⚠ 1)") {
+		t.Fatalf("expected Threads (⚠ 1) badge, got tabs=%v", shell.TabTitles())
+	}
+	if err := tv.SetInlineHunkChecked("apr_hunks", "h2", false); err != nil {
+		t.Fatalf("SetInlineHunkChecked(h2, false): %v", err)
+	}
+	// Approve for thread refuses partial hunk selection.
+	if err := tv.RespondApproval("apr_hunks", "approve", "thread"); err == nil {
+		t.Fatal("expected RespondApproval(thread) to refuse partial hunk selection")
+	}
+	// Approve once with zero checked hunks refuses locally.
+	if err := tv.SetInlineHunkChecked("apr_hunks", "h1", false); err != nil {
+		t.Fatalf("SetInlineHunkChecked(h1, false): %v", err)
+	}
+	if err := tv.RespondApproval("apr_hunks", "approve", "once"); err == nil {
+		t.Fatal("expected RespondApproval(once) with 0 checked hunks to fail locally")
+	}
+	// Re-check h1 and approve once -> sends hunks: ["h1"].
+	if err := tv.SetInlineHunkChecked("apr_hunks", "h1", true); err != nil {
+		t.Fatalf("SetInlineHunkChecked(h1, true): %v", err)
+	}
+	if err := tv.RespondApproval("apr_hunks", "approve", "once"); err != nil {
+		t.Fatalf("RespondApproval(once): %v", err)
+	}
+	hunksSent, _ := responded["hunks"].([]any)
+	if len(hunksSent) != 1 || hunksSent[0] != "h1" {
+		t.Fatalf("expected hunks=[\"h1\"] sent to approval.respond, got %v", responded)
+	}
+
+	// 2. Another thread (thr_b) requests approval -> contextual single-line strip + Threads (⚠ 1) badge.
+	tv.HandleApprovalRequested(json.RawMessage(`{
+		"id":"apr_b",
+		"thread_id":"thr_b",
+		"tool":"run_command",
+		"risk":"Exec",
+		"summary":"deploy.sh"
+	}`))
+	if got := tv.OtherPendingApprovals(); len(got) != 1 || got[0] != "thr_b" {
+		t.Fatalf("OtherPendingApprovals = %v, want [thr_b]", got)
+	}
+	if !strings.Contains(strings.Join(shell.TabTitles(), ","), "Threads (⚠ 1)") {
+		t.Fatalf("expected Threads (⚠ 1) badge for other-thread approval, got %v", shell.TabTitles())
+	}
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	foundOpen := false
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Open →" {
+			foundOpen = true
+			break
+		}
+	}
+	if !foundOpen {
+		t.Fatal("expected 'Open →' button in other-thread approval strip")
+	}
+
+	// 3. A second other thread (thr_c) triggers collapsible multi-thread strip.
+	tv.HandleApprovalRequested(json.RawMessage(`{
+		"id":"apr_c",
+		"thread_id":"thr_c",
+		"tool":"write_file",
+		"risk":"WriteFS",
+		"summary":"README.md"
+	}`))
+	if !strings.Contains(strings.Join(shell.TabTitles(), ","), "Threads (⚠ 2)") {
+		t.Fatalf("expected Threads (⚠ 2) badge, got %v", shell.TabTitles())
+	}
+	placed = nil
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	foundShow := false
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "▾ Show" {
+			foundShow = true
+			break
+		}
+	}
+	if !foundShow {
+		t.Fatal("expected collapsible '▾ Show' button when 2 other threads await approval")
+	}
+	tv.ToggleOtherApprovalsExpanded()
+	placed = nil
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	openBtns := 0
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Open →" {
+			openBtns++
+		}
+	}
+	if openBtns != 2 {
+		t.Fatalf("expected 2 'Open →' buttons after expanding strip, got %d", openBtns)
+	}
+}
