@@ -181,6 +181,74 @@ func (b *Bridge) CompactThread(threadID, focus string) (CompactResultView, error
 	return out, nil
 }
 
+// ContextCategoryView is one token-usage category returned by `thread.context` (API §5.60).
+type ContextCategoryView struct {
+	Key     string  `json:"key"`
+	Label   string  `json:"label"`
+	Tokens  int64   `json:"tokens"`
+	Percent float64 `json:"percent"`
+}
+
+// ContextFileEntryView is one loaded skill, rules file, or workspace item in `thread.context`.
+type ContextFileEntryView struct {
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Detail         string `json:"detail,omitempty"`
+	Tokens         int64  `json:"tokens"`
+	Lines          int    `json:"lines,omitempty"`
+	TruncatedBytes int64  `json:"truncated_bytes,omitempty"`
+}
+
+// ContextUsageView is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008).
+type ContextUsageView struct {
+	ThreadID              string                 `json:"thread_id"`
+	Model                 string                 `json:"model"`
+	ModelClass            string                 `json:"model_class"`
+	WindowTokens          int64                  `json:"window_tokens"`
+	UsedTokens            int64                  `json:"used_tokens"`
+	FreeTokens            int64                  `json:"free_tokens"`
+	UsedPercent           float64                `json:"used_percent"`
+	ReserveTokens         int64                  `json:"reserve_tokens"`
+	AutoCompactTokens     int64                  `json:"auto_compact_tokens"`
+	AutoCompactPercent    float64                `json:"auto_compact_percent"`
+	AutoCompactConfigured bool                   `json:"auto_compact_configured"`
+	ThreadBudgetTokens    int64                  `json:"thread_budget_tokens"`
+	ThreadTokensUsed      int64                  `json:"thread_tokens_used"`
+	Categories            []ContextCategoryView  `json:"categories"`
+	SkillFiles            []ContextFileEntryView `json:"skill_files"`
+	SystemFiles           []ContextFileEntryView `json:"system_files"`
+	WorkspaceFiles        []ContextFileEntryView `json:"workspace_files"`
+}
+
+// ThreadContext reads a live, read-only token breakdown of a thread's context window
+// (`thread.context`, API §5.60, REQ-CTX-008).
+func (b *Bridge) ThreadContext(threadID string) (ContextUsageView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var out ContextUsageView
+	if err := b.current().Call(ctx, "thread.context", map[string]any{paramThreadID: threadID}, &out); err != nil {
+		return ContextUsageView{}, err
+	}
+	out.Model = printable(out.Model)
+	out.ModelClass = printable(out.ModelClass)
+	for i := range out.Categories {
+		out.Categories[i].Label = printable(out.Categories[i].Label)
+	}
+	sanitizeContextFiles(out.SkillFiles)
+	sanitizeContextFiles(out.SystemFiles)
+	sanitizeContextFiles(out.WorkspaceFiles)
+	return out, nil
+}
+
+func sanitizeContextFiles(in []ContextFileEntryView) {
+	for i := range in {
+		in[i].Name = printable(in[i].Name)
+		in[i].Path = printable(in[i].Path)
+		in[i].Detail = printable(in[i].Detail)
+	}
+}
+
 // AddMcpServer registers a new untrusted MCP server (`mcp.server.add`, API §5.27).
 func (b *Bridge) AddMcpServer(p McpAddParams) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)

@@ -40,6 +40,19 @@ type fakeThreads struct {
 	compacted  []agentsports.CompactParams
 	compactRes agentsports.CompactResult
 	compactErr error
+
+	contextRes agentsports.ContextInspectResult
+	contextErr error
+}
+
+func (f *fakeThreads) InspectContext(_ context.Context, threadID string) (agentsports.ContextInspectResult, error) {
+	if f.contextErr != nil {
+		return agentsports.ContextInspectResult{}, f.contextErr
+	}
+	if threadID != f.thread.ID {
+		return agentsports.ContextInspectResult{}, fmt.Errorf("%w: %s", agentsdomain.ErrNotFound, threadID)
+	}
+	return f.contextRes, nil
 }
 
 func (f *fakeThreads) Compact(_ context.Context, p agentsports.CompactParams) (agentsports.CompactResult, error) {
@@ -773,5 +786,47 @@ func TestThreadCompactWireAndAgentTerminalRefusal_REQ_CTX_004(t *testing.T) {
 	}
 	if resp := peer.call(2, "thread.compact", map[string]any{"thread_id": "thr_1"}); resp.Error == nil || resp.Error.Code != codePermissionDenied {
 		t.Fatalf("agent-terminal thread.compact = %+v, want PERMISSION_DENIED", resp.Error)
+	}
+}
+
+func TestThreadContextRPCWire_REQ_CTX_008(t *testing.T) {
+	t.Parallel()
+	svc := &fakeThreads{
+		thread: agentsdomain.Thread{ID: "thr_1", State: agentsdomain.StateIdle},
+		contextRes: agentsports.ContextInspectResult{
+			ThreadID:           "thr_1",
+			Model:              "google/gemini-2.5-pro",
+			ModelClass:         "code",
+			WindowTokens:       1_000_000,
+			UsedTokens:         60_500,
+			FreeTokens:         939_500,
+			UsedPercent:        6.1,
+			AutoCompactTokens:  64_000,
+			AutoCompactPercent: 6.4,
+			Categories: []agentsports.ContextCategory{
+				{Key: "user_messages", Label: "User messages", Tokens: 483, Percent: 0.0},
+				{Key: "free_space", Label: "Free space", Tokens: 939_500, Percent: 94.0},
+			},
+			SkillFiles:  []agentsports.ContextFileEntry{{Kind: "skill", Name: "core", Path: "builtin:umbral/core/SKILL.md", Tokens: 22}},
+			SystemFiles: []agentsports.ContextFileEntry{{Kind: "rules", Name: "AGENTS.md", Path: "/repo/AGENTS.md", Tokens: 320, Lines: 23}},
+		},
+	}
+	s := testServerWithConfig(t, Config{Threads: svc, Bus: bus.New()})
+
+	cli := dial(t, s)
+	if resp := cli.hello(s.Token(), ClientCLI); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	resp := cli.call(2, "thread.context", map[string]any{"thread_id": "thr_1"})
+	if resp.Error != nil {
+		t.Fatalf("thread.context = %+v", resp.Error)
+	}
+	var got threadContextResult
+	decodeResult(t, resp, &got)
+	if got.Model != "google/gemini-2.5-pro" || got.UsedTokens != 60_500 || len(got.Categories) != 2 || len(got.SkillFiles) != 1 || len(got.SystemFiles) != 1 {
+		t.Fatalf("unexpected thread.context result: %+v", got)
+	}
+	if resp := cli.call(3, "thread.context", map[string]any{}); resp.Error == nil || resp.Error.Code != codeValidationError {
+		t.Fatalf("empty thread_id = %+v, want VALIDATION_ERROR", resp.Error)
 	}
 }

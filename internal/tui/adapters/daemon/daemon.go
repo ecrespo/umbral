@@ -508,6 +508,92 @@ func (d *Daemon) CompactThread(ctx context.Context, threadID, focus string) (por
 	}, nil
 }
 
+// InspectThreadContext reads a live, read-only token breakdown of a thread's context window
+// (`thread.context`, API Spec §5.60, REQ-CTX-008).
+func (d *Daemon) InspectThreadContext(ctx context.Context, threadID string) (ports.ContextUsage, error) {
+	var out struct {
+		ThreadID              string  `json:"thread_id"`
+		Model                 string  `json:"model"`
+		ModelClass            string  `json:"model_class"`
+		WindowTokens          int64   `json:"window_tokens"`
+		UsedTokens            int64   `json:"used_tokens"`
+		FreeTokens            int64   `json:"free_tokens"`
+		UsedPercent           float64 `json:"used_percent"`
+		ReserveTokens         int64   `json:"reserve_tokens"`
+		AutoCompactTokens     int64   `json:"auto_compact_tokens"`
+		AutoCompactPercent    float64 `json:"auto_compact_percent"`
+		AutoCompactConfigured bool    `json:"auto_compact_configured"`
+		ThreadBudgetTokens    int64   `json:"thread_budget_tokens"`
+		ThreadTokensUsed      int64   `json:"thread_tokens_used"`
+		Categories            []struct {
+			Key     string  `json:"key"`
+			Label   string  `json:"label"`
+			Tokens  int64   `json:"tokens"`
+			Percent float64 `json:"percent"`
+		} `json:"categories"`
+		SkillFiles     []wireContextFile `json:"skill_files"`
+		SystemFiles    []wireContextFile `json:"system_files"`
+		WorkspaceFiles []wireContextFile `json:"workspace_files"`
+	}
+	if err := d.current().Call(ctx, "thread.context", map[string]any{paramThreadID: threadID}, &out); err != nil {
+		return ports.ContextUsage{}, err
+	}
+	cats := make([]ports.ContextCategory, 0, len(out.Categories))
+	for _, c := range out.Categories {
+		cats = append(cats, ports.ContextCategory{
+			Key:     c.Key,
+			Label:   c.Label,
+			Tokens:  c.Tokens,
+			Percent: c.Percent,
+		})
+	}
+	return ports.ContextUsage{
+		ThreadID:              out.ThreadID,
+		Model:                 out.Model,
+		ModelClass:            out.ModelClass,
+		WindowTokens:          out.WindowTokens,
+		UsedTokens:            out.UsedTokens,
+		FreeTokens:            out.FreeTokens,
+		UsedPercent:           out.UsedPercent,
+		ReserveTokens:         out.ReserveTokens,
+		AutoCompactTokens:     out.AutoCompactTokens,
+		AutoCompactPercent:    out.AutoCompactPercent,
+		AutoCompactConfigured: out.AutoCompactConfigured,
+		ThreadBudgetTokens:    out.ThreadBudgetTokens,
+		ThreadTokensUsed:      out.ThreadTokensUsed,
+		Categories:            cats,
+		SkillFiles:            toPortContextFiles(out.SkillFiles),
+		SystemFiles:           toPortContextFiles(out.SystemFiles),
+		WorkspaceFiles:        toPortContextFiles(out.WorkspaceFiles),
+	}, nil
+}
+
+type wireContextFile struct {
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Detail         string `json:"detail"`
+	Tokens         int64  `json:"tokens"`
+	Lines          int    `json:"lines"`
+	TruncatedBytes int64  `json:"truncated_bytes"`
+}
+
+func toPortContextFiles(in []wireContextFile) []ports.ContextFileEntry {
+	out := make([]ports.ContextFileEntry, 0, len(in))
+	for _, f := range in {
+		out = append(out, ports.ContextFileEntry{
+			Kind:           f.Kind,
+			Name:           f.Name,
+			Path:           f.Path,
+			Detail:         f.Detail,
+			Tokens:         f.Tokens,
+			Lines:          f.Lines,
+			TruncatedBytes: f.TruncatedBytes,
+		})
+	}
+	return out
+}
+
 const (
 	paramProviderID = "provider_id"
 	paramFlowID     = "flow_id"

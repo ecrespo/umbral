@@ -1000,6 +1000,17 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		_, err := v.CompactActiveThread(focus)
 		return err
 	}
+	if text == cmdContext {
+		v.mu.Lock()
+		v.recordPromptLocked(text)
+		if v.drafts != nil {
+			delete(v.drafts, threadID)
+		}
+		v.mu.Unlock()
+		v.FlushDrafts()
+		_, err := v.InspectActiveThreadContext(true)
+		return err
+	}
 	v.mu.RLock()
 	pending := make([]PendingAttachment, len(v.pendingAttachments))
 	copy(pending, v.pendingAttachments)
@@ -1709,10 +1720,13 @@ func (v *ThreadsView) renderDetail() {
 	}
 	titleLbl := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	titleLbl.Truncation = fyne.TextTruncateEllipsis
+	contextBtn := widget.NewButton("Context", func() {
+		_, _ = v.InspectActiveThreadContext(true)
+	})
 	topObjs = append(topObjs, container.NewBorder(
 		nil, nil,
 		widget.NewButton("← threads", func() { v.LeaveThread() }),
-		nil,
+		contextBtn,
 		titleLbl,
 	))
 	if banner := v.buildOtherApprovalsStrip(others, rows, othersExpanded); banner != nil {
