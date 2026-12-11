@@ -123,6 +123,13 @@ type ThreadsView struct {
 	histActive    bool
 	histDraft     string
 
+	// Per-thread unsent chat drafts persisted locally so closing umbral-desktop never loses
+	// an unsent prompt.
+	drafts         map[string]string
+	draftsLoaded   bool
+	loadingDraft   bool
+	draftSaveTimer *time.Timer
+
 	// Pending approvals belonging to the open thread, rendered inline above the composer.
 	pendingApprovals []approvalItem
 	onApprovalChange func()
@@ -233,6 +240,9 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry = widget.NewMultiLineEntry()
 	v.promptEntry.SetPlaceHolder("Message the agent")
 	v.promptEntry.SetMinRowsVisible(2)
+	v.promptEntry.OnChanged = func(text string) {
+		v.onPromptChanged(text)
+	}
 	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
 	v.chipsBox.Hide()
 	v.executionTarget = executionTargetLocal
@@ -292,10 +302,12 @@ func (v *ThreadsView) SetCWDProvider(fn func() string) {
 	v.mu.Unlock()
 }
 
-// SetHomeDir records the user's home directory for expanding "~/" paths in the CWD entry.
+// SetHomeDir records the user's home directory and loads persisted per-thread drafts.
 func (v *ThreadsView) SetHomeDir(dir string) {
 	v.mu.Lock()
 	v.homeDir = dir
+	v.draftsLoaded = false
+	v.initDraftsFromDiskLocked()
 	v.mu.Unlock()
 }
 
@@ -784,6 +796,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 
 	notice := BuildConfinementNotice(detail)
 	v.mu.Lock()
+	v.initDraftsFromDiskLocked()
 	prev := v.activeThreadID
 	v.activeThreadID = threadID
 	v.activeDetail = detail
@@ -798,9 +811,12 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 		v.activeMode = detail.Mode
 	}
 	v.seedPromptHistoryLocked(msgs)
+	restoredDraft := v.drafts[threadID]
 	v.mu.Unlock()
 
 	if prev != threadID {
+		v.FlushDrafts()
+		v.restorePromptDraft(restoredDraft)
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
 	}
 	v.loadApprovalsForThread(threadID)
@@ -811,6 +827,7 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 
 // LeaveThread unfocuses the currently viewed thread so its turns stop ending idle on this client.
 func (v *ThreadsView) LeaveThread() {
+	v.FlushDrafts()
 	v.mu.Lock()
 	had := v.activeThreadID
 	v.activeThreadID = ""
@@ -820,6 +837,8 @@ func (v *ThreadsView) LeaveThread() {
 	v.confinement = ""
 	wsID := v.workspaceID
 	v.mu.Unlock()
+
+	v.restorePromptDraft("")
 
 	if had != "" && v.bridge != nil {
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: nil}, nil)
@@ -873,6 +892,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	v.mu.Lock()
 	v.pendingAttachments = nil
 	v.recordPromptLocked(text)
+	if v.drafts != nil {
+		delete(v.drafts, threadID)
+	}
 	if v.activeThreadID == threadID {
 		v.activeDetail.State = "running"
 		v.chatFollowBottom = true
@@ -882,6 +904,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		})
 	}
 	v.mu.Unlock()
+	v.FlushDrafts()
 	v.renderContextChips()
 	v.renderDetail()
 	return nil
