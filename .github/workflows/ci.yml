@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: '1.27'
+  GO_VERSION: '1.27.5'
   # The gate's Go tools, pinned: an unpinned `@latest` runs whatever was published last.
   # Taskfile.yml's tools:install carries the same versions; scripts/tool_versions_check.sh
   # fails the specs job when the two differ, when a step writes a version of its own, or
