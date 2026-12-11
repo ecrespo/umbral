@@ -22,7 +22,7 @@
 - **Depends on:** Delta `2026-12-multi-agent-hooks-worktrees` approval
 - **Done:** `python3 tools/sdd_check.py`, `task arch`, and `go test -race ./internal/store/...` pass.
 
-### [ ] T-AGH-03 · Hexagonal `internal/agentdefs` module, embedded built-in profiles, and foreign importer
+### [x] 2026-12-11 T-AGH-03 · Hexagonal `internal/agentdefs` module, embedded built-in profiles, and foreign importer
 - **What:** Implement `internal/agentdefs/{domain,ports,adapters/{filestore,sqlstore,importer}}` + `service.go` for Markdown+YAML frontmatter parsing/writing, project > user > built-in resolution, CRUD with atomic disk+SQLite sync, embedded `assets/agents` (`orchestrator`, `coder`, `explorer`, `reviewer`, `security-auditor`), and read-only importer for `.claude/agents/*.md`, `.gemini/agents/*.md`, and `.opencode/agents/*.md`.
 - **REQ:** REQ-AGP-001, REQ-AGP-003, REQ-AGP-005
 - **Files:** `assets/agents/*`, `internal/agentdefs/domain/*`, `internal/agentdefs/ports/*`, `internal/agentdefs/adapters/*`, `internal/agentdefs/service.go`, `internal/agentdefs/service_test.go`
