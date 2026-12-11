@@ -65,7 +65,7 @@
 - **Depends on:** T-AGH-02
 - **Done:** `TestHookDiscoveryMatchersAndImport_REQ_HOK_001`, `TestProjectHooksHeldUntilSHA256TrustedAndSubordinateToPolicy_REQ_HOK_004`, and `TestHookCRUDDryRunAndEvents_REQ_HOK_005` pass under `-race`.
 
-### [ ] T-AGH-08 · Hook execution engine (`command`, `prompt`, `wasm`), JSON stdin/stdout, exit `0`/`2` & redaction
+### [x] 2026-12-11 T-AGH-08 · Hook execution engine (`command`, `prompt`, `wasm`), JSON stdin/stdout, exit `0`/`2` & redaction
 - **What:** Implement `internal/hooks/adapters/runner` executing `command` (bounded timeout, scrubbed env, OS sandbox), `prompt` (multi-provider LLM gate via `internal/llmgw` respecting `local_only`/`router.offline`/`egress_log`), and `wasm` (`internal/wasm` plugin), enforcing JSON `stdin`/`stdout`, exit `0`/`2` semantics, `fail_mode`, OTel spans, and `security.Redactor` scrubbing.
 - **REQ:** REQ-HOK-002, REQ-HOK-003, REQ-HOK-006
 - **Files:** `internal/hooks/adapters/runner/*`, `internal/hooks/runner_test.go`

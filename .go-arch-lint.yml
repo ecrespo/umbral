@@ -1580,6 +1580,7 @@ deps:
   hooks-adapters:
     anyVendorDeps: true
     mayDependOn:
+      - hooks-adapters
       - store
       - bus
       - hooks-ports
