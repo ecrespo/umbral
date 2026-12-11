@@ -46,7 +46,7 @@ try {
     throw "HKCU Environment Path ($userPath) does not contain $InstallDir"
   }
   $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Umbral'
-  foreach ($lnk in @('Umbral.lnk', 'Umbral (TUI).lnk')) {
+  foreach ($lnk in @('Umbral.lnk', 'Umbral Code.lnk')) {
     if (-not (Test-Path (Join-Path $startMenuDir $lnk))) {
       throw "Start Menu shortcut missing: $lnk"
     }
