@@ -47,7 +47,7 @@
 - **Depends on:** T-AGH-04
 - **Done:** `TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004` passes under `-race`.
 
-### [ ] T-AGH-06 · Subagent `isolation: worktree` and safe `.worktreeinclude` materialization
+### [x] 2026-12-11 T-AGH-06 · Subagent `isolation: worktree` and safe `.worktreeinclude` materialization
 - **What:** Integrate `internal/worktrees` into `DelegateSubagent` when `isolation == "worktree"` (returning `worktree_id`, `branch`, `changed_files`, `diff_stat` without auto-merging) and implement safe `.worktreeinclude` file copying in `internal/worktrees` rejecting traversal, escaping symlinks, `.git` control files, protected dirs, and oversized files.
 - **REQ:** REQ-WT-009, REQ-WT-010
 - **Files:** `internal/worktrees/include.go`, `internal/worktrees/include_test.go`, `internal/worktrees/worktrees.go`, `internal/agents/subagent.go`, `internal/agents/subagent_worktree_test.go`

@@ -246,12 +246,27 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 
+	var wtBranch string
+	var wtChangedFiles []string
+	var wtDiffStat string
+	if child.WorktreeID != "" && r.cfg.Worktrees != nil {
+		if wt, ok, aErr := r.cfg.Worktrees.Active(context.WithoutCancel(ctx), child.ID); aErr == nil && ok {
+			wtBranch = wt.Branch
+		}
+		if dr, ok := r.cfg.Worktrees.(ports.WorktreeDiffReader); ok {
+			if files, stat, dErr := dr.DiffSummary(context.WithoutCancel(ctx), child.WorktreeID); dErr == nil {
+				wtChangedFiles = files
+				wtDiffStat = stat
+			}
+		}
+	}
+
 	summary := r.distillChildSummary(context.WithoutCancel(ctx), child.ID, stop)
 	status := "ok"
 	if stop != domain.StopEndTurn {
 		status = spanStatusError
 	}
-	endSpan(status, map[string]any{
+	spanExtra := map[string]any{
 		"child_thread_id": child.ID,
 		"agent_profile":   child.AgentProfile,
 		"model":           resolvedModel,
@@ -259,7 +274,14 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		"tainted":         childTainted,
 		"tokens_used":     childUsage.InTokens + childUsage.OutTokens,
 		"cost_micro_usd":  childUsage.CostMicroUSD,
-	})
+	}
+	if child.WorktreeID != "" {
+		spanExtra["worktree_id"] = child.WorktreeID
+		if wtBranch != "" {
+			spanExtra["branch"] = wtBranch
+		}
+	}
+	endSpan(status, spanExtra)
 
 	return toolsports.SubagentResult{
 		ChildThreadID: child.ID,
@@ -269,6 +291,9 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		Summary:       summary,
 		Tainted:       childTainted,
 		WorktreeID:    child.WorktreeID,
+		Branch:        wtBranch,
+		ChangedFiles:  wtChangedFiles,
+		DiffStat:      wtDiffStat,
 	}, nil
 }
 
