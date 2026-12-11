@@ -115,7 +115,7 @@
 - **Depends on:** T-AGH-10
 - **Done:** `TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017` passes under `-race`.
 
-### [ ] T-AGH-14 · Repo starter `.umbral/` examples, docs, spec fold & full CI verification
+### [x] 2026-12-11 T-AGH-14 · Repo starter `.umbral/` examples, docs, spec fold & full CI verification
 - **What:** Add curated starter examples in `docs/examples/umbral-multi-agent/`, update `assets/skills/umbral-core-guide/`, fold approved delta into `specs/prd/umbral-f2.md`, `specs/technical/umbral-architecture.md`, `specs/api/umbral-daemon-api-v1.md`, and `specs/tasks/umbral-hardening-tasks.md`, archive delta, and verify `task ci` 25/25 green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/examples/umbral-multi-agent/*`, `assets/skills/umbral-core-guide/*`, `specs/**`
