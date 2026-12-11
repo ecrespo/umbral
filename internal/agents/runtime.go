@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	agentdefsports "github.com/ecrespo/umbral/internal/agentdefs/ports"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	"github.com/ecrespo/umbral/internal/bus"
@@ -51,6 +52,8 @@ type Config struct {
 	Worktrees ports.Worktrees
 	// Agents hosts the threads created with an `agent` (REQ-ACP-001); nil refuses them.
 	Agents ports.ExternalAgents
+	// Profiles resolves declarative multi-agent profiles (DD-038, REQ-AGP-001..005). Nil disables profile lookup.
+	Profiles agentdefsports.Registry
 	// NewID makes a type-prefixed ULID (store.NewID).
 	NewID func(prefix string) string
 	// Metrics counts what the runtime measures.
@@ -239,6 +242,13 @@ func (r *Runtime) now() int64 { return r.cfg.Now().UnixMilli() }
 
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
+	if p.AgentProfile != "" && r.cfg.Profiles != nil {
+		prof, err := r.resolveProfile(ctx, p.AgentProfile, p.Cwd)
+		if err != nil {
+			return domain.Thread{}, err
+		}
+		p = applyProfileDefaults(p, prof)
+	}
 	if p.BudgetTokens == 0 && r.cfg.DefaultBudgetTokens > 0 {
 		p.BudgetTokens = r.cfg.DefaultBudgetTokens
 	}
@@ -257,7 +267,7 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: p.Workspace, EgressVisibility: domain.EgressObserved,
 		ParentThreadID: p.ParentThreadID, HarnessProfile: p.HarnessProfile,
-		ExecutionTarget: p.ExecutionTarget,
+		ExecutionTarget: p.ExecutionTarget, AgentProfile: p.AgentProfile, Isolation: p.Isolation,
 	}
 	if p.Worktree && r.cfg.Worktrees == nil {
 		return domain.Thread{}, fmt.Errorf("%w: worktrees are not available", domain.ErrValidation)
@@ -550,8 +560,11 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 		if r.cfg.Agents == nil {
 			return ports.SendResult{}, fmt.Errorf("%w: hosted agents are not available", domain.ErrValidation)
 		}
-	} else if !r.cfg.Models.Available(ctx, thread.ModelClass, thread.Model) {
-		return ports.SendResult{}, fmt.Errorf("%w: class %q, model %q", domain.ErrProviderUnavailable, thread.ModelClass, thread.Model)
+	} else {
+		prof, _ := r.resolveProfile(ctx, thread.AgentProfile, thread.Cwd)
+		if ok, reason := r.hasAvailableCandidate(ctx, thread, prof); !ok {
+			return ports.SendResult{}, fmt.Errorf("%w: %s", domain.ErrProviderUnavailable, reason)
+		}
 	}
 	content, attachments, images, err := r.userContent(ctx, thread, p)
 	if err != nil {

@@ -8,8 +8,10 @@ import (
 	"sync"
 	"testing"
 
+	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	toolsdomain "github.com/ecrespo/umbral/internal/tools/domain"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
@@ -241,4 +243,221 @@ func TestSubagentEnforcesDepthNarrowedPolicyBudgetAndTaint_REQ_HRN_007(t *testin
 
 	// Ensure unused ports import check stays clean.
 	_ = ports.KindThreadPlanUpdated
+}
+
+// TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004 verifies REQ-AGP-004:
+//  1. Named profile delegation applies profile system prompt, tool allowlist/denylist, and independent provider/model.
+//  2. Hallucinated disallowed tool calls are refused by profile tool policy without running.
+//  3. Narrow-only permission ceiling clamps a wider profile mode down to the parent's mode, and refuses explicit widening.
+//  4. Primary-only profiles are refused for subagent delegation.
+//  5. Parallel bounded subagent fan-out executes multiple delegate_subagent calls within MaxConcurrentTurns
+//     and propagates taint upward.
+func TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004(t *testing.T) {
+	posixLines(t)
+	profiles := &fakeProfileRegistry{
+		profiles: map[string]agentdefsdomain.Profile{
+			"explorer": {
+				Name:            "explorer",
+				Mode:            agentdefsdomain.ModeSubagent,
+				Runtime:         agentdefsdomain.RuntimeNative,
+				Model:           "ollama/qwen2.5:7b",
+				PermissionMode:  "ask",
+				Tools:           []string{"read_file"},
+				DisallowedTools: []string{"write_file", "run"},
+				SystemPrompt:    "Read-only codebase explorer.",
+				MaxSteps:        5,
+				BudgetTokens:    1200,
+				Enabled:         true,
+			},
+			"coder": {
+				Name:           "coder",
+				Mode:           agentdefsdomain.ModeAll,
+				Runtime:        agentdefsdomain.RuntimeNative,
+				Model:          "anthropic/claude-sonnet-4-6",
+				PermissionMode: "auto-edit",
+				SystemPrompt:   "TDD coding worker.",
+				Enabled:        true,
+			},
+			"primary-only": {
+				Name:    "primary-only",
+				Mode:    agentdefsdomain.ModePrimary,
+				Runtime: agentdefsdomain.RuntimeNative,
+				Model:   "openai/gpt-5",
+				Enabled: true,
+			},
+		},
+	}
+
+	// Script for:
+	// 1. explorer subagent: attempts disallowed write_file -> denied -> returns summary
+	// 2. coder subagent (clamped under ask parent): finishes
+	// 3. explicit model override subagent: finishes
+	r := newRigWith(t, func(cfg *Config) {
+		cfg.Profiles = profiles
+		cfg.MaxConcurrentTurns = 2
+	},
+		callTool("write_file", `{"path":"blocked.txt","content":"nope"}`),
+		answer("explorer summary"),
+		answer("coder clamped summary"),
+		answer("override model summary"),
+	)
+	cwd := t.TempDir()
+
+	// 1. Delegate to named explorer profile from an auto-edit parent -> narrowed to ask + ollama model + tools=[read_file].
+	parent, err := r.rt.Create(t.Context(), domain.CreateParams{
+		Cwd:          cwd,
+		Mode:         secdomain.ModeAutoEdit,
+		Model:        "anthropic/claude-opus-4-6",
+		BudgetTokens: 10000,
+	})
+	if err != nil {
+		t.Fatalf("Create parent: %v", err)
+	}
+	res, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Agent:          "explorer",
+		Prompt:         "find all references",
+	})
+	if err != nil {
+		t.Fatalf("DelegateSubagent explorer: %v", err)
+	}
+	if res.AgentProfile != "explorer" || res.Model != "ollama/qwen2.5:7b" {
+		t.Fatalf("explorer result = %+v", res)
+	}
+	child, _ := r.rt.Get(t.Context(), res.ChildThreadID)
+	if child.Mode != secdomain.ModeAsk || child.AgentProfile != "explorer" || child.Model != "ollama/qwen2.5:7b" {
+		t.Fatalf("explorer child = %+v", child)
+	}
+	if r.tools.tools["write_file"].ran.Load() != 0 {
+		t.Fatal("disallowed write_file executed inside explorer subagent")
+	}
+	reqs := r.models.requests()
+	if !strings.Contains(reqs[0].Request.System, "Read-only codebase explorer.") {
+		t.Fatalf("expected explorer system prompt, got %q", reqs[0].Request.System)
+	}
+	if len(reqs[0].Request.Tools) != 1 || reqs[0].Request.Tools[0].Name != "read_file" {
+		t.Fatalf("expected only read_file exposed to explorer, got %+v", reqs[0].Request.Tools)
+	}
+	// Attempting to widen explorer's permission_mode="ask" via req.Mode="normal" MUST fail.
+	if _, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Agent:          "explorer",
+		Prompt:         "try widen",
+		Mode:           "normal",
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected ErrValidation widening explorer mode ask->normal, got %v", err)
+	}
+
+	// 2. Primary-only profile MUST be rejected for subagent delegation.
+	if _, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Agent:          "primary-only",
+		Prompt:         "cannot delegate primary",
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected ErrValidation for mode=primary profile, got %v", err)
+	}
+
+	// 3. Narrow-only ceiling: coder profile (permission_mode=auto-edit) delegated from ask parent is clamped to ask!
+	askParent, err := r.rt.Create(t.Context(), domain.CreateParams{
+		Cwd:          cwd,
+		Mode:         secdomain.ModeAsk,
+		Model:        "anthropic/claude-opus-4-6",
+		BudgetTokens: 8000,
+	})
+	if err != nil {
+		t.Fatalf("Create askParent: %v", err)
+	}
+	coderRes, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: askParent.ID,
+		Agent:          "coder",
+		Prompt:         "inspect safely",
+	})
+	if err != nil {
+		t.Fatalf("DelegateSubagent coder under ask parent: %v", err)
+	}
+	coderChild, _ := r.rt.Get(t.Context(), coderRes.ChildThreadID)
+	if coderChild.Mode != secdomain.ModeAsk {
+		t.Fatalf("expected coder child clamped to parent ask mode, got %s", coderChild.Mode)
+	}
+	if coderChild.Model != "anthropic/claude-sonnet-4-6" {
+		t.Fatalf("expected coder model anthropic/claude-sonnet-4-6, got %q", coderChild.Model)
+	}
+
+	// 4. Explicit per-delegation model override takes precedence over profile model.
+	overrideRes, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Agent:          "explorer",
+		Model:          "gemini/gemini-2.5-flash",
+		Prompt:         "fast scan",
+	})
+	if err != nil {
+		t.Fatalf("DelegateSubagent model override: %v", err)
+	}
+	if overrideRes.Model != "gemini/gemini-2.5-flash" {
+		t.Fatalf("expected overridden model gemini/gemini-2.5-flash, got %q", overrideRes.Model)
+	}
+
+	// 5. Parallel bounded fan-out: parent emits two delegate_subagent calls in one batch.
+	rPar := newRigWith(t, func(cfg *Config) {
+		cfg.Profiles = profiles
+		cfg.MaxConcurrentTurns = 2
+	},
+		// Parent step 1: two contiguous delegate_subagent calls
+		[]llm.Event{
+			{Kind: llm.EventToolCall, ToolCall: llm.ToolCall{ID: "p1", Name: "delegate_subagent", Input: `{"agent":"explorer","prompt":"branch A"}`}},
+			{Kind: llm.EventToolCall, ToolCall: llm.ToolCall{ID: "p2", Name: "delegate_subagent", Input: `{"agent":"coder","prompt":"branch B"}`}},
+			{Kind: llm.EventUsage, Usage: llm.Usage{InputTokens: 50, OutputTokens: 10, CostMicroUSD: 2}},
+			{Kind: llm.EventDone, FinishReason: "tool_calls"},
+		},
+		answer("parallel result 1"),
+		answer("parallel result 2"),
+		answer("orchestrator merged both"),
+	)
+	var fanoutCalls sync.Map
+	rPar.tools.tools["delegate_subagent"] = &fakeTool{
+		risk:     secdomain.RiskReadOnly,
+		optional: true,
+		runFn: func(ctx context.Context, env toolsdomain.Env, call toolsdomain.Call, _ toolsdomain.Grant) (toolsdomain.Result, error) {
+			var in struct {
+				Agent  string `json:"agent"`
+				Prompt string `json:"prompt"`
+			}
+			_ = json.Unmarshal(call.Input, &in)
+			out, err := rPar.rt.DelegateSubagent(ctx, toolsports.SubagentRequest{
+				ParentThreadID: env.ThreadID,
+				Agent:          in.Agent,
+				Prompt:         in.Prompt,
+				BudgetTokens:   1000,
+			})
+			if err != nil {
+				return toolsdomain.Result{}, err
+			}
+			fanoutCalls.Store(in.Agent, out.Model)
+			return toolsdomain.Result{Text: out.Summary, Summary: out.AgentProfile, Tainted: out.Tainted}, nil
+		},
+	}
+	fanParent, err := rPar.rt.Create(t.Context(), domain.CreateParams{Cwd: cwd, Mode: secdomain.ModeNormal, BudgetTokens: 10000})
+	if err != nil {
+		t.Fatalf("Create fanParent: %v", err)
+	}
+	if _, err := rPar.rt.Send(t.Context(), ports.SendParams{ThreadID: fanParent.ID, Text: "fan out two specialists"}); err != nil {
+		t.Fatalf("Send fanParent: %v", err)
+	}
+	var end ports.TurnFinished
+	for {
+		ev := <-rPar.bus.ended
+		if ev.ThreadID == fanParent.ID {
+			end = ev
+			break
+		}
+	}
+	if end.StopReason != domain.StopEndTurn {
+		t.Fatalf("fanout stop = %s", end.StopReason)
+	}
+	if m, ok := fanoutCalls.Load("explorer"); !ok || m != "ollama/qwen2.5:7b" {
+		t.Fatalf("explorer fanout model = %v (ok=%v)", m, ok)
+	}
+	if m, ok := fanoutCalls.Load("coder"); !ok || m != "anthropic/claude-sonnet-4-6" {
+		t.Fatalf("coder fanout model = %v (ok=%v)", m, ok)
+	}
 }

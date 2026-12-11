@@ -128,6 +128,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (domain.Worktre
 		// directory and the branch, which would refuse every retry. The path did not exist above.
 		return domain.Worktree{}, errors.Join(err, s.o.Git.RemoveWorktree(context.WithoutCancel(ctx), w.RepoRoot, w.Path, w.Branch))
 	}
+	// Safely materialize `.worktreeinclude` regular files into the new worktree (REQ-WT-010).
+	// Warnings/skipped entries are non-fatal by contract; unsafe entries are never copied.
+	_, _, _ = ApplyWorktreeInclude(w.RepoRoot, w.Path)
 	if err := s.o.Store.Insert(ctx, w); err != nil {
 		// No row may be missing for a worktree on disk: undo the git side.
 		return domain.Worktree{}, errors.Join(err, s.o.Git.RemoveWorktree(context.WithoutCancel(ctx), w.RepoRoot, w.Path, w.Branch))

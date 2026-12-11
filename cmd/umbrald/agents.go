@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	agentdefsports "github.com/ecrespo/umbral/internal/agentdefs/ports"
 	"github.com/ecrespo/umbral/internal/agents"
 	"github.com/ecrespo/umbral/internal/agents/adapters/threadstore"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
@@ -69,6 +70,8 @@ type agentDeps struct {
 	worktrees agentsports.Worktrees
 	// agents hosts the threads created with an `agent` (T-F2-07).
 	agents agentsports.ExternalAgents
+	// profiles resolves declarative multi-agent profiles (DD-038, REQ-AGP-001..005).
+	profiles agentdefsports.Registry
 	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
 	harness        harnessports.Runner
 	harnessProfile harnessdomain.Profile
@@ -129,6 +132,7 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 
 		Worktrees: d.worktrees,
 		Agents:    d.agents,
+		Profiles:  d.profiles,
 
 		MaxCostMicroUSD: d.maxCost,
 		StallLocal:      d.stallLocal,

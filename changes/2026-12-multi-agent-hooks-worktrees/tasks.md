@@ -33,21 +33,21 @@
 
 ## Phase 2 — Heterogeneous Multi-Provider Orchestration & Subagent Worktrees
 
-### [ ] T-AGH-04 · Independent per-agent/subagent provider, model, fallback chain, `local_only` & ACP routing
+### [x] 2026-12-11 T-AGH-04 · Independent per-agent/subagent provider, model, fallback chain, `local_only` & ACP routing
 - **What:** Wire `agentdefs/ports.Registry` into `internal/agents` so threads and `delegate_subagent` resolve their own `provider/model`, `model_class`, ordered cross-provider `fallback_models[]`, `local_only` zero-egress enforcement, `reasoning_effort`, or `runtime: acp` (`acp_agent`), with per-provider/per-model trace and cost attribution.
 - **REQ:** REQ-AGP-002, REQ-AGP-006
 - **Files:** `internal/agents/runtime.go`, `internal/agents/turn.go`, `internal/agents/subagent.go`, `internal/agents/context_inspect.go`, `internal/agents/subagent_profiles_test.go`
 - **Depends on:** T-AGH-03
 - **Done:** `TestHeterogeneousProviderAndModelRoutingAcrossOrchestratorAndSubagents_REQ_AGP_002` and `TestContextInspectAndTracesExposeSubagentProfilesAndModels_REQ_AGP_006` pass under `-race`.
 
-### [ ] T-AGH-05 · Named subagent delegation (`delegate_subagent`), tool scoping, narrow-only ceilings & parallel fan-out
+### [x] 2026-12-11 T-AGH-05 · Named subagent delegation (`delegate_subagent`), tool scoping, narrow-only ceilings & parallel fan-out
 - **What:** Extend `delegate_subagent` (`internal/tools/adapters/builtin/subagent.go`, `internal/tools/ports/tool.go`, `internal/agents/subagent.go`) with `agent`, `model`, `model_class`, and `isolation` parameters; apply profile system prompt, tool allowlist/denylist, skills/MCP filters, narrow-only permission ceilings, upward taint propagation, and bounded parallel fan-out.
 - **REQ:** REQ-AGP-004
 - **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/subagent.go`, `internal/agents/subagent.go`, `internal/agents/turn.go`, `internal/agents/subagent_test.go`
 - **Depends on:** T-AGH-04
 - **Done:** `TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004` passes under `-race`.
 
-### [ ] T-AGH-06 · Subagent `isolation: worktree` and safe `.worktreeinclude` materialization
+### [x] 2026-12-11 T-AGH-06 · Subagent `isolation: worktree` and safe `.worktreeinclude` materialization
 - **What:** Integrate `internal/worktrees` into `DelegateSubagent` when `isolation == "worktree"` (returning `worktree_id`, `branch`, `changed_files`, `diff_stat` without auto-merging) and implement safe `.worktreeinclude` file copying in `internal/worktrees` rejecting traversal, escaping symlinks, `.git` control files, protected dirs, and oversized files.
 - **REQ:** REQ-WT-009, REQ-WT-010
 - **Files:** `internal/worktrees/include.go`, `internal/worktrees/include_test.go`, `internal/worktrees/worktrees.go`, `internal/agents/subagent.go`, `internal/agents/subagent_worktree_test.go`

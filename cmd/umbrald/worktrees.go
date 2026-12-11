@@ -50,7 +50,7 @@ func (w runtimeWorktrees) Create(ctx context.Context, threadID, cwd, base string
 	if err != nil {
 		return agentsports.Worktree{}, err
 	}
-	return agentsports.Worktree{ID: row.ID, Path: row.Path, RepoRoot: row.RepoRoot}, nil
+	return agentsports.Worktree{ID: row.ID, Path: row.Path, RepoRoot: row.RepoRoot, Branch: row.Branch}, nil
 }
 
 func (w runtimeWorktrees) Active(ctx context.Context, threadID string) (agentsports.Worktree, bool, error) {
@@ -58,5 +58,34 @@ func (w runtimeWorktrees) Active(ctx context.Context, threadID string) (agentspo
 	if err != nil || !ok {
 		return agentsports.Worktree{}, false, err
 	}
-	return agentsports.Worktree{ID: row.ID, Path: row.Path, RepoRoot: row.RepoRoot}, true, nil
+	return agentsports.Worktree{ID: row.ID, Path: row.Path, RepoRoot: row.RepoRoot, Branch: row.Branch}, true, nil
+}
+
+// DiffSummary implements agentsports.WorktreeDiffReader for subagent worktree reporting (REQ-WT-009).
+func (w runtimeWorktrees) DiffSummary(ctx context.Context, worktreeID string) ([]string, string, error) {
+	diff, err := w.svc.Diff(ctx, worktreeID)
+	if err != nil {
+		return nil, "", err
+	}
+	files := make([]string, 0, len(diff.Files))
+	var adds, dels int
+	for _, f := range diff.Files {
+		if f.Path != "" {
+			files = append(files, f.Path)
+		}
+		for _, h := range f.Hunks {
+			for _, line := range h.Lines {
+				switch {
+				case len(line) > 0 && line[0] == '+':
+					adds++
+				case len(line) > 0 && line[0] == '-':
+					dels++
+				}
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil, "", nil
+	}
+	return files, fmt.Sprintf("%d file(s) changed, +%d -%d", len(files), adds, dels), nil
 }

@@ -625,11 +625,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	defer acpHost.Shutdown()
 
+	// Declarative multi-agent profile registry (DD-038, REQ-AGP-001..005).
+	agentProfileSvc, err := newAgentDefs(db, eventBus)
+	if err != nil {
+		logger.Error("cannot build the agent profile registry", slog.Any("error", err))
+		return exitCantCreate
+	}
+
 	// The agent runtime (T-F1-13). Its turns run on the daemon's context; closing it waits
 	// for each to record how it ended.
 	harnessPipe := newHarnessPipeline(settings.Harness, filepath.Dir(db.Path()), models.router)
 	runtime, tools, err := newRuntime(ctx, agentDeps{
 		agents:         runtimeAgents{host: acpHost},
+		profiles:       agentProfileSvc,
 		worktrees:      runtimeWorktrees{svc: worktreeEngine},
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,

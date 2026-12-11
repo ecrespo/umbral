@@ -106,6 +106,19 @@ func (s *memStore) Plan(_ context.Context, threadID string) ([]domain.PlanStep, 
 	return out, nil
 }
 
+func (s *memStore) ChildThreads(_ context.Context, parentThreadID string) ([]domain.Thread, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.Thread
+	for _, t := range s.threads {
+		if t.ParentThreadID == parentThreadID {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 func (s *memStore) ThreadsInWorkspace(_ context.Context, workspaceID string) ([]domain.Thread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,6 +180,9 @@ func (s *memStore) UpdateThread(_ context.Context, id string, p domain.UpdatePar
 	}
 	if p.BudgetTokens != nil {
 		t.BudgetTokens = *p.BudgetTokens
+	}
+	if p.AgentProfile != nil {
+		t.AgentProfile = *p.AgentProfile
 	}
 	t.UpdatedAt = now
 	s.threads[id] = t

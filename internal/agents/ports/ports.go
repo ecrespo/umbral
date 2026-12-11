@@ -93,6 +93,19 @@ type Worktree struct {
 	ID       string
 	Path     string
 	RepoRoot string // the main working copy's top level, a real path
+	Branch   string // the worktree's git branch name (REQ-WT-009)
+}
+
+// WorktreeDiffReader is optionally implemented by Worktrees to summarize changed files and
+// diff stats for a subagent worktree (REQ-WT-009).
+type WorktreeDiffReader interface {
+	DiffSummary(ctx context.Context, worktreeID string) (changedFiles []string, diffStat string, err error)
+}
+
+// ChildThreadStore is optionally implemented by Store to query child subagent threads of a
+// parent thread for `thread.context` multi-agent inspection (REQ-AGP-006).
+type ChildThreadStore interface {
+	ChildThreads(ctx context.Context, parentThreadID string) ([]domain.Thread, error)
 }
 
 // ErrWorktreeRefused wraps a refusal of Worktrees.Create the user can act on — the directory
@@ -209,9 +222,23 @@ type ContextFileEntry struct {
 	TruncatedBytes int64
 }
 
-// ContextInspectResult is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008).
+// ContextSubagentEntry summarizes one child subagent thread in `thread.context` (REQ-AGP-006).
+type ContextSubagentEntry struct {
+	ThreadID     string
+	Title        string
+	AgentProfile string
+	Model        string
+	ModelClass   string
+	WorktreeID   string
+	State        string
+	TokensUsed   int64
+	CostMicroUSD int64
+}
+
+// ContextInspectResult is `thread.context`'s read-only breakdown (API §5.60, REQ-CTX-008, REQ-AGP-006).
 type ContextInspectResult struct {
 	ThreadID              string
+	AgentProfile          string
 	Model                 string
 	ModelClass            string
 	WindowTokens          int64
@@ -228,6 +255,7 @@ type ContextInspectResult struct {
 	SkillFiles            []ContextFileEntry
 	SystemFiles           []ContextFileEntry
 	WorkspaceFiles        []ContextFileEntry
+	Subagents             []ContextSubagentEntry
 }
 
 // InspectContextThreads is optionally implemented by Threads to serve `thread.context` (API §5.60).
