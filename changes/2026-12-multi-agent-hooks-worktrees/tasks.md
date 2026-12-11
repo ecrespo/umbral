@@ -58,21 +58,21 @@
 
 ## Phase 3 — Declarative Hooks Engine (`internal/hooks`) + Trust Pinning
 
-### [ ] T-AGH-07 · Hexagonal `internal/hooks` domain, TOML loader, Claude/Gemini importer & SHA-256 trust pinning
+### [x] 2026-12-11 T-AGH-07 · Hexagonal `internal/hooks` domain, TOML loader, Claude/Gemini importer & SHA-256 trust pinning
 - **What:** Implement `internal/hooks/{domain,ports,adapters/{tomlconfig,sqlstore}}` + `service.go` supporting all 13 lifecycle events, glob/regex matchers, canonical SHA-256 digest over hook definition + local script bytes, default `held` (`untrusted`) state for project/imported hooks, re-holding on any file edit, and CRUD + trust pinning.
 - **REQ:** REQ-HOK-001, REQ-HOK-004, REQ-HOK-005
 - **Files:** `internal/hooks/domain/*`, `internal/hooks/ports/*`, `internal/hooks/adapters/*`, `internal/hooks/service.go`, `internal/hooks/trust_test.go`
 - **Depends on:** T-AGH-02
 - **Done:** `TestHookDiscoveryMatchersAndImport_REQ_HOK_001`, `TestProjectHooksHeldUntilSHA256TrustedAndSubordinateToPolicy_REQ_HOK_004`, and `TestHookCRUDDryRunAndEvents_REQ_HOK_005` pass under `-race`.
 
-### [ ] T-AGH-08 · Hook execution engine (`command`, `prompt`, `wasm`), JSON stdin/stdout, exit `0`/`2` & redaction
+### [x] 2026-12-11 T-AGH-08 · Hook execution engine (`command`, `prompt`, `wasm`), JSON stdin/stdout, exit `0`/`2` & redaction
 - **What:** Implement `internal/hooks/adapters/runner` executing `command` (bounded timeout, scrubbed env, OS sandbox), `prompt` (multi-provider LLM gate via `internal/llmgw` respecting `local_only`/`router.offline`/`egress_log`), and `wasm` (`internal/wasm` plugin), enforcing JSON `stdin`/`stdout`, exit `0`/`2` semantics, `fail_mode`, OTel spans, and `security.Redactor` scrubbing.
 - **REQ:** REQ-HOK-002, REQ-HOK-003, REQ-HOK-006
 - **Files:** `internal/hooks/adapters/runner/*`, `internal/hooks/runner_test.go`
 - **Depends on:** T-AGH-07
 - **Done:** `TestHookJSONContractAndExitCodeSemantics_REQ_HOK_002`, `TestHookHandlersCommandPromptAndWasm_REQ_HOK_003`, and `TestHookRedactionTimeoutsAndFailModes_REQ_HOK_006` pass under `-race`.
 
-### [ ] T-AGH-09 · Wire `HookMiddleware` into `internal/harness`, `internal/agents`, `internal/worktrees` & `cmd/umbrald`
+### [x] 2026-12-11 T-AGH-09 · Wire `HookMiddleware` into `internal/harness`, `internal/agents`, `internal/worktrees` & `cmd/umbrald`
 - **What:** Add `HookMiddleware` to `internal/harness` (strictly subordinate to immutable `PolicyDecision`) and wire `SessionStart`, `UserPromptSubmit`, `BeforeTurn`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `SubagentStart`, `SubagentStop`, `WorktreeCreate`, `WorktreeRemove`, `Stop`, and `Notification` dispatch in `cmd/umbrald`.
 - **REQ:** REQ-HOK-004, REQ-WT-009
 - **Files:** `internal/harness/hooks.go`, `internal/harness/hooks_test.go`, `internal/agents/turn.go`, `internal/agents/subagent.go`, `internal/worktrees/worktrees.go`, `cmd/umbrald/main.go`

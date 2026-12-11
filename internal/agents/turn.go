@@ -16,6 +16,7 @@ import (
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
+	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
 	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/slots"
@@ -157,6 +158,8 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		t.htc = &harnessdomain.TurnContext{
 			ThreadID:     t.thread.ID,
 			TurnID:       t.turnID,
+			AgentProfile: t.thread.AgentProfile,
+			Model:        t.thread.Model,
 			CWD:          t.cwd,
 			WriteRoot:    t.writeRoot,
 			Mode:         string(t.mode),
@@ -165,6 +168,9 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		}
 		if err := t.r.cfg.Harness.BeforeTurn(ctx, t.htc); err != nil {
 			return t.stopFor(ctx, err)
+		}
+		if t.htc.SystemPrompt != "" {
+			t.system = t.htc.SystemPrompt
 		}
 	}
 	for step := 0; ; step++ {
@@ -582,6 +588,14 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 		budget.SummaryInputTokens = ctxdomain.NewBudget(win, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
 	}
 	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact", t.stepIdx, nil)
+	if cfg.Hooks != nil {
+		_, _ = cfg.Hooks.Dispatch(compactCtx, hooksdomain.EventPreCompact, t.writeRoot, t.thread.AgentProfile, hooksdomain.Payload{
+			ThreadID:     t.thread.ID,
+			AgentProfile: t.thread.AgentProfile,
+			Model:        t.model,
+			Cwd:          t.cwd,
+		})
+	}
 	var out llm.Request
 	var compacted *ctxdomain.Compacted
 	var err error
@@ -968,6 +982,41 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 	_, endPolicy := t.startSpan(ctx, "policy", "security.decide", t.stepIdx, map[string]any{"tool": c.Tool, "risk": string(action.Risk)})
 	decision := cfg.Policy().Decide(action, t.mode, t.rules, t.tainted)
 	endPolicy("ok", map[string]any{"verdict": string(decision.Verdict), "reason": decision.Reason})
+
+	// Run subordinate Harness BeforeTool middlewares (including PreToolUse declarative hooks).
+	// PolicyDecision is immutable; hooks may tighten allow -> ask/deny or block, never widen (REQ-HOK-004, Art. 5).
+	if cfg.Harness != nil && t.htc != nil && decision.Verdict != secdomain.VerdictDeny {
+		preEv := &harnessdomain.ToolEvent{
+			Turn:           t.htc,
+			StepIndex:      t.stepIdx,
+			CallID:         c.ID,
+			Tool:           c.Tool,
+			Risk:           c.Risk,
+			ArgsJSON:       string(c.Args),
+			PolicyDecision: string(decision.Verdict),
+		}
+		if bErr := cfg.Harness.BeforeTool(ctx, preEv); bErr == nil {
+			if preEv.HookBlocked {
+				c.Decision = domain.DecisionDeny
+				reason := preEv.HookReason
+				if reason == "" {
+					reason = "blocked by PreToolUse hook"
+				}
+				return t.finishTool(ctx, c, domain.ToolDeniedByPolicy, "blocked by hook: "+reason, "", false)
+			}
+			if preEv.HookDecision == "ask" && decision.Verdict == secdomain.VerdictAllow {
+				decision.Verdict = secdomain.VerdictAsk
+				if preEv.HookReason != "" {
+					decision.Reason = preEv.HookReason
+				}
+			}
+			if preEv.UpdatedArgsJSON != "" && json.Valid([]byte(preEv.UpdatedArgsJSON)) {
+				c.Args = json.RawMessage(preEv.UpdatedArgsJSON)
+				call.Input = c.Args
+			}
+		}
+	}
+
 	grant := toolsdomain.Grant{Action: action, Decision: decision}
 	c.Decision = verdictDecision(decision.Verdict)
 	switch decision.Verdict {

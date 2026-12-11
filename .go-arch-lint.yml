@@ -120,6 +120,9 @@ components:
   # Declarative multi-agent profiles registry (T-AGH-03, DD-038).
   agentdefs-service: { in: internal/agentdefs }
   agentdefs-integration: { in: internal/agentdefs/integration }
+  # Declarative lifecycle hooks engine & SHA-256 trust pinning (T-AGH-07, DD-039).
+  hooks-service: { in: internal/hooks }
+  hooks-integration: { in: internal/hooks/integration }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -279,6 +282,9 @@ components:
   agentdefs-domain:      { in: internal/agentdefs/domain }
   agentdefs-ports:       { in: internal/agentdefs/ports }
   agentdefs-adapters:    { in: internal/agentdefs/adapters/** }
+  hooks-domain:          { in: internal/hooks/domain }
+  hooks-ports:           { in: internal/hooks/ports }
+  hooks-adapters:        { in: internal/hooks/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -673,6 +679,9 @@ deps:
       # agent.profile.* (T-AGH-10, DD-038): declarative multi-agent profiles.
       - agentdefs-ports
       - agentdefs-domain
+      # hook.* (T-AGH-10, DD-039): declarative lifecycle hooks with SHA-256 trust pinning.
+      - hooks-ports
+      - hooks-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -740,6 +749,8 @@ deps:
       - harness-domain
       - agentdefs-ports
       - agentdefs-domain
+      - hooks-ports
+      - hooks-domain
       - bus
       # max_concurrent_turns (T-F2-04).
       - slots
@@ -949,6 +960,11 @@ deps:
       - agentdefs-ports
       - agentdefs-adapters
       - agentdefs-domain
+      # Declarative lifecycle hooks engine (T-AGH-07..09, DD-039).
+      - hooks-service
+      - hooks-ports
+      - hooks-adapters
+      - hooks-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1098,6 +1114,8 @@ deps:
       - worktrees-domain
       # A review's rejected hunks are cut from its diff as a patch (T-F2-31).
       - hunks
+      - hooks-ports
+      - hooks-domain
 
   worktrees-integration:
     anyVendorDeps: false
@@ -1306,6 +1324,9 @@ deps:
       - harness-ports
       - harness-domain
       - llmgw-domain
+      - security-domain
+      - hooks-ports
+      - hooks-domain
 
   # --- Loop 3 opt-in local event triggers (T-TRG-01..03) ----------------------
   triggers-domain:
@@ -1544,3 +1565,46 @@ deps:
       - agentdefs-ports
       - agentdefs-domain
       - agentdefs-adapters
+
+  # --- Declarative lifecycle hooks (T-AGH-07..09, DD-039) ---------------------
+  hooks-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - hooks-domain
+      - security-domain
+  hooks-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - hooks-domain
+  hooks-adapters:
+    anyVendorDeps: true
+    mayDependOn:
+      - hooks-adapters
+      - store
+      - bus
+      - hooks-ports
+      - hooks-domain
+      - security-domain
+      - llmgw-domain
+      - wasm-ports
+      - wasm-domain
+      - sandbox-ports
+      - sandbox-domain
+  hooks-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - hooks-ports
+      - hooks-domain
+      - security-domain
+  hooks-integration:
+    anyVendorDeps: false
+    mayDependOn:
+      - store
+      - bus
+      - hooks-service
+      - hooks-ports
+      - hooks-domain
+      - hooks-adapters
+      - security-domain

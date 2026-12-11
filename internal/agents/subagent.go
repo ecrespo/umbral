@@ -8,6 +8,7 @@ import (
 	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
+	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
@@ -170,6 +171,23 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		return toolsports.SubagentResult{}, err
 	}
 
+	if r.cfg.Hooks != nil {
+		startRes, sErr := r.cfg.Hooks.Dispatch(ctx, hooksdomain.EventSubagentStart, parent.Cwd, child.AgentProfile, hooksdomain.Payload{
+			ThreadID:     child.ID,
+			AgentProfile: child.AgentProfile,
+			Model:        child.Model,
+			Cwd:          child.Cwd,
+			UserPrompt:   prompt,
+		})
+		if sErr == nil && startRes.Blocked {
+			reason := startRes.Reason
+			if reason == "" {
+				reason = "blocked by SubagentStart hook"
+			}
+			return toolsports.SubagentResult{}, fmt.Errorf("%w: %s", domain.ErrValidation, reason)
+		}
+	}
+
 	spanCtx := ctx
 	endSpan := func(string, map[string]any) {}
 	if st, ok := r.cfg.Tracer.(ports.SpanTracer); ok {
@@ -262,6 +280,16 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	}
 
 	summary := r.distillChildSummary(context.WithoutCancel(ctx), child.ID, stop)
+	if r.cfg.Hooks != nil {
+		_, _ = r.cfg.Hooks.Dispatch(context.WithoutCancel(ctx), hooksdomain.EventSubagentStop, parent.Cwd, child.AgentProfile, hooksdomain.Payload{
+			ThreadID:     child.ID,
+			AgentProfile: child.AgentProfile,
+			Model:        resolvedModel,
+			Cwd:          child.Cwd,
+			ToolOutput:   summary,
+			Reason:       string(stop),
+		})
+	}
 	status := "ok"
 	if stop != domain.StopEndTurn {
 		status = spanStatusError

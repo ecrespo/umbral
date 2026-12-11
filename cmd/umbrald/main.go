@@ -36,6 +36,7 @@ import (
 	"github.com/ecrespo/umbral/internal/bus"
 	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/handoff"
+	"github.com/ecrespo/umbral/internal/harness"
 	"github.com/ecrespo/umbral/internal/integrations"
 	"github.com/ecrespo/umbral/internal/integrations/adapters/proctree"
 	"github.com/ecrespo/umbral/internal/llmgw/adapters/egresslog"
@@ -592,9 +593,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	defer func() { _ = sshService.Close() }()
 	sshRef.Store(sshService)
 
+	// Declarative lifecycle hooks engine with SHA-256 trust pinning (DD-039, REQ-HOK-001..006).
+	hooksSvc, err := newHooksService(db, eventBus, models.router, redact)
+	if err != nil {
+		logger.Error("cannot build the hooks service", slog.Any("error", err))
+		return exitCantCreate
+	}
+	hooksDisp := hookDispatcherAdapter{svc: hooksSvc}
+
 	// The worktree engine (T-F2-02), its missing worktrees marked before the runtime can run a
 	// turn in one (REQ-WT-006).
-	worktreeEngine := newWorktrees(ctx, db, time.Duration(settings.WorktreeCommitTimeoutS)*time.Second, logger)
+	worktreeEngine := newWorktrees(ctx, db, time.Duration(settings.WorktreeCommitTimeoutS)*time.Second, logger, hooksDisp)
 
 	// The host of `[[acp.agents]]` (T-F2-07). It is closed after the runtime, which cancels
 	// every turn first, so a hosted agent's turn ends `cancelled` rather than killed.
@@ -634,10 +643,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// The agent runtime (T-F1-13). Its turns run on the daemon's context; closing it waits
 	// for each to record how it ended.
-	harnessPipe := newHarnessPipeline(settings.Harness, filepath.Dir(db.Path()), models.router)
+	harnessPipe := newHarnessPipeline(settings.Harness, filepath.Dir(db.Path()), models.router, harness.NewHookMiddleware(harness.HookMiddlewareConfig{Dispatcher: hooksDisp}))
 	runtime, tools, err := newRuntime(ctx, agentDeps{
 		agents:         runtimeAgents{host: acpHost},
 		profiles:       agentProfileSvc,
+		hooks:          hooksDisp,
 		worktrees:      runtimeWorktrees{svc: worktreeEngine},
 		harness:        harnessPipe,
 		harnessProfile: settings.Harness,

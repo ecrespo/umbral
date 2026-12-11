@@ -24,6 +24,8 @@ import (
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
+	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/slots"
@@ -54,6 +56,9 @@ type Config struct {
 	Agents ports.ExternalAgents
 	// Profiles resolves declarative multi-agent profiles (DD-038, REQ-AGP-001..005). Nil disables profile lookup.
 	Profiles agentdefsports.Registry
+	// Hooks dispatches declarative lifecycle hooks (SessionStart, UserPromptSubmit, PreCompact,
+	// SubagentStart, SubagentStop; DD-039, REQ-HOK-001..006). Nil disables hooks.
+	Hooks hooksports.Dispatcher
 	// NewID makes a type-prefixed ULID (store.NewID).
 	NewID func(prefix string) string
 	// Metrics counts what the runtime measures.
@@ -302,6 +307,14 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 			// first thing the user reads is the agent's real reach (REQ-ACP-007).
 			t.NetworkProfile = stored.NetworkProfile
 		}
+	}
+	if r.cfg.Hooks != nil {
+		_, _ = r.cfg.Hooks.Dispatch(ctx, hooksdomain.EventSessionStart, t.Cwd, t.AgentProfile, hooksdomain.Payload{
+			ThreadID:     t.ID,
+			AgentProfile: t.AgentProfile,
+			Model:        t.Model,
+			Cwd:          t.Cwd,
+		})
 	}
 	return t, nil
 }
@@ -564,6 +577,22 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 		prof, _ := r.resolveProfile(ctx, thread.AgentProfile, thread.Cwd)
 		if ok, reason := r.hasAvailableCandidate(ctx, thread, prof); !ok {
 			return ports.SendResult{}, fmt.Errorf("%w: %s", domain.ErrProviderUnavailable, reason)
+		}
+	}
+	if r.cfg.Hooks != nil {
+		hRes, hErr := r.cfg.Hooks.Dispatch(ctx, hooksdomain.EventUserPromptSubmit, thread.Cwd, thread.AgentProfile, hooksdomain.Payload{
+			ThreadID:     thread.ID,
+			AgentProfile: thread.AgentProfile,
+			Model:        thread.Model,
+			Cwd:          thread.Cwd,
+			UserPrompt:   p.Text,
+		})
+		if hErr == nil && hRes.Blocked {
+			reason := hRes.Reason
+			if reason == "" {
+				reason = "blocked by UserPromptSubmit hook"
+			}
+			return ports.SendResult{}, fmt.Errorf("%w: %s", domain.ErrValidation, reason)
 		}
 	}
 	content, attachments, images, err := r.userContent(ctx, thread, p)
