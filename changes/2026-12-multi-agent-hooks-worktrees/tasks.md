@@ -40,7 +40,7 @@
 - **Depends on:** T-AGH-03
 - **Done:** `TestHeterogeneousProviderAndModelRoutingAcrossOrchestratorAndSubagents_REQ_AGP_002` and `TestContextInspectAndTracesExposeSubagentProfilesAndModels_REQ_AGP_006` pass under `-race`.
 
-### [ ] T-AGH-05 · Named subagent delegation (`delegate_subagent`), tool scoping, narrow-only ceilings & parallel fan-out
+### [x] 2026-12-11 T-AGH-05 · Named subagent delegation (`delegate_subagent`), tool scoping, narrow-only ceilings & parallel fan-out
 - **What:** Extend `delegate_subagent` (`internal/tools/adapters/builtin/subagent.go`, `internal/tools/ports/tool.go`, `internal/agents/subagent.go`) with `agent`, `model`, `model_class`, and `isolation` parameters; apply profile system prompt, tool allowlist/denylist, skills/MCP filters, narrow-only permission ceilings, upward taint propagation, and bounded parallel fan-out.
 - **REQ:** REQ-AGP-004
 - **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/subagent.go`, `internal/agents/subagent.go`, `internal/agents/turn.go`, `internal/agents/subagent_test.go`

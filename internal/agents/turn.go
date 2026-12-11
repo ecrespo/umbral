@@ -854,7 +854,13 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 			t.r.publish(ports.ThreadToolCall{Call: b.call})
 		}
 
-		sem := make(chan struct{}, limit)
+		batchLimit := limit
+		for _, b := range batch {
+			if b.call.Tool == "delegate_subagent" && t.r.cfg.MaxConcurrentTurns > 0 && t.r.cfg.MaxConcurrentTurns < batchLimit {
+				batchLimit = t.r.cfg.MaxConcurrentTurns
+			}
+		}
+		sem := make(chan struct{}, batchLimit)
 		var wg sync.WaitGroup
 		for k := range batch {
 			b := batch[k]

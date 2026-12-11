@@ -42,14 +42,11 @@ func applyProfileDefaults(p domain.CreateParams, prof *agentdefsdomain.Profile) 
 		return p
 	}
 	p.AgentProfile = prof.Name
-	if prof.Runtime == agentdefsdomain.RuntimeACP {
+	if prof.Runtime == agentdefsdomain.RuntimeACP && p.Model == "" && p.ModelClass == "" {
 		if p.Agent == "" {
 			p.Agent = prof.ACPAgent
 		}
-		// ACP threads manage their own model via the hosted agent and Model Relay.
-		p.Model = ""
-		p.ModelClass = ""
-	} else {
+	} else if p.Agent == "" {
 		if p.Model == "" && p.ModelClass == "" {
 			p.Model = prof.Model
 			p.ModelClass = prof.ModelClass
