@@ -12,13 +12,14 @@ func TestRulesCandidatesArePrecedenceOrdered_REQ_CTX_001(t *testing.T) {
 	cwd := filepath.FromSlash("/repo/svc/api")
 	got := RulesCandidates(root, cwd)
 
-	// The closest directory first; within it AGENTS → CLAUDE → WARP → CRUSH, each .local.md
-	// above its own file.
-	want := make([]string, 0, 24)
+	// The closest directory first; within it AGENTS → CLAUDE → GEMINI → WARP → CRUSH
+	// (REQ-CTX-001, REQ-CTX-009), each .local.md above its own file.
+	want := make([]string, 0, 30)
 	for _, dir := range []string{"/repo/svc/api", "/repo/svc", "/repo"} {
 		for _, name := range []string{
 			"AGENTS.local.md", "AGENTS.md", "CLAUDE.local.md", "CLAUDE.md",
-			"WARP.local.md", "WARP.md", "CRUSH.local.md", "CRUSH.md",
+			"GEMINI.local.md", "GEMINI.md", "WARP.local.md", "WARP.md",
+			"CRUSH.local.md", "CRUSH.md",
 		} {
 			want = append(want, filepath.Join(filepath.FromSlash(dir), name))
 		}
@@ -30,7 +31,7 @@ func TestRulesCandidatesArePrecedenceOrdered_REQ_CTX_001(t *testing.T) {
 
 func TestRulesCandidatesOutsideTheRootAreTheCwdOnly_REQ_CTX_001(t *testing.T) {
 	got := RulesCandidates(filepath.FromSlash("/other"), filepath.FromSlash("/repo/a"))
-	if len(got) != 8 || filepath.Dir(got[0]) != filepath.FromSlash("/repo/a") {
+	if len(got) != 10 || filepath.Dir(got[0]) != filepath.FromSlash("/repo/a") {
 		t.Fatalf("a root that is not above the cwd must search the cwd alone, got %v", got)
 	}
 }

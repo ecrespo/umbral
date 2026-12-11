@@ -75,6 +75,37 @@ func TestRulesFilesPrecedence_REQ_CTX_001(t *testing.T) {
 	}
 }
 
+func TestRulesPrecedenceIncludesGeminiAndGlobalAgentsMD_REQ_CTX_009(t *testing.T) {
+	_, cwd := fixtureRepo(t)
+	write(t, filepath.Join(cwd, "GEMINI.local.md"), "api gemini local")
+	write(t, filepath.Join(cwd, "GEMINI.md"), "api gemini")
+
+	cfgDir := t.TempDir()
+	globalPath := filepath.Join(cfgDir, "AGENTS.md")
+	write(t, globalPath, "global umbral agents")
+
+	rules, err := New(Config{ConfigDir: cfgDir}).Rules(context.Background(), cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(rules))
+	for _, r := range rules {
+		got = append(got, r.Content)
+	}
+	want := []string{
+		"api agents", "api gemini local", "api gemini", "api warp",
+		"svc claude local", "svc claude",
+		"root agents", "root crush",
+		"global umbral agents",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("rules in precedence order:\n got %v\nwant %v", got, want)
+	}
+	if rules[len(rules)-1].Path != globalPath {
+		t.Fatalf("last rule path = %q, want %q", rules[len(rules)-1].Path, globalPath)
+	}
+}
+
 func TestRulesStopAtTheRepositoryRoot_REQ_CTX_001(t *testing.T) {
 	isolateGit(t)
 	outer := t.TempDir()

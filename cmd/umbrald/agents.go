@@ -6,6 +6,7 @@ import (
 	"errors"
 	"iter"
 	"log/slog"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ecrespo/umbral/internal/agents/adapters/threadstore"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	"github.com/ecrespo/umbral/internal/bus"
+	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/context/adapters/local"
 	"github.com/ecrespo/umbral/internal/context/adapters/skills"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
@@ -106,12 +108,16 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	if err != nil {
 		return nil, nil, err
 	}
+	var cfgDir string
+	if sp, spErr := config.SettingsPath(); spErr == nil {
+		cfgDir = filepath.Dir(sp)
+	}
 	rt, err := agents.New(ctx, agents.Config{
 		Store:            st,
 		Models:           routerModels{router: d.gateway.router},
 		Tools:            tools,
 		Bus:              d.bus,
-		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
+		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}, ConfigDir: cfgDir}),
 		WorkspaceContext: storeWorkspaceContextReader{db: d.db},
 		NewID:            store.NewID,
 		Metrics:          d.metrics,
