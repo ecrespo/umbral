@@ -826,6 +826,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		WorkspaceContext: newWorkspaceContextAPI(db, settingsPath, *dbPath, socket),
 		Recordings:       recService,
 		SSH:              sshService,
+		AgentProfiles:    agentProfileSvc,
+		Hooks:            hooksSvc,
 		Integrations:     paneStates,
 		Notifications:    notifications,
 		Agents:           detector,

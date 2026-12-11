@@ -242,6 +242,9 @@ var notificationShapes = map[string]any{
 	"remote.state_changed":     remoteStatePayload{},
 	"pane.state_changed":       paneStateChangedPayload{},
 	"rules.update_rejected":    ruleUpdateRejectedPayload{},
+	"agent.profile_changed":    agentProfileChangedPayload{},
+	"hook.changed":             hookChangedPayload{},
+	"hook.executed":            hookExecutedPayload{},
 	// Sent to the foreground client only, not broadcast (§5.35).
 	"notification.posted": notificationPostedPayload{},
 }

@@ -83,7 +83,7 @@
 
 ## Phase 4 — API v1.80 & CLI (`umb agent`, `umb hook`)
 
-### [ ] T-AGH-10 · JSON-RPC v1.80 `agent.profile.*` & `hook.*` handlers, `userOnly` guards & notifications
+### [x] 2026-12-11 T-AGH-10 · JSON-RPC v1.80 `agent.profile.*` & `hook.*` handlers, `userOnly` guards & notifications
 - **What:** Register §5.61 `agent.profile.*` and §5.62 `hook.*` in `internal/api`, add `thread.create.agent_profile`, wire `agent.profile_changed` / `hook.changed` / `hook.executed` notifications, update `agentpeer_wire_test.go` (`agentRefused`), and verify `api_schema_check.py`.
 - **REQ:** REQ-AGP-003, REQ-HOK-005
 - **Files:** `internal/api/agent_profiles.go`, `internal/api/hooks.go`, `internal/api/threads.go`, `internal/api/notify.go`, `internal/api/schema.go`, `internal/api/agentpeer_wire_test.go`, `internal/api/agents_hooks_wire_test.go`
