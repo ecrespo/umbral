@@ -754,7 +754,7 @@ umbral/
 ├── cmd/
 │   ├── umbrald/            # daemon composition root
 │   ├── umb/                # CLI (pipes, pane control, agents)
-│   ├── umbral-tui/         # Bubble Tea v2 client
+│   ├── umbral-code/        # Umbral Code (Bubble Tea v2 client)
 │   └── umbral-desktop/     # Wails v3 client
 ├── internal/
 │   ├── bus/

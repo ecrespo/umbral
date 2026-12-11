@@ -310,15 +310,19 @@ func (t Thread) WireMode() secdomain.Mode {
 // full-auto sets the thread's flag and leaves its own mode; any other Mode sets the mode and
 // clears the flag.
 type UpdateParams struct {
-	Mode  *secdomain.Mode
-	Model *string
-	Title *string
+	Mode         *secdomain.Mode
+	Model        *string
+	Title        *string
+	BudgetTokens *int64
 }
 
 // Validate checks the fields present.
 func (p UpdateParams) Validate() error {
 	if p.Mode != nil && *p.Mode != secdomain.ModeFullAuto && !validMode(*p.Mode) {
 		return fmt.Errorf("%w: mode %q is not ask, normal, auto-edit or full-auto", ErrValidation, *p.Mode)
+	}
+	if p.BudgetTokens != nil && *p.BudgetTokens <= 0 {
+		return fmt.Errorf("%w: budget_tokens must be positive", ErrValidation)
 	}
 	return nil
 }

@@ -11,11 +11,15 @@ import (
 )
 
 type fakeSSHService struct {
-	hosts map[string]sshdomain.Host
+	hosts    map[string]sshdomain.Host
+	forwards map[string]sshdomain.Forward
 }
 
 func newFakeSSHService() *fakeSSHService {
-	return &fakeSSHService{hosts: map[string]sshdomain.Host{}}
+	return &fakeSSHService{
+		hosts:    map[string]sshdomain.Host{},
+		forwards: map[string]sshdomain.Forward{},
+	}
 }
 
 func (f *fakeSSHService) List(_ context.Context) ([]sshdomain.Host, error) {
@@ -81,6 +85,44 @@ func (f *fakeSSHService) Get(_ context.Context, name string) (sshdomain.Host, er
 func (f *fakeSSHService) OpenPTY(_ context.Context, _ sshdomain.ExecutionTarget, _, _ uint16, _ map[string]string) (sessports.PTY, error) {
 	return nil, sshdomain.ErrUnavailable
 }
+
+func (f *fakeSSHService) ForwardList(_ context.Context, host string) ([]sshdomain.Forward, error) {
+	out := make([]sshdomain.Forward, 0, len(f.forwards))
+	for _, fwd := range f.forwards {
+		if host != "" && fwd.Host != host {
+			continue
+		}
+		out = append(out, fwd)
+	}
+	return out, nil
+}
+
+func (f *fakeSSHService) ForwardAdd(_ context.Context, params sshdomain.ForwardParams) (sshdomain.Forward, error) {
+	v, err := sshdomain.ValidateForwardParams(params)
+	if err != nil {
+		return sshdomain.Forward{}, err
+	}
+	fwd := sshdomain.Forward{
+		ID:         "fwd_01TEST",
+		Host:       v.Host,
+		LocalAddr:  "127.0.0.1:43210",
+		RemoteHost: v.RemoteHost,
+		RemotePort: v.RemotePort,
+		State:      sshdomain.ForwardStateActive,
+		CreatedAt:  1,
+	}
+	f.forwards[fwd.ID] = fwd
+	return fwd, nil
+}
+
+func (f *fakeSSHService) ForwardRemove(_ context.Context, id string) (bool, error) {
+	if _, ok := f.forwards[id]; !ok {
+		return false, nil
+	}
+	delete(f.forwards, id)
+	return true, nil
+}
+
 func (f *fakeSSHService) Close() error { return nil }
 
 var _ sshports.Service = (*fakeSSHService)(nil)
@@ -147,5 +189,51 @@ func TestSSHRPCUserOnlyAndExecutionTarget_REQ_RMT_004(t *testing.T) {
 	resp = c.call(7, "ssh.host.remove", map[string]any{"name": "prod-api"})
 	if resp.Error != nil {
 		t.Fatalf("ssh.host.remove: %+v", resp.Error)
+	}
+}
+
+func TestSSHForwardRPCUserOnlyAndCLI_REQ_RMT_011(t *testing.T) {
+	t.Parallel()
+	s := testServerWithConfig(t, Config{SSH: newFakeSSHService()})
+	c := dial(t, s)
+	c.hello(s.Token(), ClientCLI)
+
+	resp := c.call(1, "ssh.forward.add", map[string]any{"host": "prod-api", "remote_port": 8080})
+	if resp.Error != nil {
+		t.Fatalf("ssh.forward.add: %+v", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var added sshForwardResult
+	if err := json.Unmarshal(b, &added); err != nil {
+		t.Fatal(err)
+	}
+	if added.Forward.ID == "" || added.Forward.LocalAddr != "127.0.0.1:43210" || added.Forward.RemotePort != 8080 {
+		t.Fatalf("added forward = %+v", added.Forward)
+	}
+
+	resp = c.call(2, "ssh.forward.list", map[string]any{"host": "prod-api"})
+	if resp.Error != nil {
+		t.Fatalf("ssh.forward.list: %+v", resp.Error)
+	}
+	b, _ = json.Marshal(resp.Result)
+	var listed sshForwardListResult
+	if err := json.Unmarshal(b, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Forwards) != 1 || listed.Forwards[0].ID != added.Forward.ID {
+		t.Fatalf("listed forwards = %+v", listed.Forwards)
+	}
+
+	resp = c.call(3, "ssh.forward.remove", map[string]any{"id": added.Forward.ID})
+	if resp.Error != nil {
+		t.Fatalf("ssh.forward.remove: %+v", resp.Error)
+	}
+
+	// Verify userOnly is enforced on ssh.forward.add and ssh.forward.remove.
+	methods := sshMethods()
+	for _, m := range []string{"ssh.forward.add", "ssh.forward.remove"} {
+		if !methods[m].userOnly {
+			t.Fatalf("%s must be userOnly (REQ-RMT-011)", m)
+		}
 	}
 }

@@ -92,9 +92,9 @@ func (m *Model) bodyHeight() int {
 
 func (m *Model) windowTitle() string {
 	if p := m.focusedPane(); p != nil && p.cwd != "" {
-		return "Umbral — " + oneLine(p.cwd)
+		return "Umbral Code — " + oneLine(p.cwd)
 	}
-	return "Umbral"
+	return "Umbral Code"
 }
 
 func tabDirLabel(t *tab) string {
@@ -116,6 +116,49 @@ func tabDirLabel(t *tab) string {
 	return base
 }
 
+func tabOSCBadge(t *tab) string {
+	if t == nil || len(t.panes) == 0 {
+		return ""
+	}
+	var statusIcon, progressTag string
+	for _, p := range t.panes {
+		if statusIcon == "" || p.attentionState == stateBlocked {
+			switch p.attentionState {
+			case stateBlocked:
+				statusIcon = "⚠"
+			case stateWorking:
+				if statusIcon != "⚠" {
+					statusIcon = "●"
+				}
+			case stateDone:
+				if statusIcon == "" {
+					statusIcon = "✓"
+				}
+			}
+		}
+		if progressTag == "" && p.progressState != "" && p.progressState != progressStateOff {
+			switch p.progressState {
+			case "normal":
+				progressTag = fmt.Sprintf("%d%%", p.progressPercent)
+			case "error":
+				progressTag = fmt.Sprintf("!%d%%", p.progressPercent)
+			case "indeterminate":
+				progressTag = "⏳"
+			case "paused":
+				progressTag = fmt.Sprintf("⏸%d%%", p.progressPercent)
+			}
+		}
+	}
+	switch {
+	case statusIcon != "" && progressTag != "":
+		return statusIcon + " " + progressTag
+	case statusIcon != "":
+		return statusIcon
+	default:
+		return progressTag
+	}
+}
+
 // renderStyledTabBar renders the full-width top chrome with the Umbral brand mark, styled
 // tab pills showing each tab's directory, and live connection/panel indicators.
 func (m *Model) renderStyledTabBar() string {
@@ -134,6 +177,9 @@ func (m *Model) renderStyledTabBar() string {
 			label := fmt.Sprintf("[%d]", i+1)
 			if dir != "" {
 				label = fmt.Sprintf("[%d] %s", i+1, truncate(dir, 18))
+			}
+			if osc := tabOSCBadge(t); osc != "" {
+				label += " " + osc
 			}
 			if i == m.current {
 				left.WriteString(bgTabAct + sgrBold + fgWhite + " " + label + " " + sgrReset)
@@ -199,7 +245,7 @@ func (m *Model) renderWelcomeBanner() []string {
 
 	r1 := row(
 		fgArch+" ╭───╮ "+sgrReset,
-		sgrBold+fgWhite+"Umbral"+sgrReset+fgMuted+" · local-first agentic terminal · "+sgrReset+fgIndigo+m.hostOSLabel()+sgrReset,
+		sgrBold+fgWhite+"Umbral Code"+sgrReset+fgMuted+" · local-first agentic terminal · "+sgrReset+fgIndigo+m.hostOSLabel()+sgrReset,
 	)
 	r2 := row(
 		fgArch+" │"+fgGold+sgrBold+" >_"+sgrReset+fgArch+"│ "+sgrReset,
@@ -335,7 +381,7 @@ func agentEmptyArt(width int, model, hostOS string) []string {
 	}
 	return []string{
 		"",
-		fgArch + "  ╭───╮  " + sgrBold + fgWhite + "Umbral Agent" + sgrReset,
+		fgArch + "  ╭───╮  " + sgrBold + fgWhite + "Umbral Code Agent" + sgrReset,
 		fgArch + "  │" + fgGold + sgrBold + " >_" + sgrReset + fgArch + "│  " + fgGold + truncate(oneLine(model), max(width-11, 8)) + sgrReset,
 		fgIndigo + " ━┻━━━┻━ " + fgMuted + truncate(oneLine(hostOS), max(width-11, 8)) + sgrReset,
 		"         " + fgCyan + "alt+m models · alt+p providers · alt+t traces" + sgrReset,

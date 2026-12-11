@@ -1,14 +1,16 @@
 # Umbral Keyboard Shortcuts
 
-## Bubble Tea TUI (`umbral-tui`)
+## Umbral Code (`umbral-code`)
 
 | Shortcut | Scope | Action |
 |---|---|---|
 | `f2` / `ctrl+space` / `ctrl+@` | Global | Toggle focus between shell and agent panel |
 | `ctrl+t` / `ctrl+n` | Shell | New tab / cycle tabs |
 | `ctrl+s` / `ctrl+o` | Shell | Split pane / cycle panes |
-| `ctrl+b` / `ctrl+p` / `ctrl+g` | Shell | Toggle block list / jump previous or next block |
-| `alt+a` | Block list | Attach selected `@block:<id>` to agent prompt |
+| `ctrl+b` / `ctrl+p` / `ctrl+g` | Shell | Toggle block list / jump previous or next block (`ctrl+shift+up/down` also supported) |
+| `alt+f` / `alt+a` | Global / Block list | Attach last failed (or selected) `@block:<id>` directly to agent prompt |
+| `alt+k` / `f1` / `/palette` | Global / Agent | Open fuzzy Command Palette (actions, panes, threads, skills, slash commands) |
+| `alt+w` / `/activity` | Global / Agent | Open Activity Switcher (blocked → working → done threads and panes) |
 | `ctrl+a` | Agent panel | Open **+ Add Context** overlay (Folders, Files, Images, Blocks) |
 | `alt+m` | Global / Agent | Open Provider & Model picker |
 | `alt+p` | Global / Agent | Open Providers & Auth manager (API keys & OAuth) |
@@ -26,6 +28,13 @@
 |---|---|
 | Click **Umbral logo** (top bar) | Open localized About Umbral dialog (`en`/`es`) + Copy Diagnostics |
 | `Ctrl+B` or `«` / `»` button | Collapse / expand left workspace sidebar |
+| `Ctrl+K` / `Ctrl+Shift+P` (`Cmd` on macOS) | Open fuzzy Command Palette (workspaces, tabs, panes, threads, actions) |
+| `Ctrl+Shift+F` | Open terminal scrollback & block output search bar |
+| `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks + 1-click **Send to Agent** (`@block:<id>`) |
+| `Ctrl+Shift+I` | Open read-only Terminal & Protocol Inspector (VT frame, OSC 7501/9;4, ports, SSH forwards) |
+| `Workspaces` / `Activity` rail toggle | Switch left rail between workspace tree and urgency-sorted Activity triage (`blocked → working → done`) |
+| Drag & Drop local files/folders/images | Drop onto chat composer to attach context chips (1-by-1 write approval for folders), or onto local terminal for shell-escaped paths |
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Send prompt in agent composer |
 | `+ Add Context` button | Attach Files, Folders (Repositories), Images, `@ Mentions`, `/ Actions` (including `/skill`) |
 | Click `[RO]` / `[RW]` on folder chip | Toggle 1-by-1 write approval for that attached repository |
 | Right-hand tabs | `Threads`, `Approvals`, `Worktrees`, `Files`, `MCP`, `Skills`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |

@@ -1,6 +1,6 @@
 # Protocol Reference (JSON-RPC 2.0)
 
-Every Umbral client — `umbral-tui`, `umbral-desktop`, `umb`, and third-party tools — talks to `umbrald` over **newline-delimited JSON-RPC 2.0** on a local Unix domain socket (`0600`) or Windows named pipe (owner-only DACL).
+Every Umbral client — `umbral-code`, `umbral-desktop`, `umb`, and third-party tools — talks to `umbrald` over **newline-delimited JSON-RPC 2.0** on a local Unix domain socket (`0600`) or Windows named pipe (owner-only DACL).
 
 The normative specification lives in [`specs/api/umbral-daemon-api-v1.md`](../../specs/api/umbral-daemon-api-v1.md). This page summarizes the wire contract, authentication, error model, notifications, and live schema inspection.
 
@@ -38,7 +38,7 @@ Response:
 
 | `client_kind` | Intended client | Allowed methods |
 |---|---|---|
-| `tui` | `umbral-tui` | All served methods. |
+| `tui` | `umbral-code` | All served methods. |
 | `desktop` | `umbral-desktop` | All served methods. |
 | `cli` | `umb` and scripts | Full CLI allowlist (`system.*`, `api.*`, `limits.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create/send/cancel/get/wait`, `model.list/route`, `notification.show`, `policy.explain`, `rules.*`, `wait.*`, `skill.*`, `plugin.*`, `mcp.server.*`, `remote.*`, `agent.explain`, `worktree.list/get/diff/merge/discard/files/read_file`). |
 

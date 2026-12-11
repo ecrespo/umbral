@@ -18,7 +18,7 @@ modules:
     build-commands:
       - install -D -m 0755 umbrald /app/bin/umbrald
       - install -D -m 0755 umb /app/bin/umb
-      - install -D -m 0755 umbral-tui /app/bin/umbral-tui
+      - install -D -m 0755 umbral-code /app/bin/umbral-code
       - install -D -m 0755 umbral-desktop /app/bin/umbral-desktop
       - install -D -m 0755 umbral-launch /app/bin/umbral-launch
       - install -D -m 0644 io.github.ecrespo.Umbral.desktop /app/share/applications/io.github.ecrespo.Umbral.desktop
@@ -31,7 +31,7 @@ modules:
       - type: file
         path: ../../bin/umb
       - type: file
-        path: ../../bin/umbral-tui
+        path: ../../bin/umbral-code
       - type: file
         path: ../../bin/umbral-desktop
       - type: file

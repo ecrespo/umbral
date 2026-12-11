@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
@@ -37,7 +38,9 @@ type Config struct {
 
 // Service implements ports.Service and tools/ports.TargetExecutor.
 type Service struct {
-	cfg Config
+	cfg      Config
+	fwdMu    sync.Mutex
+	forwards map[string]*activeForward
 }
 
 var (
@@ -167,6 +170,7 @@ func (s *Service) Remove(ctx context.Context, name string) (bool, error) {
 	if err := domain.ValidateName(name); err != nil {
 		return false, err
 	}
+	s.closeForwardsForHost(name)
 	s.cfg.Client.CloseHost(name)
 	removed, err := s.cfg.Store.Remove(ctx, name)
 	if err != nil {
@@ -412,7 +416,8 @@ func (s *Service) Glob(ctx context.Context, target, cwd, pattern string, maxMatc
 	return out, nil
 }
 
-// Close closes every pooled SSH connection.
+// Close tears down all active SSH port forwards and closes every pooled SSH connection.
 func (s *Service) Close() error {
+	s.closeForwardsForHost("")
 	return s.cfg.Client.Close()
 }

@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -88,6 +89,7 @@ type fakeClient struct {
 	connected map[string]bool
 	files     map[string][]byte
 	lastExec  string
+	dialTCPFn func(ctx context.Context, host domain.Host, addr string) (net.Conn, error)
 }
 
 func newFakeClient() *fakeClient {
@@ -156,6 +158,13 @@ func (f *fakeClient) WriteFile(_ context.Context, _ domain.Host, path string, da
 
 func (f *fakeClient) ListDir(_ context.Context, _ domain.Host, _ string, _ int) ([]ports.DirEntry, error) {
 	return []ports.DirEntry{{Name: "app.go", IsDir: false, Size: 12}}, nil
+}
+
+func (f *fakeClient) DialTCP(ctx context.Context, host domain.Host, addr string) (net.Conn, error) {
+	if f.dialTCPFn != nil {
+		return f.dialTCPFn(ctx, host, addr)
+	}
+	return nil, domain.ErrUnavailable
 }
 
 func (f *fakeClient) Connected(name string) bool {

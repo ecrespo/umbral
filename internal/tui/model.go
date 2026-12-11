@@ -2,7 +2,7 @@
 // move between them (REQ-TUI-001).
 //
 // It knows no wire format. Everything it needs from `umbrald` is the narrow `ports.Daemon`
-// interface, and everything it draws comes from `ports.Screen`; `cmd/umbral-tui` picks the
+// interface, and everything it draws comes from `ports.Screen`; `cmd/umbral-code` picks the
 // implementations, the same way `cmd/umbrald` wires the daemon's adapters.
 package tui
 
@@ -48,7 +48,7 @@ type Model struct {
 	// showBlocks toggles the block list column.
 	showBlocks bool
 	// richChrome turns on ANSI-styled Umbral chrome, vertical dividers, and the startup
-	// welcome banner (enabled by cmd/umbral-tui unless NO_COLOR is set).
+	// welcome banner (enabled by cmd/umbral-code unless NO_COLOR is set).
 	richChrome bool
 	// showWelcome renders the startup Umbral arch logo banner until the first command or panel open.
 	showWelcome bool
@@ -95,12 +95,19 @@ type tab struct {
 
 // pane is one session, its screen, and the block list that belongs to it.
 type pane struct {
+	paneID    string
 	sessionID string
 	// cwd is where a thread created from this pane works: the directory of the pane's
 	// last command, or the session's starting one before it has run any.
 	cwd    string
 	screen ports.Screen
 	size   sessdomain.Size
+
+	// OSC 7501 attention status and OSC 9;4 progress bar state (REQ-INT-007, REQ-INT-008, REQ-TUI-011).
+	attentionState  string
+	stateSource     string
+	progressState   string
+	progressPercent int
 
 	blocks   []sessdomain.Block
 	selected int
@@ -151,7 +158,7 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 }
 
 // SetRichChrome enables or disables Umbral's styled ANSI chrome, vertical column dividers,
-// and startup threshold-arch welcome banner. cmd/umbral-tui enables this by default unless
+// and startup threshold-arch welcome banner. cmd/umbral-code enables this by default unless
 // NO_COLOR is set.
 func (m *Model) SetRichChrome(on bool) {
 	m.richChrome = on
@@ -228,6 +235,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case cancelledMsg:
 		m.cancelled(msg)
+		return m, nil
+
+	case threadCompactedMsg:
+		m.threadCompacted(msg)
 		return m, nil
 
 	case respondFailedMsg:
@@ -447,7 +458,7 @@ func (m *Model) viewCursor() *tea.Cursor {
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil {
+		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil || m.agent.activity != nil {
 			return nil
 		}
 		agentX := rightX + 1

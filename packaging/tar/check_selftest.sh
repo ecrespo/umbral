@@ -71,7 +71,7 @@ mutant "$darwin" "no LICENSE" "rm LICENSE"
 # This machine's archive, whose binaries check.sh runs.
 mutant "$archive" "an umbrald that fails" "printf '#!/bin/sh\nexit 1\n' > bin/umbrald"
 mutant "$archive" "an umb that prints nothing" "printf '#!/bin/sh\nexit 0\n' > bin/umb"
-mutant "$archive" "an umbral-tui of another version" "printf '#!/bin/sh\necho 9.9.9\n' > bin/umbral-tui"
+mutant "$archive" "an umbral-code of another version" "printf '#!/bin/sh\necho 9.9.9\n' > bin/umbral-code"
 mutant "$archive" "an AppleDouble entry" "printf x > ._LICENSE"
 
 [[ $failed -eq 0 ]] || exit 1

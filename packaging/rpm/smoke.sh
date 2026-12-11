@@ -28,7 +28,7 @@ docker run --rm --network=bridge \
   "$image" bash -euo pipefail -c '
     # 1. Headless RPM alone without weak deps: resolves libffi and pulls ZERO GUI libraries.
     dnf install -y -q --setopt=install_weak_deps=False "$RPM" >/dev/null
-    for bin in umbrald umb umbral-tui; do command -v "$bin" >/dev/null; done
+    for bin in umbrald umb umbral-code; do command -v "$bin" >/dev/null; done
     if rpm -qa --qf "%{NAME}\n" | grep -qiE "^(gtk4|webkitgtk|libglvnd-glx)$"; then
       echo "rpm smoke($SMOKE_IMAGE): headless umbral pulled GUI packages!" >&2
       exit 1

@@ -639,9 +639,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
-		stallLocal:  time.Duration(settings.Stall.LocalS) * time.Second,
-		stallRemote: time.Duration(settings.Stall.RemoteS) * time.Second,
-		maxTurns:    settings.MaxConcurrentTurns,
+		stallLocal:             time.Duration(settings.Stall.LocalS) * time.Second,
+		stallRemote:            time.Duration(settings.Stall.RemoteS) * time.Second,
+		maxTurns:               settings.MaxConcurrentTurns,
+		defaultBudgetTokens:    settings.DefaultBudgetTokens,
+		compactThresholdTokens: settings.CompactThresholdTokens,
 	})
 	if err != nil {
 		logger.Error("cannot build the agent runtime", slog.Any("error", err))
@@ -709,11 +711,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 
 	// The integration surface (T-F1-25): external state reports and `pane.state_changed`.
 	paneStates, err := newIntegrations(ctx, db, eventBus, workspaceService,
-		blockedNotifier{sink: notifications, logger: logger}, metrics.ReportRateLimited, logger)
+		blockedNotifier{sink: notifications, logger: logger}, metrics.ReportRateLimited,
+		workspaceService.AnnounceSessionUpdate, logger)
 	if err != nil {
 		logger.Error("cannot build the integration surface", slog.Any("error", err))
 		return exitCantCreate
 	}
+	// Periodically scan local PTY trees for listening TCP ports (REQ-RMT-010, DD-036).
+	sessionService.StartPortWatcher(ctx, 3*time.Second, workspaceService.AnnounceSessionUpdate)
 
 	// The plugin store (T-F2-60), whose servers and skills go through the MCP client and the
 	// skill store, and whose detection manifests the detector reads below.

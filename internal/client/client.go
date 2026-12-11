@@ -184,7 +184,7 @@ func DialWithToken(ctx context.Context, socketPath, token string) (*Client, erro
 	return DialAs(ctx, socketPath, token, ClientKindCLI)
 }
 
-// DialAs is DialWithToken with the client kind chosen. `umbral-tui` needs ClientKindTUI:
+// DialAs is DialWithToken with the client kind chosen. `umbral-code` needs ClientKindTUI:
 // the session methods are not in the `cli` set.
 func DialAs(ctx context.Context, socketPath, token, kind string) (*Client, error) {
 	var d net.Dialer

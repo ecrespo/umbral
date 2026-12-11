@@ -33,7 +33,7 @@ if ($CleanVer -notmatch '^[A-Za-z0-9._-]+$') {
   throw "windows build: version '$CleanVer' contains non-GitHub-safe characters"
 }
 
-foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-tui.exe', 'umbral-desktop.exe', 'ghostty-vt.dll')) {
+foreach ($f in @('umbrald.exe', 'umb.exe', 'umbral-code.exe', 'umbral-desktop.exe', 'ghostty-vt.dll')) {
   $p = Join-Path $BinAbs $f
   if (-not (Test-Path $p)) {
     throw "windows build: missing required binary $p"

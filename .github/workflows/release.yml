@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: '1.27'
+  GO_VERSION: '1.27.5'
   CYCLONEDX_GOMOD_VERSION: v1.12.0
 
 concurrency:
@@ -131,11 +131,11 @@ jobs:
             mkdir -p bin
             GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umbrald.exe ./cmd/umbrald
             go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umb.exe ./cmd/umb
-            GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umbral-tui.exe ./cmd/umbral-tui
+            GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o bin/umbral-code.exe ./cmd/umbral-code
             (cd cmd/umbral-desktop && GOFLAGS=-tags=dynamic CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o ../../bin/umbral-desktop.exe .)
             cp "$RUNNER_TEMP/ghostty-vt/bin/ghostty-vt.dll" bin/ghostty-vt.dll
           else
-            for bin in umbrald umb umbral-tui; do
+            for bin in umbrald umb umbral-code; do
               go build -trimpath -ldflags "-s -w -X main.version=$version" -o "bin/$bin" "./cmd/$bin"
             done
             (cd cmd/umbral-desktop && go build -trimpath -ldflags "-s -w -X main.version=$version" -o ../../bin/umbral-desktop .)

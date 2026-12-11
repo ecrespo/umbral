@@ -379,11 +379,16 @@ func (s *Service) finish(live *liveSession) {
 		}
 
 		live.mu.Lock()
+		hadProgress := live.progress.State != "" && live.progress.State != domain.ProgressNone
+		live.progress = domain.Progress{}
 		live.session.State = domain.StateExited
 		live.session.ExitCode = exitCode
 		live.session.ExitedAt = &exitedAt
 		sessionID := live.session.ID
 		live.mu.Unlock()
+		if hadProgress && s.cfg.Bus != nil {
+			s.cfg.Bus.Publish(ports.SessionProgress{SessionID: sessionID, Progress: domain.Progress{State: domain.ProgressNone}})
+		}
 
 		// Persist before notifying (DD-007): a client that reacts to session.exited must
 		// find the row already saying so.

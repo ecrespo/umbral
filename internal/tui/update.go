@@ -34,7 +34,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+t":
 		return m, tea.Batch(m.dismissWelcome(), m.openTabCmd())
 
-	case "ctrl+n":
+	case keyCtrlN:
 		if len(m.tabs) > 0 {
 			m.current = (m.current + 1) % len(m.tabs)
 			return m, m.loadBlocksForFocus()
@@ -59,10 +59,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
-	case "ctrl+p":
+	case keyCtrlP, "ctrl+shift+up":
 		return m, m.jumpBlock(-1)
 
-	case "ctrl+g":
+	case "ctrl+g", "ctrl+shift+down":
 		return m, m.jumpBlock(+1)
 
 	case "ctrl+space", "ctrl+@", "f2":
@@ -100,6 +100,21 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keyAltI:
 		if !m.agent.mode {
 			return m, m.openAgentOverlay(m.openAboutView)
+		}
+
+	case keyAltK, keyF1:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openPaletteView)
+		}
+
+	case keyAltW:
+		if !m.agent.mode {
+			return m, m.openAgentOverlay(m.openActivityView)
+		}
+
+	case keyAltF:
+		if !m.agent.mode {
+			return m, m.attachFailedOrSelectedBlock()
 		}
 
 	case keyAltH:
@@ -392,7 +407,8 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 
 	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished,
-		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventWorkspaceContextChanged, ports.EventPlanUpdated:
+		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventWorkspaceContextChanged, ports.EventPlanUpdated,
+		ports.EventContextCompacted:
 		wasOpen := m.agent.open
 		relist := m.applyAgentEvent(ev)
 		if m.agent.open && !wasOpen {
@@ -436,6 +452,12 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 		if ev.Text != "" {
 			m.status += " — " + ev.Text
 		}
+
+	case ports.EventPaneUpdated:
+		m.applyPaneStatus(ev)
+
+	case ports.EventPaneStateChanged:
+		m.applyPaneStatus(ev)
 
 	case ports.EventDisconnected:
 		m.disconnected = true
@@ -503,6 +525,44 @@ func (m *Model) applySubscription(msg subscribedMsg) {
 	p.pending = nil
 	for _, ev := range pending {
 		m.applyOutput(ev)
+	}
+}
+
+// applyPaneStatus records OSC 7501 attention state and OSC 9;4 progress on the matching
+// pane so the top tab strip renders live status icons and progress percentages (REQ-TUI-011).
+func (m *Model) applyPaneStatus(ev ports.Event) {
+	var target *pane
+	if ev.SessionID != "" {
+		target = m.paneByID(ev.SessionID)
+	}
+	if target == nil && ev.PaneID != "" {
+		for _, t := range m.tabs {
+			for _, p := range t.panes {
+				if p.paneID == ev.PaneID {
+					target = p
+					break
+				}
+			}
+			if target != nil {
+				break
+			}
+		}
+	}
+	if target == nil {
+		return
+	}
+	if ev.PaneID != "" {
+		target.paneID = ev.PaneID
+	}
+	if ev.AttentionState != "" {
+		target.attentionState = ev.AttentionState
+	}
+	if ev.StateSource != "" || ev.Kind == ports.EventPaneStateChanged {
+		target.stateSource = ev.StateSource
+	}
+	if ev.Kind == ports.EventPaneUpdated {
+		target.progressState = ev.ProgressState
+		target.progressPercent = ev.ProgressPercent
 	}
 }
 

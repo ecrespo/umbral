@@ -6,7 +6,7 @@
 # Dispatches on the package's `Package:` control field:
 # - `umbral` (headless):
 #     1. 11 hicolor files (REQ-PKG-001) + TUI .desktop (REQ-PKG-002/003) identical to kit;
-#     2. umbrald, umb, umbral-tui in /usr/bin, Depends names libc6 (<= UMBRAL_DEB_MAX_GLIBC) + libffi8,
+#     2. umbrald, umb, umbral-code in /usr/bin, Depends names libc6 (<= UMBRAL_DEB_MAX_GLIBC) + libffi8,
 #        and NEVER pulls GUI libraries (GTK, WebKit, OpenGL, X11);
 #     3. .desktop passes desktop-file-validate;
 #     4. postinst and postrm exist and refresh icon cache + desktop database;
@@ -97,7 +97,7 @@ case "$pkg_name" in
     [[ $icons -eq 11 ]] || fail "$icons icon files where REQ-PKG-001 names 11"
 
     echo "deb(umbral): 2/5 headless binaries and dependencies"
-    for bin in umbrald umb umbral-tui; do
+    for bin in umbrald umb umbral-code; do
       [[ -x "$work/root/usr/bin/$bin" ]] || fail "usr/bin/$bin is missing or not executable"
     done
     if [[ -e "$work/root/usr/bin/umbral-desktop" ]]; then
@@ -117,7 +117,7 @@ case "$pkg_name" in
       fail "desktop-file-validate is not installed (desktop-file-utils)"
     elif [[ -f "$desktop" ]]; then
       desktop-file-validate "$desktop" || fail "desktop-file-validate rejects the packaged file"
-      for line in "Icon=$ID" "StartupWMClass=$ID" "Exec=umbral-tui" "Terminal=true"; do
+      for line in "Icon=$ID" "StartupWMClass=$ID" "Exec=umbral-code" "Terminal=true"; do
         grep -qxF "$line" "$desktop" || fail "the packaged .desktop lacks $line"
       done
     fi

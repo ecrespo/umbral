@@ -57,7 +57,7 @@ mutant "missing bundled libffi.so.8" "rm usr/lib/libffi.so.8"
 mutant "missing 64 px icon" "rm usr/share/icons/hicolor/64x64/apps/$ID.png"
 mutant "altered root icon" "printf 'bad' > $ID.png"
 mutant "missing usr/bin/umbral-desktop" "rm usr/bin/umbral-desktop"
-mutant "invalid desktop Exec" "sed -i 's/^Exec=.*/Exec=umbral-tui/' $ID.desktop"
+mutant "invalid desktop Exec" "sed -i 's/^Exec=.*/Exec=umbral-code/' $ID.desktop"
 
 [[ $failed -eq 0 ]] || exit 1
 echo "appimage selftest: OK"

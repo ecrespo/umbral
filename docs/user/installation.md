@@ -1,6 +1,6 @@
 # Installation
 
-Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbral-tui` (terminal UI) — plus the optional `umbral-desktop` (pure-Go Fyne v2) desktop client.
+Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbral-code` (terminal UI) — plus the optional `umbral-desktop` (pure-Go Fyne v2) desktop client.
 
 ## System and runtime requirements
 
@@ -17,7 +17,7 @@ Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbra
 
 ### Runtime dependencies
 
-- **Core daemon & TUI (`umbrald`, `umb`, `umbral-tui`):**
+- **Core daemon & TUI (`umbrald`, `umb`, `umbral-code`):**
   - `libghostty-vt` is **statically linked** into `umbrald` — no external terminal-emulator library is required at runtime.
   - **Linux:** `libffi8` (`libffi.so.8`) is opened dynamically by `umbrald` at startup (installed automatically by `.deb`/`.rpm` and bundled in AppImage/Flatpak/Snap; on macOS and Windows `umbrald` verifies and loads its embedded copy).
   - **Shell integration (command blocks):** `bash`, `zsh`, `fish` (Linux/macOS), or **PowerShell 7** (`pwsh` on Windows).
@@ -80,8 +80,8 @@ sudo apt install ./umbral-desktop_<version>_amd64.deb
 ```
 
 The package installs:
-- `/usr/bin/umbrald`, `/usr/bin/umb`, `/usr/bin/umbral-tui`
-- `/usr/lib/systemd/user/umbrald.service` (installed disabled by default; `umb` and `umbral-tui` autostart `umbrald` on demand)
+- `/usr/bin/umbrald`, `/usr/bin/umb`, `/usr/bin/umbral-code`
+- `/usr/lib/systemd/user/umbrald.service` (installed disabled by default; `umb` and `umbral-code` autostart `umbrald` on demand)
 - Desktop entry `/usr/share/applications/io.github.ecrespo.Umbral.desktop` and icons under `/usr/share/icons/hicolor/`
 
 To run `umbrald` automatically at login under `systemd --user` instead of relying on autostart:
@@ -181,7 +181,7 @@ sudo cp bin/* /usr/local/bin/
 Release 0.1 binaries for macOS are not Apple-notarized yet. Clear the quarantine attribute on downloaded binaries:
 
 ```bash
-xattr -d com.apple.quarantine /usr/local/bin/umbrald /usr/local/bin/umb /usr/local/bin/umbral-tui
+xattr -d com.apple.quarantine /usr/local/bin/umbrald /usr/local/bin/umb /usr/local/bin/umbral-code
 ```
 
 To start `umbrald` at login with `launchd` (optional; `umb` autostarts it otherwise):
@@ -210,7 +210,7 @@ Windows support uses ConPTY, Job Objects, PowerShell 7 (`pwsh`), and a user-priv
 
 1. Install **Go ≥ 1.25**, **Git ≥ 2.34**, **Zig ≥ 0.16**, and **PowerShell 7**.
 2. Build `libghostty-vt` and the Go binaries (see *Building from source* below).
-3. `umbrald`, `umb`, and `umbral-tui` read configuration from `%APPDATA%\Umbral\` and store runtime/data files under `%LOCALAPPDATA%\Umbral\`.
+3. `umbrald`, `umb`, and `umbral-code` read configuration from `%APPDATA%\Umbral\` and store runtime/data files under `%LOCALAPPDATA%\Umbral\`.
 
 ---
 
@@ -224,7 +224,7 @@ Windows support uses ConPTY, Job Objects, PowerShell 7 (`pwsh`), and a user-priv
 - **[Task](https://taskfile.dev)** (optional, recommended — all workflows are in `Taskfile.yml`)
 - **Docker** (only if building `umbral-desktop` in the Debian 12 OpenGL container or running container smoke tests)
 
-### Core binaries (`umbrald`, `umb`, `umbral-tui`)
+### Core binaries (`umbrald`, `umb`, `umbral-code`)
 
 ```bash
 git clone https://github.com/ecrespo/umbral.git
@@ -233,14 +233,14 @@ cd umbral
 # 1. Build libghostty-vt once (writes to ~/.local/ghostty-vt)
 task deps:ghostty
 
-# 2. Build bin/umbrald, bin/umb, bin/umbral-tui
+# 2. Build bin/umbrald, bin/umb, bin/umbral-code
 task build
 
 # 3. Verify
 ./bin/umb status
 ```
 
-Without `task`, run `./scripts/build_libghostty.sh`, export `PKG_CONFIG_PATH="$HOME/.local/ghostty-vt/share/pkgconfig"`, and run `go build ./cmd/umbrald`, `go build ./cmd/umb`, and `go build ./cmd/umbral-tui`.
+Without `task`, run `./scripts/build_libghostty.sh`, export `PKG_CONFIG_PATH="$HOME/.local/ghostty-vt/share/pkgconfig"`, and run `go build ./cmd/umbrald`, `go build ./cmd/umb`, and `go build ./cmd/umbral-code`.
 
 ### Desktop client (`umbral-desktop`)
 

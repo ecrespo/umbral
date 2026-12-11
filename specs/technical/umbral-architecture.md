@@ -742,6 +742,21 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Native builds eliminate cross-compilation blind spots and allow every package's smoke test, icon check, and binary version check to execute directly on its target CPU architecture while keeping Sigstore `--deny-self-hosted-runners` attestations intact across all 22 release packages.
 - **Consequence:** Release `SHA256SUMS`, SLSA build provenance, and CycloneDX SBOM attestations expand from 11 to 22 verified packages; CycloneDX SBOM generation stays scoped to `ubuntu-latest` so exactly one `.cdx.json` artifact is produced per tag.
 
+#### DD-034 · Rebranding `umbral-tui` → Umbral Code (`2026-12-rebrand-umbral-code`)
+- **Decision:** Rename the interactive Bubble Tea v2 terminal/coding client entrypoint and binary from `cmd/umbral-tui` (`umbral-tui`) to `cmd/umbral-code` (`umbral-code`, `umbral-code.exe` on Windows), brand its window title, startup banner, and `/about` overlay as **Umbral Code** (`REQ-TUI-009`), and update all build/CI/packaging scripts while keeping `client_kind: "tui"` unchanged on the JSON-RPC v1 wire (`protocol_version = 1`).
+- **Rationale:** Establishes a clear three-tier product lineup before `v0.1.0` (`umbrald` daemon, `umbral-desktop` **Umbral**, `umbral-code` **Umbral Code**, `umb` scripting CLI) with zero legacy alias debt and zero protocol breakage.
+- **Consequence:** `.go-arch-lint.yml`'s `cmd/**` component rule continues to cover `cmd/umbral-code` unchanged; every distribution format ships `umbral-code` alongside `umbrald` and `umb`.
+
+#### DD-035 · Native OSC 7501 / OSC 9;4 Protocols & Terminal Ergonomics (`2026-12-terminal-palette-and-osc-protocols`)
+- **Decision:** Add pure stdlib parsers for **OSC 7501** (Program Status Protocol, `REQ-INT-007`) and **OSC 9;4** (ConEmu/Ghostty Progress Bars, `REQ-INT-008`) in `internal/sessions/domain/osc_status.go`, invoked by `internal/sessions/adapters/shellinteg/scanner.go`. Publish `SessionProgramStatus` and rate-coalesced (≤10 Hz per pane) `SessionProgress` events on the daemon bus: `cmd/umbrald` routes `SessionProgramStatus` into `internal/integrations` under source `osc:7501` (respecting `REQ-INT-006` so Umbral's own agent is never overridden) and stores ephemeral progress on `liveSession` exposed on `Pane.progress_state` / `Pane.progress_percent` (API v1.77, omitted when `none`). Add fuzzy Command Palettes (`Ctrl+K`/`Ctrl+Shift+P` in `umbral-desktop`, `Alt+K`/`F1` in `umbral-code`), Desktop scrollback search (`Ctrl+Shift+F`), OSC 133 block jumping (`Ctrl+Shift+Up/Down`) with 1-click/1-key `@block:<id>` attachment (`Alt+F` in `umbral-code`), pane header progress bars, Desktop safe close confirmation (`REQ-DSK-014`), and `OSC 7501`/`9;4` tab-strip badges in `umbral-code`.
+- **Rationale:** Adopts open Ghostty/terminal-native protocols so external CLIs and coding agents report status and build progress with zero hooks or daemon coupling, while giving both thin clients fast keyboard-first navigation without adding database migrations or new RPC methods.
+- **Consequence:** Zero new SQLite migrations and zero new JSON-RPC methods; `Pane` gains two optional omitempty fields (`progress_state`, `progress_percent`) additive within `protocol_version = 1`.
+
+#### DD-036 · Activity Mode, Listening TCP Port Discovery & Localhost-Only SSH Port Forwarding (`2026-12-activity-mode-and-port-forwarding`)
+- **Decision:** Add urgency-sorted Activity views in `umbral-desktop` (`Workspaces | Activity` left-rail toggle, `REQ-DSK-015`) and `umbral-code` (`Alt+W`/`/activity`/`Alt+A` Activity Switcher, `REQ-TUI-012`) ranking `blocked → working → done` while preserving unsent drafts. Add read-only OS-native listening TCP port discovery (`internal/sessions/adapters/portscan/`, Linux `/proc/<pid>/fd` + `/proc/net/tcp{,6}`, capped at 16 sorted ports per pane) surfaced ephemerally on `Pane.listening_ports` (`REQ-RMT-010`, API v1.78). Extend `internal/ssh` with a localhost-only TCP port forwarder (`127.0.0.1:<local_port>` → loopback `<remote_host>:<remote_port>` over pooled SSH `DialTCP`), exposed via `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`), `ssh.forward_changed`, `umb forward`, and 1-click Desktop port badges (`REQ-RMT-011`). Add Desktop Drag & Drop (`dnd.go`) and a read-only Terminal & Protocol Inspector modal (`inspector.go`, `Ctrl+Shift+I`, `REQ-DSK-016`).
+- **Rationale:** Gives operators instant triage across parallel agents/panes, surfaces running dev servers without external dependencies, and provides secure localhost-only SSH tunneling over existing authenticated SSH connections.
+- **Consequence:** Zero new SQLite migrations; API v1.78 adds 3 `ssh.forward.*` methods, `ssh.forward_changed`, and optional `Pane.listening_ports` within `protocol_version = 1`.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -749,7 +764,7 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 ```
 cmd/umbrald/                 # composition root (the only place with wiring)
 cmd/umb/                     # CLI
-cmd/umbral-tui/              # Bubble Tea v2 client
+cmd/umbral-code/             # Bubble Tea v2 client (Umbral Code)
 internal/<module>/domain/    # pure types and rules
 internal/<module>/ports/     # published interfaces
 internal/<module>/adapters/  # implementations
@@ -1403,18 +1418,27 @@ runtime (T-F1-13).
   content are unaffected. "Not a
   repository", or no git, means no section; any other failure — a timeout, a `safe.directory`
   refusal — is a section saying the state could not be read, and why.
-- **Budget and compaction** (REQ-CTX-004, T-F1-12, `domain/budget.go`; delta
-  `2026-09-context-budget`): no model's tokenizer is loaded — a BPE table costs tens of MiB of the
+- **Budget and compaction** (REQ-CTX-004, REQ-HRN-004, T-F1-12, `domain/budget.go`; deltas
+  `2026-09-context-budget`, `2026-12-proactive-context-compaction`): no model's tokenizer is loaded — a BPE table costs tens of MiB of the
   daemon and covers one family — so everything sent is estimated at a token per three bytes of
   UTF-8, rounded up, plus four a message. That over-counts English and code and matches CJK, so the
   error compacts early rather than overflow; the router's looser four-characters filter (DD-004)
   then passes whatever was compacted to fit. The reserve is the call's `max_output_tokens`, or a
-  quarter of the window up to 8192, never over half of it; the window is the smallest known among
-  the thread's candidates. Over the window minus the reserve, the oldest messages are summarized
-  by the `fast` class and the newest that fit are kept, starting with the user's latest request
+  quarter of the window up to 8192, never over half of it. To prevent large-window models (e.g. 1M
+  context) or unknown-window models (`window == 0`) from burning a thread's token budget before
+  compacting, the runtime computes an effective compaction window bounded by `[agents]
+  compact_threshold_tokens` (when set) or a budget-aware soft cap `clamp(budget_tokens / 6, 24000,
+  64000)`, taking `min(modelWindow, soft)` when `modelWindow > 0`. In cache-safe mode
+  (`CompactCacheSafe`), stale tool outputs over 2 KiB outside the last 6 messages are micro-pruned
+  proactively once estimated history exceeds `min(16000, available/2)` with zero LLM calls and an
+  immutable `req.System`. Over the effective window minus the reserve, the oldest messages are
+  summarized by the `fast` class — falling back to the thread's own model when `fast` is
+  unavailable — and the newest that fit are kept, starting with the user's latest request
   (kept verbatim mid-turn) and never with a tool result apart from its call. The summary, at most
-  a fifth of the budget, rides in the system prompt under a header; it is persisted as a
-  `system_note`, and a later compaction replaces it by summarizing it again. What must stay not
+  a fifth of the budget, is persisted as a `system_note` checkpoint (and rides as a leading user
+  checkpoint message in cache-safe mode, or in the system prompt under a header in legacy mode),
+  and a later compaction replaces it by summarizing it again. Users may also trigger compaction on
+  demand on an idle thread via `thread.compact` (API §5.58). What must stay not
   fitting, or a summary that cannot be made, is `ErrContextOverflow`, with no request sent.
 - **Redaction** is not the context module's: the router redacts everything once before the first
   candidate (DD-004), attachments included.
@@ -2871,3 +2895,6 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.132 | 2026-12-06 | E. Crespo (assisted draft) | Approved delta `2026-12-security-audit-pass2` (`T-HRD-43` … `T-HRD-55`): adds DD-025 covering all remaining 13 deferred surfaces of the 2026-11-30 security audit in High, Medium, and Low phases |
 | 1.133 | 2026-12-07 | E. Crespo (assisted draft) | Approved delta `2026-12-multiarch-packaging` (`T-PKG-16` … `T-PKG-19`): adds DD-033 and updates §9 for native multi-architecture packaging across Linux `arm64`, macOS Intel `amd64`, and Windows `arm64` (22 attested release packages) |
 | 1.134 | 2026-12-08 | E. Crespo (assisted draft) | Approved delta `2026-12-desktop-auto-cwd-and-ux-polish`: refines DD-024 — `umbral-desktop` `Threads` list removes upfront `CWD:` input in favor of automatic resolution (SSH remote CWD → existing `workspace_context` folder → existing pane CWD → `$HOME`) + `+ Add Context`; inherited pane restore/tab/split falls back to `$HOME` on `os.ErrNotExist`; `internal/client` autostart fails fast on early `umbrald` exit and surfaces `umbrald.log` diagnostics |
+| 1.135 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-rebrand-umbral-code` (`T-RBD-01`): adds DD-034 — renames `cmd/umbral-tui` (`umbral-tui`) to `cmd/umbral-code` (`umbral-code`, product name **Umbral Code**) across code, TUI chrome, CI, and all 8 packagers while keeping `client_kind: "tui"` on the JSON-RPC v1 wire (`REQ-TUI-009`) |
+| 1.136 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-terminal-palette-and-osc-protocols` (`T-TUX-01` … `T-TUX-06`): adds DD-035 — native OSC 7501 (`osc:7501`) and OSC 9;4 (`Pane.progress_state`/`progress_percent`, API v1.77), Desktop & Umbral Code Command Palettes, Desktop scrollback search + OSC 133 jump-to-prompt + safe close confirmation, and Umbral Code 1-key failed-block attach + OSC tab badges (`REQ-INT-007`, `REQ-INT-008`, `REQ-DSK-012` … `REQ-DSK-014`, `REQ-TUI-010`, `REQ-TUI-011`) |
+| 1.137 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-activity-mode-and-port-forwarding` (`T-TUX-07` … `T-TUX-12`): adds DD-036 — Activity Mode in Desktop & Umbral Code, read-only local listening TCP port scanner (`Pane.listening_ports`), localhost-only SSH port forwarding (`ssh.forward.*`, `umb forward`, API v1.78), Desktop port badges, Drag & Drop, and Terminal Inspector modal (`REQ-DSK-015`, `REQ-TUI-012`, `REQ-RMT-010`, `REQ-RMT-011`, `REQ-DSK-016`) |

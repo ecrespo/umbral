@@ -1,6 +1,6 @@
 # Workspaces and Layouts
 
-Umbral organizes terminal sessions into a durable hierarchy owned by `umbrald`: **workspaces → tabs → split panes → PTY sessions**. Every client — `umbral-tui`, `umbral-desktop`, and `umb` — reads and mutates the same live tree.
+Umbral organizes terminal sessions into a durable hierarchy owned by `umbrald`: **workspaces → tabs → split panes → PTY sessions**. Every client — `umbral-code`, `umbral-desktop`, and `umb` — reads and mutates the same live tree.
 
 ## Addressing: `w1`, `w1:t1`, `w1:p1`
 
@@ -79,7 +79,7 @@ umbrald --takeover
 sequenceDiagram
   participant New as "New umbrald (--takeover)"
   participant Old as "Running umbrald"
-  participant Client as "umbral-tui / umbral-desktop"
+  participant Client as "umbral-code / umbral-desktop"
 
   New->>Old: Request live handoff over control socket
   Old-->>New: Transfer open PTY master FDs (SCM_RIGHTS) + live state
@@ -92,7 +92,7 @@ What survives a live handoff:
 
 - Every open PTY master file descriptor is passed over Unix `SCM_RIGHTS` and adopted by the new daemon.
 - Running foreground programs (`vim`, `htop`, SSH sessions, compilers) keep running uninterrupted.
-- Connected `umbral-tui` and `umbral-desktop` clients automatically reconnect and re-sync via `session.snapshot`.
+- Connected `umbral-code` and `umbral-desktop` clients automatically reconnect and re-sync via `session.snapshot`.
 
 What to know about live handoff:
 

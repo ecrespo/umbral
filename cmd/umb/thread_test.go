@@ -268,6 +268,37 @@ func TestAHostedThreadSaysWhetherItIsConfined_REQ_SBX_003(t *testing.T) {
 	}
 }
 
+func TestUmbThreadCompact_REQ_CLI_009(t *testing.T) {
+	t.Parallel()
+	var asked map[string]any
+	d := serveRecordingDaemon(t, map[string]fakeReply{
+		"thread.compact": func(params map[string]any) (any, string) {
+			asked = params
+			return map[string]any{
+				"before_tokens":   45000,
+				"after_tokens":    2100,
+				"compacted":       true,
+				"summary_preview": "moved 42 PDFs",
+			}, ""
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	requireExit(t, run([]string{"thread", "compact", "thr_1", "--focus", "keep remaining READMEs", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if asked["thread_id"] != "thr_1" || asked["focus"] != "keep remaining READMEs" {
+		t.Fatalf("thread.compact got params %v", asked)
+	}
+	if !strings.Contains(stdout.String(), "compacted thr_1") || !strings.Contains(stdout.String(), "45000") || !strings.Contains(stdout.String(), "2100") {
+		t.Fatalf("unexpected stdout: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	requireExit(t, run([]string{"thread", "compact", "thr_1", "--json", "--socket", d.socket, "--no-autostart"}, &stdout, &stderr), exitOK, &stderr)
+	if !strings.Contains(stdout.String(), `"compacted":true`) {
+		t.Fatalf("unexpected --json stdout: %q", stdout.String())
+	}
+}
+
 // TestAHostedThreadBehindItsRelaySaysWhatItReaches_REQ_ACP_007: a thread whose agent is
 // confined behind its relay says its model calls go through Umbral and are recorded, that it
 // reaches nothing else but its own port — and that port's limit on each system — and that its

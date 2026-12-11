@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a reproducible x86_64/aarch64 AppImage (Umbral-<version>-<arch>.AppImage) bundling
-# umbrald, umb, umbral-tui, umbral-desktop, Debian 12 libffi.so.8, and the verified kit
+# umbrald, umb, umbral-code, umbral-desktop, Debian 12 libffi.so.8, and the verified kit
 # icons + .desktop entry (T-PKG-13, T-PKG-16, REQ-PKG-014, REQ-PKG-017).
 #
 #   packaging/appimage/build.sh BIN_DIR VERSION OUT_DIR
@@ -39,7 +39,7 @@ arch="${APPIMAGE_ARCH:-$(uname -m)}"
 umask 022
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || date +%s)}"
 
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   [[ -x "$bin_dir/$bin" ]] || { echo "appimage build: $bin_dir/$bin is missing or not executable" >&2; exit 1; }
 done
 
@@ -52,7 +52,7 @@ appdir="$work/AppDir"
 install -d -m 0755 "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/applications" "$appdir/usr/share/doc/umbral"
 
 install -m 0755 "$here/AppRun" "$appdir/AppRun"
-for bin in umbrald umb umbral-tui umbral-desktop; do
+for bin in umbrald umb umbral-code umbral-desktop; do
   install -m 0755 "$bin_dir/$bin" "$appdir/usr/bin/$bin"
 done
 install -m 0644 "$libffi" "$appdir/usr/lib/libffi.so.8"

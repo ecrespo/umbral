@@ -198,6 +198,10 @@ type liveSession struct {
 	promptReady bool
 	// prompts counts the prompts drawn, so a write can wait for the next one; guarded by mu.
 	prompts uint64
+	// progress holds the latest OSC 9;4 progress snapshot for this session, and
+	// lastProgressEmit enforces the ≤10 Hz coalescing ceiling (REQ-INT-008); guarded by mu.
+	progress         domain.Progress
+	lastProgressEmit time.Time
 	// interactLine is what terminal_interact typed at the prompt and has not entered yet
 	// (REQ-FTU-003); guarded by mu.
 	interactLine string
@@ -475,6 +479,90 @@ func (s *Service) LiveCWD(id string) (string, bool) {
 		return "", false
 	}
 	return processCWD(pid)
+}
+
+// LiveProgress reports the active OSC 9;4 progress state and percentage (0..100) for session
+// id, returning ok=false when no active progress is reported (REQ-INT-008, DD-035).
+func (s *Service) LiveProgress(id string) (string, int, bool) {
+	s.mu.RLock()
+	live := s.live[id]
+	s.mu.RUnlock()
+	if live == nil {
+		return "", 0, false
+	}
+	live.mu.RLock()
+	p := live.progress
+	live.mu.RUnlock()
+	if p.State == "" || p.State == domain.ProgressNone {
+		return "", 0, false
+	}
+	return string(p.State), p.Percent, true
+}
+
+// LiveListeningPorts returns up to 16 sorted local TCP ports currently listened on by the
+// PTY process tree of session id (REQ-RMT-010, DD-036).
+func (s *Service) LiveListeningPorts(id string) []int {
+	pid, ok := s.ShellPID(id)
+	if !ok {
+		return nil
+	}
+	return listeningTCPPortsForSession(pid)
+}
+
+// StartPortWatcher periodically inspects live local PTY sessions for listening TCP port
+// changes and invokes onChange for any session whose sorted port list changed (REQ-RMT-010).
+func (s *Service) StartPortWatcher(ctx context.Context, interval time.Duration, onChange func(ctx context.Context, sessionID string)) {
+	if onChange == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = 3 * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		last := make(map[string][]int)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.mu.RLock()
+				ids := make([]string, 0, len(s.live))
+				for id := range s.live {
+					ids = append(ids, id)
+				}
+				s.mu.RUnlock()
+
+				active := make(map[string]struct{}, len(ids))
+				for _, id := range ids {
+					active[id] = struct{}{}
+					cur := s.LiveListeningPorts(id)
+					if !equalIntSlices(last[id], cur) {
+						last[id] = cur
+						onChange(ctx, id)
+					}
+				}
+				for id := range last {
+					if _, ok := active[id]; !ok {
+						delete(last, id)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func equalIntSlices(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // AgentShellPIDs lists the shells of the sessions a thread owns: the agent's terminals. The API

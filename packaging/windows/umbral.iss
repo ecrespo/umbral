@@ -1,5 +1,5 @@
 ; Umbral Windows x86_64 / ARM64 Per-User Installer (T-PKG-14, T-PKG-18, REQ-PKG-015, REQ-PKG-017, REQ-PKG-005, ADR-0003).
-; Bundles umbrald.exe, umb.exe, umbral-tui.exe, umbral-desktop.exe (pure-Go Fyne v2, zero
+; Bundles umbrald.exe, umb.exe, umbral-code.exe, umbral-desktop.exe (pure-Go Fyne v2, zero
 ; WebView2 Runtime dependency), and ghostty-vt.dll into %LOCALAPPDATA%\Programs\Umbral.
 
 #ifndef AppVersion
@@ -50,20 +50,20 @@ OutputBaseFilename=Umbral-{#AppVersion}-windows-{#AppArch}-setup
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
-Name: "core"; Description: "Umbral daemon, CLI (umb), and terminal UI (umbral-tui)"; Types: full compact custom; Flags: fixed
+Name: "core"; Description: "Umbral daemon, CLI (umb), and Umbral Code terminal client (umbral-code)"; Types: full compact custom; Flags: fixed
 Name: "desktop"; Description: "Umbral Desktop GUI (pure-Go Fyne v2, no WebView2 required)"; Types: full
 
 [Files]
 Source: "{#BinDir}\umbrald.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
 Source: "{#BinDir}\umb.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
-Source: "{#BinDir}\umbral-tui.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
+Source: "{#BinDir}\umbral-code.exe"; DestDir: "{app}"; Components: core; Flags: ignoreversion
 Source: "{#BinDir}\ghostty-vt.dll"; DestDir: "{app}"; Components: core; Flags: ignoreversion
 Source: "{#BinDir}\umbral-desktop.exe"; DestDir: "{app}"; Components: desktop; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Components: core; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Umbral"; Filename: "{app}\umbral-desktop.exe"; Components: desktop
-Name: "{group}\Umbral (TUI)"; Filename: "{app}\umbral-tui.exe"; Components: core
+Name: "{group}\Umbral Code"; Filename: "{app}\umbral-code.exe"; Components: core
 Name: "{group}\Uninstall Umbral"; Filename: "{uninstallexe}"
 
 [Code]

@@ -24,6 +24,9 @@ type BridgeClient interface {
 	DefaultModel() (string, error)
 	SetThreadModel(threadID, model string) error
 	SetThreadMode(threadID, mode string) error
+	SetThreadBudget(threadID string, budgetTokens int64) error
+	ForkThread(threadID string) (string, error)
+	CompactThread(threadID, focus string) (desktop.CompactResultView, error)
 	Skills() ([]desktop.SkillView, error)
 	InspectSkill(path string) (desktop.SkillManifestView, error)
 	InstallSkill(path, expectedSHA256 string, replace bool) error
@@ -66,6 +69,9 @@ type BridgeClient interface {
 	SSHHostRemove(name string) (bool, error)
 	SSHHostTest(name string) (desktop.SSHHostTestView, error)
 	SSHHostTrustFingerprint(name, fingerprint string) (desktop.SSHHostView, error)
+	SSHForwardList(host string) ([]desktop.SSHForwardView, error)
+	SSHForwardAdd(host string, remotePort int, remoteHost string, localPort int) (desktop.SSHForwardView, error)
+	SSHForwardRemove(id string) (bool, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

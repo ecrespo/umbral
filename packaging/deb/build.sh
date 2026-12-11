@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds Debian packages from binaries already built (T-PKG-03, T-PKG-09, REQ-PKG-010):
-#   - umbral_<version>_<arch>.deb          (headless: umbrald, umb, umbral-tui, icons, TUI .desktop, systemd --user unit)
+#   - umbral_<version>_<arch>.deb          (headless: umbrald, umb, umbral-code, icons, TUI .desktop, systemd --user unit)
 #   - umbral-desktop_<version>_<arch>.deb  (pure-Go Fyne v2 desktop GUI depending on umbral + OpenGL/X11/Wayland)
 #
 #   packaging/deb/build.sh [--require-desktop] BIN_DIR VERSION OUT_DIR
 #   packaging/deb/build.sh --version-of GIT_DESCRIBE    (prints the Debian version only)
 #
-# BIN_DIR holds umbrald, umb, umbral-tui, and optionally umbral-desktop (required when
+# BIN_DIR holds umbrald, umb, umbral-code, and optionally umbral-desktop (required when
 # --require-desktop is passed). Icons and the TUI .desktop file are copied from the branding
 # kit as they are — REQ-PKG-006 forbids regenerating them.
 #
@@ -79,7 +79,7 @@ max_glibc_of() {
 # --- 1. Headless package: umbral --------------------------------------------------------
 stage="$stage_base/umbral"
 install -d -m 0755 "$stage" "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/doc/umbral"
-for bin in umbrald umb umbral-tui; do
+for bin in umbrald umb umbral-code; do
   install -m 0755 "$bin_dir/$bin" "$stage/usr/bin/$bin"
 done
 ( cd "$KIT" && find applications icons/hicolor -type f ) | while IFS= read -r file; do
@@ -89,7 +89,7 @@ install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/umbral/copyright"
 # The systemd --user unit, not enabled: nothing in DEBIAN/ calls systemctl (T-PKG-06).
 install -D -m 0644 "$root/packaging/systemd/umbrald.service" "$stage/usr/lib/systemd/user/umbrald.service"
 
-glibc="$(max_glibc_of "$stage/usr/bin/umbrald" "$stage/usr/bin/umb" "$stage/usr/bin/umbral-tui")"
+glibc="$(max_glibc_of "$stage/usr/bin/umbrald" "$stage/usr/bin/umb" "$stage/usr/bin/umbral-code")"
 [[ -n "$glibc" ]] || { echo "build.sh: no GLIBC symbol version found in headless binaries" >&2; exit 1; }
 
 installed_kib="$(du -sk --exclude=DEBIAN "$stage" | cut -f1)"
@@ -107,7 +107,7 @@ Priority: optional
 Homepage: https://github.com/ecrespo/umbral
 Description: local-first agentic terminal
  Umbral is a terminal whose daemon, umbrald, owns PTY sessions, command blocks,
- an agent with local or remote models, and MCP servers. umbral-tui and umb are
+ an agent with local or remote models, and MCP servers. umbral-code and umb are
  thin clients of that daemon.
 EOF
 install -m 0755 "$here/postinst" "$here/postrm" "$stage/DEBIAN/"

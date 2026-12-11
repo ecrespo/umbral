@@ -1,5 +1,5 @@
 // Package appinfo provides the canonical application metadata for Umbral across
-// umbrald, umb, umbral-tui, and umbral-desktop (DD-029). It imports only the
+// umbrald, umb, umbral-code, and umbral-desktop (DD-029, DD-034). It imports only the
 // Go standard library so every client and packaging check shares one source of
 // truth without violating Art. 3 architecture boundaries.
 package appinfo

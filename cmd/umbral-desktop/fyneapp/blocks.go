@@ -44,12 +44,16 @@ type BlocksView struct {
 	bridge BridgeClient
 	status *StatusBar
 
-	mu        sync.RWMutex
-	items     []BlockRow
-	output    string
-	listBox   *fyne.Container
-	outputBox *widget.Label
-	root      fyne.CanvasObject
+	mu           sync.RWMutex
+	items        []BlockRow
+	selectedID   string
+	selectedCmd  string
+	onSendAgent  func(blockID, command string)
+	output       string
+	listBox      *fyne.Container
+	outputBox    *widget.Label
+	sendAgentBtn *widget.Button
+	root         fyne.CanvasObject
 }
 
 // NewBlocksView constructs the Blocks side-panel view over bridge.
@@ -58,16 +62,35 @@ func NewBlocksView(bridge BridgeClient, status *StatusBar) *BlocksView {
 	outputBox := widget.NewLabel("")
 	outputBox.Wrapping = fyne.TextWrapWord
 
-	split := container.NewVSplit(container.NewVScroll(listBox), container.NewVScroll(outputBox))
-	split.SetOffset(0.6)
-
-	return &BlocksView{
+	bv := &BlocksView{
 		bridge:    bridge,
 		status:    status,
 		listBox:   listBox,
 		outputBox: outputBox,
-		root:      split,
 	}
+	bv.sendAgentBtn = widget.NewButton("Send to Agent", func() {
+		bv.mu.RLock()
+		bid, cmd, cb := bv.selectedID, bv.selectedCmd, bv.onSendAgent
+		bv.mu.RUnlock()
+		if bid != "" && cb != nil {
+			cb(bid, cmd)
+		}
+	})
+	bv.sendAgentBtn.Importance = widget.HighImportance
+	bv.sendAgentBtn.Disable()
+
+	detail := container.NewBorder(container.NewHBox(bv.sendAgentBtn), nil, nil, nil, container.NewVScroll(outputBox))
+	split := container.NewVSplit(container.NewVScroll(listBox), detail)
+	split.SetOffset(0.6)
+	bv.root = split
+	return bv
+}
+
+// SetOnSendToAgent wires the 1-click "Send to Agent" action for a selected block (REQ-DSK-013).
+func (b *BlocksView) SetOnSendToAgent(fn func(blockID, command string)) {
+	b.mu.Lock()
+	b.onSendAgent = fn
+	b.mu.Unlock()
 }
 
 // Object returns the top-level widget for embedding in the side panel.
@@ -98,8 +121,8 @@ func (b *BlocksView) Refresh(sessionID string) error {
 
 	var resp blockListResponse
 	if err := callJSON(b.bridge, "block.list", map[string]any{
-		"session_id": sessionID,
-		"limit":      blockListLimit,
+		paramSessionID: sessionID,
+		paramLimit:     blockListLimit,
 	}, &resp); err != nil {
 		if b.status != nil {
 			b.status.ShowError(err)
@@ -167,7 +190,18 @@ func (b *BlocksView) SelectBlock(blockID string) (string, error) {
 	clean := SanitizeMultiline(resp.OutputPlain)
 	b.mu.Lock()
 	b.output = clean
+	b.selectedID = blockID
+	b.selectedCmd = ""
+	for _, it := range b.items {
+		if it.ID == blockID {
+			b.selectedCmd = it.Command
+			break
+		}
+	}
 	b.mu.Unlock()
+	if b.sendAgentBtn != nil {
+		b.sendAgentBtn.Enable()
+	}
 	b.outputBox.SetText(clean)
 	return clean, nil
 }

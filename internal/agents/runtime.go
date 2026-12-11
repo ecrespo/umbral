@@ -74,6 +74,13 @@ type Config struct {
 	// run at once; a turn over it is held, queued, until one ends (REQ-ORC-002). Zero is
 	// DefaultMaxConcurrentTurns.
 	MaxConcurrentTurns int
+	// DefaultBudgetTokens is `[agents] default_budget_tokens`: the per-thread token budget
+	// applied when thread.create omits budget_tokens (REQ-AGT-008). Zero keeps
+	// domain.DefaultBudgetTokens (400,000).
+	DefaultBudgetTokens int64
+	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
+	// window in tokens (REQ-CTX-004). Zero uses the budget-aware automatic threshold.
+	CompactThresholdTokens int64
 	// Harness is the optional composable Loop 1/2 middleware pipeline (REQ-HRN-001…005).
 	Harness        harnessports.Runner
 	HarnessProfile harnessdomain.Profile
@@ -232,6 +239,9 @@ func (r *Runtime) now() int64 { return r.cfg.Now().UnixMilli() }
 
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
+	if p.BudgetTokens == 0 && r.cfg.DefaultBudgetTokens > 0 {
+		p.BudgetTokens = r.cfg.DefaultBudgetTokens
+	}
 	p, err := p.Validate()
 	if err != nil {
 		return domain.Thread{}, err

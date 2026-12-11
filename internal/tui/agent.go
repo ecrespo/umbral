@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -138,6 +140,10 @@ type agentPanel struct {
 	contextPicker *contextPickerView
 	// about is the open About overlay (alt+i / /about), nil when closed (about.go, REQ-TUI-007).
 	about *aboutView
+	// palette is the open Command Palette overlay (alt+k / f1 / /palette), nil when closed (palette.go, REQ-TUI-010).
+	palette *paletteView
+	// activity is the open Activity Switcher overlay (alt+w / /activity / alt+a), nil when closed (activity.go, REQ-TUI-012).
+	activity *activityView
 	// sshTarget is the open Execution Target selector overlay (alt+h, REQ-TUI-008).
 	sshTarget       *sshTargetView
 	executionTarget string
@@ -154,9 +160,14 @@ type outgoing struct {
 
 // The messages the panel's commands send back.
 type (
-	threadCreatedMsg struct{ threadID string }
-	threadFailedMsg  struct{ err error }
-	sentMsg          struct{ err error }
+	threadCreatedMsg   struct{ threadID string }
+	threadFailedMsg    struct{ err error }
+	sentMsg            struct{ err error }
+	threadCompactedMsg struct {
+		threadID string
+		res      ports.CompactResult
+		err      error
+	}
 	// cancelledMsg is thread.cancel's answer; stopped is false when no turn was running.
 	cancelledMsg struct {
 		threadID string
@@ -351,11 +362,23 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.about != nil {
 		return m.handleAboutKey(msg)
 	}
+	if a.palette != nil {
+		return m.handlePaletteKey(msg)
+	}
+	if a.activity != nil {
+		return m.handleActivityKey(msg)
+	}
 	if a.sshTarget != nil {
 		return m.handleTargetSelectorKey(msg)
 	}
 
 	switch key {
+	case keyAltK, keyF1:
+		return m.openPaletteView()
+	case keyAltW:
+		return m.openActivityView()
+	case keyAltF:
+		return m.attachFailedOrSelectedBlock()
 	case keyAltH:
 		return m.openTargetSelectorView()
 	case keyAltI:
@@ -556,6 +579,16 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openAboutView()
 	}
+	if text == "/palette" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openPaletteView()
+	}
+	if text == "/activity" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openActivityView()
+	}
 	if text == "/target" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -565,6 +598,21 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.handleRecordSlashCommand(strings.TrimPrefix(text, "/record"))
+	}
+	if text == "/compact" || strings.HasPrefix(text, "/compact ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		if a.threadID == "" {
+			m.status = "no active thread to compact"
+			return nil
+		}
+		if a.running || a.queued != nil {
+			m.status = "a turn is running: wait for it before compacting"
+			return nil
+		}
+		focus := strings.TrimSpace(strings.TrimPrefix(text, "/compact"))
+		m.status = "compacting context…"
+		return m.compactThreadCmd(a.threadID, focus)
 	}
 	if rest, ok := strings.CutPrefix(text, "/skill "); ok {
 		parts := strings.SplitN(strings.TrimSpace(rest), " ", 2)
@@ -970,12 +1018,12 @@ func (m *Model) planLines(width int) []string {
 	for _, s := range steps {
 		icon := "[ ]"
 		switch s.Status {
-		case "done":
+		case stateDone:
 			icon = "[x]"
 			done++
 		case "in_progress":
 			icon = "[~]"
-		case "blocked":
+		case stateBlocked:
 			icon = "[!]"
 		}
 		items = append(items, icon+" "+oneLine(s.Title))
@@ -1126,6 +1174,47 @@ func (a *threadView) apply(ev ports.Event) {
 		}
 		a.turnTools, a.turnSkills = nil, nil
 		a.entries = append(a.entries, entry{kind: entryNote, text: "turn ended: " + ev.StopReason})
+
+	case ports.EventContextCompacted:
+		note := fmt.Sprintf("✦ context compacted: %d → %d tokens", ev.BeforeTokens, ev.AfterTokens)
+		if n := len(a.entries); n == 0 || a.entries[n-1].kind != entryNote || a.entries[n-1].text != note {
+			a.entries = append(a.entries, entry{kind: entryNote, text: note})
+		}
+	}
+}
+
+func (m *Model) compactThreadCmd(threadID, focus string) tea.Cmd {
+	compactor, ok := m.daemon.(ports.ThreadCompactor)
+	if !ok {
+		return func() tea.Msg {
+			return threadCompactedMsg{threadID: threadID, err: errors.New("daemon client does not support thread.compact")}
+		}
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		res, err := compactor.CompactThread(ctx, threadID, focus)
+		return threadCompactedMsg{threadID: threadID, res: res, err: err}
+	}
+}
+
+func (m *Model) threadCompacted(msg threadCompactedMsg) {
+	if msg.err != nil {
+		m.status = "compact failed: " + msg.err.Error()
+		m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: "compact failed: " + msg.err.Error()})
+		return
+	}
+	var note string
+	if msg.res.Compacted {
+		note = fmt.Sprintf("✦ context compacted: %d → %d tokens", msg.res.BeforeTokens, msg.res.AfterTokens)
+	} else {
+		note = fmt.Sprintf("✦ context already compact (< 4 messages, %d tokens)", msg.res.BeforeTokens)
+	}
+	m.status = note
+	if msg.threadID == m.agent.threadID {
+		if n := len(m.agent.entries); n == 0 || m.agent.entries[n-1].kind != entryNote || m.agent.entries[n-1].text != note {
+			m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: note})
+		}
 	}
 }
 
@@ -1138,7 +1227,7 @@ func appendOnce(list []string, s string) []string {
 
 func listOrNone(list []string) string {
 	if len(list) == 0 {
-		return "none"
+		return progressStateOff
 	}
 	return strings.Join(list, ", ")
 }
@@ -1290,7 +1379,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	case a.thinking:
 		state = "thinking"
 	case a.running:
-		state = "working"
+		state = stateWorking
 	}
 	header := "agent · " + state
 	if a.threadID != "" {
@@ -1392,6 +1481,10 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderContextPickerLines(width, room)
 	case a.about != nil:
 		body = m.renderAboutLines(width, room)
+	case a.palette != nil:
+		body = m.renderPaletteLines(width, room)
+	case a.activity != nil:
+		body = m.renderActivityLines(width, room)
 	case a.sshTarget != nil:
 		body = m.renderTargetSelectorLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:

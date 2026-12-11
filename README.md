@@ -55,7 +55,7 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
   - *F2e:* Windows 11 `amd64` + `arm64` (named pipe, ConPTY, Job Objects, PowerShell 7, native Inno Setup installers).
   - *F2f:* declarative plugins and pane graphics.
 - **Clients.** `umb` drives all of it from a script and publishes the protocol
-  (`umb api schema --json`); `umbral-tui` has tabs, splits, a block list and an agent panel;
+  (`umb api schema --json`); `umbral-code` (**Umbral Code**) has tabs, splits, a block list and an agent panel;
   `umbral-desktop` is built and smoke-tested in CI.
 - **Multi-provider native LLMs, OAuth 2.0, and multi-agent ACP hosting (2026-12-04, PRs #118 & #119).**
   First-class adapters for **Anthropic**, **OpenAI**, **Google Gemini / Vertex**, and **xAI (Grok)**
@@ -162,7 +162,7 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
 
 **What is open** — only **2 of 267 tracked tasks** remain open across the repository (all 15 December deltas are archived in `changes/_archive/` and F2b–F2f are closed in [docs/checkpoints/2026-12-08-f2-slices-closed.md](docs/checkpoints/2026-12-08-f2-slices-closed.md)):
 
-- **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-tui` as the main
+- **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-code` as the main
   terminal (`T-REL-01` in [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md), currently Day 1/7 logged).
 - **Optional macOS Liquid Glass asset catalog (`T-PKG-05`):** compiling `Assets.car` with Apple
   Icon Composer on macOS (`REQ-PKG-007`; non-blocking for `v0.1.0` since verified `icons.icns`
@@ -202,7 +202,7 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
 ```mermaid
 flowchart LR
   subgraph Clients
-    TUI["umbral-tui (Bubble Tea v2)"]
+    TUI["umbral-code (Umbral Code · Bubble Tea v2)"]
     CLI["umb CLI (mcp/acp serve)"]
     GUI["umbral-desktop (Fyne v2)"]
     IDE["Zed / JetBrains / Neovim"]

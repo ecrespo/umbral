@@ -6,8 +6,8 @@
 #      on Linux) with CFBundleIdentifier = io.github.ecrespo.Umbral and expected version.
 #   3. Contents/Resources/icons.icns matches the branding kit and CHECKSUMS.sha256 byte for byte,
 #      and CFBundleIconName matches Assets.car presence (REQ-PKG-007).
-#   4. Contents/MacOS/{umbral-desktop,umbrald,umb,umbral-tui} are executable, LICENSE and the
-#      launchd plist match the repository, and on macOS umb/umbrald/umbral-tui print the version.
+#   4. Contents/MacOS/{umbral-desktop,umbrald,umb,umbral-code} are executable, LICENSE and the
+#      launchd plist match the repository, and on macOS umb/umbrald/umbral-code print the version.
 #
 #   packaging/macos/check_dmg.sh path/to/Umbral-<version>-darwin-arm64.dmg
 #   packaging/macos/check_dmg.sh --app path/to/Umbral.app [EXPECTED_VERSION]
@@ -148,14 +148,14 @@ fi
 [[ -f "$app/Contents/Resources/LICENSE" ]] || fail "Contents/Resources/LICENSE is missing"
 
 echo "macos-dmg-check: 4/4 embedded binaries and version check"
-for bin in umbral-desktop umbrald umb umbral-tui; do
+for bin in umbral-desktop umbrald umb umbral-code; do
   if [[ ! -x "$app/Contents/MacOS/$bin" ]]; then
     fail "Contents/MacOS/$bin is missing or not executable"
   fi
 done
 
 if [[ "$app_mode" -eq 0 && "$(uname -s)" == "Darwin" ]]; then
-  for bin in umb umbrald umbral-tui; do
+  for bin in umb umbrald umbral-code; do
     p="$app/Contents/MacOS/$bin"
     [[ -x "$p" ]] || continue
     out=""

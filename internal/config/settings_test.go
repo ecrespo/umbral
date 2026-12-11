@@ -313,6 +313,55 @@ func TestMaxConcurrentTurnsIsConfigurable_REQ_ORC_002(t *testing.T) {
 	}
 }
 
+// TestDefaultBudgetTokensIsConfigurable_REQ_AGT_008 verifies `[agents] default_budget_tokens`
+// parsing and validation bounds.
+func TestDefaultBudgetTokensIsConfigurable_REQ_AGT_008(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.DefaultBudgetTokens != 0 {
+		t.Fatalf("default_budget_tokens = %d, want 0 (runtime default)", settings.DefaultBudgetTokens)
+	}
+	settings, err = LoadSettings(nil, write(t, "[agents]\ndefault_budget_tokens = 1000000\n"))
+	if err != nil || settings.DefaultBudgetTokens != 1_000_000 {
+		t.Fatalf("default_budget_tokens = 1000000: %d, %v", settings.DefaultBudgetTokens, err)
+	}
+	for _, bad := range []string{"default_budget_tokens = 0", "default_budget_tokens = 999", "default_budget_tokens = -5"} {
+		_, err := LoadSettings(nil, write(t, "[agents]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) || !strings.Contains(err.Error(), "agents.default_budget_tokens") {
+			t.Errorf("%q: %v, want ErrSettingsInvalid naming agents.default_budget_tokens", bad, err)
+		}
+	}
+}
+
+// TestCompactThresholdTokensIsConfigurable_REQ_CTX_004: `[agents] compact_threshold_tokens`
+// defaults to 0 (automatic budget-aware threshold), accepts whole numbers 8000..10000000, and
+// stops the daemon naming the key when out of bounds.
+func TestCompactThresholdTokensIsConfigurable_REQ_CTX_004(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.CompactThresholdTokens != 0 {
+		t.Fatalf("default compact_threshold_tokens %d, want 0", settings.CompactThresholdTokens)
+	}
+	settings, err = LoadSettings(nil, write(t, "[agents]\ncompact_threshold_tokens = 48000\n"))
+	if err != nil || settings.CompactThresholdTokens != 48000 {
+		t.Fatalf("compact_threshold_tokens = 48000: %d, %v", settings.CompactThresholdTokens, err)
+	}
+	for _, bad := range []string{"compact_threshold_tokens = 0", "compact_threshold_tokens = 7999", "compact_threshold_tokens = 10000001"} {
+		_, err := LoadSettings(nil, write(t, "[agents]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) || !strings.Contains(err.Error(), "agents.compact_threshold_tokens") {
+			t.Errorf("%q: %v, want ErrSettingsInvalid naming agents.compact_threshold_tokens", bad, err)
+		}
+	}
+}
+
 // TestActiveAIIsReadFromConfig_REQ_AAI_001: `[active_ai]` is off unless the file turns it on,
 // asks at most four suggestions a minute unless it says otherwise, and a value out of bounds
 // stops the daemon rather than being replaced by the default.

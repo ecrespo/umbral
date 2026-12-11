@@ -17,7 +17,7 @@
     </p>
     <p>
       This Flatpak bundles the native pure-Go Fyne desktop client (umbral-desktop) alongside
-      umbrald, umb, and umbral-tui with no WebKitGTK or browser runtime dependency.
+      umbrald, umb, and umbral-code with no WebKitGTK or browser runtime dependency.
     </p>
     <p>
       Flatpak sandbox boundary: Flatpak runs inside Bubblewrap, which can restrict nested
@@ -39,7 +39,7 @@
     <binary>umbral-desktop</binary>
     <binary>umbrald</binary>
     <binary>umb</binary>
-    <binary>umbral-tui</binary>
+    <binary>umbral-code</binary>
   </provides>
   <content_rating type="oars-1.1" />
   <releases>

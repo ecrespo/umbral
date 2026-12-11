@@ -172,9 +172,54 @@ func (v *ThreadsView) AttachWorkspaceFolder(path string, approveWrite bool) (des
 	if v.bridge == nil {
 		return desktop.WorkspaceContextItemView{}, errors.New("not connected to daemon")
 	}
+	cleanPath := filepath.Clean(path)
+	findExisting := func() (desktop.WorkspaceContextItemView, bool) {
+		v.mu.RLock()
+		defer v.mu.RUnlock()
+		for _, it := range v.workspaceContext {
+			if it.Kind == ctxKindFolder && filepath.Clean(it.Path) == cleanPath {
+				return it, true
+			}
+		}
+		return desktop.WorkspaceContextItemView{}, false
+	}
+	handleExisting := func(existing desktop.WorkspaceContextItemView) (desktop.WorkspaceContextItemView, error) {
+		if approveWrite && !existing.WriteApproved {
+			updated, err := v.bridge.WorkspaceContextSetWriteApproved(wsID, existing.ID, true)
+			if err != nil {
+				if v.status != nil {
+					v.status.ShowError(err)
+				}
+				return existing, err
+			}
+			existing = updated
+			_ = v.refreshWorkspaceContext(wsID)
+		}
+		if v.status != nil {
+			badge := "[RO]"
+			if existing.WriteApproved {
+				badge = "[RW]"
+			}
+			label := SanitizeLine(existing.Label, 40)
+			if label == "" {
+				label = SanitizeLine(filepath.Base(existing.Path), 40)
+			}
+			v.status.SetStatus(fmt.Sprintf("Folder already attached: %s %s", label, badge))
+		}
+		return existing, nil
+	}
+	if existing, ok := findExisting(); ok {
+		return handleExisting(existing)
+	}
 	// Always attach read-only first; write permission is granted explicitly 1-by-1.
 	item, err := v.bridge.WorkspaceContextAdd(wsID, ctxKindFolder, path, filepath.Base(path), false)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			_ = v.refreshWorkspaceContext(wsID)
+			if existing, ok := findExisting(); ok {
+				return handleExisting(existing)
+			}
+		}
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
@@ -190,6 +235,9 @@ func (v *ThreadsView) AttachWorkspaceFolder(path string, approveWrite bool) (des
 			return item, err
 		}
 		item = updated
+	}
+	if v.status != nil {
+		v.status.ClearError()
 	}
 	_ = v.refreshWorkspaceContext(wsID)
 	return item, nil
@@ -325,7 +373,7 @@ func (v *ThreadsView) openFolderPicker() {
 		folderPath := uri.Path()
 		// Attach as read-only first, then prompt 1-by-1 for explicit write approval.
 		item, addErr := v.AttachWorkspaceFolder(folderPath, false)
-		if addErr != nil {
+		if addErr != nil || item.WriteApproved {
 			return
 		}
 		body := fmt.Sprintf(
@@ -421,6 +469,9 @@ func (v *ThreadsView) showActionsMenu() {
 		})
 	}
 	items := []*fyne.MenuItem{
+		fyne.NewMenuItem("/compact — Compact session context into a checkpoint", func() {
+			setPrompt("/compact ")
+		}),
 		fyne.NewMenuItem("/update-deps — Update dependencies across attached repos", func() {
 			setPrompt("Update dependencies across all attached workspace repositories, adapt any breaking API changes, and verify all tests pass.")
 		}),
@@ -524,6 +575,17 @@ func (v *ThreadsView) renderContextChips() {
 			chips = append(chips, rmBtn)
 		}
 		v.chipsBox.Objects = chips
+		if len(chips) > 0 {
+			v.chipsBox.Show()
+		} else {
+			v.chipsBox.Hide()
+		}
 		v.chipsBox.Refresh()
+		if v.detailBottom != nil {
+			v.detailBottom.Refresh()
+		}
+		if v.detailView != nil {
+			v.detailView.Refresh()
+		}
 	})
 }

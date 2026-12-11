@@ -97,7 +97,7 @@ type Options struct {
 	// that must not spawn anything wants this.
 	NoAutostart bool
 	// ClientKind is what the handshake announces (API Spec §2). Empty means ClientKindCLI,
-	// which is right for `umb`; `umbral-tui` must set ClientKindTUI, because the session
+	// which is right for `umb`; `umbral-code` must set ClientKindTUI, because the session
 	// methods are outside the `cli` set.
 	ClientKind string
 }

@@ -551,3 +551,34 @@ func TestACompactionThatReachesTheCapStopsTheTurn_REQ_AGT_008(t *testing.T) {
 		t.Fatalf("stop %s after %d calls; want budget after the summary alone", end.StopReason, len(reqs))
 	}
 }
+
+// TestUpdateThreadBudgetExtendsSpentThread_REQ_AGT_008 verifies that thread.update can raise
+// budget_tokens on a thread that hit ErrBudgetExceeded and rejects non-positive budgets.
+func TestUpdateThreadBudgetExtendsSpentThread_REQ_AGT_008(t *testing.T) {
+	r := newRig(t, answer("continued after extending budget"))
+	th := r.thread(t, domain.CreateParams{BudgetTokens: 100})
+	r.store.mu.Lock()
+	spent := r.store.threads[th.ID]
+	spent.TokensUsed = 120
+	r.store.threads[th.ID] = spent
+	r.store.mu.Unlock()
+
+	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "blocked"}); !errors.Is(err, domain.ErrBudgetExceeded) {
+		t.Fatalf("send on spent token budget = %v, want ErrBudgetExceeded", err)
+	}
+	zero := int64(0)
+	if _, err := r.rt.Update(t.Context(), th.ID, domain.UpdateParams{BudgetTokens: &zero}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Update(budget_tokens=0) = %v, want ErrValidation", err)
+	}
+	extended := int64(500)
+	updated, err := r.rt.Update(t.Context(), th.ID, domain.UpdateParams{BudgetTokens: &extended})
+	if err != nil {
+		t.Fatalf("Update(budget_tokens=500): %v", err)
+	}
+	if updated.BudgetTokens != 500 {
+		t.Fatalf("updated.BudgetTokens = %d, want 500", updated.BudgetTokens)
+	}
+	if _, end := r.send(t, th.ID, "continue", ""); end.StopReason != domain.StopEndTurn {
+		t.Fatalf("send after extending budget: stop = %s, want end_turn", end.StopReason)
+	}
+}

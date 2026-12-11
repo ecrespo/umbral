@@ -29,6 +29,9 @@ type fakeBridge struct {
 	defaultModelFn    func() (string, error)
 	setThreadModelFn  func(string, string) error
 	setThreadModeFn   func(string, string) error
+	setThreadBudgetFn func(string, int64) error
+	forkThreadFn      func(string) (string, error)
+	compactThreadFn   func(string, string) (desktop.CompactResultView, error)
 	skillsFn          func() ([]desktop.SkillView, error)
 	inspectSkillFn    func(string) (desktop.SkillManifestView, error)
 	installSkillFn    func(string, string, bool) error
@@ -53,6 +56,7 @@ type fakeBridge struct {
 	recSeq            int
 	sshHosts          map[string]desktop.SSHHostView
 	sshDiscovered     []desktop.SSHHostView
+	sshForwards       []desktop.SSHForwardView
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -198,6 +202,36 @@ func (f *fakeBridge) SetThreadMode(threadID, mode string) error {
 		return nil
 	}
 	return fn(threadID, mode)
+}
+
+func (f *fakeBridge) SetThreadBudget(threadID string, budgetTokens int64) error {
+	f.mu.Lock()
+	fn := f.setThreadBudgetFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(threadID, budgetTokens)
+}
+
+func (f *fakeBridge) ForkThread(threadID string) (string, error) {
+	f.mu.Lock()
+	fn := f.forkThreadFn
+	f.mu.Unlock()
+	if fn == nil {
+		return "", nil
+	}
+	return fn(threadID)
+}
+
+func (f *fakeBridge) CompactThread(threadID, focus string) (desktop.CompactResultView, error) {
+	f.mu.Lock()
+	fn := f.compactThreadFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.CompactResultView{}, nil
+	}
+	return fn(threadID, focus)
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {
@@ -624,6 +658,53 @@ func (f *fakeBridge) SSHHostTrustFingerprint(name, fingerprint string) (desktop.
 	return h, nil
 }
 
+func (f *fakeBridge) SSHForwardList(host string) ([]desktop.SSHForwardView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.SSHForwardView, 0, len(f.sshForwards))
+	for _, fwd := range f.sshForwards {
+		if host != "" && fwd.Host != host {
+			continue
+		}
+		out = append(out, fwd)
+	}
+	return out, nil
+}
+
+func (f *fakeBridge) SSHForwardAdd(host string, remotePort int, remoteHost string, localPort int) (desktop.SSHForwardView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if remoteHost == "" {
+		remoteHost = "127.0.0.1"
+	}
+	if localPort == 0 {
+		localPort = 43210 + len(f.sshForwards)
+	}
+	fwd := desktop.SSHForwardView{
+		ID:         fmt.Sprintf("fwd_%d", len(f.sshForwards)+1),
+		Host:       host,
+		LocalAddr:  fmt.Sprintf("127.0.0.1:%d", localPort),
+		RemoteHost: remoteHost,
+		RemotePort: remotePort,
+		State:      "active",
+		CreatedAt:  1,
+	}
+	f.sshForwards = append(f.sshForwards, fwd)
+	return fwd, nil
+}
+
+func (f *fakeBridge) SSHForwardRemove(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, fwd := range f.sshForwards {
+		if fwd.ID == id {
+			f.sshForwards = append(f.sshForwards[:i], f.sshForwards[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeBridge) callCount(method string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -868,5 +949,128 @@ func assertNoUnsafeRunes(t *testing.T, s string) {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
 			t.Fatalf("string %q contains unsafe control/format rune %U", s, r)
 		}
+	}
+}
+
+func TestDesktopSafeClosePromptsWhenRunning_REQ_DSK_014(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"seq": 1,
+			"focused": {"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"},
+			"workspaces": [{"id":"w1","label":"main","attention_state":"working"}],
+			"tabs": [{"id":"w1:t1","workspace_id":"w1","label":"dev"}],
+			"panes": [
+				{"id":"w1:p1","tab_id":"w1:t1","session_id":"ses_run","label":"build","cwd":"/tmp","attention_state":"idle"},
+				{"id":"w1:p2","tab_id":"w1:t1","session_id":"ses_idle","label":"shell","cwd":"/tmp","attention_state":"idle"}
+			],
+			"layouts": [{"tab_id":"w1:t1","focused_pane_id":"w1:p1","root":{"type":"pane","pane_id":"w1:p1"}}]
+		}`), nil
+	}
+	fb.handlers["block.list"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if p.SessionID == "ses_run" {
+			return json.RawMessage(`{"items":[{"id":"blk_run","command":"make build","state":"running"}]}`), nil
+		}
+		return json.RawMessage(`{"items":[{"id":"blk_done","command":"ls","state":"finished","exit_code":0}]}`), nil
+	}
+
+	var closedPanes []string
+	fb.handlers["pane.close"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			PaneID string `json:"pane_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		closedPanes = append(closedPanes, p.PaneID)
+		return json.RawMessage(`{}`), nil
+	}
+
+	ws := fyneapp.NewWorkspaceView(fb, fyneapp.NewStatusBar("test"), "/tmp")
+	if err := ws.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	var prompted []string
+	var pendingConfirm func()
+	ws.SetConfirmClose(func(title, _ string, onConfirm func()) {
+		prompted = append(prompted, title)
+		pendingConfirm = onConfirm
+	})
+
+	// 1. Closing a pane with a running OSC 133 block MUST prompt and NOT close until confirmed.
+	ws.ClosePane("w1:p1")
+	if len(prompted) != 1 {
+		t.Fatalf("expected 1 safe-close prompt for running pane, got %d", len(prompted))
+	}
+	if len(closedPanes) != 0 {
+		t.Fatalf("pane closed without confirmation: %v", closedPanes)
+	}
+
+	// Confirming proceeds with pane.close.
+	pendingConfirm()
+	if len(closedPanes) != 1 || closedPanes[0] != "w1:p1" {
+		t.Fatalf("closedPanes after confirm = %v, want [w1:p1]", closedPanes)
+	}
+
+	// 2. Closing an idle pane does NOT prompt and closes immediately.
+	ws.ClosePane("w1:p2")
+	if len(prompted) != 1 {
+		t.Fatalf("idle pane should not prompt, prompts=%d", len(prompted))
+	}
+	if len(closedPanes) != 2 || closedPanes[1] != "w1:p2" {
+		t.Fatalf("closedPanes = %v, want [w1:p1 w1:p2]", closedPanes)
+	}
+}
+
+func TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	fb := newFakeBridge()
+	fb.handlers["session.snapshot"] = func(_ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{
+			"seq": 1,
+			"focused": {"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"},
+			"workspaces": [{"id":"w1","label":"dev","attention_state":"idle"}],
+			"tabs": [{"id":"w1:t1","workspace_id":"w1","label":"web"}],
+			"panes": [
+				{"id":"w1:p1","tab_id":"w1:t1","session_id":"ses_1","label":"vite","cwd":"/repo","attention_state":"idle","listening_ports":[3000,8080]}
+			],
+			"layouts": [{"tab_id":"w1:t1","focused_pane_id":"w1:p1","root":{"type":"pane","pane_id":"w1:p1"}}]
+		}`), nil
+	}
+
+	ws := fyneapp.NewWorkspaceView(fb, fyneapp.NewStatusBar("test"), "/tmp")
+	if err := ws.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened []string
+	ws.SetOnOpenURL(func(rawURL string) { opened = append(opened, rawURL) })
+
+	// 1. Local pane click opens http://127.0.0.1:3000 directly without creating an SSH forward.
+	gotURL, err := ws.HandlePortBadgeClick("w1:p1", 3000)
+	if err != nil || gotURL != "http://127.0.0.1:3000" {
+		t.Fatalf("local port click = (%q, %v), want http://127.0.0.1:3000", gotURL, err)
+	}
+	if len(opened) != 1 || opened[0] != "http://127.0.0.1:3000" {
+		t.Fatalf("opened URLs = %v", opened)
+	}
+
+	// 2. When targeting an SSH host, clicking :8080 triggers SSHForwardAdd and opens the forwarded loopback URL.
+	ws.SetSSHHostProvider(func() string { return "prod-api" })
+	gotURL, err = ws.HandlePortBadgeClick("w1:p1", 8080)
+	if err != nil || !strings.HasPrefix(gotURL, "http://127.0.0.1:") {
+		t.Fatalf("ssh port click = (%q, %v)", gotURL, err)
+	}
+	fwds, err := fb.SSHForwardList("prod-api")
+	if err != nil || len(fwds) != 1 || fwds[0].RemotePort != 8080 {
+		t.Fatalf("forwards = %+v (err=%v), want 1 forward to 8080", fwds, err)
 	}
 }
