@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
@@ -49,13 +50,18 @@ func TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
+	repoDir := t.TempDir()
+	agentsMD := filepath.Join(repoDir, "AGENTS.md")
+	extraDir := filepath.Join(repoDir, "extra")
+	notesMD := filepath.Join(repoDir, "notes.md")
+
 	rig := newRig(t)
 	rig.tools.tools["read_file"] = &fakeTool{risk: secdomain.RiskReadOnly}
 	rig.tools.tools["mcp_github_list_prs"] = &fakeTool{risk: secdomain.RiskNetwork}
 	rig.models.window = 200_000
 	rig.rt.cfg.Context = fakeInspectGatherer{
-		rules: []ctxdomain.RulesFile{{Path: "/repo/AGENTS.md", Content: "line1\nline2\nline3\n"}},
-		git:   &ctxdomain.GitContext{Root: "/repo", Branch: "develop", Status: " M a.go"},
+		rules: []ctxdomain.RulesFile{{Path: agentsMD, Content: "line1\nline2\nline3\n"}},
+		git:   &ctxdomain.GitContext{Root: repoDir, Branch: "develop", Status: " M a.go"},
 	}
 	rig.rt.cfg.Skills = fakeInspectSkills{
 		entries: []ctxdomain.CatalogEntry{
@@ -64,15 +70,15 @@ func TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008(t *testing.T) {
 	}
 	rig.rt.cfg.WorkspaceContext = fakeInspectWSContext{
 		items: []ports.WorkspaceContextItem{
-			{ID: "wci_1", Kind: "folder", Path: "/repo/extra", Label: "extra", WriteApproved: true},
-			{ID: "wci_2", Kind: "file", Path: "/repo/notes.md", Label: "notes.md"},
+			{ID: "wci_1", Kind: "folder", Path: extraDir, Label: "extra", WriteApproved: true},
+			{ID: "wci_2", Kind: "file", Path: notesMD, Label: "notes.md"},
 		},
 	}
 	rig.rt.cfg.CompactThresholdTokens = 100_000
 
 	th := rig.thread(t, domain.CreateParams{
 		Workspace:    "w1",
-		Cwd:          "/repo",
+		Cwd:          repoDir,
 		Title:        "inspect me",
 		Model:        "google/gemini-2.5-pro",
 		ModelClass:   "code",
@@ -124,7 +130,7 @@ func TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008(t *testing.T) {
 	if len(res.SkillFiles) != 1 || res.SkillFiles[0].Name != "umbral-core-guide" || res.SkillFiles[0].Tokens <= 0 {
 		t.Fatalf("unexpected skill files: %+v", res.SkillFiles)
 	}
-	if len(res.SystemFiles) != 1 || res.SystemFiles[0].Path != "/repo/AGENTS.md" || res.SystemFiles[0].Lines != 3 {
+	if len(res.SystemFiles) != 1 || res.SystemFiles[0].Path != agentsMD || res.SystemFiles[0].Lines != 3 {
 		t.Fatalf("unexpected system files: %+v", res.SystemFiles)
 	}
 	if len(res.WorkspaceFiles) != 2 || res.WorkspaceFiles[0].Detail != "RW" {
