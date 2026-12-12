@@ -21,7 +21,7 @@
 - **Depends on:** T-IDX-01
 - **Done:** `TestRouterEmbedLocalOnlyDefaultOfflineAndEgress_REQ_IDX_002` passes under `-race`.
 
-### [ ] T-IDX-03 · Hexagonal `internal/semindex` (pure-Go AST/structural chunker, safe walker, SQLite store & hybrid RRF search)
+### [x] 2026-12-12 T-IDX-03 · Hexagonal `internal/semindex` (pure-Go AST/structural chunker, safe walker, SQLite store & hybrid RRF search)
 - **What:** Register `semindex-*` components in `.go-arch-lint.yml` and implement `internal/semindex/{domain,ports,adapters/{walker,chunker,sqlstore},service.go,integration/service_test.go}` with `.gitignore` + safety filtering, Go `go/ast` + structural chunking, mandatory `security.Redactor` scrubbing, incremental SHA-256 sync, unit `float32` cosine similarity, FTS5 BM25 + RRF (`k=60`), and graceful `lexical_only` degradation.
 - **REQ:** REQ-IDX-001, REQ-IDX-003
 - **Files:** `.go-arch-lint.yml`, `internal/semindex/**`
