@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
+	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
@@ -48,8 +50,23 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		return toolsports.SubagentResult{}, fmt.Errorf("%w: subagent recursion depth limit (%d) reached", domain.ErrValidation, maxDepth)
 	}
 
+	// Resolve optional named declarative profile (DD-038, REQ-AGP-002, REQ-AGP-004).
+	var prof *agentdefsdomain.Profile
+	if agentName := strings.TrimSpace(req.Agent); agentName != "" {
+		if r.cfg.Profiles == nil {
+			return toolsports.SubagentResult{}, fmt.Errorf("%w: agent profile registry is not configured", domain.ErrValidation)
+		}
+		prof, err = r.resolveProfile(ctx, agentName, parent.Cwd)
+		if err != nil {
+			return toolsports.SubagentResult{}, err
+		}
+		if prof.Mode == agentdefsdomain.ModePrimary {
+			return toolsports.SubagentResult{}, fmt.Errorf("%w: agent profile %q has mode=primary and cannot be delegated as a subagent", domain.ErrValidation, prof.Name)
+		}
+	}
+
 	// Enforce inherited-or-narrowed permission mode (never wider than parent, never full-auto).
-	childMode, err := narrowSubagentMode(parent, req.Mode)
+	childMode, err := resolveSubagentMode(parent, prof, req.Mode)
 	if err != nil {
 		return toolsports.SubagentResult{}, err
 	}
@@ -61,6 +78,9 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		return toolsports.SubagentResult{}, fmt.Errorf("%w: parent thread %s has no remaining token budget", domain.ErrValidation, parent.ID)
 	}
 	budget := req.BudgetTokens
+	if budget <= 0 && prof != nil && prof.BudgetTokens > 0 {
+		budget = prof.BudgetTokens
+	}
 	if budget <= 0 {
 		budget = remaining / 2
 		if budget <= 0 {
@@ -72,6 +92,9 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	}
 
 	maxSteps := req.MaxSteps
+	if maxSteps <= 0 && prof != nil && prof.MaxSteps > 0 {
+		maxSteps = prof.MaxSteps
+	}
 	if maxSteps <= 0 || maxSteps > parent.MaxSteps {
 		maxSteps = min(parent.MaxSteps, 15)
 		if maxSteps <= 0 {
@@ -79,25 +102,90 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 
-	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		title = "subagent: " + firstLine(prompt)
+	// Resolve heterogeneous provider/model/runtime independently from parent (REQ-AGP-002).
+	childModel := strings.TrimSpace(req.Model)
+	childModelClass := strings.TrimSpace(req.ModelClass)
+	childACP := ""
+	childProfileName := ""
+	if prof != nil {
+		childProfileName = prof.Name
+		if prof.Runtime == agentdefsdomain.RuntimeACP && childModel == "" && childModelClass == "" {
+			childACP = prof.ACPAgent
+		} else if childModel == "" && childModelClass == "" {
+			childModel = prof.Model
+			childModelClass = prof.ModelClass
+		}
+	}
+	if childACP == "" && childModel == "" && childModelClass == "" {
+		childModel = parent.Model
+		childModelClass = parent.ModelClass
 	}
 
-	child, err := r.Create(ctx, domain.CreateParams{
+	// Resolve filesystem isolation (REQ-WT-009): explicit override > profile > inherit.
+	childIsolation := strings.ToLower(strings.TrimSpace(req.Isolation))
+	if childIsolation == "" && prof != nil && prof.Isolation != "" {
+		childIsolation = string(prof.Isolation)
+	}
+	if childIsolation == "" {
+		childIsolation = string(agentdefsdomain.IsolationInherit)
+	}
+	if childIsolation != string(agentdefsdomain.IsolationInherit) && childIsolation != string(agentdefsdomain.IsolationWorktree) {
+		return toolsports.SubagentResult{}, fmt.Errorf("%w: invalid subagent isolation %q", domain.ErrValidation, childIsolation)
+	}
+
+	// Verify model availability (including local_only enforcement) before creating child thread.
+	if childACP == "" {
+		probeThread := domain.Thread{Model: childModel, ModelClass: childModelClass, AgentProfile: childProfileName}
+		if ok, reason := r.hasAvailableCandidate(ctx, probeThread, prof); !ok {
+			return toolsports.SubagentResult{}, fmt.Errorf("%w: %s", domain.ErrProviderUnavailable, reason)
+		}
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		if childProfileName != "" {
+			title = fmt.Sprintf("@%s: %s", childProfileName, firstLine(prompt))
+		} else {
+			title = "subagent: " + firstLine(prompt)
+		}
+	}
+
+	createParams := domain.CreateParams{
 		Title:          title,
 		Mode:           childMode,
-		Model:          parent.Model,
-		ModelClass:     parent.ModelClass,
+		Model:          childModel,
+		ModelClass:     childModelClass,
+		Agent:          childACP,
+		AgentProfile:   childProfileName,
+		Isolation:      childIsolation,
+		Worktree:       childIsolation == string(agentdefsdomain.IsolationWorktree),
 		Cwd:            parent.Cwd,
 		Workspace:      parent.WorkspaceID,
 		ParentThreadID: parent.ID,
 		HarnessProfile: parent.HarnessProfile,
 		MaxSteps:       maxSteps,
 		BudgetTokens:   budget,
-	})
+	}
+	child, err := r.Create(ctx, createParams)
 	if err != nil {
 		return toolsports.SubagentResult{}, err
+	}
+
+	if r.cfg.Hooks != nil {
+		startRes, sErr := r.cfg.Hooks.Dispatch(ctx, hooksdomain.EventSubagentStart, parent.Cwd, child.AgentProfile, hooksdomain.Payload{
+			ThreadID:     child.ID,
+			AgentProfile: child.AgentProfile,
+			Model:        child.Model,
+			Cwd:          child.Cwd,
+			UserPrompt:   prompt,
+		})
+		if sErr == nil && startRes.Blocked {
+			reason := startRes.Reason
+			if reason == "" {
+				reason = "blocked by SubagentStart hook"
+			}
+			return toolsports.SubagentResult{}, fmt.Errorf("%w: %s", domain.ErrValidation, reason)
+		}
 	}
 
 	spanCtx := ctx
@@ -145,6 +233,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	var stop domain.StopReason
 	var childUsage domain.Usage
 	var childTainted bool
+	var resolvedModel string
 	func() {
 		defer close(ct.done)
 		defer cancel()
@@ -155,7 +244,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 			}
 			r.mu.Unlock()
 		}()
-		stop, _, childUsage, childTainted = r.runTurnDetailed(childCtx, child, msg, nil, nil)
+		stop, _, childUsage, childTainted, resolvedModel = r.runTurnDetailed(childCtx, child, msg, nil, nil)
 		ct.stop = stop
 	}()
 
@@ -165,24 +254,74 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		_ = r.cfg.Store.FinishTurn(context.WithoutCancel(ctx), parent.ID, parent.State, false, childUsage, r.now())
 	}
 
+	if resolvedModel == "" {
+		resolvedModel = child.Model
+		if resolvedModel == "" && child.Agent != "" {
+			resolvedModel = "acp/" + child.Agent
+		}
+		if resolvedModel == "" {
+			resolvedModel = child.ModelClass
+		}
+	}
+
+	var wtBranch string
+	var wtChangedFiles []string
+	var wtDiffStat string
+	if child.WorktreeID != "" && r.cfg.Worktrees != nil {
+		if wt, ok, aErr := r.cfg.Worktrees.Active(context.WithoutCancel(ctx), child.ID); aErr == nil && ok {
+			wtBranch = wt.Branch
+		}
+		if dr, ok := r.cfg.Worktrees.(ports.WorktreeDiffReader); ok {
+			if files, stat, dErr := dr.DiffSummary(context.WithoutCancel(ctx), child.WorktreeID); dErr == nil {
+				wtChangedFiles = files
+				wtDiffStat = stat
+			}
+		}
+	}
+
 	summary := r.distillChildSummary(context.WithoutCancel(ctx), child.ID, stop)
+	if r.cfg.Hooks != nil {
+		_, _ = r.cfg.Hooks.Dispatch(context.WithoutCancel(ctx), hooksdomain.EventSubagentStop, parent.Cwd, child.AgentProfile, hooksdomain.Payload{
+			ThreadID:     child.ID,
+			AgentProfile: child.AgentProfile,
+			Model:        resolvedModel,
+			Cwd:          child.Cwd,
+			ToolOutput:   summary,
+			Reason:       string(stop),
+		})
+	}
 	status := "ok"
 	if stop != domain.StopEndTurn {
 		status = spanStatusError
 	}
-	endSpan(status, map[string]any{
+	spanExtra := map[string]any{
 		"child_thread_id": child.ID,
+		"agent_profile":   child.AgentProfile,
+		"model":           resolvedModel,
 		"stop_reason":     string(stop),
 		"tainted":         childTainted,
 		"tokens_used":     childUsage.InTokens + childUsage.OutTokens,
 		"cost_micro_usd":  childUsage.CostMicroUSD,
-	})
+	}
+	if child.WorktreeID != "" {
+		spanExtra["worktree_id"] = child.WorktreeID
+		if wtBranch != "" {
+			spanExtra["branch"] = wtBranch
+		}
+	}
+	endSpan(status, spanExtra)
 
 	return toolsports.SubagentResult{
 		ChildThreadID: child.ID,
+		AgentProfile:  child.AgentProfile,
+		Model:         resolvedModel,
 		StopReason:    string(stop),
 		Summary:       summary,
 		Tainted:       childTainted,
+		WorktreeID:    child.WorktreeID,
+		Branch:        wtBranch,
+		ChangedFiles:  wtChangedFiles,
+		DiffStat:      wtDiffStat,
 	}, nil
 }
 
@@ -216,9 +355,8 @@ func modeRank(m secdomain.Mode) (int, bool) {
 	}
 }
 
-func narrowSubagentMode(parent domain.Thread, requested string) (secdomain.Mode, error) {
-	// Even if a parent thread has FullAuto set, subagents never inherit full-auto directly;
-	// their ceiling is parent.Mode (at most auto-edit).
+func resolveSubagentMode(parent domain.Thread, prof *agentdefsdomain.Profile, requested string) (secdomain.Mode, error) {
+	// Start from the parent's ceiling (never full-auto).
 	parentCeiling := parent.Mode
 	if parentCeiling == "" || parentCeiling == secdomain.ModeFullAuto {
 		parentCeiling = secdomain.ModeAutoEdit
@@ -228,9 +366,24 @@ func narrowSubagentMode(parent domain.Thread, requested string) (secdomain.Mode,
 		parentCeiling = secdomain.ModeNormal
 		pRank = 1
 	}
+
+	// Narrow ceiling further if the profile declares a stricter permission_mode.
+	// A profile declaring a wider mode than the parent is clamped down to parentCeiling (REQ-AGP-004).
+	effectiveCeiling := parentCeiling
+	eRank := pRank
+	if prof != nil && strings.TrimSpace(prof.PermissionMode) != "" {
+		pm := secdomain.Mode(strings.TrimSpace(prof.PermissionMode))
+		if pm != secdomain.ModeFullAuto {
+			if pr, ok := modeRank(pm); ok && pr < eRank {
+				effectiveCeiling = pm
+				eRank = pr
+			}
+		}
+	}
+
 	req := strings.TrimSpace(requested)
 	if req == "" {
-		return parentCeiling, nil
+		return effectiveCeiling, nil
 	}
 	if secdomain.Mode(req) == secdomain.ModeFullAuto {
 		return "", fmt.Errorf("%w: subagent cannot run in full-auto mode", domain.ErrValidation)
@@ -241,6 +394,9 @@ func narrowSubagentMode(parent domain.Thread, requested string) (secdomain.Mode,
 	}
 	if rRank > pRank {
 		return "", fmt.Errorf("%w: subagent mode %q cannot widen parent mode %q", domain.ErrValidation, req, parentCeiling)
+	}
+	if rRank > eRank {
+		return "", fmt.Errorf("%w: subagent mode %q cannot widen profile %q permission_mode %q", domain.ErrValidation, req, prof.Name, effectiveCeiling)
 	}
 	return secdomain.Mode(req), nil
 }

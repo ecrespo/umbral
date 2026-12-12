@@ -632,9 +632,198 @@ type ThreadCompactor interface {
 	CompactThread(ctx context.Context, threadID, focus string) (CompactResult, error)
 }
 
+// ContextCategory is one token-usage category returned by `thread.context` (API §5.60).
+type ContextCategory struct {
+	Key     string
+	Label   string
+	Tokens  int64
+	Percent float64
+}
+
+// ContextFileEntry is one loaded skill, rules file, or workspace item returned by `thread.context`.
+type ContextFileEntry struct {
+	Kind           string
+	Name           string
+	Path           string
+	Detail         string
+	Tokens         int64
+	Lines          int
+	TruncatedBytes int64
+}
+
+// ContextSubagentEntry summarizes one child subagent thread in `/context` (REQ-AGP-006).
+type ContextSubagentEntry struct {
+	ThreadID     string
+	Title        string
+	AgentProfile string
+	Model        string
+	ModelClass   string
+	WorktreeID   string
+	State        string
+	TokensUsed   int64
+	CostMicroUSD int64
+}
+
+// ContextUsage is `thread.context`'s read-only snapshot for `/context` (API §5.60, REQ-CTX-008, REQ-AGP-006).
+type ContextUsage struct {
+	ThreadID              string
+	AgentProfile          string
+	Model                 string
+	ModelClass            string
+	WindowTokens          int64
+	UsedTokens            int64
+	FreeTokens            int64
+	UsedPercent           float64
+	ReserveTokens         int64
+	AutoCompactTokens     int64
+	AutoCompactPercent    float64
+	AutoCompactConfigured bool
+	ThreadBudgetTokens    int64
+	ThreadTokensUsed      int64
+	Categories            []ContextCategory
+	SkillFiles            []ContextFileEntry
+	SystemFiles           []ContextFileEntry
+	WorkspaceFiles        []ContextFileEntry
+	Subagents             []ContextSubagentEntry
+}
+
+// ThreadContextInspector is an optional daemon port serving `thread.context` (API §5.60, REQ-CTX-008).
+type ThreadContextInspector interface {
+	InspectThreadContext(ctx context.Context, threadID string) (ContextUsage, error)
+}
+
 // TraceDetail is the full trace inspected in the TUI.
 type TraceDetail struct {
 	Turn        TraceTurn
 	Spans       []TraceSpan
 	Annotations []TraceAnnotation
+}
+
+// AgentProfile is one declarative agent/subagent profile shown in `/agents` (API §5.61, REQ-TUI-013).
+type AgentProfile struct {
+	ID              string
+	Name            string
+	Scope           string
+	RepoRoot        string
+	FilePath        string
+	Mode            string
+	Runtime         string
+	ACPAgent        string
+	Description     string
+	Model           string
+	ModelClass      string
+	FallbackModels  []string
+	LocalOnly       bool
+	ReasoningEffort string
+	PermissionMode  string
+	Isolation       string
+	Tools           []string
+	DisallowedTools []string
+	Skills          []string
+	MCPServers      []string
+	MaxSteps        int
+	BudgetTokens    int64
+	SystemPrompt    string
+	SHA256          string
+	Enabled         bool
+}
+
+// AgentProfileCreate configures creating a new declarative profile from `/agents`.
+type AgentProfileCreate struct {
+	Scope          string
+	RepoRoot       string
+	Name           string
+	Mode           string
+	Runtime        string
+	ACPAgent       string
+	Description    string
+	Model          string
+	ModelClass     string
+	FallbackModels []string
+	LocalOnly      bool
+	PermissionMode string
+	Isolation      string
+	Tools          []string
+	SystemPrompt   string
+}
+
+// AgentProfileImportResult reports profiles imported from foreign directories.
+type AgentProfileImportResult struct {
+	Imported []AgentProfile
+	Warnings []string
+}
+
+// AgentProfileClient is an optional daemon port serving `agent.profile.*` (API §5.61, REQ-TUI-013).
+type AgentProfileClient interface {
+	ListAgentProfiles(ctx context.Context, repoRoot string, includeDisabled bool) ([]AgentProfile, error)
+	CreateAgentProfile(ctx context.Context, req AgentProfileCreate) (AgentProfile, error)
+	SetAgentProfileEnabled(ctx context.Context, id string, enabled bool) (AgentProfile, error)
+	DeleteAgentProfile(ctx context.Context, id string) (bool, error)
+	ImportAgentProfiles(ctx context.Context, sourcePath, scope, repoRoot string) (AgentProfileImportResult, error)
+	SetThreadAgentProfile(ctx context.Context, threadID, profileName string) error
+}
+
+// HookView is one declarative lifecycle hook with SHA-256 trust state shown in `/hooks` (API §5.62, REQ-TUI-013).
+type HookView struct {
+	ID             string
+	Name           string
+	Scope          string
+	RepoRoot       string
+	AgentName      string
+	FilePath       string
+	Event          string
+	Matcher        string
+	HandlerType    string
+	Command        string
+	PromptTemplate string
+	Model          string
+	ModelClass     string
+	LocalOnly      bool
+	WasmPlugin     string
+	TimeoutMs      int
+	FailMode       string
+	SHA256         string
+	Enabled        bool
+	TrustState     string
+	TrustedSHA256  string
+}
+
+// HookCreate configures creating a new declarative hook from `/hooks`.
+type HookCreate struct {
+	Scope          string
+	RepoRoot       string
+	Name           string
+	Event          string
+	Matcher        string
+	HandlerType    string
+	Command        string
+	PromptTemplate string
+	Model          string
+	ModelClass     string
+	LocalOnly      bool
+	WasmPlugin     string
+	TimeoutMs      int
+	FailMode       string
+}
+
+// HookTestResult is `hook.test`'s dry-run answer.
+type HookTestResult struct {
+	Decision       string
+	Reason         string
+	SystemMessage  string
+	ExitCode       int
+	DurationMs     int64
+	Blocked        bool
+	StdoutRedacted string
+	StderrRedacted string
+}
+
+// HookClient is an optional daemon port serving `hook.*` (API §5.62, REQ-TUI-013).
+type HookClient interface {
+	ListHooks(ctx context.Context, repoRoot string, includeDisabled bool) ([]HookView, error)
+	CreateHook(ctx context.Context, req HookCreate) (HookView, error)
+	SetHookEnabled(ctx context.Context, id string, enabled bool) (HookView, error)
+	TrustHook(ctx context.Context, id, expectedSHA256 string) (HookView, error)
+	TestHook(ctx context.Context, id, tool, threadID, cwd string) (HookTestResult, error)
+	DeleteHook(ctx context.Context, id string) (bool, error)
 }

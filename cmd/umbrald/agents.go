@@ -6,19 +6,23 @@ import (
 	"errors"
 	"iter"
 	"log/slog"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
+	agentdefsports "github.com/ecrespo/umbral/internal/agentdefs/ports"
 	"github.com/ecrespo/umbral/internal/agents"
 	"github.com/ecrespo/umbral/internal/agents/adapters/threadstore"
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
 	"github.com/ecrespo/umbral/internal/bus"
+	"github.com/ecrespo/umbral/internal/config"
 	"github.com/ecrespo/umbral/internal/context/adapters/local"
 	"github.com/ecrespo/umbral/internal/context/adapters/skills"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	harnessports "github.com/ecrespo/umbral/internal/harness/ports"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	"github.com/ecrespo/umbral/internal/llmgw"
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	llmports "github.com/ecrespo/umbral/internal/llmgw/ports"
@@ -67,6 +71,10 @@ type agentDeps struct {
 	worktrees agentsports.Worktrees
 	// agents hosts the threads created with an `agent` (T-F2-07).
 	agents agentsports.ExternalAgents
+	// profiles resolves declarative multi-agent profiles (DD-038, REQ-AGP-001..005).
+	profiles agentdefsports.Registry
+	// hooks dispatches declarative lifecycle hooks (DD-039, REQ-HOK-001..006).
+	hooks hooksports.Dispatcher
 	// harness is the composable Loop 1/2 middleware pipeline and its [harness] profile (T-HRN-06).
 	harness        harnessports.Runner
 	harnessProfile harnessdomain.Profile
@@ -106,12 +114,16 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	if err != nil {
 		return nil, nil, err
 	}
+	var cfgDir string
+	if sp, spErr := config.SettingsPath(); spErr == nil {
+		cfgDir = filepath.Dir(sp)
+	}
 	rt, err := agents.New(ctx, agents.Config{
 		Store:            st,
 		Models:           routerModels{router: d.gateway.router},
 		Tools:            tools,
 		Bus:              d.bus,
-		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}}),
+		Context:          local.New(local.Config{Blocks: blockText{reader: d.blocks}, ConfigDir: cfgDir}),
 		WorkspaceContext: storeWorkspaceContextReader{db: d.db},
 		NewID:            store.NewID,
 		Metrics:          d.metrics,
@@ -123,6 +135,8 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 
 		Worktrees: d.worktrees,
 		Agents:    d.agents,
+		Profiles:  d.profiles,
+		Hooks:     d.hooks,
 
 		MaxCostMicroUSD: d.maxCost,
 		StallLocal:      d.stallLocal,

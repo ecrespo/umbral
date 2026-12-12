@@ -109,6 +109,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdThread(ctx, args[1:], out, errOut), out, stderr)
 	case "agent":
 		return finish(cmdAgent(ctx, args[1:], out, errOut), out, stderr)
+	case "hook":
+		return finish(cmdHook(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "worktree":
 		return finish(cmdWorktree(ctx, args[1:], stdin, out, errOut), out, stderr)
 	case "auth":

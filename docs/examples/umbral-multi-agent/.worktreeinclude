@@ -1,0 +1,4 @@
+# Files relative to repository root to copy into newly created subagent worktrees (REQ-WT-010).
+# Path traversal (`..`), escaping symlinks, `.git/*`, protected dirs, and files >10 MiB are rejected.
+.env.example
+configs/dev.sample.toml

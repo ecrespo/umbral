@@ -60,6 +60,8 @@ type Thread struct {
 	ParentThreadID  *string                 `json:"parent_thread_id,omitempty"`
 	Plan            []agentsdomain.PlanStep `json:"plan,omitempty"`
 	ExecutionTarget string                  `json:"execution_target,omitempty"`
+	AgentProfile    string                  `json:"agent_profile,omitempty"`
+	Isolation       string                  `json:"isolation,omitempty"`
 }
 
 // The values of a Thread's `sandbox`.
@@ -94,6 +96,8 @@ func toWireThread(t agentsdomain.Thread) Thread {
 		Agent: emptyAsNull(t.Agent), EgressVisibility: t.WireEgress(),
 		ParentThreadID: emptyAsNull(t.ParentThreadID), Plan: t.Plan,
 		ExecutionTarget: t.EffectiveExecutionTarget(),
+		AgentProfile:    t.AgentProfile,
+		Isolation:       t.Isolation,
 	}
 }
 
@@ -227,6 +231,7 @@ func threadMethods() map[string]method {
 		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
 		"thread.fork":      {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
 		"thread.compact":   {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
+		"thread.context":   {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
 	}
 }
 
@@ -267,6 +272,141 @@ func handleThreadCompact(ctx context.Context, c *conn, raw json.RawMessage) (any
 		Compacted:      res.Compacted,
 		SummaryPreview: res.SummaryPreview,
 	}, nil
+}
+
+// ContextCategory is one token-usage bucket in `thread.context` (API §5.60, REQ-CTX-008).
+type ContextCategory struct {
+	Key     string  `json:"key"`
+	Label   string  `json:"label"`
+	Tokens  int64   `json:"tokens"`
+	Percent float64 `json:"percent"`
+}
+
+// ContextFileEntry is one loaded skill, rules file, or workspace item in `thread.context`.
+type ContextFileEntry struct {
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Detail         string `json:"detail,omitempty"`
+	Tokens         int64  `json:"tokens"`
+	Lines          int    `json:"lines,omitempty"`
+	TruncatedBytes int64  `json:"truncated_bytes,omitempty"`
+}
+
+// ContextSubagentEntry summarizes one child subagent thread in `thread.context` (REQ-AGP-006).
+type ContextSubagentEntry struct {
+	ThreadID     string `json:"thread_id"`
+	Title        string `json:"title"`
+	AgentProfile string `json:"agent_profile,omitempty"`
+	Model        string `json:"model"`
+	ModelClass   string `json:"model_class,omitempty"`
+	WorktreeID   string `json:"worktree_id,omitempty"`
+	State        string `json:"state"`
+	TokensUsed   int64  `json:"tokens_used"`
+	CostMicroUSD int64  `json:"cost_micro_usd"`
+}
+
+type threadContextResult struct {
+	ThreadID              string                 `json:"thread_id"`
+	AgentProfile          string                 `json:"agent_profile,omitempty"`
+	Model                 string                 `json:"model"`
+	ModelClass            string                 `json:"model_class"`
+	WindowTokens          int64                  `json:"window_tokens"`
+	UsedTokens            int64                  `json:"used_tokens"`
+	FreeTokens            int64                  `json:"free_tokens"`
+	UsedPercent           float64                `json:"used_percent"`
+	ReserveTokens         int64                  `json:"reserve_tokens"`
+	AutoCompactTokens     int64                  `json:"auto_compact_tokens"`
+	AutoCompactPercent    float64                `json:"auto_compact_percent"`
+	AutoCompactConfigured bool                   `json:"auto_compact_configured"`
+	ThreadBudgetTokens    int64                  `json:"thread_budget_tokens"`
+	ThreadTokensUsed      int64                  `json:"thread_tokens_used"`
+	Categories            []ContextCategory      `json:"categories"`
+	SkillFiles            []ContextFileEntry     `json:"skill_files"`
+	SystemFiles           []ContextFileEntry     `json:"system_files"`
+	WorkspaceFiles        []ContextFileEntry     `json:"workspace_files"`
+	Subagents             []ContextSubagentEntry `json:"subagents,omitempty"`
+}
+
+func handleThreadContext(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	if c.server.cfg.Threads == nil {
+		return nil, fmt.Errorf("%w: thread.context", ErrNotImplemented)
+	}
+	it, ok := c.server.cfg.Threads.(agentsports.InspectContextThreads)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread.context", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.context"); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(p.ThreadID) == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	res, err := it.InspectContext(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	cats := make([]ContextCategory, 0, len(res.Categories))
+	for _, cat := range res.Categories {
+		cats = append(cats, ContextCategory{
+			Key:     cat.Key,
+			Label:   cat.Label,
+			Tokens:  cat.Tokens,
+			Percent: cat.Percent,
+		})
+	}
+	subs := make([]ContextSubagentEntry, 0, len(res.Subagents))
+	for _, s := range res.Subagents {
+		subs = append(subs, ContextSubagentEntry{
+			ThreadID:     s.ThreadID,
+			Title:        s.Title,
+			AgentProfile: s.AgentProfile,
+			Model:        s.Model,
+			ModelClass:   s.ModelClass,
+			WorktreeID:   s.WorktreeID,
+			State:        s.State,
+			TokensUsed:   s.TokensUsed,
+			CostMicroUSD: s.CostMicroUSD,
+		})
+	}
+	return threadContextResult{
+		ThreadID:              res.ThreadID,
+		AgentProfile:          res.AgentProfile,
+		Model:                 res.Model,
+		ModelClass:            res.ModelClass,
+		WindowTokens:          res.WindowTokens,
+		UsedTokens:            res.UsedTokens,
+		FreeTokens:            res.FreeTokens,
+		UsedPercent:           res.UsedPercent,
+		ReserveTokens:         res.ReserveTokens,
+		AutoCompactTokens:     res.AutoCompactTokens,
+		AutoCompactPercent:    res.AutoCompactPercent,
+		AutoCompactConfigured: res.AutoCompactConfigured,
+		ThreadBudgetTokens:    res.ThreadBudgetTokens,
+		ThreadTokensUsed:      res.ThreadTokensUsed,
+		Categories:            cats,
+		SkillFiles:            wireContextFiles(res.SkillFiles),
+		SystemFiles:           wireContextFiles(res.SystemFiles),
+		WorkspaceFiles:        wireContextFiles(res.WorkspaceFiles),
+		Subagents:             subs,
+	}, nil
+}
+
+func wireContextFiles(in []agentsports.ContextFileEntry) []ContextFileEntry {
+	out := make([]ContextFileEntry, 0, len(in))
+	for _, f := range in {
+		out = append(out, ContextFileEntry{
+			Kind:           f.Kind,
+			Name:           f.Name,
+			Path:           f.Path,
+			Detail:         f.Detail,
+			Tokens:         f.Tokens,
+			Lines:          f.Lines,
+			TruncatedBytes: f.TruncatedBytes,
+		})
+	}
+	return out
 }
 
 type forkThreadParams struct {
@@ -409,6 +549,10 @@ type createThreadParams struct {
 	Agent string `json:"agent" api:"optional"`
 	// ExecutionTarget selects where agent tools execute ("local" or "ssh:<name>", DD-032).
 	ExecutionTarget string `json:"execution_target" api:"optional"`
+	// AgentProfile selects a declarative agent profile (DD-038, REQ-AGP-001/002).
+	AgentProfile string `json:"agent_profile" api:"optional"`
+	// Isolation selects "inherit" or "worktree" (DD-039, REQ-WT-009).
+	Isolation string `json:"isolation" api:"optional"`
 }
 
 func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -435,7 +579,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		Mode: secdomain.Mode(p.Mode), Model: p.Model, ModelClass: p.ModelClass, Cwd: p.CWD, Title: p.Title,
 		Ephemeral: p.Ephemeral, MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens,
 		Workspace: p.Workspace, Worktree: p.Worktree, Agent: p.Agent,
-		ExecutionTarget: p.ExecutionTarget,
+		ExecutionTarget: p.ExecutionTarget, AgentProfile: p.AgentProfile, Isolation: p.Isolation,
 	})
 	if err != nil {
 		return nil, err
@@ -920,6 +1064,7 @@ type updateThreadParams struct {
 	Model        *string `json:"model" api:"optional"`
 	Title        *string `json:"title" api:"optional"`
 	BudgetTokens *int64  `json:"budget_tokens" api:"optional"`
+	AgentProfile *string `json:"agent_profile" api:"optional"`
 }
 
 func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -934,7 +1079,7 @@ func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if p.ThreadID == "" {
 		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
 	}
-	up := agentsdomain.UpdateParams{Model: p.Model, Title: p.Title, BudgetTokens: p.BudgetTokens}
+	up := agentsdomain.UpdateParams{Model: p.Model, Title: p.Title, BudgetTokens: p.BudgetTokens, AgentProfile: p.AgentProfile}
 	if p.Mode != nil {
 		mode := secdomain.Mode(*p.Mode)
 		up.Mode = &mode

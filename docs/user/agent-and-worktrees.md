@@ -1,105 +1,114 @@
-# Agent, Modes, and Worktrees
+# Agent, Modes, Context, and Git Worktrees
 
-Umbral's agent runtime lives inside `umbrald`. You can interact with it from the TUI agent panel, the Desktop app, or the `umb` CLI, and you can either use Umbral's built-in agent loop or host an external ACP agent (such as OpenCode) under the same workspace, worktree, and security model.
+Umbral's agent runtime lives inside `umbrald`. You can drive it from **`umbral-code`**, **`umbral-desktop`**, or **`umb`**, using Umbral's built-in multi-agent loop, declarative `.umbral/agents/*.md` profiles, or hosted external ACP agents (`claude-code`, `codex`, `gemini-cli`, `grok`, `opencode`) — all under the same workspace, worktree, hook, and security model.
 
-## Permission modes
+---
 
-Every thread has a permission mode that controls how `security.Decide()` classifies tool calls before execution:
+## 1. Permission Modes & Hard Safety Floor
 
-| Mode | `ReadOnly` | `WriteFS` (inside workspace) | `Exec` | `Network` / `WriteFS` outside root |
+Every thread carries a permission mode enforced by `security.Decide()` before every tool call executes:
+
+| Mode | `ReadOnly` | `WriteFS` (inside write root) | `Exec` | `Network` / `WriteFS` outside root |
 |---|---|---|---|---|
 | `ask` | Allow | Ask | Ask | Ask |
 | `normal` | Allow | Ask | Ask | Ask |
 | `auto-edit` | Allow | Allow | Ask | Ask |
-| `full-auto` | Allow | Allow | Allow (confined by OS sandbox) | Ask / Blocked by sandbox |
+| `full-auto` | Allow | Allow | Allow (kernel OS sandbox required) | Ask / Blocked by sandbox |
 
-**Hard safety floor (all modes, including `full-auto`):**
-- Built-in destructive command rules (`rm -rf /`, disk wipes, fork bombs, `git push --force` to protected branches, etc.) **always ask or deny** regardless of mode.
-- Any call from a process running **inside an agent's terminal** is refused `PERMISSION_DENIED` on privileged daemon methods (`worktree.merge`, `approval.respond`, `skill.install`, `mcp.server.trust`, `rules.*`, `session.input`, `pane.split`, etc.), so an agent can never approve or merge its own work.
-- Read [`full-auto` and Sandboxing](full-auto.md) for the exact kernel confinement guarantees on Linux and macOS.
+**Hard safety floors (enforced in every mode, including `full-auto`):**
+- Destructive commands (`rm -rf /`, disk wipes, fork bombs, `git push --force`, dynamic obfuscated shell expressions) **always ask or deny**.
+- Protected state directories (`$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral`, `$XDG_RUNTIME_DIR/umbral`, `$HOME/.ssh`, `$HOME/.gnupg`) and `.git` control files (`.git/*`, `.gitmodules`) are never writable without explicit user confirmation (`REQ-SEC-025`, `REQ-SEC-027`).
+- Privileged RPCs (`worktree.merge`, `approval.respond`, `skill.install`, `mcp.server.trust`, `agent.profile.create/update/delete`, `hook.create/trust/delete`, `rules.*`) are `userOnly`: any process running inside an agent terminal receives `PERMISSION_DENIED`.
+- See [`full-auto` and Sandboxing](full-auto.md) for Linux Landlock/seccomp and macOS Seatbelt details.
 
-## Project instructions and attachments
+---
 
-When a thread starts in a directory, Umbral discovers project rules automatically (such as `AGENTS.md` and `CLAUDE.md`) and respects context budgets, compacting long histories automatically (`context.compacted`) before hitting a model's window limit.
+## 2. Project Instructions, Context Inspection (`/context`) & Compaction (`/compact`)
 
-From the CLI, you can also pipe standard input directly into `umb ai` (up to 1 MiB decoded):
+- **Auto-loaded project rules (`REQ-CTX-001`, `REQ-CTX-009`):** `umbrald` walks nearest-first from `cwd` to the repository root loading `AGENTS` → `CLAUDE` → `GEMINI` → `WARP` → `CRUSH` (each `.local.md` above its base file), plus optional user-global `$XDG_CONFIG_HOME/umbral/AGENTS.md` at lowest precedence.
+- **Visual Context Usage Inspector (`REQ-CTX-008`, `REQ-AGP-006`):** Run `/context` (`Alt+C` in `umbral-code`, **Context** button in `umbral-desktop`, or `umb thread context <thread_id>`) to see a read-only breakdown of the active context window: proportional dot grid, token counts by category, auto-compact threshold, itemized loaded rules/skills/workspace files, active `agent_profile`, and delegated subagents (with resolved `provider/model`, tokens, and worktree links).
+- **Proactive & automatic compaction (`/compact`):** When a thread approaches `[agents] compact_threshold_tokens` (or when you run `/compact [focus]` or `umb thread compact <thread_id>`), Umbral summarizes earlier turns into a durable checkpoint without losing recent state.
 
-```bash
-git diff HEAD~1 | umb ai "Summarize the behavioral risk in this diff"
-umb block last | umb ai "Explain why this command failed"
-```
+---
 
-## Git worktree isolation
+## 3. Git Worktree Isolation (Threads & Subagents)
 
-Give a thread its own git worktree so the agent edits files on an isolated branch without touching your working tree until you review and land the changes:
+### Top-Level Thread Worktrees
+
+Give any thread its own isolated git worktree so the agent edits files on a separate branch without touching your main working tree:
 
 ```bash
 # Start a thread with an isolated git worktree
 umb thread create ~/src/myrepo --worktree --title "Fix token parser"
 
-# Send a prompt and wait until the turn finishes or blocks for approval
+# Drive the thread and block until done or waiting for approval
 umb thread send thr_01... "Add boundary tests for empty tokens" --wait idle,done,blocked
 
-# List active worktrees
+# List active worktrees and inspect the unified diff
 umb worktree list
-
-# Inspect the full unified diff
 umb worktree diff wtr_01...
 
-# Land the worktree onto your branch (prompts for confirmation unless --yes)
+# Land the reviewed revision as a single squash commit (prompts unless --yes)
 umb worktree merge wtr_01... --message "fix: handle empty tokens"
 
-# Or discard it cleanly
+# Or discard cleanly
 umb worktree discard wtr_01...
 ```
 
-### Per-hunk review and landing warnings
+### Subagent Worktree Isolation (`isolation: worktree`, `REQ-WT-009`)
 
-- **Desktop review drawer:** `umbral-desktop` renders a file-by-file and hunk-by-hunk diff viewer where you can reject individual hunks (`worktree.reject_hunks`), edit files directly before landing, or close an entire group of worktrees together.
-- **Git hook and `fsmonitor` landing warnings:** Before `worktree.merge` runs, `umbrald` inspects the repository's effective `core.hooksPath` and `core.fsmonitor` configuration (including relative and external paths, with symlink resolution). If the worktree diff adds or modifies a file under `core.hooksPath` or the path named by `core.fsmonitor`, both `umb worktree diff`/`merge` and `umbral-desktop` display a prominent warning and require explicit confirmation — even when `--yes` is not passed, review the warning carefully because git executes those files automatically on subsequent git commands.
-- **Commit timeout:** `worktree.merge` uses `[worktrees] commit_timeout` in `config.toml` (default `60` s, range `5`–`3600` s) so slow pre-commit hooks do not hang the daemon indefinitely.
+Any subagent profile declaring `isolation: worktree` (or any `delegate_subagent` call passing `isolation: "worktree"`) automatically gets its own isolated git worktree before its turn runs:
 
-## Parallel turns and scriptable waits
+- All child `WriteFS` and `Exec` tools are confined to the child worktree.
+- Multiple specialist subagents can fan out in parallel across independent worktrees without conflicting edits.
+- When the subagent completes, `SubagentResult` returns `worktree_id`, `branch`, `changed_files`, and `diff_stat` to the orchestrator — **Umbral never auto-merges a subagent's worktree**. Review and land it manually via `umb worktree diff`/`merge` or Desktop's `Worktrees` tab (also reachable via the **`Inspect Worktree`** button in `/context`).
 
-Multiple threads can run concurrently up to `[agents] max_concurrent_turns` (default `3`, range `1`–`64`). Additional sends queue cleanly and run as slots open.
+### Safe `.worktreeinclude` Materialization (`REQ-WT-010`)
 
-For CI scripts, multi-agent orchestration, or shell automation, Umbral provides blocking waits with explicit deadlines (1 s to 1 h):
+When a repository contains a `.worktreeinclude` file at its root, Umbral copies only the listed regular files (for example `.env.example` or sample dev configs) into each newly created worktree.
 
-```bash
-# Send and block until the thread reaches a target attention state
-umb thread send thr_01... "Run go test ./..." --wait done,blocked --timeout 10m
+**Built-in safety protections:** Umbral skips and records a warning for any entry that:
+- Attempts path traversal (`..`) or escapes the repository root via a symlink,
+- Targets `.git` control files (`REQ-SEC-027`) or protected directories (`REQ-SEC-025`),
+- Exceeds size limits (**10 MiB** per file / **50 MiB** total).
 
-# Or wait separately on an existing thread
-umb thread wait thr_01... --until idle,done,blocked --timeout 5m
+### Worktree Lifecycle Hooks (`WorktreeCreate` / `WorktreeRemove`)
 
-# Inspect or cancel active waits
-umb wait ls
-umb wait cancel wt_01...
-```
+If you have trusted hooks matching `WorktreeCreate` or `WorktreeRemove` (see [Declarative Lifecycle Hooks](hooks.md)), `umbrald` dispatches them right after `.worktreeinclude` materialization and right before worktree cleanup.
 
-If a running turn goes quiet longer than `[waits] stall_local_s` (default `120` s) or `[waits] stall_remote_s` (default `30` s), `umbrald` emits a `thread.stalled` notification so clients can surface the stall without killing the turn.
+### Per-Hunk Review & Git Hook / `fsmonitor` Landing Warnings
 
-## Hosting external ACP agents
+- **Desktop review drawer:** `umbral-desktop` renders file-by-file, hunk-by-hunk checkboxes (`worktree.reject_hunks`), inline file editing (`Files` tab), and confirmed Merge/Discard.
+- **Landing warnings (`REQ-WT-003`):** Before `worktree.merge`, `umbrald` inspects the main repository's effective `core.hooksPath` and `core.fsmonitor`. If the diff adds or modifies any file they execute, both `umb worktree diff`/`merge` and `umbral-desktop` show a prominent red warning listing every affected path.
+- **Commit timeout:** `worktree.merge` enforces `[worktrees] commit_timeout` in `config.toml` (default `60` s, range `5`–`3600` s).
 
-Umbral can host external Agent Client Protocol (ACP) agents such as **OpenCode** inside a managed thread (`umb thread create --agent opencode`). Hosted agents:
+---
 
-- Run in an isolated `HOME` inside the runtime directory with an allowlisted environment (`env_refs` from keyring) or zero provider keys when paired with Umbral's **Model Relay** (`relay = true`).
-- Share Umbral's worktrees, sandbox confinement, approval prompts, and peer-credential restrictions.
-- Enforce `[acp] silence_timeout` (default `600` s) and `[acp] max_terminals` (default `4` per thread).
+## 4. Parallel Turns, Scriptable Waits & Background Jobs
 
-See [Model Relay for Hosted Agents](model-relay.md) and the `[acp]` section of the [Configuration Reference](../reference/configuration.md) to configure `[[acp.agents]]`.
+- **Parallel turns:** Up to `[agents] max_concurrent_turns` (default `3`, range `1`–`64`) run simultaneously; additional sends queue cleanly.
+- **Scriptable waits:**
+  ```bash
+  umb thread send thr_01... "Run go test ./..." --wait done,blocked --timeout 10m
+  umb thread wait thr_01... --until idle,done,blocked --timeout 5m
+  umb wait ls
+  umb wait cancel wt_01...
+  ```
+- **Background worktree jobs (`umb bg`):** Submit unattended git-worktree-isolated jobs (`umb bg submit --prompt "..."`) with step, token, cost, and time caps (`REQ-BKG-001`…`003`).
 
-## Active AI (opt-in error hints)
+---
 
-When `[active_ai] enabled = true` (or toggled with `alt+s` in `umbral-code`), Umbral asks a **local `fast` model** for a one-line hint whenever a user command finishes with a non-zero exit code (other than `130` / Ctrl+C). Active AI:
+## 5. Hosting External ACP Agents
 
-- Never sends command output to a remote provider.
-- Never persists suggestions to disk.
-- Rate-limits itself to `[active_ai] per_minute` (default `4`, max `60`) and runs at most one suggestion at a time.
+Umbral hosts external Agent Client Protocol (ACP) agents — including built-in manifests for **`claude-code`**, **`codex`**, **`gemini-cli`**, **`grok`**, and **`opencode`** — either directly (`umb thread create --agent opencode`) or inside a declarative subagent profile (`runtime: acp`, `acp_agent: claude-code`).
 
-## Related guides
+Hosted agents run in an isolated `HOME` with Umbral's OS sandbox, worktrees, approval engine, and optional keyless **Model Relay** (`relay = true`). See [Model Relay for Hosted Agents](model-relay.md).
 
-- [Model Providers](providers.md) — Configuring `models.toml`, routing policies, and budgets.
+---
+
+## Related Guides
+
+- [Agents, Subagents, and Multi-Provider Routing](agents-and-subagents.md) — Profiles, heterogeneous models, built-ins, and foreign import.
+- [Declarative Lifecycle Hooks](hooks.md) — `PreToolUse`, `PostToolUse`, `WorktreeCreate`, SHA-256 trust pinning, and dry-run testing.
+- [Model Providers](providers.md) — `models.toml`, keyring/OAuth, routing policies, and budgets.
 - [`full-auto` and Sandboxing](full-auto.md) — OS confinement details and limits.
-- [Model Relay for Hosted Agents](model-relay.md) — Keyless hosted ACP agents.
-- [CLI Reference (`umb`)](../reference/cli.md) — Full `thread`, `worktree`, `wait`, and `ai` syntax.

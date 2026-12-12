@@ -27,6 +27,7 @@ type BridgeClient interface {
 	SetThreadBudget(threadID string, budgetTokens int64) error
 	ForkThread(threadID string) (string, error)
 	CompactThread(threadID, focus string) (desktop.CompactResultView, error)
+	ThreadContext(threadID string) (desktop.ContextUsageView, error)
 	Skills() ([]desktop.SkillView, error)
 	InspectSkill(path string) (desktop.SkillManifestView, error)
 	InstallSkill(path, expectedSHA256 string, replace bool) error
@@ -72,6 +73,20 @@ type BridgeClient interface {
 	SSHForwardList(host string) ([]desktop.SSHForwardView, error)
 	SSHForwardAdd(host string, remotePort int, remoteHost string, localPort int) (desktop.SSHForwardView, error)
 	SSHForwardRemove(id string) (bool, error)
+	SetThreadAgentProfile(threadID, profileName string) error
+	AgentProfileList(repoRoot string, includeDisabled bool) ([]desktop.AgentProfileView, error)
+	AgentProfileGet(id string) (desktop.AgentProfileView, error)
+	AgentProfileCreate(p desktop.AgentProfileCreateParams) (desktop.AgentProfileView, error)
+	AgentProfileUpdate(p desktop.AgentProfileUpdateParams) (desktop.AgentProfileView, error)
+	AgentProfileSetEnabled(id string, enabled bool) (desktop.AgentProfileView, error)
+	AgentProfileDelete(id string) (bool, error)
+	AgentProfileImport(sourcePath, scope, repoRoot string) (desktop.AgentProfileImportResult, error)
+	HookList(repoRoot string, includeDisabled bool) ([]desktop.HookView, error)
+	HookCreate(p desktop.HookCreateParams) (desktop.HookView, error)
+	HookSetEnabled(id string, enabled bool) (desktop.HookView, error)
+	HookTrust(id, expectedSHA256 string) (desktop.HookView, error)
+	HookTest(id, tool, threadID, cwd string) (desktop.HookTestResultView, error)
+	HookDelete(id string) (bool, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

@@ -105,6 +105,8 @@ func (p Profile) Validate() error {
 type TurnContext struct {
 	ThreadID     string
 	TurnID       string
+	AgentProfile string
+	Model        string
 	CWD          string
 	WriteRoot    string
 	Mode         string
@@ -146,6 +148,13 @@ type ToolEvent struct {
 	Error             string
 	InjectedDirective string
 	AbortStopReason   string
+	// HookBlocked, HookDecision, HookReason, and UpdatedArgsJSON carry subordinate outcomes
+	// from declarative lifecycle hooks (DD-039, REQ-HOK-002/004). They may tighten
+	// `allow -> ask/deny` or block execution, and never widen PolicyDecision.
+	HookBlocked     bool
+	HookDecision    string
+	HookReason      string
+	UpdatedArgsJSON string
 }
 
 // StopVerdict is returned by BeforeStop hooks (Loop 2 pre-stop verification gate).

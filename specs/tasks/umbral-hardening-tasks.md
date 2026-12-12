@@ -1430,6 +1430,13 @@ its matrix lists commands.
 - **Depends on:** T-TUX-07, T-TUX-11
 - **Done:** `TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016` passes under `-race`.
 
+### [x] 2026-12-11 T-TUX-13 · Context Usage Visual Inspector (`thread.context`, `umb thread context`, Umbral Code `/context`, Umbral Desktop `/context`)
+- **What:** Implement read-only `InspectContext` in `internal/agents/context_inspect.go`, expose `thread.context` (API v1.79 §5.60) and `umb thread context <id>`, and build the visual Context Usage view (color-coded proportional dot/square grid, model & auto-compact summary, category token breakdown, and loaded skill/rules/workspace file lists) in both `umbral-code` (`/context`, `Alt+C`, Command Palette) and `umbral-desktop` (`/context`, header `Context` button, Command Palette) (DD-037).
+- **REQ:** REQ-CTX-008
+- **Files:** `internal/agents/context_inspect.go`, `internal/agents/context_inspect_test.go`, `internal/agents/ports/ports.go`, `internal/api/threads.go`, `internal/api/threads_wire_test.go`, `cmd/umb/thread.go`, `cmd/umb/thread_test.go`, `internal/tui/context_view.go`, `internal/tui/context_view_test.go`, `internal/desktop/extensions.go`, `cmd/umbral-desktop/fyneapp/context_usage.go`, `cmd/umbral-desktop/fyneapp/context_usage_test.go`
+- **Depends on:** T-TUX-12
+- **Done:** `TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008`, `TestThreadContextRPCWire_REQ_CTX_008`, `TestUmbralCodeContextUsageOverlay_REQ_CTX_008`, and `TestDesktopContextUsageModal_REQ_CTX_008` pass under `-race`.
+
 ### [x] 2026-12-04 T-PRV-01 · Keyring R/W (`Set`/`Delete`), `xai-` redaction, and pure OAuth/PKCE domain model
 - **What:** Folded from `changes/_archive/2026-12-providers-oauth/tasks.md`: extend `internal/security/domain` with `OAuthTokenBundle`, pure stdlib RFC 7636 PKCE verifier/S256 challenge generation, and `xai_key` (`xai-...`) redaction; extend `Keyring` with `Set` and `Delete`.
 - **REQ:** REQ-SEC-019, REQ-SEC-020
@@ -1521,6 +1528,104 @@ its matrix lists commands.
 - **Depends on:** T-AUI-01, T-AUI-02, T-AUI-03, T-AUI-04, T-AUI-05
 - **Done:** Full CI green (PR #119).
 
+### [x] 2026-12-11 T-AGH-01 · `AGENTS.md` standard alignment (`GEMINI.md`, `GEMINI.local.md`, user-global `AGENTS.md`)
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: extend `internal/context/domain/rules.go` precedence with `GEMINI.local.md`/`GEMINI.md` and optional user-global `$XDG_CONFIG_HOME/umbral/AGENTS.md` bounded by `REQ-CTX-005` and exposed in `thread.context`.
+- **REQ:** REQ-CTX-009
+- **Files:** `internal/context/domain/rules.go`, `internal/context/domain/rules_test.go`, `internal/agents/context_inspect.go`
+- **Depends on:** Delta `2026-12-multi-agent-hooks-worktrees` approval
+- **Done:** `TestRulesPrecedenceIncludesGeminiAndGlobalAgentsMD_REQ_CTX_009` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-02 · Migration `0020_agents_and_hooks.sql` & schema documentation
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add forward-only migration `0020_agents_and_hooks.sql` (`agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation`), ID prefixes `agp_`/`hok_`, and `specs/data-model/umbral-schema.md`.
+- **REQ:** Art. 3, Art. 6
+- **Files:** `internal/store/migrations/0020_agents_and_hooks.sql`, `internal/store/id.go`, `specs/data-model/umbral-schema.md`
+- **Depends on:** T-AGH-01
+- **Done:** `go test -race ./internal/store/...` and `python3 tools/sdd_check.py` green.
+
+### [x] 2026-12-11 T-AGH-03 · Hexagonal `internal/agentdefs` module + embedded built-in agents + foreign importer
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: register `agentdefs-*` and `builtinagents` in `.go-arch-lint.yml`, ship 5 embedded built-in profiles in `assets/agents`, and implement hexagonal `internal/agentdefs` (YAML frontmatter parser, SQLite index, CRUD, read-only `.claude`/`.gemini`/`.opencode` importer).
+- **REQ:** REQ-AGP-001, REQ-AGP-003, REQ-AGP-005
+- **Files:** `.go-arch-lint.yml`, `assets/agents/*`, `internal/agentdefs/**`
+- **Depends on:** T-AGH-02
+- **Done:** `TestAgentProfileFrontmatterPrecedenceAndImport_REQ_AGP_001`, `TestAgentProfileCRUDAndValidation_REQ_AGP_003`, `TestBuiltinAgentProfilesEmbeddedAndOverridable_REQ_AGP_005` pass under `-race`.
+
+### [x] 2026-12-11 T-AGH-04 · Heterogeneous provider & model routing across orchestrators, primary agents & subagents
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: wire `agents/ports.AgentProfiles` so primary threads and subagents independently resolve `provider/model`, `model_class`, cross-provider `fallback_models[]`, `local_only`, `reasoning_effort`, or `runtime: acp`, with per-provider trace/usage attribution and `/context` subagent reporting.
+- **REQ:** REQ-AGP-002, REQ-AGP-006
+- **Files:** `internal/agents/{profiles.go,runtime.go,turn.go,context_inspect.go,subagent_profiles_test.go}`, `cmd/umbrald/agentdefs.go`
+- **Depends on:** T-AGH-03
+- **Done:** `TestHeterogeneousProviderAndModelRoutingAcrossOrchestratorAndSubagents_REQ_AGP_002` and `TestContextInspectAndTracesExposeSubagentProfilesAndModels_REQ_AGP_006` pass under `-race`.
+
+### [x] 2026-12-11 T-AGH-05 · Named `delegate_subagent` profiles, tool scoping, narrow ceiling & parallel fan-out
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: extend `delegate_subagent` with `agent`, `model`, `isolation`, `max_steps`, narrow-only permission ceilings, profile tool allow/deny scoping, bounded parallel fan-out, and upward taint propagation.
+- **REQ:** REQ-AGP-004
+- **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/subagent.go`, `internal/agents/{subagent.go,turn.go,subagent_test.go}`
+- **Depends on:** T-AGH-04
+- **Done:** `TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-06 · Subagent `isolation: worktree` + safe `.worktreeinclude` materialization
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add root-jailed `.worktreeinclude` copying in `internal/worktrees/include.go` and wire `isolation: worktree` into `delegate_subagent` returning `worktree_id`, `branch`, `changed_files`, and `diff_stat` without auto-merging.
+- **REQ:** REQ-WT-009, REQ-WT-010
+- **Files:** `internal/worktrees/{include.go,include_test.go}`, `cmd/umbrald/worktrees.go`, `internal/agents/subagent_worktree_test.go`
+- **Depends on:** T-AGH-05
+- **Done:** `TestSubagentWorktreeIsolationAndNoAutoMerge_REQ_WT_009` and `TestWorktreeIncludeSafetyAndRejection_REQ_WT_010` pass under `-race`.
+
+### [x] 2026-12-11 T-AGH-07 · Hexagonal `internal/hooks` module (discovery, TOML/JSON import & SHA-256 trust pinning)
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: register `hooks-*` in `.go-arch-lint.yml` and implement hexagonal `internal/hooks` with TOML discovery, `.claude`/`.gemini` settings import, CRUD, and canonical SHA-256 trust pinning holding project hooks until explicitly trusted.
+- **REQ:** REQ-HOK-001, REQ-HOK-004, REQ-HOK-005
+- **Files:** `.go-arch-lint.yml`, `internal/hooks/{domain,ports,adapters/tomlconfig,adapters/sqlstore,service.go,integration/trust_test.go}`
+- **Depends on:** T-AGH-02
+- **Done:** `TestHookDiscoveryMatchersAndImport_REQ_HOK_001`, `TestProjectHooksHeldUntilSHA256TrustedAndSubordinateToPolicy_REQ_HOK_004`, `TestHookCRUDDryRunAndEvents_REQ_HOK_005` pass under `-race`.
+
+### [x] 2026-12-11 T-AGH-08 · Hook execution engine (`command`, `prompt`, `wasm`, JSON contract, redaction & fail modes)
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: implement `internal/hooks/adapters/runner` supporting `command` (Unix + Windows `SysProcAttr.CmdLine`), `prompt` (multi-provider/`local_only`), and `wasm` handlers with JSON `stdin`/`stdout`, exit `0`/`2`, 64 KiB cap, redaction, timeouts, and `fail_mode`.
+- **REQ:** REQ-HOK-002, REQ-HOK-003, REQ-HOK-006
+- **Files:** `internal/hooks/adapters/runner/{runner.go,cmd_unix.go,cmd_windows.go,runner_test.go}`
+- **Depends on:** T-AGH-07
+- **Done:** `TestHookJSONContractAndExitCodeSemantics_REQ_HOK_002`, `TestHookHandlersCommandPromptAndWasm_REQ_HOK_003`, `TestHookRedactionTimeoutsAndFailModes_REQ_HOK_006` pass under `-race`.
+
+### [x] 2026-12-11 T-AGH-09 · Harness `HookMiddleware` + Worktree & Subagent lifecycle wiring
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add `internal/harness/hooks.go` strictly subordinate to immutable `PolicyDecision` and wire all 13 lifecycle events across `internal/agents`, `internal/worktrees`, and `cmd/umbrald`.
+- **REQ:** REQ-HOK-004, REQ-WT-009
+- **Files:** `internal/harness/{hooks.go,hooks_test.go}`, `cmd/umbrald/{hooks.go,harness.go,worktrees.go,agents.go,main.go}`
+- **Depends on:** T-AGH-06, T-AGH-08
+- **Done:** `TestHarnessHookMiddlewareCannotWidenPolicyDecision_REQ_HOK_004` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-10 · Daemon JSON-RPC API v1.80 (`agent.profile.*`, `hook.*`, `userOnly` guards & schema)
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: bump `specs/api/umbral-daemon-api-v1.md` to v1.80, implement `agent.profile.*` (7 RPCs), `hook.*` (9 RPCs), `thread.create`/`update` `agent_profile`, `userOnly` peer guards, and schema registration.
+- **REQ:** REQ-AGP-003, REQ-AGP-006, REQ-HOK-005
+- **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{agent_profiles.go,hooks.go,threads.go,notify.go,schema.go,agentpeer_wire_test.go,agents_hooks_wire_test.go}`, `cmd/umbrald/main.go`
+- **Depends on:** T-AGH-03, T-AGH-07
+- **Done:** `TestAgentProfileAndHookRPCUserOnlyWire_REQ_AGP_003`, `TestHookTrustAndTestRPCWire_REQ_HOK_005`, and `task schema` pass.
+
+### [x] 2026-12-11 T-AGH-11 · `umb agent` and `umb hook` CLI commands
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: implement `cmd/umb/agent.go` (`list|show|create|update|enable|disable|rm|import|explain`) and `cmd/umb/hook.go` (`list|show|create|update|enable|disable|trust|test|rm|import`) with `--json`, sanitization, and SHA-256 trust confirmation.
+- **REQ:** REQ-CLI-012
+- **Files:** `cmd/umb/{agent.go,hook.go,agent_hook_test.go}`
+- **Depends on:** T-AGH-10
+- **Done:** `TestUmbAgentAndHookCLICommands_REQ_CLI_012` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-12 · Umbral Code (`/agents`, `Alt+G`, `/hooks`, `/agent <name>`, `@agent:<name>`)
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add `AgentProfileClient` & `HookClient` TUI daemon ports, `/agents` (`Alt+G`) and `/hooks` interactive overlays, `/agent <name>` + `Tab` primary switching, `@agent:<name>` delegation, Command Palette items, and subagent visibility in `/context`.
+- **REQ:** REQ-TUI-013, REQ-AGP-006
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/{daemon.go,agents_hooks.go}`, `internal/tui/{agents_manager.go,hooks_manager.go,agent.go,model.go,update.go,palette.go,context_view.go,agents_hooks_test.go}`
+- **Depends on:** T-AGH-10
+- **Done:** `TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-13 · Umbral Desktop `Agents` & `Hooks` management views + Bridge methods
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add typed `AgentProfile*`/`Hook*` bridge methods, Fyne `AgentsView` & `HooksView` tabs (with SHA-256 trust approval cards, held-count badge, dry-run tester), `/agents`/`/hooks`/`/agent`/`@agent:` chat commands, Command Palette entries, and `/context` subagent worktree jump links.
+- **REQ:** REQ-DSK-017, REQ-AGP-006
+- **Files:** `internal/desktop/{extensions.go,agents_hooks.go}`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,agents_manager.go,hooks_manager.go,context_usage.go,threads.go,i18n.go,app.go,agents_hooks_test.go}`
+- **Depends on:** T-AGH-10
+- **Done:** `TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017` passes under `-race`.
+
+### [x] 2026-12-11 T-AGH-14 · Repo starter `.umbral/` examples, docs, spec fold & full CI verification
+- **What:** Folded from `changes/_archive/2026-12-multi-agent-hooks-worktrees/tasks.md`: add starter examples in `docs/examples/umbral-multi-agent/`, update `assets/skills/umbral-core-guide/`, fold delta into ratified `specs/`, archive delta, and verify full CI.
+- **REQ:** Art. 1, Art. 2, Art. 9
+- **Files:** `docs/examples/umbral-multi-agent/*`, `assets/skills/umbral-core-guide/*`, `specs/**`
+- **Depends on:** T-AGH-01 … T-AGH-13
+- **Done:** Full CI green across all gates.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1601,6 +1706,7 @@ its matrix lists commands.
 | REQ-RMT-010 | T-TUX-09, T-TUX-11 | TestListeningTCPPortsDiscoveryAndCap_REQ_RMT_010 |
 | REQ-RMT-011 | T-TUX-10, T-TUX-11 | TestSSHPortForwardLoopbackOnlyAndTeardown_REQ_RMT_011, TestSSHForwardRPCUserOnlyAndCLI_REQ_RMT_011, TestDesktopPortBadgesAndForwardTrigger_REQ_RMT_011 |
 | REQ-DSK-016 | T-TUX-12 | TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016 |
+| REQ-CTX-008 | T-TUX-13 | TestInspectContextBreakdownCategoriesAndFiles_REQ_CTX_008, TestThreadContextRPCWire_REQ_CTX_008, TestUmbralCodeContextUsageOverlay_REQ_CTX_008, TestDesktopContextUsageModal_REQ_CTX_008 |
 | REQ-SEC-005, REQ-SKL-005, REQ-CLI-008 | T-HRD-02 (decisions) | per decision |
 | REQ-ORC-004 (hosted agents) | T-HRD-05 | TestAHostedAgentIsRefusedTheUsersMethods_REQ_ORC_004, TestAHostedAgentIsKnownByItsSession_REQ_ORC_004, TestAHostedAgentsExitEndsWhatItLeft_REQ_ORC_004, TestAReusedPidStaysListedForItsNewerAgent_REQ_ORC_004 |
 | REQ-SEC-005, REQ-ACP-003 | T-HRD-06, T-HRD-07 | TestDestructiveEvasionsAsk_REQ_SEC_005, TestARunCommandEvasionAsks_REQ_SEC_005, TestAnACPExecuteEvasionAsks_REQ_ACP_003; TestDestructiveAlwaysAsk_REQ_SEC_005 (the new patterns) |
@@ -1663,6 +1769,24 @@ its matrix lists commands.
 | REQ-SBX-009 | T-AUI-02, T-AUI-06 | `TestRelayMultiProviderAuthSchemesAndHeaders_REQ_SBX_009`, `TestRelayKeysResolvesOAuthTokenAndScheme_REQ_SBX_009` + existing `REQ_SBX_009` tests |
 | REQ-DSK-005 | T-AUI-03, T-AUI-04, T-AUI-06 | `TestDesktopBridgeAuthAndProviderMethods_REQ_DSK_005`, `TestFyneProvidersViewAPIKeyOAuthAndTest_REQ_DSK_005` |
 | REQ-TUI-005 | T-AUI-05, T-AUI-06 | `TestTUIProvidersViewMaskedKeyOAuthAndTest_REQ_TUI_005` |
+| REQ-CTX-009 | T-AGH-01 | `TestRulesPrecedenceIncludesGeminiAndGlobalAgentsMD_REQ_CTX_009` |
+| REQ-AGP-001 | T-AGH-03 | `TestAgentProfileFrontmatterPrecedenceAndImport_REQ_AGP_001` |
+| REQ-AGP-002 | T-AGH-04 | `TestHeterogeneousProviderAndModelRoutingAcrossOrchestratorAndSubagents_REQ_AGP_002` |
+| REQ-AGP-003 | T-AGH-03, T-AGH-10 | `TestAgentProfileCRUDAndValidation_REQ_AGP_003`, `TestAgentProfileAndHookRPCUserOnlyWire_REQ_AGP_003` |
+| REQ-AGP-004 | T-AGH-05 | `TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004` |
+| REQ-AGP-005 | T-AGH-03 | `TestBuiltinAgentProfilesEmbeddedAndOverridable_REQ_AGP_005` |
+| REQ-AGP-006 | T-AGH-04, T-AGH-12, T-AGH-13 | `TestContextInspectAndTracesExposeSubagentProfilesAndModels_REQ_AGP_006` |
+| REQ-HOK-001 | T-AGH-07 | `TestHookDiscoveryMatchersAndImport_REQ_HOK_001` |
+| REQ-HOK-002 | T-AGH-08 | `TestHookJSONContractAndExitCodeSemantics_REQ_HOK_002` |
+| REQ-HOK-003 | T-AGH-08 | `TestHookHandlersCommandPromptAndWasm_REQ_HOK_003` |
+| REQ-HOK-004 | T-AGH-07, T-AGH-09 | `TestProjectHooksHeldUntilSHA256TrustedAndSubordinateToPolicy_REQ_HOK_004`, `TestHarnessHookMiddlewareCannotWidenPolicyDecision_REQ_HOK_004` |
+| REQ-HOK-005 | T-AGH-07, T-AGH-10 | `TestHookCRUDDryRunAndEvents_REQ_HOK_005`, `TestHookTrustAndTestRPCWire_REQ_HOK_005` |
+| REQ-HOK-006 | T-AGH-08 | `TestHookRedactionTimeoutsAndFailModes_REQ_HOK_006` |
+| REQ-WT-009 | T-AGH-06, T-AGH-09 | `TestSubagentWorktreeIsolationAndNoAutoMerge_REQ_WT_009` |
+| REQ-WT-010 | T-AGH-06 | `TestWorktreeIncludeSafetyAndRejection_REQ_WT_010` |
+| REQ-CLI-012 | T-AGH-11 | `TestUmbAgentAndHookCLICommands_REQ_CLI_012` |
+| REQ-TUI-013 | T-AGH-12 | `TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013` |
+| REQ-DSK-017 | T-AGH-13 | `TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017` |
 
 ## Execution log
 
@@ -1758,3 +1882,4 @@ its matrix lists commands.
 | 2026-12-05 | T-HRD-42 | done | Delta `2026-12-home-cwd-and-state-floor` (PRD 1.33 `REQ-SEC-025`, Tech 1.131 DD-024): widened `Policy.ProtectedWrites` in `cmd/umbrald` to protect `$XDG_CONFIG_HOME/umbral`, `$XDG_DATA_HOME/umbral` (`umbral.db`), `$XDG_RUNTIME_DIR/umbral`, `$HOME/.ssh`, and `$HOME/.gnupg` in every mode (`auto-edit`/`full-auto` included); added cross-platform live PTY CWD fallback (`cwd_linux.go` `/proc/<pid>/cwd`, `cwd_darwin.go` `lsof`, `cwd_other.go` OSC fallback) wired into `workspaces.Service.label`; disambiguated built-in tools vs external MCP directory restrictions in `system.tmpl`; added editable CWD (with `~/` expansion) and thread mode (`ask`/`normal`/`auto-edit`) controls in `umbral-desktop`. Verified across Linux, macOS (`GOOS=darwin`), and Windows (`GOOS=windows`) builds, `-race`, `golangci-lint`, `go-arch-lint`, and `sdd_check.py`. |
 | 2026-12-06 | T-HRD-43 … T-HRD-46 | done | Security Audit Pass 2 Phase 1 (High Priority, Delta `2026-12-security-audit-pass2`, PRD 1.34 `REQ-SEC-026`…`029`, Tech 1.132 DD-025): enforced runtime socket/token/env exclusion in `sandbox/domain.AgentProfile` and `acp/domain.EnvironmentWithExtra` (`T-HRD-43`), added `GitControlFile` destructive floor blocking unasked `WriteFS` to `.git/*` and `.gitmodules` in `security/domain` (`T-HRD-44`), hardened `gitcli.AddWorktree`/`Inspect`/`ResolveCommit`/`BranchExists` with `sanitized: true` + `protocol.file.allow=never` + `credential.helper=` after TDD reproduced real hook/smudge/fsmonitor execution (`T-HRD-45`), and verified hosted ACP non-worktree isolation (`T-HRD-46`). All tests pass with `-race`, `golangci-lint` (0 issues), `go-arch-lint`, `sdd_check.py`, and cross-OS Linux/macOS/Windows builds. |
 | 2026-12-07 | T-PKG-16 … T-PKG-19 | done | Delta `2026-12-multiarch-packaging` (PRD 1.35 `REQ-PKG-017`, Tech 1.133 `DD-033`, PR #161 `409f542`, 22/22 CI green across all 6 native OS×Arch runners): parameterized RPM, Flatpak, Snap, AppImage (SHA-256-pinned `appimagetool-aarch64` v1.9.1 & `runtime-aarch64` 20251108), Windows Inno Setup (`-Arch arm64`, `ArchitecturesAllowed=arm64`), and PE icon test (`IMAGE_FILE_MACHINE_ARM64`); verified natively on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm` (using SHA-256-pinned `zig-x86_64-windows-0.16.0` targeting `aarch64-windows-gnu` to avoid `zig-aarch64-windows` segfault), and expanded `.github/workflows/release.yml` to 22 attested packages. |
+| 2026-12-11 | T-AGH-01 … T-AGH-14 | done | Delta `2026-12-multi-agent-hooks-worktrees` (PRD 0.30 §6.23, Tech 1.139 `DD-038`/`DD-039`, API v1.80 §5.61/§5.62, Migration `0020_agents_and_hooks.sql`, PRs #178–#182): implemented `GEMINI.md` + global `AGENTS.md` precedence, hexagonal `internal/agentdefs` with 5 embedded built-in profiles and `.claude`/`.gemini`/`.opencode` import, independent multi-provider/model/fallback/`local_only`/ACP routing across orchestrators, primary agents, subagents, and prompt hooks, subagent `isolation: worktree` + safe `.worktreeinclude`, hexagonal `internal/hooks` with SHA-256 trust pinning strictly subordinate to `PolicyDecision`, `umb agent`/`umb hook`, Umbral Code `/agents` (`Alt+G`)/`/hooks`, Umbral Desktop `Agents`/`Hooks` views, `/context` subagent visibility, and curated `docs/examples/umbral-multi-agent/` starter kit. |

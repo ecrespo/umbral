@@ -32,6 +32,7 @@ type fakeBridge struct {
 	setThreadBudgetFn func(string, int64) error
 	forkThreadFn      func(string) (string, error)
 	compactThreadFn   func(string, string) (desktop.CompactResultView, error)
+	threadContextFn   func(string) (desktop.ContextUsageView, error)
 	skillsFn          func() ([]desktop.SkillView, error)
 	inspectSkillFn    func(string) (desktop.SkillManifestView, error)
 	installSkillFn    func(string, string, bool) error
@@ -57,6 +58,12 @@ type fakeBridge struct {
 	sshHosts          map[string]desktop.SSHHostView
 	sshDiscovered     []desktop.SSHHostView
 	sshForwards       []desktop.SSHForwardView
+	agentProfiles     []desktop.AgentProfileView
+	hooks             []desktop.HookView
+	activeAgentSet    map[string]string
+	trustedHooks      map[string]string
+	testedHooks       []string
+	importedAgentDirs []string
 	onInput           func(string, string)
 	calls             []string
 	attached          []string
@@ -232,6 +239,200 @@ func (f *fakeBridge) CompactThread(threadID, focus string) (desktop.CompactResul
 		return desktop.CompactResultView{}, nil
 	}
 	return fn(threadID, focus)
+}
+
+func (f *fakeBridge) ThreadContext(threadID string) (desktop.ContextUsageView, error) {
+	f.mu.Lock()
+	fn := f.threadContextFn
+	f.mu.Unlock()
+	if fn == nil {
+		return desktop.ContextUsageView{}, nil
+	}
+	return fn(threadID)
+}
+
+func (f *fakeBridge) SetThreadAgentProfile(threadID, profileName string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeAgentSet == nil {
+		f.activeAgentSet = map[string]string{}
+	}
+	f.activeAgentSet[threadID] = profileName
+	return nil
+}
+
+func (f *fakeBridge) AgentProfileList(_ string, _ bool) ([]desktop.AgentProfileView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.AgentProfileView, len(f.agentProfiles))
+	copy(out, f.agentProfiles)
+	return out, nil
+}
+
+func (f *fakeBridge) AgentProfileGet(id string) (desktop.AgentProfileView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.agentProfiles {
+		if p.ID == id || p.Name == id {
+			return p, nil
+		}
+	}
+	return desktop.AgentProfileView{}, nil
+}
+
+func (f *fakeBridge) AgentProfileCreate(p desktop.AgentProfileCreateParams) (desktop.AgentProfileView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	created := desktop.AgentProfileView{
+		ID:             "agp_created",
+		Name:           p.Name,
+		Scope:          p.Scope,
+		RepoRoot:       p.RepoRoot,
+		Mode:           p.Mode,
+		Runtime:        p.Runtime,
+		ACPAgent:       p.ACPAgent,
+		Description:    p.Description,
+		Model:          p.Model,
+		FallbackModels: p.FallbackModels,
+		LocalOnly:      p.LocalOnly,
+		Isolation:      p.Isolation,
+		Tools:          p.Tools,
+		SystemPrompt:   p.SystemPrompt,
+		Enabled:        true,
+	}
+	f.agentProfiles = append(f.agentProfiles, created)
+	return created, nil
+}
+
+func (f *fakeBridge) AgentProfileUpdate(p desktop.AgentProfileUpdateParams) (desktop.AgentProfileView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.agentProfiles {
+		if f.agentProfiles[i].ID == p.ID {
+			f.agentProfiles[i].Description = p.Description
+			f.agentProfiles[i].Model = p.Model
+			f.agentProfiles[i].LocalOnly = p.LocalOnly
+			f.agentProfiles[i].Isolation = p.Isolation
+			return f.agentProfiles[i], nil
+		}
+	}
+	return desktop.AgentProfileView{}, nil
+}
+
+func (f *fakeBridge) AgentProfileSetEnabled(id string, enabled bool) (desktop.AgentProfileView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.agentProfiles {
+		if f.agentProfiles[i].ID == id {
+			f.agentProfiles[i].Enabled = enabled
+			return f.agentProfiles[i], nil
+		}
+	}
+	return desktop.AgentProfileView{ID: id, Enabled: enabled}, nil
+}
+
+func (f *fakeBridge) AgentProfileDelete(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.agentProfiles {
+		if f.agentProfiles[i].ID == id {
+			f.agentProfiles = append(f.agentProfiles[:i], f.agentProfiles[i+1:]...)
+			return true, nil
+		}
+	}
+	return true, nil
+}
+
+func (f *fakeBridge) AgentProfileImport(sourcePath, scope, _ string) (desktop.AgentProfileImportResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.importedAgentDirs = append(f.importedAgentDirs, sourcePath)
+	p := desktop.AgentProfileView{ID: "agp_imp", Name: "imported-worker", Scope: scope, Mode: "subagent", Enabled: true}
+	f.agentProfiles = append(f.agentProfiles, p)
+	return desktop.AgentProfileImportResult{Imported: []desktop.AgentProfileView{p}}, nil
+}
+
+func (f *fakeBridge) HookList(_ string, _ bool) ([]desktop.HookView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.HookView, len(f.hooks))
+	copy(out, f.hooks)
+	return out, nil
+}
+
+func (f *fakeBridge) HookCreate(p desktop.HookCreateParams) (desktop.HookView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := desktop.HookView{
+		ID:          "hok_created",
+		Name:        p.Name,
+		Scope:       p.Scope,
+		Event:       p.Event,
+		Matcher:     p.Matcher,
+		HandlerType: p.HandlerType,
+		Command:     p.Command,
+		Model:       p.Model,
+		LocalOnly:   p.LocalOnly,
+		FailMode:    p.FailMode,
+		SHA256:      "feedface00112233",
+		TrustState:  "trusted",
+		Enabled:     true,
+	}
+	f.hooks = append(f.hooks, h)
+	return h, nil
+}
+
+func (f *fakeBridge) HookSetEnabled(id string, enabled bool) (desktop.HookView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.hooks {
+		if f.hooks[i].ID == id {
+			f.hooks[i].Enabled = enabled
+			return f.hooks[i], nil
+		}
+	}
+	return desktop.HookView{ID: id, Enabled: enabled}, nil
+}
+
+func (f *fakeBridge) HookTrust(id, expectedSHA256 string) (desktop.HookView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trustedHooks == nil {
+		f.trustedHooks = map[string]string{}
+	}
+	f.trustedHooks[id] = expectedSHA256
+	for i := range f.hooks {
+		if f.hooks[i].ID == id {
+			f.hooks[i].TrustState = "trusted"
+			f.hooks[i].TrustedSHA256 = expectedSHA256
+			return f.hooks[i], nil
+		}
+	}
+	return desktop.HookView{ID: id, TrustState: "trusted"}, nil
+}
+
+func (f *fakeBridge) HookTest(id, _, _, _ string) (desktop.HookTestResultView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.testedHooks = append(f.testedHooks, id)
+	return desktop.HookTestResultView{
+		Decision:       "allow",
+		Reason:         "dry-run ok",
+		StdoutRedacted: "gofmt clean",
+		DurationMs:     11,
+	}, nil
+}
+
+func (f *fakeBridge) HookDelete(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.hooks {
+		if f.hooks[i].ID == id {
+			f.hooks = append(f.hooks[:i], f.hooks[i+1:]...)
+			return true, nil
+		}
+	}
+	return true, nil
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {

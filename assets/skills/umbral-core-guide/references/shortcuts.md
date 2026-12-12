@@ -11,6 +11,11 @@
 | `alt+f` / `alt+a` | Global / Block list | Attach last failed (or selected) `@block:<id>` directly to agent prompt |
 | `alt+k` / `f1` / `/palette` | Global / Agent | Open fuzzy Command Palette (actions, panes, threads, skills, slash commands) |
 | `alt+w` / `/activity` | Global / Agent | Open Activity Switcher (blocked → working → done threads and panes) |
+| `alt+c` / `/context` | Global / Agent | Open visual Context Usage breakdown (dot grid, categories, auto-compact, loaded files, delegated subagents) |
+| `alt+g` / `/agents` | Global / Agent | Open Agents & Subagents Manager (CRUD, provider/model/fallback/worktree, import) |
+| `/hooks` | Agent composer | Open Declarative Lifecycle Hooks Manager (SHA-256 trust confirmation, dry-run test, CRUD) |
+| `/agent <name>` / `Tab` | Agent composer | Switch active primary agent profile (or `Tab` on empty prompt to cycle primary agents) |
+| `@agent:<name>` | Agent composer | Delegate a task directly to a named subagent profile |
 | `ctrl+a` | Agent panel | Open **+ Add Context** overlay (Folders, Files, Images, Blocks) |
 | `alt+m` | Global / Agent | Open Provider & Model picker |
 | `alt+p` | Global / Agent | Open Providers & Auth manager (API keys & OAuth) |
@@ -35,6 +40,8 @@
 | `Workspaces` / `Activity` rail toggle | Switch left rail between workspace tree and urgency-sorted Activity triage (`blocked → working → done`) |
 | Drag & Drop local files/folders/images | Drop onto chat composer to attach context chips (1-by-1 write approval for folders), or onto local terminal for shell-escaped paths |
 | `Ctrl+Enter` (`Cmd+Enter` on macOS) | Send prompt in agent composer |
+| `/context` or **Context** button | Open visual Context Usage modal (proportional dot grid, categories, auto-compact, loaded files, subagent worktree jump, 1-click Compact) |
+| `/agents` / `/hooks` / `/agent <name>` / `@agent:<name>` | Manage agent profiles, trust-pin/dry-run hooks, switch thread profile, or delegate to a named subagent |
 | `+ Add Context` button | Attach Files, Folders (Repositories), Images, `@ Mentions`, `/ Actions` (including `/skill`) |
 | Click `[RO]` / `[RW]` on folder chip | Toggle 1-by-1 write approval for that attached repository |
-| Right-hand tabs | `Threads`, `Approvals`, `Worktrees`, `Files`, `MCP`, `Skills`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |
+| Right-hand tabs | `Threads`, `Worktrees`, `Files`, `MCP`, `Skills`, `Agents`, `Hooks`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |

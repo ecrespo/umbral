@@ -13,7 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	agentdefsports "github.com/ecrespo/umbral/internal/agentdefs/ports"
 	ctxports "github.com/ecrespo/umbral/internal/context/ports"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	intports "github.com/ecrespo/umbral/internal/integrations/ports"
 	ntfports "github.com/ecrespo/umbral/internal/notify/ports"
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
@@ -181,6 +183,10 @@ type Config struct {
 	Recordings recports.Service
 	// SSH serves ssh.host.list|discover|add|remove|test|trust_fingerprint (DD-032).
 	SSH sshports.Service
+	// AgentProfiles serves agent.profile.* (DD-038, REQ-AGP-001..005).
+	AgentProfiles agentdefsports.Service
+	// Hooks serves hook.* (DD-039, REQ-HOK-001..006).
+	Hooks hooksports.Service
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService

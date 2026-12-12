@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.78 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.80 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -1961,6 +1961,37 @@ Manages authenticated localhost-only TCP port forwards over existing pooled dire
 - `ssh.forward.add` params: `{host, remote_port, remote_host?, local_port?}` (`userOnly`; `remote_host` defaults to `"127.0.0.1"`; `local_port = 0` allocates an ephemeral loopback port). **Result:** `{forward: SSHForward}`. Emits `ssh.forward_changed`.
 - `ssh.forward.remove` params: `{id}` (`userOnly`). Stops the local listener, closes active tunnel streams, and removes the forward. **Result:** `{removed: bool}`. Emits `ssh.forward_changed`.
 
+### 5.60 `thread.context` — REQ-CTX-008, REQ-AGP-006
+**Params:** `{thread_id}`.
+**Result:** `{thread_id, agent_profile?, model, model_class, window_tokens, used_tokens, free_tokens, used_percent, reserve_tokens, auto_compact_tokens, auto_compact_percent, auto_compact_configured, thread_budget_tokens, thread_tokens_used, categories: [ContextCategory], skill_files: [ContextFileEntry], system_files: [ContextFileEntry], workspace_files: [ContextFileEntry], subagents?: [ContextSubagentEntry]}` where `ContextCategory` has `{key, label, tokens, percent}`, `ContextFileEntry` has `{kind, name, path, detail?, tokens, lines?, truncated_bytes?}`, and `ContextSubagentEntry` has `{thread_id, title, agent_profile?, model, model_class?, worktree_id?, state, tokens_used, cost_micro_usd}`.
+
+Read-only inspection of a native thread's live context window breakdown (DD-037, DD-038, delta `2026-12-context-usage-inspector` & `2026-12-multi-agent-hooks-worktrees`). Callable by `cli`, `tui`, and `desktop` (§2); never mutates thread history or invokes a model. Computes per-category estimates (`user_messages`, `agent_responses`, `tool_calls`, `system_prompt`, `system_tools`, `rules`, `workspace`, `skills`, `mcp_tools`, optional `compaction_summary`, and `free_space`) from the thread's real prompt assembly (`SystemInput`, exposed tools, post-checkpoint history, and compaction budget), plus itemized loaded skill files, auto-loaded rules files, workspace context attachments, and child subagent summaries.
+- **Errors:** `NOT_FOUND` (unknown thread), `VALIDATION_ERROR` (missing `thread_id` or hosted ACP thread).
+
+### 5.61 `agent.profile.list`, `agent.profile.get`, `agent.profile.create`, `agent.profile.update`, `agent.profile.set_enabled`, `agent.profile.delete`, `agent.profile.import` — REQ-AGP-001, REQ-AGP-003, REQ-AGP-005
+Declarative multi-agent and subagent profile CRUD and read-only foreign importer (DD-038, delta `2026-12-multi-agent-hooks-worktrees`). Callable by `cli`, `tui`, and `desktop` (§2); mutating methods (`create`, `update`, `set_enabled`, `delete`, `import`) are `userOnly` (refused with `PERMISSION_DENIED` from agent terminals).
+- `agent.profile.list` params: `{workspace_id?, repo_root?, mode?, include_disabled?}`. **Result:** `{profiles: [AgentProfile]}`.
+- `agent.profile.get` params: `{id?, name?, repo_root?}`. **Result:** `{profile: AgentProfile}`.
+- `agent.profile.create` params: `{scope, workspace_id?, repo_root?, name, mode, runtime?, acp_agent?, description, model?, model_class?, fallback_models?, local_only?, reasoning_effort?, permission_mode?, isolation?, tools?, disallowed_tools?, skills?, mcp_servers?, hooks?, max_steps?, budget_tokens?, system_prompt?}` (`userOnly`). **Result:** `{profile: AgentProfile}`. Emits `agent.profile_changed`.
+- `agent.profile.update` params: `{id, mode?, runtime?, acp_agent?, description?, model?, model_class?, fallback_models?, local_only?, reasoning_effort?, permission_mode?, isolation?, tools?, disallowed_tools?, skills?, mcp_servers?, hooks?, max_steps?, budget_tokens?, system_prompt?}` (`userOnly`). **Result:** `{profile: AgentProfile}`. Emits `agent.profile_changed`.
+- `agent.profile.set_enabled` params: `{id, enabled}` (`userOnly`). **Result:** `{profile: AgentProfile}`. Emits `agent.profile_changed`.
+- `agent.profile.delete` params: `{id}` (`userOnly`). **Result:** `{deleted: bool}`. Emits `agent.profile_changed`.
+- `agent.profile.import` params: `{source_path, scope, repo_root?, overwrite?}` (`userOnly`). Imports Markdown+YAML frontmatter profiles read-only from `.claude/agents`, `.gemini/agents`, or `.opencode/agents`. **Result:** `{imported: [AgentProfile], warnings: [string]}`. Emits `agent.profile_changed`.
+- **Errors:** `NOT_FOUND`, `VALIDATION_ERROR` (invalid schema or attempting to mutate/delete a built-in profile), `CONFLICT` (duplicate name in scope), `PERMISSION_DENIED` (mutating method from agent terminal).
+
+### 5.62 `hook.list`, `hook.get`, `hook.create`, `hook.update`, `hook.set_enabled`, `hook.trust`, `hook.test`, `hook.delete`, `hook.import` — REQ-HOK-001, REQ-HOK-004, REQ-HOK-005
+Declarative lifecycle hook management, SHA-256 trust pinning, dry-run testing, and read-only foreign import (DD-039, delta `2026-12-multi-agent-hooks-worktrees`). Callable by `cli`, `tui`, and `desktop` (§2); mutating and trust methods (`create`, `update`, `set_enabled`, `trust`, `delete`, `import`) are `userOnly`.
+- `hook.list` params: `{repo_root?, event?, agent_name?, include_disabled?}`. **Result:** `{hooks: [HookView]}` where each `HookView` includes `sha256` and `trust_state` (`trusted` | `held` | `stale_digest`).
+- `hook.get` params: `{id}`. **Result:** `{hook: HookView}`.
+- `hook.create` params: `{scope, repo_root?, agent_name?, name, event, matcher?, handler_type, command?, prompt_template?, model?, model_class?, local_only?, wasm_plugin?, timeout_ms?, fail_mode?}` (`userOnly`). **Result:** `{hook: HookView}`. Emits `hook.changed`.
+- `hook.update` params: `{id, event?, matcher?, handler_type?, command?, prompt_template?, model?, model_class?, local_only?, wasm_plugin?, timeout_ms?, fail_mode?}` (`userOnly`). **Result:** `{hook: HookView}`. Emits `hook.changed`.
+- `hook.set_enabled` params: `{id, enabled}` (`userOnly`). **Result:** `{hook: HookView}`. Emits `hook.changed`.
+- `hook.trust` params: `{id, expected_sha256}` (`userOnly`). Pins the canonical SHA-256 digest of a project/agent hook; fails with `CONFLICT` if the digest changed since inspection. **Result:** `{hook: HookView}`. Emits `hook.changed`.
+- `hook.test` params: `{id, sample_payload?}`. Runs a deterministic dry-run against a synthetic payload (refuses untrusted/stale hooks with `PERMISSION_DENIED`). **Result:** `{decision, reason?, system_message?, exit_code, duration_ms, blocked, stdout_redacted?, stderr_redacted?}`.
+- `hook.delete` params: `{id}` (`userOnly`). **Result:** `{deleted: bool}`. Emits `hook.changed`.
+- `hook.import` params: `{source_path, repo_root}` (`userOnly`). Imports `.claude/settings.json` or `.gemini/settings.json` hooks read-only into `held` project scope. **Result:** `{imported: [HookView], warnings: [string]}`. Emits `hook.changed`.
+- **Errors:** `NOT_FOUND`, `VALIDATION_ERROR`, `CONFLICT` (duplicate name or stale digest on `hook.trust`), `PERMISSION_DENIED` (`userOnly` from agent terminal or `hook.test` on untrusted hook).
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2001,6 +2032,9 @@ Manages authenticated localhost-only TCP port forwards over existing pooled dire
 | `rules.update_rejected` | `{reason, version, source}` — `reason` as §5.34's `last_rejection`, `version` the bundle's own when its signature verified and 0 otherwise — unverified bytes are never parsed — `source` `"remote"`. Sent to every client once per bundle: a bundle already rejected is not announced again. The daemon also raises a user notification for it under its own source `umbral:rules` (§5.35) | REQ-SEC-013 |
 | `limits.notification_dropped` | `{method, size_bytes, limit_bytes}` — in place of a notification over the frame limit, under that notification's `seq` (§1) | REQ-API-005 |
 | `ssh.forward_changed` | `{id, host, local_addr, remote_host, remote_port, state}` — emitted when a localhost SSH TCP port forward starts, closes, or is removed (§5.59) | REQ-RMT-011 |
+| `agent.profile_changed` | `{id, name, scope, action}` — emitted after persisting a declarative agent profile create, update, enable/disable, delete, or import (§5.61) | REQ-AGP-003 |
+| `hook.changed` | `{id, name, scope, action, trust_state}` — emitted after persisting a hook mutation, SHA-256 trust pin, or when a project hook is held untrusted (§5.62) | REQ-HOK-004, REQ-HOK-005 |
+| `hook.executed` | `{hook_id, name, event, thread_id, decision, duration_ms, blocked}` — emitted when a declarative lifecycle hook finishes executing (§5.62) | REQ-HOK-005, REQ-HOK-006 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same
@@ -2230,3 +2264,5 @@ printf '%s\n' \
 | 1.76 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-proactive-context-compaction`: §5.58 adds `thread.compact` (`userOnly`, `cli`/`tui`/`desktop`) for on-demand cache-safe compaction of an idle thread into a persisted `system_note` checkpoint (REQ-CTX-004, REQ-HRN-004) |
 | 1.77 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-terminal-palette-and-osc-protocols` (`DD-035`, `T-TUX-01` … `T-TUX-06`): §4 `Pane` gains optional `progress_state` and `progress_percent` from native OSC 9;4 (coalesced ≤10 Hz on `pane.updated`, `REQ-INT-008`); native OSC 7501 status reports surface under `state_source: "osc:7501"` on `pane.state_changed` (`REQ-INT-007`) |
 | 1.78 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-TUX-12`): §4 `Pane` gains optional `listening_ports` (`REQ-RMT-010`); new §5.59 `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`) and §6 `ssh.forward_changed` (`REQ-RMT-011`) |
+| 1.79 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-context-usage-inspector` (`DD-037`, `T-TUX-13`): new §5.60 `thread.context` (`cli`/`tui`/`desktop`, read-only) returning per-category token breakdown, auto-compact threshold, and loaded skill/rules/workspace file entries (`REQ-CTX-008`) |
+| 1.80 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-10`): new §5.61 `agent.profile.*` (`list`, `get`, `create`, `update`, `set_enabled`, `delete`, `import`), new §5.62 `hook.*` (`list`, `get`, `create`, `update`, `set_enabled`, `trust`, `test`, `delete`, `import`), `thread.create` optional `agent_profile`/`isolation`, `thread.context` `agent_profile`/`subagents`, and §6 `agent.profile_changed`, `hook.changed`, `hook.executed` (`REQ-AGP-003`, `REQ-AGP-006`, `REQ-HOK-005`) |

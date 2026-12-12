@@ -152,6 +152,10 @@ type Thread struct {
 	// ExecutionTarget selects where the thread's agent tools run ("local" or "ssh:<name>",
 	// DD-032, REQ-RMT-006, REQ-RMT-007).
 	ExecutionTarget string
+	// AgentProfile names the declarative agent profile governing this thread (DD-038, REQ-AGP-001).
+	AgentProfile string
+	// Isolation records whether this thread uses "inherit" or "worktree" isolation (DD-039, REQ-WT-009).
+	Isolation string
 }
 
 const executionTargetLocal = "local"
@@ -213,6 +217,11 @@ type CreateParams struct {
 	HarnessProfile string
 	// ExecutionTarget selects where this thread runs ("local" default or "ssh:<name>", DD-032).
 	ExecutionTarget string
+	// AgentProfile selects a declarative agent profile from `.umbral/agents` / user / built-in
+	// (DD-038, REQ-AGP-001, REQ-AGP-002).
+	AgentProfile string
+	// Isolation selects "inherit" (default) or "worktree" (DD-039, REQ-WT-009).
+	Isolation string
 }
 
 func validExecutionTarget(raw string) (string, error) {
@@ -290,6 +299,15 @@ func (p CreateParams) Validate() (CreateParams, error) {
 	if p.BudgetTokens < 0 {
 		return p, fmt.Errorf("%w: budget_tokens must be positive", ErrValidation)
 	}
+	p.AgentProfile = strings.TrimSpace(p.AgentProfile)
+	p.Isolation = strings.ToLower(strings.TrimSpace(p.Isolation))
+	switch p.Isolation {
+	case "":
+		p.Isolation = "inherit"
+	case "inherit", "worktree":
+	default:
+		return p, fmt.Errorf("%w: isolation %q is not inherit or worktree", ErrValidation, p.Isolation)
+	}
 	return p, nil
 }
 
@@ -314,6 +332,7 @@ type UpdateParams struct {
 	Model        *string
 	Title        *string
 	BudgetTokens *int64
+	AgentProfile *string
 }
 
 // Validate checks the fields present.

@@ -75,22 +75,34 @@ type PlanUpdater interface {
 	UpdatePlanJSON(ctx context.Context, threadID string, stepsJSON json.RawMessage) error
 }
 
-// SubagentRequest configures a scoped child thread launched by `delegate_subagent` (REQ-HRN-007).
+// SubagentRequest configures a scoped child thread launched by `delegate_subagent`
+// (REQ-HRN-007, REQ-AGP-002, REQ-AGP-004, REQ-WT-009).
 type SubagentRequest struct {
 	ParentThreadID string
+	Agent          string
 	Title          string
 	Prompt         string
 	Mode           string
+	Model          string
+	ModelClass     string
+	Isolation      string
 	MaxSteps       int
 	BudgetTokens   int64
 }
 
-// SubagentResult returns the distilled summary and taint flag from a child thread.
+// SubagentResult returns the distilled summary, routing metadata, optional worktree report,
+// and taint flag from a child thread.
 type SubagentResult struct {
 	ChildThreadID string
+	AgentProfile  string
+	Model         string
 	StopReason    string
 	Summary       string
 	Tainted       bool
+	WorktreeID    string
+	Branch        string
+	ChangedFiles  []string
+	DiffStat      string
 }
 
 // SubagentRunner executes a scoped child thread on behalf of `delegate_subagent` (REQ-HRN-007).

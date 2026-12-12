@@ -51,7 +51,10 @@ func (m *Model) openPaletteView() tea.Cmd {
 	m.agent.contextPicker = nil
 	m.agent.about = nil
 	m.agent.activity = nil
+	m.agent.contextUsage = nil
 	m.agent.sshTarget = nil
+	m.agent.agentsMgr = nil
+	m.agent.hooksMgr = nil
 
 	pv := &paletteView{
 		all: m.buildPaletteItems(),
@@ -97,7 +100,7 @@ func (m *Model) buildPaletteItems() []paletteItem {
 					m.status = "no active thread to compact"
 					return nil
 				}
-				m.status = "compacting context…"
+				m.status = statusCompactingContext
 				return m.compactThreadCmd(m.agent.threadID, "")
 			},
 		},
@@ -116,6 +119,18 @@ func (m *Model) buildPaletteItems() []paletteItem {
 		{
 			id: "cmd.activity", category: catSlash, title: "/activity — Activity Switcher (Blocked / Working / Done)", shortcut: "alt+w",
 			run: func() tea.Cmd { return m.openActivityView() },
+		},
+		{
+			id: "cmd.agents", category: catSlash, title: "/agents — Manage Agent & Subagent Profiles", shortcut: "alt+g",
+			run: func() tea.Cmd { return m.openAgentsManagerView() },
+		},
+		{
+			id: "cmd.hooks", category: catSlash, title: "/hooks — Manage Declarative Lifecycle Hooks", shortcut: "/hooks",
+			run: func() tea.Cmd { return m.openHooksManagerView() },
+		},
+		{
+			id: "cmd.context", category: catSlash, title: "/context — Context Usage Breakdown", shortcut: "alt+c",
+			run: func() tea.Cmd { return m.openContextUsageView() },
 		},
 		{
 			id: "cmd.models", category: catOverlay, title: "Select Model & Provider", shortcut: "alt+m",

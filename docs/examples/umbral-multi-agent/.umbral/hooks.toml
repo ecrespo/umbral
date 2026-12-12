@@ -1,0 +1,46 @@
+# Declarative Lifecycle Hooks for Umbral (DD-039, REQ-HOK-001..006)
+#
+# SECURITY: Project-scoped hooks in `.umbral/hooks.toml` start HELD (untrusted)
+# until the user inspects the command and pins its exact SHA-256 digest via:
+#   umb hook list
+#   umb hook trust <hook_id> --sha256 <exact_sha256>
+# or interactively in Umbral Code (`/hooks` -> `t` -> `y`) or Umbral Desktop (`Hooks` tab).
+
+[[hooks]]
+name = "block-force-push"
+event = "PreToolUse"
+matcher = "run_command"
+handler_type = "command"
+command = "sh -c 'grep -qE \"git[[:space:]]+push.*(--force|-f)\" && { echo \"force-push blocked by repo hook\" >&2; exit 2; } || exit 0'"
+timeout_ms = 5000
+fail_mode = "closed"
+
+[[hooks]]
+name = "gofmt-after-edit"
+event = "PostToolUse"
+matcher = "edit_file|write_file"
+handler_type = "command"
+command = "sh -c 'gofmt -l .'"
+timeout_ms = 10000
+fail_mode = "open"
+
+[[hooks]]
+name = "local-llm-diff-gate"
+event = "PreToolUse"
+matcher = "run_command"
+handler_type = "prompt"
+model = "ollama/qwen2.5-coder:32b"
+model_class = "fast"
+local_only = true
+prompt_template = "Inspect the incoming tool payload JSON. Reply with {\"decision\":\"allow\"} unless the command deletes git history or exfiltrates credentials, in which case reply {\"decision\":\"deny\",\"reason\":\"...\"}."
+timeout_ms = 15000
+fail_mode = "closed"
+
+[[hooks]]
+name = "worktree-bootstrap-note"
+event = "WorktreeCreate"
+matcher = "*"
+handler_type = "command"
+command = "sh -c 'echo \"{\\\"decision\\\":\\\"allow\\\",\\\"system_message\\\":\\\"Worktree initialized with repo hooks active.\\\"}\"'"
+timeout_ms = 5000
+fail_mode = "open"

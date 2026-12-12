@@ -1079,6 +1079,84 @@ ALTER TABLE threads ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
 ALTER TABLE sessions ADD COLUMN execution_target TEXT NOT NULL DEFAULT 'local';
 ```
 
+### 2.23 `agent_profiles`, `hooks`, `hook_trust`, and `threads.agent_profile` / `isolation` (Migration `0020_agents_and_hooks.sql`, DD-038 / DD-039)
+
+Declarative multi-agent/subagent profiles, lifecycle hooks, SHA-256 trust pins, and per-thread profile/isolation tracking (`REQ-AGP-001..006`, `REQ-HOK-001..006`, `REQ-WT-009`).
+
+```sql
+-- migration 0020 (T-AGH-02)
+CREATE TABLE agent_profiles (
+  id                TEXT PRIMARY KEY CHECK (id LIKE 'agp\_%' ESCAPE '\'),
+  name              TEXT NOT NULL,
+  scope             TEXT NOT NULL CHECK (scope IN ('builtin','user','project')),
+  workspace_id      TEXT NOT NULL DEFAULT '',
+  repo_root         TEXT NOT NULL DEFAULT '',
+  file_path         TEXT NOT NULL DEFAULT '',
+  mode              TEXT NOT NULL CHECK (mode IN ('primary','subagent','orchestrator','all')),
+  runtime           TEXT NOT NULL DEFAULT 'native' CHECK (runtime IN ('native','acp')),
+  acp_agent         TEXT NOT NULL DEFAULT '',
+  description       TEXT NOT NULL,
+  model             TEXT NOT NULL DEFAULT '',
+  model_class       TEXT NOT NULL DEFAULT '',
+  fallback_json     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(fallback_json)),
+  local_only        INTEGER NOT NULL DEFAULT 0 CHECK (local_only IN (0,1)),
+  reasoning_effort  TEXT NOT NULL DEFAULT '',
+  permission_mode   TEXT NOT NULL DEFAULT '',
+  isolation         TEXT NOT NULL DEFAULT 'inherit' CHECK (isolation IN ('inherit','worktree')),
+  tools_json        TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tools_json)),
+  disallowed_json   TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(disallowed_json)),
+  skills_json       TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(skills_json)),
+  mcp_servers_json  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(mcp_servers_json)),
+  hooks_json        TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(hooks_json)),
+  max_steps         INTEGER NOT NULL DEFAULT 0,
+  budget_tokens     INTEGER NOT NULL DEFAULT 0,
+  system_prompt     TEXT NOT NULL DEFAULT '',
+  sha256            TEXT NOT NULL,
+  enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  UNIQUE(scope, repo_root, name)
+);
+CREATE INDEX idx_agent_profiles_scope_name ON agent_profiles(scope, name ASC);
+CREATE INDEX idx_agent_profiles_repo ON agent_profiles(repo_root, name ASC);
+
+CREATE TABLE hooks (
+  id                TEXT PRIMARY KEY CHECK (id LIKE 'hok\_%' ESCAPE '\'),
+  name              TEXT NOT NULL,
+  scope             TEXT NOT NULL CHECK (scope IN ('user','project','agent')),
+  repo_root         TEXT NOT NULL DEFAULT '',
+  agent_name        TEXT NOT NULL DEFAULT '',
+  file_path         TEXT NOT NULL DEFAULT '',
+  event             TEXT NOT NULL,
+  matcher           TEXT NOT NULL DEFAULT '*',
+  handler_type      TEXT NOT NULL CHECK (handler_type IN ('command','prompt','wasm')),
+  command           TEXT NOT NULL DEFAULT '',
+  prompt_template   TEXT NOT NULL DEFAULT '',
+  model             TEXT NOT NULL DEFAULT '',
+  model_class       TEXT NOT NULL DEFAULT 'fast',
+  local_only        INTEGER NOT NULL DEFAULT 0 CHECK (local_only IN (0,1)),
+  wasm_plugin       TEXT NOT NULL DEFAULT '',
+  timeout_ms        INTEGER NOT NULL DEFAULT 10000 CHECK (timeout_ms BETWEEN 100 AND 120000),
+  fail_mode         TEXT NOT NULL DEFAULT 'closed' CHECK (fail_mode IN ('open','closed')),
+  sha256            TEXT NOT NULL,
+  enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  UNIQUE(scope, repo_root, agent_name, name)
+);
+CREATE INDEX idx_hooks_event ON hooks(event, enabled);
+CREATE INDEX idx_hooks_repo ON hooks(repo_root, event);
+
+CREATE TABLE hook_trust (
+  hook_id        TEXT PRIMARY KEY REFERENCES hooks(id) ON DELETE CASCADE,
+  trusted_sha256 TEXT NOT NULL,
+  trusted_at     INTEGER NOT NULL
+);
+
+ALTER TABLE threads ADD COLUMN agent_profile TEXT NOT NULL DEFAULT '';
+ALTER TABLE threads ADD COLUMN isolation TEXT NOT NULL DEFAULT 'inherit';
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1173,6 +1251,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0017_workspace_context.sql` | Stage 3d | `workspace_context` (§2.20): multi-root workspace folders, files, and images with 1-by-1 `write_approved` |
 | `0018_recordings.sql` | Stage 4c | `recordings` (§2.21): terminal asciicast v2 and correlated agent session recordings |
 | `0019_ssh_targets.sql` | Stage 4d | `ssh_hosts`, `threads.execution_target`, `sessions.execution_target` (§2.22): direct SSH hosts and execution targets |
+| `0020_agents_and_hooks.sql` | DD-038/039 | `agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation` (§2.23): declarative multi-agent profiles and trust-pinned lifecycle hooks |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -1272,3 +1351,4 @@ earlier drafts named.
 | 1.31 | 2026-12-01 | delta `2026-12-mcp-trust-pin` (T-HRD-31): migration `0012_mcp_trust_digest` — §2.13 `mcp_servers.trusted_digest`, §5's 0012 row |
 | 1.32 | 2026-12-04 | SDD package `2026-12-loop-harness-evals` (H1–H4): migrations `0013_turns_traces`, `0014_evals`, and `0015_triggers` (§2.16–§2.18, §5) for durable local traces, planning/subagents, `agentevals` datasets/runs, and opt-in Loop 3 event triggers |
 | 1.33 | 2026-12-05 | SDD package `2026-12-f3-platform` (Phase F3a): migration `0016_background_jobs.sql` (§2.19, §5) for persistent worktree-isolated background agent jobs |
+| 1.34 | 2026-12-11 | Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-02`): migration `0020_agents_and_hooks.sql` (§2.23, §5) for `agent_profiles`, `hooks`, `hook_trust`, and `threads.agent_profile`/`isolation` |

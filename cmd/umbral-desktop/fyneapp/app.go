@@ -65,6 +65,8 @@ type Shell struct {
 	files          *FilesView
 	mcp            *MCPView
 	skills         *SkillsView
+	agents         *AgentsView
+	hooks          *HooksView
 	providers      *ProvidersView
 	traces         *TracesView
 	usage          *UsageView
@@ -76,6 +78,8 @@ type Shell struct {
 	filesTab       *container.TabItem
 	mcpTab         *container.TabItem
 	skillsTab      *container.TabItem
+	agentsTab      *container.TabItem
+	hooksTab       *container.TabItem
 	providersTab   *container.TabItem
 	usageTab       *container.TabItem
 	tracesTab      *container.TabItem
@@ -83,6 +87,7 @@ type Shell struct {
 	settingsTab    *container.TabItem
 	approvalsCount int
 	mcpCount       int
+	hooksHeldCount int
 	mainSplit      *container.Split
 	centerRight    *container.Split
 	sidebarBody    *fyne.Container
@@ -116,6 +121,40 @@ func (s *Shell) MCPView() *MCPView { return s.mcp }
 
 // SkillsView returns the mounted Skills side panel, or nil in standalone shell mode.
 func (s *Shell) SkillsView() *SkillsView { return s.skills }
+
+// AgentsView returns the mounted Agents & Subagents management panel (REQ-DSK-017).
+func (s *Shell) AgentsView() *AgentsView { return s.agents }
+
+// HooksView returns the mounted Declarative Lifecycle Hooks panel (REQ-DSK-017).
+func (s *Shell) HooksView() *HooksView { return s.hooks }
+
+// SelectAgentsTab switches the right-hand panel to the Agents tab and refreshes profiles.
+func (s *Shell) SelectAgentsTab() {
+	if s.sideTabs != nil && s.agentsTab != nil {
+		s.sideTabs.Select(s.agentsTab)
+	}
+	if s.agents != nil {
+		repo := ""
+		if s.workspace != nil {
+			repo = s.workspace.focusedCWD()
+		}
+		_ = s.agents.Refresh(repo)
+	}
+}
+
+// SelectHooksTab switches the right-hand panel to the Hooks tab and refreshes hooks.
+func (s *Shell) SelectHooksTab() {
+	if s.sideTabs != nil && s.hooksTab != nil {
+		s.sideTabs.Select(s.hooksTab)
+	}
+	if s.hooks != nil {
+		repo := ""
+		if s.workspace != nil {
+			repo = s.workspace.focusedCWD()
+		}
+		_ = s.hooks.Refresh(repo)
+	}
+}
 
 // ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
 func (s *Shell) ProvidersView() *ProvidersView { return s.providers }
@@ -186,12 +225,28 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 			},
 		},
 		PaletteItem{
-			ID: "action.compact", Category: "Agent", Title: "Compact Active Thread Context", Subtitle: cmdCompact, Shortcut: cmdCompact,
+			ID: "action.context", Category: catAgent, Title: "Inspect Context Usage", Subtitle: cmdContext, Shortcut: cmdContext,
+			Run: func() {
+				if s.threads != nil && s.threads.ActiveThreadID() != "" {
+					_, _ = s.threads.InspectActiveThreadContext(true)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.compact", Category: catAgent, Title: "Compact Active Thread Context", Subtitle: cmdCompact, Shortcut: cmdCompact,
 			Run: func() {
 				if s.threads != nil && s.threads.ActiveThreadID() != "" {
 					_, _ = s.threads.CompactActiveThread("")
 				}
 			},
+		},
+		PaletteItem{
+			ID: "action.agents", Category: catAgent, Title: "Manage Agent & Subagent Profiles", Subtitle: cmdAgents, Shortcut: cmdAgents,
+			Run: func() { s.SelectAgentsTab() },
+		},
+		PaletteItem{
+			ID: "action.hooks", Category: catAgent, Title: "Manage Declarative Lifecycle Hooks", Subtitle: cmdHooks, Shortcut: cmdHooks,
+			Run: func() { s.SelectHooksTab() },
 		},
 		PaletteItem{
 			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
@@ -465,6 +520,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	fv := NewFilesView(bridge, s.status)
 	mv := NewMCPView(bridge, s.status)
 	sv := NewSkillsView(bridge, s.status)
+	agv := NewAgentsView(bridge, s.status)
+	hkv := NewHooksView(bridge, s.status)
 	pv := NewProvidersView(bridge, s.status)
 	trv := NewTracesView(bridge, s.status)
 	uv := NewUsageView(bridge, s.status)
@@ -509,6 +566,10 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			mv.HandleServerState(params)
 		case "skill.changed":
 			_ = sv.Refresh()
+		case "agent.profile.changed":
+			_ = agv.Refresh(ws.focusedCWD())
+		case "hook.changed":
+			_ = hkv.Refresh(ws.focusedCWD())
 		case "workspace.context_changed":
 			tv.HandleWorkspaceContextChanged(params)
 		case "recording.state_changed":
@@ -522,6 +583,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	filesTab := container.NewTabItem(s.i18n.T("tab.files"), fv.Object())
 	mcpTab := container.NewTabItem(s.i18n.T("tab.mcp"), mv.Object())
 	skillsTab := container.NewTabItem(s.i18n.T("tab.skills"), sv.Object())
+	agentsTab := container.NewTabItem(s.i18n.T("tab.agents"), agv.Object())
+	hooksTab := container.NewTabItem(s.i18n.T("tab.hooks"), hkv.Object())
 	providersTab := container.NewTabItem(s.i18n.T("tab.providers"), pv.Object())
 	tracesTab := container.NewTabItem(s.i18n.T("tab.traces"), trv.Object())
 	blocksTab := container.NewTabItem(s.i18n.T("tab.blocks"), bv.Object())
@@ -550,12 +613,27 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		filesTab,
 		mcpTab,
 		skillsTab,
+		agentsTab,
+		hooksTab,
 		providersTab,
 		usageTab,
 		tracesTab,
 		blocksTab,
 		settingsTab,
 	)
+	agv.SetActiveThreadProvider(tv.ActiveThreadID)
+	hkv.SetOnHeldBadge(func(count int) {
+		s.hooksHeldCount = count
+		s.updateTabBadges()
+	})
+	tv.SetOnOpenAgents(func() { s.SelectAgentsTab() })
+	tv.SetOnOpenHooks(func() { s.SelectHooksTab() })
+	tv.SetOnJumpWorktree(func(_ string) {
+		if sideTabs != nil && worktreesTab != nil {
+			sideTabs.Select(worktreesTab)
+		}
+		_ = wv.Refresh(ws.FocusedWorkspaceID())
+	})
 	tv.SetOnApprovalsCount(func(count int) {
 		s.approvalsCount = count
 		s.updateTabBadges()
@@ -586,6 +664,10 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = mv.Refresh()
 		case skillsTab:
 			_ = sv.Refresh()
+		case agentsTab:
+			_ = agv.Refresh(ws.focusedCWD())
+		case hooksTab:
+			_ = hkv.Refresh(ws.focusedCWD())
 		case providersTab:
 			_ = pv.Refresh()
 		case usageTab:
@@ -658,6 +740,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.files = fv
 	s.mcp = mv
 	s.skills = sv
+	s.agents = agv
+	s.hooks = hkv
 	s.providers = pv
 	s.traces = trv
 	s.usage = uv
@@ -669,6 +753,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.filesTab = filesTab
 	s.mcpTab = mcpTab
 	s.skillsTab = skillsTab
+	s.agentsTab = agentsTab
+	s.hooksTab = hooksTab
 	s.providersTab = providersTab
 	s.usageTab = usageTab
 	s.tracesTab = tracesTab
@@ -786,6 +872,14 @@ func (s *Shell) updateTabBadges() {
 			s.mcpTab.Text = base
 		}
 	}
+	if s.hooksTab != nil {
+		base := s.i18n.T("tab.hooks")
+		if s.hooksHeldCount > 0 {
+			s.hooksTab.Text = fmt.Sprintf("%s (%d)", base, s.hooksHeldCount)
+		} else {
+			s.hooksTab.Text = base
+		}
+	}
 	if s.sideTabs != nil {
 		s.sideTabs.Refresh()
 	}
@@ -806,6 +900,12 @@ func (s *Shell) applyLabels() {
 	}
 	if s.skillsTab != nil {
 		s.skillsTab.Text = s.i18n.T("tab.skills")
+	}
+	if s.agentsTab != nil {
+		s.agentsTab.Text = s.i18n.T("tab.agents")
+	}
+	if s.hooksTab != nil {
+		s.hooksTab.Text = s.i18n.T("tab.hooks")
 	}
 	if s.providersTab != nil {
 		s.providersTab.Text = s.i18n.T("tab.providers")

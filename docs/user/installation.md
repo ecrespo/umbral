@@ -6,14 +6,14 @@ Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbra
 
 ### Operating systems and kernels
 
-| OS | Minimum version | Architecture | Kernel sandbox (`full-auto` & ACP) | Notes |
+| OS | Minimum version | Architectures | Kernel sandbox (`full-auto` & ACP) | Notes |
 |---|---|---|---|---|
-| **Debian** | Debian 12 (Bookworm) / 13 (Trixie) | `x86_64` (`amd64`) | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc ≥ 2.36` and `libffi8`. |
-| **Ubuntu** | Ubuntu 24.04 LTS / 26.04 LTS | `x86_64` (`amd64`) | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc ≥ 2.36` and `libffi8`. |
-| **Fedora** | Fedora 40+ | `x86_64` | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc` and `libffi`. |
-| **Other Linux** | Kernel ≥ 5.15 (≥ 6.2 for Landlock) | `x86_64` | Landlock (≥ 6.2) + seccomp | Universal formats: `.tar.gz`, Flatpak, Snap, AppImage. |
-| **macOS** | macOS 13+ (Ventura or newer) | `arm64` (Apple Silicon) | `sandbox-exec` (Seatbelt) | `libffi` embedded and verified by `umbrald`. |
-| **Windows** | Windows 11 | `x86_64` | Unconfined (disclosed; worktree-bounded) | Uses ConPTY, Job Objects, named pipes, and PowerShell 7 (`pwsh`). |
+| **Debian** | Debian 12 (Bookworm) / 13 (Trixie) | `amd64` (`x86_64`), `arm64` (`aarch64`) | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc ≥ 2.36` and `libffi8`. |
+| **Ubuntu** | Ubuntu 24.04 LTS / 26.04 LTS | `amd64` (`x86_64`), `arm64` (`aarch64`) | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc ≥ 2.36` and `libffi8`. |
+| **Fedora** | Fedora 40+ | `x86_64`, `aarch64` | Landlock (kernel ≥ 6.2) + seccomp | Requires `glibc` and `libffi`. |
+| **Other Linux** | Kernel ≥ 5.15 (≥ 6.2 for Landlock) | `x86_64`, `aarch64` | Landlock (≥ 6.2) + seccomp | Universal formats: `.tar.gz`, Flatpak, Snap, AppImage. |
+| **macOS** | macOS 13+ (Ventura or newer) | `arm64` (Apple Silicon), `amd64` (Intel) | `sandbox-exec` (Seatbelt) | `libffi` embedded and verified by `umbrald`. |
+| **Windows** | Windows 11 | `amd64` (`x86_64`), `arm64` | Unconfined (disclosed; worktree-bounded) | Uses ConPTY, Job Objects, named pipes, and PowerShell 7 (`pwsh`). |
 
 ### Runtime dependencies
 
@@ -30,21 +30,21 @@ Umbral ships three core binaries — `umbrald` (daemon), `umb` (CLI), and `umbra
 - **Local AI models (optional):**
   - Ollama, `llama.cpp` (`llama-server --jinja`), LM Studio, or embedded GGUF via `task deps:llama`. Recommended ≥ 16 GB RAM (or VRAM) for local 7B–20B coding models; Umbral itself holds ~38 MiB RSS at idle with 5 live panes.
 
-## Package matrix (release 0.1.0)
+## Package matrix (22 attested multi-arch release packages)
 
-On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbral`)** packages from **Desktop GUI (`umbral-desktop`)** packages so servers and terminal-only installs never pull GUI/OpenGL runtime libraries or desktop app bundles.
+On **Linux** and **macOS**, Umbral separates **headless CLI/TUI + daemon (`umbral`)** packages from **Desktop GUI (`umbral-desktop`)** packages so servers and terminal-only installs never pull GUI/OpenGL runtime libraries or desktop app bundles. Every format is built and verified natively across `amd64`/`x86_64` and `arm64`/`aarch64` (`REQ-PKG-017`).
 
-| Format | Target platform | Scope | Status | Requirement / Task |
+| Format | Target platforms & architectures | Scope | Status | Requirement / Task |
 |---|---|---|---|---|
-| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (Debian 12/13 & Ubuntu 24.04/26.04 smoke) | `REQ-PKG-001`, `002`, `009`, [`REQ-PKG-010`](../../specs/prd/umbral-mvp.md) (`T-PKG-09`) |
-| **Fedora `.rpm`** | Fedora 40+ (`x86_64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** (`fedora:latest` smoke) | [`REQ-PKG-011`](../../specs/prd/umbral-mvp.md) (`T-PKG-10`) |
-| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Built & verified** (`appstreamcli` + bundle check) | [`REQ-PKG-012`](../../specs/prd/umbral-mvp.md) (`T-PKG-11`) |
-| **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, classic) | Desktop + daemon/CLI/TUI | **Built & verified** (`snap pack` + squashfs check) | [`REQ-PKG-013`](../../specs/prd/umbral-mvp.md) (`T-PKG-12`) |
-| **AppImage `.AppImage`** | Portable Linux (`x86_64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Built & verified** (no-`libffi8` container smoke) | [`REQ-PKG-014`](../../specs/prd/umbral-mvp.md) (`T-PKG-13`) |
-| **Linux `.tar.gz`** | Generic Linux (`x86_64`) | Headless CLI/TUI + daemon | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **Windows `.exe` installer** | Windows 11 (`x86_64`, per-user setup) | Daemon + CLI/TUI + optional `umbral-desktop.exe` | **Built & verified** (`windows-latest` CI install/uninstall) | `REQ-PKG-005`, [`REQ-PKG-015`](../../specs/prd/umbral-mvp.md) (`T-PKG-14`) |
-| **macOS `.tar.gz`** | macOS 13+ (`arm64`) | Headless CLI/TUI + daemon + `launchd` | **Built** | `T-PKG-07`, `REQ-PKG-009` |
-| **macOS `.dmg` disk image** | macOS 13+ (`arm64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Built & verified** (`macos-latest` CI `hdiutil` + `plutil`) | `REQ-PKG-007`, [`REQ-PKG-016`](../../specs/prd/umbral-mvp.md) (`T-PKG-15`) |
+| **Debian & Ubuntu `.deb`** | Debian 12/13, Ubuntu 24.04/26.04 (`amd64`, `arm64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** | `REQ-PKG-001`, `002`, `009`, `010`, `017` (`T-PKG-09`, `T-PKG-16`) |
+| **Fedora `.rpm`** | Fedora 40+ (`x86_64`, `aarch64`) | Split: `umbral` (headless) + `umbral-desktop` (GUI) | **Built & verified** | `REQ-PKG-011`, `017` (`T-PKG-10`, `T-PKG-16`) |
+| **Flatpak `.flatpak`** | Any Linux distro with Flatpak (`x86_64`, `aarch64`) | Desktop bundle (`umbral-desktop` + daemon/CLI/TUI) | **Built & verified** | `REQ-PKG-012`, `017` (`T-PKG-11`, `T-PKG-16`) |
+| **Snap `.snap`** | Ubuntu & Snap-enabled Linux (`amd64`, `arm64`, classic) | Desktop + daemon/CLI/TUI | **Built & verified** | `REQ-PKG-013`, `017` (`T-PKG-12`, `T-PKG-16`) |
+| **AppImage `.AppImage`** | Portable Linux (`x86_64`, `aarch64`, bundles `libffi`) | Desktop + daemon/CLI/TUI | **Built & verified** | `REQ-PKG-014`, `017` (`T-PKG-13`, `T-PKG-16`) |
+| **Linux `.tar.gz`** | Generic Linux (`amd64`, `arm64`) | Headless CLI/TUI + daemon | **Built & verified** | `T-PKG-07`, `T-PKG-16`, `REQ-PKG-009` |
+| **Windows `.exe` installer** | Windows 11 (`amd64`, `arm64`, per-user setup) | Daemon + CLI/TUI + `umbral-desktop.exe` | **Built & verified** | `REQ-PKG-005`, `015`, `017` (`T-PKG-14`, `T-PKG-18`) |
+| **macOS `.tar.gz`** | macOS 13+ (`arm64`, `amd64`) | Headless CLI/TUI + daemon + `launchd` | **Built & verified** | `T-PKG-07`, `T-PKG-17`, `REQ-PKG-009` |
+| **macOS `.dmg` disk image** | macOS 13+ (`arm64`, `amd64`) | Desktop `Umbral.app` (with embedded CLI/daemon) | **Built & verified** | `REQ-PKG-007`, `016`, `017` (`T-PKG-15`, `T-PKG-17`) |
 
 See the ratified packaging specification in [`changes/_archive/2026-12-distribution-packages/delta-spec.md`](../../changes/_archive/2026-12-distribution-packages/delta-spec.md) and [`specs/tasks/umbral-hardening-tasks.md`](../../specs/tasks/umbral-hardening-tasks.md).
 
@@ -247,7 +247,12 @@ Without `task`, run `./scripts/build_libghostty.sh`, export `PKG_CONFIG_PATH="$H
 `cmd/umbral-desktop` is a separate Go module using pure-Go Fyne v2 (`OpenGL`/X11/Wayland, zero WebKitGTK) so its GUI cgo dependencies stay isolated from the core binaries. Build it into `bin/umbral-desktop`:
 
 ```bash
+# Containerized Debian 12 OpenGL build (portable glibc >= 2.36)
 task desktop
+
+# Or native Wayland build on Linux without Docker:
+cd cmd/umbral-desktop
+PKG_CONFIG_PATH="$HOME/.local/ghostty-vt/share/pkgconfig" go build -tags wayland -o ../../bin/umbral-desktop .
 ```
 
 ### Optional: Embedded llama.cpp libraries

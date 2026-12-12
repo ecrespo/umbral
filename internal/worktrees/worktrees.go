@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
+	hooksports "github.com/ecrespo/umbral/internal/hooks/ports"
 	"github.com/ecrespo/umbral/internal/worktrees/domain"
 	"github.com/ecrespo/umbral/internal/worktrees/ports"
 )
@@ -31,6 +33,8 @@ type Options struct {
 	CommitTimeout time.Duration // DefaultCommitTimeout when zero
 	NewID         func() string // a wtr_ ULID
 	Now           func() time.Time
+	// Hooks optionally dispatches WorktreeCreate and WorktreeRemove lifecycle hooks (REQ-WT-009, REQ-HOK-001).
+	Hooks hooksports.Dispatcher
 }
 
 // Service is the engine, and the module's inbound port.
@@ -127,6 +131,24 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (domain.Worktre
 		// git can fail part way — a post-checkout hook runs after the checkout — and leave the
 		// directory and the branch, which would refuse every retry. The path did not exist above.
 		return domain.Worktree{}, errors.Join(err, s.o.Git.RemoveWorktree(context.WithoutCancel(ctx), w.RepoRoot, w.Path, w.Branch))
+	}
+	// Safely materialize `.worktreeinclude` regular files into the new worktree (REQ-WT-010).
+	// Warnings/skipped entries are non-fatal by contract; unsafe entries are never copied.
+	_, _, _ = ApplyWorktreeInclude(w.RepoRoot, w.Path)
+	if s.o.Hooks != nil {
+		hRes, hErr := s.o.Hooks.Dispatch(ctx, hooksdomain.EventWorktreeCreate, w.RepoRoot, w.Branch, hooksdomain.Payload{
+			ThreadID:     w.ThreadID,
+			Cwd:          w.RepoRoot,
+			WorktreePath: w.Path,
+		})
+		if hErr == nil && hRes.Blocked {
+			reason := hRes.Reason
+			if reason == "" {
+				reason = "blocked by WorktreeCreate hook"
+			}
+			_ = s.o.Git.RemoveWorktree(context.WithoutCancel(ctx), w.RepoRoot, w.Path, w.Branch)
+			return domain.Worktree{}, fmt.Errorf("worktrees: %s", reason)
+		}
 	}
 	if err := s.o.Store.Insert(ctx, w); err != nil {
 		// No row may be missing for a worktree on disk: undo the git side.
@@ -322,6 +344,13 @@ func (s *Service) Discard(ctx context.Context, id string, confirm bool) error {
 	w, err := s.active(ctx, id)
 	if err != nil {
 		return err
+	}
+	if s.o.Hooks != nil {
+		_, _ = s.o.Hooks.Dispatch(ctx, hooksdomain.EventWorktreeRemove, w.RepoRoot, w.Branch, hooksdomain.Payload{
+			ThreadID:     w.ThreadID,
+			Cwd:          w.RepoRoot,
+			WorktreePath: w.Path,
+		})
 	}
 	if err := s.o.Git.RemoveWorktree(ctx, w.RepoRoot, w.Path, w.Branch); err != nil {
 		return err

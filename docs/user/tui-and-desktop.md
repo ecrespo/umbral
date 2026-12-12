@@ -1,104 +1,132 @@
-# TUI and Desktop Clients
+# Umbral Code & Umbral Desktop Guide
 
-Umbral ships two interactive clients over the same `umbrald` daemon:
-- **`umbral-code`**: a fast terminal client built with Bubble Tea v2 and `libghostty-vt`.
-- **`umbral-desktop`**: a native pure-Go Fyne v2 window (OpenGL/X11/Wayland on Linux, Cocoa on macOS, Win32 on Windows — zero WebView/WebKitGTK/WebView2) with Umbral's dark theme by default, per-hunk diff review, a file tree editor, and MCP digest-pinned trust.
+Umbral ships two first-class interactive clients over the same `umbrald` daemon:
+- **`umbral-code`** (**Umbral Code**): a fast terminal client built with Bubble Tea v2 and `libghostty-vt`, designed for keyboard-first coding directly inside any terminal emulator.
+- **`umbral-desktop`** (**Umbral Desktop**): a native pure-Go Fyne v2 window (OpenGL/X11/Wayland on Linux, Cocoa on macOS, Win32 on Windows — zero WebView/WebKitGTK/WebView2) with Umbral's dark theme, drag-and-drop context, visual `/context` inspection, per-hunk worktree review, and full CRUD panels for Agents, Hooks, MCPs, Skills, Providers, Traces, and Usage.
 
-Both clients stay thin: `umbrald` owns all PTYs, blocks, workspaces, and agent threads. Closing either client leaves your sessions running, and both automatically reconnect across a live daemon handoff (`umbrald --takeover`).
+Both clients stay thin: `umbrald` owns all PTYs, command blocks, workspaces, agent threads, hooks, and worktrees. Closing either client leaves your sessions alive, and both reconnect seamlessly across a live daemon handoff (`umbrald --takeover`).
 
 ---
 
-## `umbral-code`
+## 1. Umbral Code (`umbral-code`)
 
-Start the TUI:
+Launch Umbral Code:
 
 ```bash
-umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--version]
+umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--resume] [--version]
 ```
 
-### Terminal mode shortcuts
+### Global & Shell Mode Shortcuts
 
-All control chords below are handled by `umbral-code`; every other keystroke goes straight to the focused shell.
-
-| Shortcut | Action |
-|---|---|
-| `ctrl+t` | Open a new tab |
-| `ctrl+n` | Switch to the next tab |
-| `ctrl+s` | Split the current pane |
-| `ctrl+o` | Focus the next pane |
-| `ctrl+b` | Toggle the block list sidebar |
-| `ctrl+p` | Jump to the previous command block |
-| `ctrl+g` | Jump to the next command block |
-| `alt+a` | Attach the selected block to the agent panel (when block list is open) |
-| `alt+s` | Accept an Active AI suggestion on a failed command (when shown) |
-| `ctrl+space` | Toggle the agent panel (switch between terminal and agent mode) |
-| `ctrl+alt+<key>` | Run an installed plugin's key binding (types its command at the shell prompt) |
-| `ctrl+q` | Quit `umbral-code` (sessions remain alive in `umbrald`) |
-
-### Agent panel shortcuts
-
-When the agent panel is open (`ctrl+space`):
+All chords below are claimed by `umbral-code`; every other keystroke goes straight to the focused PTY shell:
 
 | Shortcut | Action |
 |---|---|
-| `up` / `down` | Select a thread in the focused workspace |
-| `enter` | Send the typed prompt to the selected thread (or create one if none exists) |
-| `ctrl+c` | Cancel the running turn (or clear the current input if idle) |
-| `ctrl+]` | **Take over** the selected thread's terminal; press `ctrl+]` again to hand it back |
-| `ctrl+w` | Inspect the next **held (untrusted)** MCP server's tools and digest |
-| `ctrl+v` | Trust the MCP server whose full tool list is currently displayed (pinned to its digest) |
-| `esc` | Close MCP tool view, clear input, or close the agent panel |
+| `f2` / `ctrl+space` / `ctrl+@` | Toggle focus between **Shell** mode and **Agent** panel |
+| `ctrl+t` / `ctrl+n` | Open a new tab / cycle to the next tab |
+| `ctrl+s` / `ctrl+o` | Split the current pane / focus the next pane |
+| `ctrl+b` | Toggle the OSC 133 command block list sidebar |
+| `ctrl+p` / `ctrl+g` | Jump to previous / next command block (`ctrl+shift+up` / `ctrl+shift+down` also supported) |
+| `alt+f` / `alt+a` | Attach the last failed (or selected) `@block:<id>` directly into the agent composer |
+| `alt+s` | Accept an Active AI one-line fix suggestion on a failed command (when shown) |
+| `alt+k` / `f1` | Open the fuzzy **Command Palette** (actions, tabs, panes, threads, skills, slash commands) |
+| `alt+w` | Open the **Activity Switcher** (threads & panes sorted `blocked → working → done`) |
+| `alt+c` | Open the visual **Context Usage Inspector** (`/context`) |
+| `alt+g` | Open the **Agents & Subagents Manager** (`/agents`) |
+| `alt+m` | Open the **Provider & Model Picker** |
+| `alt+p` | Open the **Providers & Auth Manager** (OS keyring API keys, OAuth login, live test) |
+| `alt+e` | Open the **MCPs & Skills Manager** |
+| `alt+t` | Open the **Trace Inspector** |
+| `alt+u` | Open the **Token Usage & Cost** overlay |
+| `alt+h` | Open the **Execution Target** selector (`This Computer` vs `SSH Host`) |
+| `alt+r` | Toggle **Session Recording** (`REC`) |
+| `alt+i` | Open the **About Umbral Code** overlay |
+| `ctrl+alt+<key>` | Run an installed declarative plugin key binding |
+| `ctrl+q` | Quit `umbral-code` (sessions stay alive in `umbrald`) |
 
-### Approval shortcuts (in agent mode)
+### Agent Panel Shortcuts & Slash Commands
 
-Approvals are intentionally bound to control chords — never bare letters — so typing a message cannot accidentally approve a write or persist a rule when an approval arrives:
+When focused in the agent panel (`f2` / `ctrl+space`):
+
+| Input / Shortcut | Action |
+|---|---|
+| `enter` | Send prompt (creates a thread on first message) |
+| `up` / `down` | Navigate prompt history (or threads when history is empty; `alt+up` / `alt+down` always switch threads) |
+| `ctrl+a` | Open **+ Add Context** overlay (attach Folders, Files, Images, Blocks) |
+| `tab` (on empty prompt) | Cycle through enabled primary agent profiles (`REQ-TUI-013`) |
+| `ctrl+c` | Cancel running turn (or clear input when idle) |
+| `ctrl+]` | **Take over** the thread's live PTY (`taken_over`); press `ctrl+]` again to hand back |
+| `ctrl+w` / `ctrl+v` | Inspect next held MCP server's full tool listing & digest / pin trust to that exact digest |
+| `/agents` | Open **Agents & Subagents Manager** (CRUD, provider/model/fallback/`local_only`/worktree, foreign import) |
+| `/agent <name>` | Switch active thread's agent profile to `<name>` |
+| `@agent:<name> <goal>` | Delegate a task directly to subagent profile `<name>` |
+| `/hooks` | Open **Declarative Lifecycle Hooks Manager** (SHA-256 trust confirmation `t`→`y`, dry-run test `x`, CRUD) |
+| `/context` | Open visual **Context Usage** dot grid, category breakdown, loaded files, and delegated subagents (`c` compacts, `r` refreshes) |
+| `/compact [focus]` | Proactively compact thread history into a persisted summary checkpoint |
+| `/skill <name> [task]` | Direct the turn to load and apply a skill via `skill_load` |
+| `/activity` / `/palette` / `/target` / `/record` / `/about` | Open corresponding overlays directly from the composer |
+
+### Approval Chords (Never Bare Letters)
+
+Approvals use control chords so typing text can never accidentally approve a tool call:
 
 | Shortcut | Decision | Scope |
 |---|---|---|
-| `ctrl+e` | Toggle the unified diff preview | — |
+| `ctrl+e` | Toggle unified diff preview | — |
 | `ctrl+y` | Approve | `once` |
-| `ctrl+r` | Approve | `thread` (remembered for this thread) |
+| `ctrl+r` | Approve | `thread` |
 | `ctrl+l` | Approve | `always` (persisted rule) |
 | `ctrl+x` | Deny | `once` |
 
-### Thread terminal take-over (`ctrl+]`)
+### Native OSC 7501 & OSC 9;4 Signals
 
-When a thread is running an interactive command (or paused on one), pressing `ctrl+]` in the agent panel hands the thread's PTY to you and locks the agent out (`taken_over`). Every key — including `ctrl+c` — goes directly to that terminal until you press `ctrl+]` again to hand control back. If the shell is back at its prompt on hand-back, any unentered text left on the line is cleared before the agent resumes.
-
-### Extensions & MCP trust in the TUI
-
-The agent panel shows configured MCP servers (`mcp:`) and installed skills (`skills:`). An untrusted MCP server is marked with its held tools. Press `ctrl+w` to inspect every tool's name, description, and input schema together with its `sha256:` digest, then press `ctrl+v` to pin trust to that exact digest. If the listing is too tall to fit the panel without truncation, `ctrl+v` is disabled and the panel instructs you to use `umb mcp trust NAME` instead.
-
-### Active AI suggestions
-
-When `[active_ai] enabled = true` in `config.toml`, a failed shell command produces a one-line fix suggestion from the first **local** model in `[classes] fast` (never sent to a remote provider). Press `alt+s` to insert the suggestion at the prompt.
+`umbral-code` decodes native terminal progress (`OSC 9;4`) and structured agent status (`OSC 7501`) emitted by running tools, rendering live tab badges (such as spinner/progress %, `blocked`, or `done`) without needing external scripts.
 
 ---
 
-## `umbral-desktop` (Fyne v2)
+## 2. Umbral Desktop (`umbral-desktop`, Pure-Go Fyne v2)
 
-Launch the desktop window:
+Launch Umbral Desktop:
 
 ```bash
-bin/umbral-desktop
+umbral-desktop
 ```
 
-The window layout has three regions:
-1. **Left sidebar — Workspace tree:** browse, create, focus, and switch workspaces, tabs, and split panes.
-2. **Center — Live terminals:** libghostty-rendered panes with click-to-focus, resize sync, and live handoff reconnection.
-3. **Right sidebar — Tabs:**
-   - **Threads:** lists threads in the focused workspace with attention state (`idle`, `working`, `blocked`, `done`), `queued` badge, worktree ID, pending approval count, and confinement/egress disclosures (`confined`, `unconfined`, `unobserved`). Supports creating threads, sending prompts, and cancelling turns.
-   - **Approvals:** shows pending tool approvals with per-hunk checkboxes (`hunks_selectable`) so you can approve all hunks or only the checked hunks (`once`).
-   - **Worktrees:** lists worktrees for the focused workspace. Clicking **Diff** shows every file and hunk with checkboxes:
-     - Uncheck unwanted hunks and click **Reject unchecked** (`worktree.reject_hunks`) to revert them in the worktree before merging.
-     - If the diff adds or modifies any file under the repository's `core.hooksPath` or named by `core.fsmonitor`, a red warning banner appears above the diff, each offending file header is marked, and the **Merge** confirmation dialog repeats the warned paths.
-     - **Merge** lands the exact reviewed revision as a single squash commit.
-   - **Files:** browse the active worktree's file tree (changed files highlighted), view files, and edit text files up to 1 MiB with optimistic SHA-256 locking (`worktree.write_file`).
-   - **Blocks:** inspect recent command blocks for the focused pane.
-   - **MCP:** badge displays the count of untrusted servers with held tools. Click **Show tools** to inspect sanitized tool names, descriptions, schemas, and the pinned `sha256:` digest, then click **Trust these tools** to trust that exact digest.
+### Window Architecture
 
-### Security properties of the desktop bridge
+1. **Top status bar:** Umbral logo (click for localized About dialog + Copy Diagnostics), sidebar collapse toggle (`«`/`»`), live status/error banner, **`● REC`** & **Recordings** manager, and version readout.
+2. **Left rail (`Workspaces | Activity` toggle):**
+   - **Workspaces mode:** browse, create, rename, focus, and switch workspaces, tabs, and split panes.
+   - **Activity mode (`REQ-DSK-015`):** urgency-sorted triage ranking all active threads and panes **`blocked → working → done`** with 1-click focus that preserves unsent chat drafts.
+3. **Center pane area:**
+   - Native `libghostty-vt` terminals with split panes, scrollback search bar (`Ctrl+Shift+F`), OSC 133 jump-to-prompt (`Ctrl+Shift+↑`/`↓`) with 1-click **Send to Agent**, and active listening TCP port badges (click to open a localhost-only SSH forward).
+4. **Right sidebar tabs:**
+   - **Threads:** workspace-scoped threads with inline approval cards (hunk-selectable diffs), live `Threads (⚠ N)` badge for approvals on any thread, Provider/Model/Mode selectors, **`Context`** button (visual dot-grid `/context` modal with subagent worktree jump links), **`+ Add Context`** (Files, Folders with 1-by-1 `[RO]`/`[RW]` chips, Images, `@ Mentions`, `/ Actions`), **`This Computer` / `SSH Host`** target selector, persisted per-thread unsent drafts, and `/agents`, `/hooks`, `/agent <name>`, `@agent:<name>`, `/context`, `/compact` slash commands.
+   - **Worktrees:** per-file, per-hunk diff viewer with checkboxes (`Reject unchecked`), red landing warnings when a diff touches `core.hooksPath` or `core.fsmonitor`, and confirmed **Merge** (squash commit) or **Discard**.
+   - **Files:** browse the active worktree/workspace tree (changed files highlighted) and edit text files up to 1 MiB with optimistic SHA-256 locking.
+   - **MCP:** displays a badge count for held servers; click **Show tools** to inspect sanitized tool names, schemas, and `sha256:` digest before clicking **Trust these tools**.
+   - **Skills:** inspect, install, toggle enabled/disabled, and remove `SKILL.md` skills.
+   - **Agents (`REQ-DSK-017`):** full CRUD over declarative agent & subagent profiles (`+ New Agent` with Provider/Model, Fallback Chain, `local_only`, `isolation: inherit|worktree`, Runtime `native|acp`, Allowed Tools, System Prompt; foreign import bar for `.claude`/`.gemini`/`.opencode`; `Activate` on thread, `Enable/Disable`, `Delete`).
+   - **Hooks (`REQ-DSK-017`):** displays a held-count badge (e.g. `Hooks (1)`) when repository hooks await review; renders SHA-256 trust approval cards (`Trust SHA-256`), inline **`Dry-Run Test`** with redacted decision/output, and `+ New Hook` CRUD (`command`, `prompt` with custom model/`local_only`, `wasm`).
+   - **Providers:** manage OS keyring API keys (masked input), OAuth PKCE/Device Code login flows, live connectivity tests, and `config.reload`.
+   - **Usage:** token and USD cost breakdowns by period (`today`, `7d`, `30d`, `all`), provider, and model.
+   - **Traces & Evals:** inspect redacted local agent trajectories, annotate spans, build eval cases, and compare runs.
+   - **Blocks:** inspect recent OSC 133 command blocks for the focused pane and send any block to the agent.
+   - **Settings:** theme preset & custom accent, language (`English`/`Español`), and strictly local Git config snapshots/rollback.
 
-- `internal/desktop.Bridge` exposes only an explicit allowlist of protocol methods (`desktop.Methods`); configuration, rule keys, skills, and adding/removing MCP servers remain CLI-only (`umb`).
-- Trusting an MCP server goes through dedicated `McpTools` / `TrustMcp` bridge methods that verify the digest drawn on screen matches the last listing handed to `MCPView` and disarm immediately on `CONFLICT` or error.
-- All untrusted daemon and PTY metadata (block commands, tool names/descriptions/schemas, notifications) is sanitized (`SanitizeLine` / `SanitizeMultiline`, stripping control and Unicode bidi format runes) and rendered as native Fyne widgets with zero HTML/JavaScript execution surface.
+### Desktop Keyboard Shortcuts & Drag & Drop
+
+| Control / Shortcut | Action |
+|---|---|
+| `Ctrl+B` (`Cmd+B` on macOS) | Collapse / expand left workspace rail |
+| `Ctrl+K` or `Ctrl+Shift+P` | Open fuzzy **Command Palette** (workspaces, tabs, panes, threads, `/agents`, `/hooks`, `/context`, `/compact`) |
+| `Ctrl+Shift+F` | Open terminal scrollback & command block search bar |
+| `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks |
+| `Ctrl+Shift+I` | Open read-only **Terminal & Protocol Inspector** (VT frame, OSC 7501/9;4, ports, SSH forwards) |
+| `Ctrl+Enter` (`Cmd+Enter`) | Send message from chat composer (plain `Enter` inserts a newline) |
+| Drag & Drop local files/folders/images | Drop onto chat composer to attach context chips (folders prompt for `[RO]`/`[RW]`), or onto a local terminal pane for shell-escaped paths |
+
+### Security Properties of the Desktop Bridge
+
+- `internal/desktop.Bridge` exposes only an explicit allowlist of protocol methods; every mutating or trust-pinning action requires explicit user interaction.
+- All untrusted daemon and PTY metadata is sanitized (`SanitizeLine` / `SanitizeMultiline`, stripping ANSI control and Unicode bidi runes) and rendered as native Fyne widgets with zero HTML/JavaScript execution surface.
