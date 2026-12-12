@@ -157,9 +157,10 @@ type ThreadsView struct {
 	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
 	chatFollowBottom bool
 
-	// Navigation callbacks for `/agents`, `/hooks`, and subagent worktree inspection (REQ-DSK-017).
+	// Navigation callbacks for `/agents`, `/hooks`, `/index`, and subagent worktree inspection (REQ-DSK-017, REQ-IDX-006).
 	onOpenAgents   func()
 	onOpenHooks    func()
+	onOpenIndex    func()
 	onJumpWorktree func(worktreeID string)
 
 	root         *fyne.Container
@@ -347,6 +348,13 @@ func (v *ThreadsView) SetOnOpenAgents(fn func()) {
 func (v *ThreadsView) SetOnOpenHooks(fn func()) {
 	v.mu.Lock()
 	v.onOpenHooks = fn
+	v.mu.Unlock()
+}
+
+// SetOnOpenIndex registers a callback invoked when the user runs `/index` in chat (REQ-IDX-006).
+func (v *ThreadsView) SetOnOpenIndex(fn func()) {
+	v.mu.Lock()
+	v.onOpenIndex = fn
 	v.mu.Unlock()
 }
 
@@ -1049,6 +1057,15 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if text == cmdHooks {
 		v.mu.RLock()
 		cb := v.onOpenHooks
+		v.mu.RUnlock()
+		if cb != nil {
+			cb()
+		}
+		return nil
+	}
+	if text == cmdIndex {
+		v.mu.RLock()
+		cb := v.onOpenIndex
 		v.mu.RUnlock()
 		if cb != nil {
 			cb()

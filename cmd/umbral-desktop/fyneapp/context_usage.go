@@ -84,6 +84,13 @@ func (v *ThreadsView) showContextUsageModal(win fyne.Window, threadID string, in
 			},
 			jumpCb,
 		)
+		if roots, iErr := v.bridge.IndexStatus(""); iErr == nil && len(roots) > 0 {
+			r := roots[0]
+			idxLbl := widget.NewLabel(fmt.Sprintf("Semantic Index (/index): %s · %s · %d files · %d chunks (%s)",
+				SanitizeLine(r.State, 16), SanitizeLine(r.Mode, 16), r.FileCount, r.ChunkCount, SanitizeLine(r.RootPath, 80)))
+			idxLbl.Wrapping = fyne.TextWrapWord
+			body = container.NewBorder(nil, container.NewPadded(idxLbl), nil, nil, body)
+		}
 		holder.Objects = []fyne.CanvasObject{body}
 		holder.Refresh()
 	}

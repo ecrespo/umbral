@@ -95,6 +95,7 @@ type Shell struct {
 	leftRail       *LeftRailView
 	palette        *CommandPalette
 	termSearch     *TerminalSearchBar
+	indexView      *IndexView
 	root           fyne.CanvasObject
 }
 
@@ -154,6 +155,19 @@ func (s *Shell) SelectHooksTab() {
 		}
 		_ = s.hooks.Refresh(repo)
 	}
+}
+
+// OpenIndexModal opens the Local Semantic Code Index modal seeded with the focused workspace directory (REQ-IDX-006).
+func (s *Shell) OpenIndexModal() {
+	if s.indexView == nil {
+		return
+	}
+	if s.workspace != nil {
+		if cwd := s.workspace.focusedCWD(); cwd != "" {
+			s.indexView.SetRootPath(cwd)
+		}
+	}
+	s.indexView.ShowModal(s.window)
 }
 
 // ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
@@ -247,6 +261,10 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 		PaletteItem{
 			ID: "action.hooks", Category: catAgent, Title: "Manage Declarative Lifecycle Hooks", Subtitle: cmdHooks, Shortcut: cmdHooks,
 			Run: func() { s.SelectHooksTab() },
+		},
+		PaletteItem{
+			ID: "action.index", Category: catAgent, Title: "Local Semantic Code Index (Build / Search / Clear)", Subtitle: cmdIndex, Shortcut: cmdIndex,
+			Run: func() { s.OpenIndexModal() },
 		},
 		PaletteItem{
 			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
@@ -628,6 +646,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	})
 	tv.SetOnOpenAgents(func() { s.SelectAgentsTab() })
 	tv.SetOnOpenHooks(func() { s.SelectHooksTab() })
+	s.indexView = NewIndexView(bridge, s.status)
+	tv.SetOnOpenIndex(func() { s.OpenIndexModal() })
 	tv.SetOnJumpWorktree(func(_ string) {
 		if sideTabs != nil && worktreesTab != nil {
 			sideTabs.Select(worktreesTab)

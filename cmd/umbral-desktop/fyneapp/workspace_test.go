@@ -70,6 +70,8 @@ type fakeBridge struct {
 	detached          []string
 	inputs            []string
 	resizes           []string
+	indexRoots        []desktop.IndexRootStatusView
+	lastIndexQuery    string
 }
 
 func newFakeBridge() *fakeBridge {
@@ -433,6 +435,64 @@ func (f *fakeBridge) HookDelete(id string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+func (f *fakeBridge) IndexStatus(_ string) ([]desktop.IndexRootStatusView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]desktop.IndexRootStatusView, len(f.indexRoots))
+	copy(out, f.indexRoots)
+	return out, nil
+}
+
+func (f *fakeBridge) IndexBuild(rootPath string, _ bool) (desktop.IndexBuildStatsView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := desktop.IndexRootStatusView{
+		ID:         "idx_01",
+		RootPath:   rootPath,
+		State:      "ready",
+		Mode:       "hybrid",
+		EmbedModel: "ollama/nomic-embed-text",
+		FileCount:  4,
+		ChunkCount: 16,
+	}
+	f.indexRoots = []desktop.IndexRootStatusView{r}
+	return desktop.IndexBuildStatsView{
+		Root:          r,
+		FilesAdded:    4,
+		ChunksIndexed: 16,
+		DurationMs:    32,
+	}, nil
+}
+
+func (f *fakeBridge) IndexSearch(_, query string, _ int) (desktop.IndexSearchResultView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastIndexQuery = query
+	return desktop.IndexSearchResultView{
+		Mode:       "hybrid",
+		EmbedModel: "ollama/nomic-embed-text",
+		Hits: []desktop.IndexSearchHitView{
+			{
+				Path:      "internal/trust.go",
+				Symbol:    "VerifyPin",
+				Kind:      "func",
+				StartLine: 10,
+				EndLine:   20,
+				Score:     0.0328,
+				Snippet:   "func VerifyPin() {}",
+			},
+		},
+	}, nil
+}
+
+func (f *fakeBridge) IndexClear(_ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	had := len(f.indexRoots) > 0
+	f.indexRoots = nil
+	return had, nil
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {

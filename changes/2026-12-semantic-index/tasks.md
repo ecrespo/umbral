@@ -64,7 +64,7 @@
 - **Depends on:** T-IDX-05
 - **Done:** `TestUmbralCodeIndexOverlayAndSearch_REQ_IDX_006` passes under `-race`.
 
-### [ ] T-IDX-08 · Umbral Desktop (`Index` modal/view, Bridge methods & `/context` readout)
+### [x] 2026-12-12 T-IDX-08 · Umbral Desktop (`Index` modal/view, Bridge methods & `/context` readout)
 - **What:** Add `IndexStatus`, `IndexBuild`, `IndexSearch`, `IndexClear` to `internal/desktop/semindex.go` and `cmd/umbral-desktop/fyneapp/bridge_iface.go`, build Fyne `IndexView` modal wired to Command Palette & `/index` chat command, and display index status in Desktop's `/context` modal.
 - **REQ:** REQ-IDX-006
 - **Files:** `internal/desktop/semindex.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,index_view.go,app.go,threads.go,context_usage.go,workspace_test.go,index_view_test.go}`
