@@ -32,7 +32,7 @@
 
 ## Phase 2 — Umbral Desktop Full Settings UI & 5-Step Onboarding Modal
 
-### [ ] T-CFG-07 · Desktop Bridge typed Settings & Onboarding methods
+### [x] 2026-12-12 T-CFG-07 · Desktop Bridge typed Settings & Onboarding methods
 - **What:** Add `FullSettingsView`, `ModelsConfigView`, `OnboardingStatusView`, and `SettingsGet`/`SettingsUpdate`/`OnboardingComplete` to `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, and `workspace_test.go` (`fakeBridge`).
 - **REQ:** REQ-CFG-005, REQ-CFG-006
 - **Files:** `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
