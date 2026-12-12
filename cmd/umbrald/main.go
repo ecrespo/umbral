@@ -817,6 +817,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Status:           withMCP(withProviders(statusFromStore(db), providers), mcpClient),
 		Sandbox:          sandboxStatus(sandbox),
 		Configuration:    providers,
+		Settings:         newDaemonSettingsService(settingsPath, modelsPath, providers, authSvc, configVer, logger),
 		Auth:             newAuthBridge(providers, authSvc, models),
 		Traces:           traceService,
 		Evals:            evalService,

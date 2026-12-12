@@ -86,6 +86,15 @@ type Settings struct {
 	Desktop DesktopPrefs
 	// Index is `[index]`: local-first hybrid semantic code index settings (DD-040, REQ-IDX-001..005).
 	Index SemanticIndex
+	// Onboarding is `[onboarding]`: shared first-run wizard state across Desktop and Code (DD-041).
+	Onboarding OnboardingPrefs
+}
+
+// OnboardingPrefs holds `[onboarding]` completion metadata shared across thin clients (DD-041).
+type OnboardingPrefs struct {
+	Completed   bool
+	Version     int
+	CompletedAt string
 }
 
 // SemanticIndex configures `[index]` in config.toml (DD-040, Q-F2-07).
@@ -263,7 +272,19 @@ func SettingsPath() (string, error) {
 //
 // An unknown key is a warning, so a file written for a later version still starts this one.
 func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
-	settings := Settings{
+	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return DefaultSettings(), nil
+	}
+	if err != nil {
+		return DefaultSettings(), fmt.Errorf("config: read %s: %w", path, err)
+	}
+	return parseSettingsBytes(logger, path, raw)
+}
+
+// DefaultSettings returns Umbral's baseline daemon configuration when `config.toml` is absent.
+func DefaultSettings() Settings {
+	return Settings{
 		MaxMessageBytes: DefaultMaxMessageBytes, Retention: DefaultRetention(), NotificationsEnabled: true,
 		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
 		MaxConcurrentTurns: DefaultMaxConcurrentTurns, ACP: DefaultACP(),
@@ -272,16 +293,13 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		Desktop:  DefaultDesktopPrefs(),
 		Index:    DefaultSemanticIndex(),
 	}
+}
 
-	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
-	if errors.Is(err, os.ErrNotExist) {
-		return settings, nil
-	}
-	if err != nil {
-		return settings, fmt.Errorf("config: read %s: %w", path, err)
-	}
+func parseSettingsBytes(logger *slog.Logger, path string, raw []byte) (Settings, error) {
+	settings := DefaultSettings()
 
 	rest, acpText := splitACP(string(raw))
+	var err error
 	if settings.ACP, settings.Sandbox, err = parseACP(acpText); err != nil {
 		return Settings{}, fmt.Errorf("%w: %s: %w", ErrSettingsInvalid, path, err)
 	}
@@ -523,6 +541,22 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, key, value)
 			}
 			settings.Desktop.SidebarCollapsed = on
+		case "onboarding.completed":
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: onboarding.completed is %q, want true or false",
+					ErrSettingsInvalid, path, value)
+			}
+			settings.Onboarding.Completed = on
+		case "onboarding.version":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 || n > 1000 {
+				return Settings{}, fmt.Errorf("%w: %s: onboarding.version is %q, want 0..1000",
+					ErrSettingsInvalid, path, value)
+			}
+			settings.Onboarding.Version = n
+		case "onboarding.completed_at":
+			settings.Onboarding.CompletedAt = value
 		default:
 			if logger != nil {
 				logger.Warn("unknown setting ignored",

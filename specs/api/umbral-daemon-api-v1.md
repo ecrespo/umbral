@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.81 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.82 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.compact`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file`, `index.*` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `config.settings.get`, `config.settings.update`, `config.onboarding.complete`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.compact`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file`, `index.*` |
 
 ### An agent's terminal
 
@@ -161,7 +161,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 `skill.install`, `skill.set_enabled`, `skill.remove`, `mcp.server.add`, `mcp.server.remove`,
 `mcp.server.trust`, `plugin.install`, `plugin.remove`, `plugin.run`, `remote.add`, `remote.remove`,
 `rules.key.add`, `rules.key.remove`, `rules.key.rotate`, `rules.rollback`, `rules.reset`,
-`config.reload`, `config.rollback`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
+`config.reload`, `config.rollback`, `config.settings.update`, `config.onboarding.complete`, `auth.set_key`, `auth.delete_key`, `auth.oauth.start`, `auth.oauth.status`,
 `auth.oauth.cancel`, `auth.logout`, `auth.status`, `provider.test`,
 `trace.list`, `trace.get`, `trace.annotate`, `trace.export`,
 `eval.dataset.create`, `eval.dataset.list`, `eval.dataset.add_case`, `eval.dataset.from_trace`,
@@ -2000,6 +2000,13 @@ Local-first hybrid semantic code index lifecycle and search (DD-040, delta `2026
 - `index.clear` params: `{root_path}` (`userOnly`). Removes all persisted index chunks and metadata for `root_path`. **Result:** `{deleted: bool}`. Emits `index.updated`.
 - **Errors:** `VALIDATION_ERROR` (missing `root_path` or `query`, non-directory root, protected directory), `CONFLICT` (concurrent build on same root), `PERMISSION_DENIED` (`userOnly` from agent terminal).
 
+### 5.64 `config.settings.get`, `config.settings.update`, `config.onboarding.complete` — REQ-CFG-005, REQ-ONB-001
+Structured full-schema settings management (`config.toml` + `models.toml`) and guided first-run onboarding completion (DD-041, delta `2026-12-settings-and-onboarding`). Callable by `cli`, `tui`, and `desktop` (§2); mutating methods (`config.settings.update`, `config.onboarding.complete`) are `userOnly` and refused with `PERMISSION_DENIED` from an agent terminal.
+- `config.settings.get` params: `{}`. **Result:** `{settings: FullSettingsView, models: ModelsConfigView, onboarding: OnboardingStatusView, config_dir: string}` where credentials appear solely as references (`keyring:<path>`, `env:<VAR>`), never plaintext values, and `onboarding` reports `completed`, `needs_onboarding`, `ollama_detected`, `ollama_models`, and `configured_providers`.
+- `config.settings.update` params: `{settings?, models?, message?}` (`userOnly`). Atomically patches `config.toml` (preserving comments and `[sandbox]`/`[acp]` blocks) and/or `models.toml` (refusing plaintext credentials per Art. 4), creates local Git snapshots (`REQ-CFG-001`), applies live-capable settings/models immediately, and returns `{settings, models, applied_live: [string], restart_required: [string], snapshot_rev?}`. Emits `config.updated`.
+- `config.onboarding.complete` params: `{skip?, language?, theme?, offline?, router_policy?, provider?, api_key?, classes?, agents?, index?, active_ai?}` (`userOnly`). Stores any supplied `api_key` exclusively in the OS keyring (`keyring:umbral/<id>`), writes validated `config.toml` (including `[onboarding] completed = true`) and `models.toml`, takes a local Git snapshot, reloads live providers, and returns `{onboarding, settings, models, restart_required: [string], snapshot_rev?}`. Emits `config.updated`.
+- **Errors:** `VALIDATION_ERROR`, `CONFIG_INVALID` (schema or out-of-range settings / plaintext secret), `PERMISSION_DENIED` (`userOnly` from agent terminal).
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2044,6 +2051,7 @@ Local-first hybrid semantic code index lifecycle and search (DD-040, delta `2026
 | `hook.changed` | `{id, name, scope, action, trust_state}` — emitted after persisting a hook mutation, SHA-256 trust pin, or when a project hook is held untrusted (§5.62) | REQ-HOK-004, REQ-HOK-005 |
 | `hook.executed` | `{hook_id, name, event, thread_id, decision, duration_ms, blocked}` — emitted when a declarative lifecycle hook finishes executing (§5.62) | REQ-HOK-005, REQ-HOK-006 |
 | `index.updated` | `{root_id, root_path, state, mode, file_count, chunk_count}` — emitted when a local semantic index root transitions state (`indexing`, `ready`, `error`, `cleared`, §5.63) | REQ-IDX-005 |
+| `config.updated` | `{source, applied_live, restart_required, onboarding_completed}` — emitted after `config.settings.update` or `config.onboarding.complete` persists validated configuration (§5.64) | REQ-CFG-005, REQ-ONB-001 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same
@@ -2276,3 +2284,4 @@ printf '%s\n' \
 | 1.79 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-context-usage-inspector` (`DD-037`, `T-TUX-13`): new §5.60 `thread.context` (`cli`/`tui`/`desktop`, read-only) returning per-category token breakdown, auto-compact threshold, and loaded skill/rules/workspace file entries (`REQ-CTX-008`) |
 | 1.80 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-10`): new §5.61 `agent.profile.*` (`list`, `get`, `create`, `update`, `set_enabled`, `delete`, `import`), new §5.62 `hook.*` (`list`, `get`, `create`, `update`, `set_enabled`, `trust`, `test`, `delete`, `import`), `thread.create` optional `agent_profile`/`isolation`, `thread.context` `agent_profile`/`subagents`, and §6 `agent.profile_changed`, `hook.changed`, `hook.executed` (`REQ-AGP-003`, `REQ-AGP-006`, `REQ-HOK-005`) |
 | 1.81 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-05`): new §5.63 `index.status`, `index.build` (`userOnly`), `index.search`, `index.clear` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `index.updated` (`REQ-IDX-005`) |
+| 1.82 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-settings-and-onboarding` (`DD-041`, `T-CFG-05`): new §5.64 `config.settings.get`, `config.settings.update` (`userOnly`), `config.onboarding.complete` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `config.updated` (`REQ-CFG-005`, `REQ-ONB-001`) |
