@@ -21,6 +21,7 @@ import (
 	plgports "github.com/ecrespo/umbral/internal/plugins/ports"
 	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
+	semindexports "github.com/ecrespo/umbral/internal/semindex/ports"
 	sshports "github.com/ecrespo/umbral/internal/ssh/ports"
 
 	agentsports "github.com/ecrespo/umbral/internal/agents/ports"
@@ -187,6 +188,8 @@ type Config struct {
 	AgentProfiles agentdefsports.Service
 	// Hooks serves hook.* (DD-039, REQ-HOK-001..006).
 	Hooks hooksports.Service
+	// SemIndex serves index.status|build|search|clear (DD-040, REQ-IDX-005).
+	SemIndex semindexports.Service
 	// Configuration serves config.get and config.reload. A nil value leaves them answering
 	// NOT_IMPLEMENTED.
 	Configuration ConfigService

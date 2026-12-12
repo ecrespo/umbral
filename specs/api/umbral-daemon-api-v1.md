@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.80 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.81 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -145,7 +145,7 @@ framing are unchanged.
 |---|---|---|
 | `tui` | Interactive client | All |
 | `desktop` | Wails client (F2) | All |
-| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.compact`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file` |
+| `cli` | `umb` | `system.*`, `api.*`, `limits.get`, `limits.set`, `usage.summary`, `config.reload`, `config.history`, `config.diff`, `config.snapshot`, `config.rollback`, `auth.*`, `provider.test`, `trace.*`, `eval.*`, `trigger.*`, `background.*`, `block.*`, `workspace.*`, `tab.*`, `pane.*` except `pane.move`, `layout.*`, `thread.create`, `thread.send`, `thread.cancel`, `thread.get`, `thread.plan.get`, `thread.fork`, `thread.compact`, `thread.wait`, `model.list`, `notification.show`, `policy.explain`, `rules.*`, `wait.list`, `wait.cancel`, `skill.*`, `plugin.*`, `mcp.server.list`, `mcp.server.add`, `mcp.server.remove`, `mcp.server.tools`, `mcp.server.trust`, `remote.list`, `remote.add`, `remote.remove`, `agent.explain`, `model.route`, `worktree.list`, `worktree.get`, `worktree.diff`, `worktree.merge`, `worktree.discard`, `worktree.files`, `worktree.read_file`, `index.*` |
 
 ### An agent's terminal
 
@@ -172,7 +172,7 @@ outside its terminal, with `PERMISSION_DENIED`, whatever its kind (REQ-ORC-004, 
 own terminal back to itself), and every method that starts a process — `session.create`, `pane.split`,
 `tab.create`, `workspace.create`, `layout.apply`, and the workspace-context mutation methods
 `workspace.context.add`, `workspace.context.remove`, `workspace.context.clear`,
-`workspace.context.set_write_approved` (REQ-WS-010) — since its command, shell, environment
+`workspace.context.set_write_approved` (REQ-WS-010), and the semantic index mutation methods `index.build` and `index.clear` (REQ-IDX-005) — since its command, shell, environment
 (`BASH_ENV`, say), or attached write root would escape the agent's terminal. Reads stay open.
 
 - This holds in every mode: an `umb skill install`, `umb mcp add` or `umb worktree merge` the
@@ -1992,6 +1992,14 @@ Declarative lifecycle hook management, SHA-256 trust pinning, dry-run testing, a
 - `hook.import` params: `{source_path, repo_root}` (`userOnly`). Imports `.claude/settings.json` or `.gemini/settings.json` hooks read-only into `held` project scope. **Result:** `{imported: [HookView], warnings: [string]}`. Emits `hook.changed`.
 - **Errors:** `NOT_FOUND`, `VALIDATION_ERROR`, `CONFLICT` (duplicate name or stale digest on `hook.trust`), `PERMISSION_DENIED` (`userOnly` from agent terminal or `hook.test` on untrusted hook).
 
+### 5.63 `index.status`, `index.build`, `index.search`, `index.clear` — REQ-IDX-005
+Local-first hybrid semantic code index lifecycle and search (DD-040, delta `2026-12-semantic-index`). Callable by `cli`, `tui`, and `desktop` (§2); mutating methods (`index.build`, `index.clear`) are `userOnly` and refused with `PERMISSION_DENIED` from an agent terminal.
+- `index.status` params: `{root_path?}`. **Result:** `{roots: [IndexRootStatus]}` where each `IndexRootStatus` has `{id, root_path, state, mode, embed_model?, embed_dims?, file_count, chunk_count, last_error?, last_indexed_at?, created_at?, updated_at?}`.
+- `index.build` params: `{root_path, force?}` (`userOnly`). Incrementally scans, chunks, redacts, and indexes `root_path` (or forces full re-chunk/re-embed when `force = true`). **Result:** `{root: IndexRootStatus, files_added, files_updated, files_removed, files_skipped, chunks_indexed, duration_ms}`. Emits `index.updated`.
+- `index.search` params: `{root_path, query, top_k?, path_prefix?, kind?}`. Runs hybrid FTS5 BM25 + unit-cosine RRF (`k=60`) or graceful `lexical_only` fallback. **Result:** `{mode, embed_model?, hits: [IndexSearchHit]}` where each hit has `{path, symbol?, kind, start_line, end_line, score, snippet}`.
+- `index.clear` params: `{root_path}` (`userOnly`). Removes all persisted index chunks and metadata for `root_path`. **Result:** `{deleted: bool}`. Emits `index.updated`.
+- **Errors:** `VALIDATION_ERROR` (missing `root_path` or `query`, non-directory root, protected directory), `CONFLICT` (concurrent build on same root), `PERMISSION_DENIED` (`userOnly` from agent terminal).
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2035,6 +2043,7 @@ Declarative lifecycle hook management, SHA-256 trust pinning, dry-run testing, a
 | `agent.profile_changed` | `{id, name, scope, action}` — emitted after persisting a declarative agent profile create, update, enable/disable, delete, or import (§5.61) | REQ-AGP-003 |
 | `hook.changed` | `{id, name, scope, action, trust_state}` — emitted after persisting a hook mutation, SHA-256 trust pin, or when a project hook is held untrusted (§5.62) | REQ-HOK-004, REQ-HOK-005 |
 | `hook.executed` | `{hook_id, name, event, thread_id, decision, duration_ms, blocked}` — emitted when a declarative lifecycle hook finishes executing (§5.62) | REQ-HOK-005, REQ-HOK-006 |
+| `index.updated` | `{root_id, root_path, state, mode, file_count, chunk_count}` — emitted when a local semantic index root transitions state (`indexing`, `ready`, `error`, `cleared`, §5.63) | REQ-IDX-005 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same
@@ -2266,3 +2275,4 @@ printf '%s\n' \
 | 1.78 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-activity-mode-and-port-forwarding` (`DD-036`, `T-TUX-07` … `T-TUX-12`): §4 `Pane` gains optional `listening_ports` (`REQ-RMT-010`); new §5.59 `ssh.forward.list`, `ssh.forward.add` (`userOnly`), `ssh.forward.remove` (`userOnly`) and §6 `ssh.forward_changed` (`REQ-RMT-011`) |
 | 1.79 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-context-usage-inspector` (`DD-037`, `T-TUX-13`): new §5.60 `thread.context` (`cli`/`tui`/`desktop`, read-only) returning per-category token breakdown, auto-compact threshold, and loaded skill/rules/workspace file entries (`REQ-CTX-008`) |
 | 1.80 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-10`): new §5.61 `agent.profile.*` (`list`, `get`, `create`, `update`, `set_enabled`, `delete`, `import`), new §5.62 `hook.*` (`list`, `get`, `create`, `update`, `set_enabled`, `trust`, `test`, `delete`, `import`), `thread.create` optional `agent_profile`/`isolation`, `thread.context` `agent_profile`/`subagents`, and §6 `agent.profile_changed`, `hook.changed`, `hook.executed` (`REQ-AGP-003`, `REQ-AGP-006`, `REQ-HOK-005`) |
+| 1.81 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-05`): new §5.63 `index.status`, `index.build` (`userOnly`), `index.search`, `index.clear` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `index.updated` (`REQ-IDX-005`) |

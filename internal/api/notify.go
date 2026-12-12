@@ -17,6 +17,7 @@ import (
 	recports "github.com/ecrespo/umbral/internal/recordings/ports"
 	remoteports "github.com/ecrespo/umbral/internal/remote/ports"
 	secports "github.com/ecrespo/umbral/internal/security/ports"
+	semindexports "github.com/ecrespo/umbral/internal/semindex/ports"
 	sshports "github.com/ecrespo/umbral/internal/ssh/ports"
 
 	"github.com/ecrespo/umbral/internal/bus"
@@ -84,6 +85,7 @@ var dispatchedKinds = []bus.Kind{
 	agentdefsports.KindProfileChanged,
 	hooksports.KindHookChanged,
 	hooksports.KindHookExecuted,
+	semindexports.KindIndexUpdated,
 }
 
 // Notify forwards module events to connected clients as JSON-RPC notifications
@@ -256,6 +258,11 @@ func toNotification(event bus.Event) (string, any) {
 		return "hook.executed", hookExecutedPayload{
 			HookID: e.HookID, Name: e.Name, Event: string(e.Event), ThreadID: e.ThreadID,
 			Decision: string(e.Decision), DurationMs: e.DurationMs, Blocked: e.Blocked,
+		}
+	case semindexports.IndexUpdated:
+		return "index.updated", indexUpdatedPayload{
+			RootID: e.Event.RootID, RootPath: e.Event.RootPath, State: e.Event.State,
+			Mode: e.Event.Mode, FileCount: e.Event.FileCount, ChunkCount: e.Event.ChunkCount,
 		}
 
 	default:

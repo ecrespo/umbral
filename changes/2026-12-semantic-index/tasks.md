@@ -32,21 +32,21 @@
 
 ## Phase 2 — Built-in `semantic_search` Tool, Daemon Wiring, JSON-RPC v1.81 & `umb index` CLI
 
-### [ ] T-IDX-04 · Built-in `semantic_search` (`ReadOnly`) tool & `cmd/umbrald` wiring
+### [x] 2026-12-12 T-IDX-04 · Built-in `semantic_search` (`ReadOnly`) tool & `cmd/umbrald` wiring
 - **What:** Add `SemanticSearch` port in `internal/tools/ports`, implement `semantic_search` in `internal/tools/adapters/builtin/semantic.go` confined to thread workspace/worktree or approved attached roots, and wire `semindex.Service` into `cmd/umbrald/semindex.go` and `cmd/umbrald/main.go`.
 - **REQ:** REQ-IDX-004
 - **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/{builtin.go,semantic.go,semantic_test.go}`, `cmd/umbrald/{semindex.go,main.go}`
 - **Depends on:** T-IDX-03
 - **Done:** `TestSemanticSearchToolConfinementAndRedaction_REQ_IDX_004` passes under `-race`.
 
-### [ ] T-IDX-05 · JSON-RPC API v1.81 §5.63 (`index.*`, `userOnly` guards, `index.updated` & schema)
+### [x] 2026-12-12 T-IDX-05 · JSON-RPC API v1.81 §5.63 (`index.*`, `userOnly` guards, `index.updated` & schema)
 - **What:** Bump `specs/api/umbral-daemon-api-v1.md` to v1.81 (§5.63 `index.status`, `index.build`, `index.search`, `index.clear`, §6 `index.updated`, §2 `userOnly`), implement `internal/api/semindex.go`, wire notifications and JSON Schema, and verify `agent-terminal` peer refusal.
 - **REQ:** REQ-IDX-005
 - **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{semindex.go,notify.go,schema.go,agentpeer_wire_test.go,semindex_wire_test.go}`, `cmd/umbrald/main.go`
 - **Depends on:** T-IDX-04
 - **Done:** `TestIndexRPCUserOnlyAndEvents_REQ_IDX_005` passes under `-race`; `task schema` green.
 
-### [ ] T-IDX-06 · `umb index` CLI commands
+### [x] 2026-12-12 T-IDX-06 · `umb index` CLI commands
 - **What:** Implement `cmd/umb/index.go` (`umb index status|build|search|clear [--repo PATH] [--top-k N] [--force] [--json]`) with sanitized terminal output (`REQ-SEC-035`) and register in `cmd/umb/main.go`.
 - **REQ:** REQ-IDX-006
 - **Files:** `cmd/umb/index.go`, `cmd/umb/index_test.go`, `cmd/umb/main.go`

@@ -245,6 +245,7 @@ var notificationShapes = map[string]any{
 	"agent.profile_changed":    agentProfileChangedPayload{},
 	"hook.changed":             hookChangedPayload{},
 	"hook.executed":            hookExecutedPayload{},
+	"index.updated":            indexUpdatedPayload{},
 	// Sent to the foreground client only, not broadcast (§5.35).
 	"notification.posted": notificationPostedPayload{},
 }
