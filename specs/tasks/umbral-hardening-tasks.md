@@ -1689,6 +1689,69 @@ its matrix lists commands.
 - **Depends on:** T-IDX-01 … T-IDX-08
 - **Done:** Full CI green across all gates.
 
+### [x] 2026-12-12 T-CFG-04 · `[onboarding]` schema + lossless `SaveSettingsPatch` & `SaveModelsPatch`
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: add `OnboardingPrefs` (`[onboarding]`) to `internal/config/settings.go`, implement comment- & ACP-preserving atomic `SaveSettingsPatch` in `internal/config/settings_write.go`, and schema-validated atomic `SaveModelsPatch` in `internal/config/models_write.go` (refusing plaintext credentials per Art. 4).
+- **REQ:** REQ-CFG-004
+- **Files:** `internal/config/{settings.go,settings_write.go,models_write.go,settings_write_test.go}`
+- **Depends on:** Delta `2026-12-settings-and-onboarding` approval
+- **Done:** `TestSaveSettingsAndModelsPatchPreservesCommentsAndRejectsSecrets_REQ_CFG_004` passes under `-race`.
+
+### [x] 2026-12-12 T-CFG-05 · JSON-RPC API v1.82 §5.64 (`config.settings.*`, `config.onboarding.complete`, `config.updated`) & `umbrald` wiring
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: bump `specs/api/umbral-daemon-api-v1.md` to v1.82 (§5.64, §2 `userOnly`, §6 `config.updated`), implement `internal/api/settings.go` + schema/notify wiring, wire `SettingsService` in `cmd/umbrald/settings.go` (loopback Ollama probe, Keyring `SetKey`, `configver` auto-snapshot, live reload, `restart_required`), and test `agent-terminal` refusal.
+- **REQ:** REQ-CFG-005
+- **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{settings.go,settings_wire_test.go,server.go,system.go,notify.go,schema.go,agentpeer_wire_test.go}`, `cmd/umbrald/{settings.go,main.go}`
+- **Depends on:** T-CFG-04
+- **Done:** `TestConfigSettingsAndOnboardingRPCUserOnlyAndSnapshots_REQ_CFG_005` passes under `-race`; `task schema` green.
+
+### [x] 2026-12-12 T-CFG-06 · CLI `umb config show|set` & `umb onboarding status|skip`
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: add `umb config show [--json]`, `umb config set KEY VALUE`, and `umb onboarding status [--json] | skip` with `REQ-SEC-035` sanitized output and tests.
+- **REQ:** REQ-CFG-007
+- **Files:** `cmd/umb/{config_settings.go,config_settings_test.go,provider.go,main.go}`
+- **Depends on:** T-CFG-05
+- **Done:** `TestUmbConfigShowSetAndOnboardingStatus_REQ_CFG_007` passes under `-race`.
+
+### [x] 2026-12-12 T-CFG-07 · Desktop Bridge typed Settings & Onboarding methods
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: add `FullSettingsView`, `ModelsConfigView`, `OnboardingStatusView`, and `SettingsGet`/`SettingsUpdate`/`OnboardingComplete` to `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, and `workspace_test.go`.
+- **REQ:** REQ-CFG-005, REQ-CFG-006
+- **Files:** `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
+- **Depends on:** T-CFG-05
+- **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
+
+### [x] 2026-12-12 T-CFG-08 · Umbral Desktop categorized full-schema Settings UI (`/settings`)
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: upgrade Desktop Settings with categorized accordion covering Models & Routing (live), Agents & Harness (restart), Semantic Index & Active AI (restart + Art. 4 warning), and Security/Storage/Advanced, plus EN/ES localization, `/settings`, Command Palette entry, and Run Setup Wizard action.
+- **REQ:** REQ-CFG-006
+- **Files:** `cmd/umbral-desktop/fyneapp/{settings.go,settings_categories.go,settings_full_test.go,i18n.go,app.go,threads.go}`
+- **Depends on:** T-CFG-07
+- **Done:** `TestDesktopFullSettingsCategoriesSaveAndRestartBadges_REQ_CFG_006` passes under `-race`.
+
+### [x] 2026-12-12 T-CFG-09 · Umbral Desktop 5-step Onboarding Wizard modal (`/onboarding`)
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: implement 5-step Fyne Onboarding modal with Ollama discovery, OS Keyring-only API keys, secret-free review, Skip/Esc dismissal, `--no-onboarding` / `UMBRAL_NO_ONBOARDING` / `UMBRAL_DESKTOP_SMOKE` suppression, `/onboarding`, and Command Palette entry.
+- **REQ:** REQ-ONB-001, REQ-ONB-002, REQ-ONB-003
+- **Files:** `cmd/umbral-desktop/fyneapp/{onboarding.go,onboarding_test.go,app.go,threads.go,i18n.go}`, `cmd/umbral-desktop/main.go`
+- **Depends on:** T-CFG-07, T-CFG-08
+- **Done:** `TestDesktopOnboardingWizardCompletionAndSkip_REQ_ONB_001`, `TestOnboardingCompletionPersistsAndNeverWritesSecrets_REQ_ONB_002`, and `TestOnboardingSkipAndHeadlessDismissal_REQ_ONB_003` pass under `-race`.
+
+### [x] 2026-12-12 T-CFG-10 · Umbral Code 5-step Onboarding Wizard overlay (`/onboarding`)
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: add `SettingsClient` port & daemon adapter and keyboard-first 5-step Onboarding overlay in Umbral Code with masked Keyring-only API key input, Ollama quick-select, auto-open on first run, `--no-onboarding` / `UMBRAL_NO_ONBOARDING` suppression, `/onboarding`, and Command Palette entry.
+- **REQ:** REQ-ONB-001, REQ-ONB-002, REQ-ONB-003
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/settings.go`, `internal/tui/{onboarding.go,onboarding_test.go,agent.go,agents_manager.go,model.go,palette.go,context_view.go}`, `cmd/umbral-code/main.go`
+- **Depends on:** T-CFG-05
+- **Done:** `TestUmbralCodeOnboardingWizardCompleteAndSkip_REQ_ONB_001` passes under `-race`.
+
+### [x] 2026-12-12 T-CFG-11 · Umbral Code interactive `/settings` overlay
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: implement categorized `/settings` interactive overlay in Umbral Code (Appearance, Models & Routing, Agents & Harness, Index & Active AI, Security & Advanced) with inline validation, live vs. restart notices, Art. 4/5 warnings, jump to `/onboarding`, and Command Palette entry.
+- **REQ:** REQ-CFG-007
+- **Files:** `internal/tui/{settings_view.go,settings_view_test.go,agents_manager.go,agent.go,model.go,palette.go,context_view.go}`
+- **Depends on:** T-CFG-10
+- **Done:** `TestUmbralCodeSettingsOverlayEditAndValidation_REQ_CFG_007` passes under `-race`.
+
+### [x] 2026-12-12 T-CFG-12 · User docs, spec fold (`DD-041`), delta archive & full CI verification
+- **What:** Folded from `changes/_archive/2026-12-settings-and-onboarding/tasks.md`: update `docs/user/{quickstart,tui-and-desktop}.md`, `docs/reference/{cli,configuration}.md`, and `assets/skills/umbral-core-guide/`, fold `DD-041`, `REQ-CFG-004`…`007`, `REQ-ONB-001`…`003`, and `T-CFG-04`…`12` into ratified `specs/`, archive delta under `changes/_archive/2026-12-settings-and-onboarding/`, rebuild local binaries, and verify full CI green.
+- **REQ:** Art. 1, Art. 2, Art. 9
+- **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`
+- **Depends on:** T-CFG-04 … T-CFG-11
+- **Done:** Full CI green across all gates.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1856,6 +1919,13 @@ its matrix lists commands.
 | REQ-IDX-004 | T-IDX-04 | `TestSemanticSearchToolConfinementAndRedaction_REQ_IDX_004` |
 | REQ-IDX-005 | T-IDX-05 | `TestIndexRPCUserOnlyAndEvents_REQ_IDX_005` |
 | REQ-IDX-006 | T-IDX-06, T-IDX-07, T-IDX-08 | `TestUmbIndexCLICommands_REQ_IDX_006`, `TestUmbralCodeIndexOverlayAndSearch_REQ_IDX_006`, `TestDesktopIndexViewBuildSearchAndClear_REQ_IDX_006` |
+| REQ-CFG-004 | T-CFG-04 | `TestSaveSettingsAndModelsPatchPreservesCommentsAndRejectsSecrets_REQ_CFG_004` |
+| REQ-CFG-005 | T-CFG-05, T-CFG-07 | `TestConfigSettingsAndOnboardingRPCUserOnlyAndSnapshots_REQ_CFG_005` |
+| REQ-CFG-006 | T-CFG-07, T-CFG-08 | `TestDesktopFullSettingsCategoriesSaveAndRestartBadges_REQ_CFG_006` |
+| REQ-CFG-007 | T-CFG-06, T-CFG-11 | `TestUmbConfigShowSetAndOnboardingStatus_REQ_CFG_007`, `TestUmbralCodeSettingsOverlayEditAndValidation_REQ_CFG_007` |
+| REQ-ONB-001 | T-CFG-09, T-CFG-10 | `TestDesktopOnboardingWizardCompletionAndSkip_REQ_ONB_001`, `TestUmbralCodeOnboardingWizardCompleteAndSkip_REQ_ONB_001` |
+| REQ-ONB-002 | T-CFG-09, T-CFG-10 | `TestOnboardingCompletionPersistsAndNeverWritesSecrets_REQ_ONB_002` |
+| REQ-ONB-003 | T-CFG-09, T-CFG-10 | `TestOnboardingSkipAndHeadlessDismissal_REQ_ONB_003` |
 
 ## Execution log
 
@@ -1953,3 +2023,4 @@ its matrix lists commands.
 | 2026-12-07 | T-PKG-16 … T-PKG-19 | done | Delta `2026-12-multiarch-packaging` (PRD 1.35 `REQ-PKG-017`, Tech 1.133 `DD-033`, PR #161 `409f542`, 22/22 CI green across all 6 native OS×Arch runners): parameterized RPM, Flatpak, Snap, AppImage (SHA-256-pinned `appimagetool-aarch64` v1.9.1 & `runtime-aarch64` 20251108), Windows Inno Setup (`-Arch arm64`, `ArchitecturesAllowed=arm64`), and PE icon test (`IMAGE_FILE_MACHINE_ARM64`); verified natively on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm` (using SHA-256-pinned `zig-x86_64-windows-0.16.0` targeting `aarch64-windows-gnu` to avoid `zig-aarch64-windows` segfault), and expanded `.github/workflows/release.yml` to 22 attested packages. |
 | 2026-12-11 | T-AGH-01 … T-AGH-14 | done | Delta `2026-12-multi-agent-hooks-worktrees` (PRD 0.30 §6.23, Tech 1.139 `DD-038`/`DD-039`, API v1.80 §5.61/§5.62, Migration `0020_agents_and_hooks.sql`, PRs #178–#182): implemented `GEMINI.md` + global `AGENTS.md` precedence, hexagonal `internal/agentdefs` with 5 embedded built-in profiles and `.claude`/`.gemini`/`.opencode` import, independent multi-provider/model/fallback/`local_only`/ACP routing across orchestrators, primary agents, subagents, and prompt hooks, subagent `isolation: worktree` + safe `.worktreeinclude`, hexagonal `internal/hooks` with SHA-256 trust pinning strictly subordinate to `PolicyDecision`, `umb agent`/`umb hook`, Umbral Code `/agents` (`Alt+G`)/`/hooks`, Umbral Desktop `Agents`/`Hooks` views, `/context` subagent visibility, and curated `docs/examples/umbral-multi-agent/` starter kit. |
 | 2026-12-12 | T-IDX-01 … T-IDX-09 | done | Delta `2026-12-semantic-index` (PRD 0.31 §6.24 closing `Q-F2-07`, Tech 1.140 `DD-040`, API v1.81 §5.63, Schema 1.35 Migration `0021_semantic_index.sql`, PRs #186–#188): implemented 100% pure-Go local-first hybrid semantic code index (`internal/semindex` with Go `go/ast` + structural chunking, `.gitignore`/symlink-jailed/secret-excluding walker, mandatory `security.Redactor`, SQLite FTS5 BM25 + unit `float32` cosine RRF, local-first `llmgw.Router.Embed` with `allow_remote_embeddings = false` default and graceful `lexical_only` fallback), confined `ReadOnly` `semantic_search` tool, JSON-RPC `index.*` (`userOnly` on `build`/`clear`) + `index.updated`, `umb index`, Umbral Code `/index` + `/context`, Umbral Desktop `Index` modal + `/context`, user guide `docs/user/semantic-index.md`, and archived delta. |
+| 2026-12-12 | T-CFG-04 … T-CFG-12 | done | Delta `2026-12-settings-and-onboarding` (PRD 0.32 §6.25, Tech 1.141 `DD-041`, API v1.82 §5.64, PRs #190–#192): implemented lossless comment- and ACP-preserving `SaveSettingsPatch` + schema-validated secret-rejecting `SaveModelsPatch` with shared `[onboarding]` state, `config.settings.get|update` + `config.onboarding.complete` (`userOnly`, loopback Ollama probe, OS Keyring-only API key storage, `configver` auto-snapshots, live reload, `restart_required` disclosure, `config.updated`), `umb config show|set` & `umb onboarding status|skip`, Umbral Desktop categorized full Settings UI + 5-step Onboarding Wizard modal, Umbral Code `/settings` & `/onboarding` overlays (`--no-onboarding` / `UMBRAL_NO_ONBOARDING`), updated user docs & `umbral-core-guide` skill, and archived delta. |

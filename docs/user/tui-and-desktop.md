@@ -13,7 +13,7 @@ Both clients stay thin: `umbrald` owns all PTYs, command blocks, workspaces, age
 Launch Umbral Code:
 
 ```bash
-umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--resume] [--version]
+umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--no-onboarding] [--resume] [--version]
 ```
 
 ### Global & Shell Mode Shortcuts
@@ -64,6 +64,9 @@ When focused in the agent panel (`f2` / `ctrl+space`):
 | `/context` | Open visual **Context Usage** dot grid, category breakdown, loaded files, and delegated subagents (`c` compacts, `r` refreshes) |
 | `/compact [focus]` | Proactively compact thread history into a persisted summary checkpoint |
 | `/skill <name> [task]` | Direct the turn to load and apply a skill via `skill_load` |
+| `/index` | Open **Local Semantic Code Index** overlay (Build / Rebuild / Hybrid Search / Clear) |
+| `/settings` | Open interactive categorized **Settings** overlay (`config.toml` & `models.toml`, live vs. restart badges, validation) |
+| `/onboarding` | Open the 5-step **Onboarding Setup Wizard** (Ollama detection, OS Keyring-only API key, defaults) |
 | `/activity` / `/palette` / `/target` / `/record` / `/about` | Open corresponding overlays directly from the composer |
 
 ### Approval Chords (Never Bare Letters)
@@ -89,7 +92,7 @@ Approvals use control chords so typing text can never accidentally approve a too
 Launch Umbral Desktop:
 
 ```bash
-umbral-desktop
+umbral-desktop [--no-onboarding]
 ```
 
 ### Window Architecture
@@ -112,14 +115,14 @@ umbral-desktop
    - **Usage:** token and USD cost breakdowns by period (`today`, `7d`, `30d`, `all`), provider, and model.
    - **Traces & Evals:** inspect redacted local agent trajectories, annotate spans, build eval cases, and compare runs.
    - **Blocks:** inspect recent OSC 133 command blocks for the focused pane and send any block to the agent.
-   - **Settings:** theme preset & custom accent, language (`English`/`Español`), and strictly local Git config snapshots/rollback.
+   - **Settings (`/settings`, `REQ-CFG-006`):** categorized full-schema editor covering **Appearance**, **Models & Routing** (live reload), **Agents & Harness**, **Semantic Index & Active AI** (Art. 4 warning on remote embeddings), and **Security, Storage & Advanced** with inline validation, live vs. restart-required badges, **Run Setup Wizard** (`/onboarding`) button, EN/ES localization, and strictly local Git config snapshots/rollback.
 
 ### Desktop Keyboard Shortcuts & Drag & Drop
 
 | Control / Shortcut | Action |
 |---|---|
 | `Ctrl+B` (`Cmd+B` on macOS) | Collapse / expand left workspace rail |
-| `Ctrl+K` or `Ctrl+Shift+P` | Open fuzzy **Command Palette** (workspaces, tabs, panes, threads, `/agents`, `/hooks`, `/context`, `/compact`) |
+| `Ctrl+K` or `Ctrl+Shift+P` | Open fuzzy **Command Palette** (workspaces, tabs, panes, threads, `/agents`, `/hooks`, `/index`, `/settings`, `/onboarding`, `/context`, `/compact`) |
 | `Ctrl+Shift+F` | Open terminal scrollback & command block search bar |
 | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks |
 | `Ctrl+Shift+I` | Open read-only **Terminal & Protocol Inspector** (VT frame, OSC 7501/9;4, ports, SSH forwards) |

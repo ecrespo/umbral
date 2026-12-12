@@ -52,9 +52,12 @@ Use this skill to operate Umbral reliably through its daemon (`umbrald`), script
   go test ./... 2>&1 | umb ai "explain the root cause"
   ```
 
-### 4. Version and Roll Back Local Configuration Safely
-- Umbral versions `$XDG_CONFIG_HOME/umbral` (`config.toml`, `models.toml`, `rules/`, `agents/`, `hooks.toml`) in a **strictly local-only** pure-Go Git repository with zero remotes and mandatory secret-redaction checks before every commit:
+### 4. Configure, Onboard, Version, and Roll Back Local Configuration Safely
+- Configure `config.toml` and `models.toml` without manual file editing via `/settings` or `/onboarding` (in **Umbral Code** and **Umbral Desktop**), or from the CLI (automatic pre/post local Git snapshots, zero plaintext secrets, live vs. restart disclosure):
   ```bash
+  umb config show
+  umb config set router.policy local-first
+  umb onboarding status
   umb config log
   umb config diff
   umb config snapshot -m "before tuning harness"

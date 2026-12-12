@@ -54,6 +54,7 @@ func run(args []string, stderr *os.File) int {
 	noAutostart := fs.Bool("no-autostart", false, "do not start umbrald if it is not running")
 	resume := fs.Bool("resume", false, "re-attach to live daemon shell sessions and restore the latest thread")
 	sessionID := fs.String("session", "", "re-attach to a specific live daemon session id")
+	noOnboarding := fs.Bool("no-onboarding", false, "suppress automatic first-run Onboarding Wizard")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return exitFailure
@@ -114,6 +115,9 @@ func run(args []string, stderr *os.File) int {
 	}
 	if *resume || *sessionID != "" {
 		model.SetResume(*resume, *sessionID)
+	}
+	if tui.ShouldSuppressOnboarding(*noOnboarding, os.Getenv) {
+		model.SetNoOnboarding(true)
 	}
 
 	p := tea.NewProgram(model, tea.WithContext(ctx))
