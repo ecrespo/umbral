@@ -290,16 +290,23 @@ umb model route CLASS [--json]
 
 - `CLASS` is one of `fast`, `code`, `plan`, or `embed`.
 
-### `umb config`
-Validate and reload configuration live, or manage Umbral's strictly local-only Git configuration history (`REQ-CFG-001`…`003`):
+### `umb config` & `umb onboarding`
+Inspect and update validated `config.toml`/`models.toml` keys without manual file editing, reload live, or manage Umbral's strictly local-only Git configuration history (`REQ-CFG-001`…`007`, `REQ-ONB-001`…`003`):
 
 ```bash
+umb config show [--json]
+umb config set KEY VALUE [--message TEXT] [--json]
 umb config reload [--json]
 umb config log [--limit N] [--json]
 umb config diff [REV]
 umb config snapshot [-m MESSAGE] [--json]
 umb config rollback REV [--json]
+umb onboarding status [--json]
+umb onboarding skip [--json]
 ```
+
+- `umb config set` uses dot-notation keys (e.g. `router.policy`, `router.offline`, `agents.max_concurrent_turns`, `index.enabled`, `api.max_message_bytes`), validates before atomic `0600` write, takes an automatic local Git snapshot, and discloses whether the change applied live or requires restarting `umbrald`.
+- `umb onboarding status` reports `[onboarding]` completion state, local Ollama reachability, detected Ollama models, and configured providers without exposing any secrets.
 
 ### `umb usage` & `umb record`
 Inspect token/USD cost summaries and capture terminal + agent session recordings:

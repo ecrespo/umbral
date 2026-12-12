@@ -71,7 +71,7 @@
 - **Depends on:** T-CFG-10
 - **Done:** `TestUmbralCodeSettingsOverlayEditAndValidation_REQ_CFG_007` passes under `-race`.
 
-### [ ] T-CFG-12 · User docs, spec fold (`DD-041`), delta archive & full CI verification
+### [x] 2026-12-12 T-CFG-12 · User docs, spec fold (`DD-041`), delta archive & full CI verification
 - **What:** Update `docs/user/{quickstart,tui-and-desktop}.md`, `docs/reference/{cli,configuration}.md`, and `assets/skills/umbral-core-guide/`, fold `DD-041`, `REQ-CFG-004`…`007`, `REQ-ONB-001`…`003`, and `T-CFG-04`…`12` into ratified `specs/`, archive delta under `changes/_archive/2026-12-settings-and-onboarding/`, rebuild local binaries, and verify full CI green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`

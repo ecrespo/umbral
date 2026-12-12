@@ -48,11 +48,26 @@ Try these right away in `umbral-code`:
 
 ---
 
-## Step 3 — Connect Your AI Providers (Local & Remote)
+## Step 3 — Connect Your AI Providers (Guided Setup Wizard, CLI, or TOML)
 
 Umbral lets you mix **local** (Ollama, LM Studio, llama.cpp, embedded `yzma`) and **remote** (Anthropic, OpenAI, Google Gemini, xAI, OpenRouter) providers simultaneously.
 
-### Option A — Local Ollama (zero cloud egress)
+### Recommended — Zero-TOML 5-Step Onboarding Wizard (`/onboarding`)
+
+On first launch (when no providers are configured yet and onboarding has not been completed), both **`umbral-desktop`** and **`umbral-code`** automatically open the **5-step Onboarding Setup Wizard** (`REQ-ONB-001`…`003`):
+
+1. **Welcome, Appearance & Privacy:** Pick Language (`en`/`es`), Theme preset, and Local-only / Offline posture.
+2. **AI Provider Setup:** Automatically detects local Ollama models on `127.0.0.1:11434` (one-click select) or lets you pick a cloud provider, enter an API key stored **strictly in your OS Keyring** (never written to TOML, Art. 4), and run a live connection test.
+3. **Agent & Safety Defaults:** Configure default token budget, max concurrent turns, and auto-compact threshold.
+4. **Local Semantic Code Index & Active AI:** Toggle on-device hybrid code search (`[classes] embed`) and Active AI suggestions.
+5. **Review & Start:** Secret-free review, atomic validated persistence with an automatic local Git snapshot, and live provider reload.
+
+- Press **`Skip`** or **`Esc`** at any time to dismiss the wizard without blocking terminal access.
+- Pass `--no-onboarding` or set `UMBRAL_NO_ONBOARDING=1` for headless/CI launches.
+- Re-open the wizard anytime via **`/onboarding`**, the Command Palette, or **Settings → Run Setup Wizard**.
+- Adjust any `config.toml` or `models.toml` setting later without editing TOML by hand using **`/settings`** (in `umbral-desktop` or `umbral-code`) or `umb config show` / `umb config set KEY VALUE`.
+
+### Option A — Local Ollama (zero cloud egress, manual TOML)
 
 Create `~/.config/umbral/models.toml` (macOS: `~/Library/Application Support/Umbral/models.toml`, Windows: `%APPDATA%\Umbral\models.toml`):
 
