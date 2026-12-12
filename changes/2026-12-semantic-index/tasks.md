@@ -14,7 +14,7 @@
 - **Depends on:** Delta `2026-12-semantic-index` approval
 - **Done:** `go test -race ./internal/store/... ./internal/config/...` and `python3 tools/sdd_check.py` pass.
 
-### [ ] T-IDX-02 · `internal/llmgw` `EmbeddingProvider` & `Router.Embed` (`LocalOnly` default)
+### [x] 2026-12-12 T-IDX-02 · `internal/llmgw` `EmbeddingProvider` & `Router.Embed` (`LocalOnly` default)
 - **What:** Add `EmbedRequest`/`EmbedResponse`, optional `ports.EmbeddingProvider`, `Router.Embed` (default `LocalOnly = true`, honors `offline`, circuit breakers, `egress_log`, `usage_log`), and adapters for `ollama` (`/api/embed`), `openaicompat` (`/v1/embeddings`), and `openai` (`/v1/embeddings`).
 - **REQ:** REQ-IDX-002
 - **Files:** `internal/llmgw/domain/embed.go`, `internal/llmgw/ports/provider.go`, `internal/llmgw/router.go`, `internal/llmgw/adapters/ollama/ollama.go`, `internal/llmgw/adapters/openaicompat/openaicompat.go`, `internal/llmgw/adapters/openai/openai.go`, `internal/llmgw/embed_test.go`

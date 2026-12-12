@@ -127,3 +127,41 @@ func (p *Provider) Stream(ctx context.Context, req domain.Request) (iter.Seq2[do
 	}
 	return fantasyconv.Stream(ctx, p.cfg.ID, lm, req)
 }
+
+// Embed implements ports.EmbeddingProvider via `<base_url>/embeddings` (llama.cpp, LM Studio,
+// OpenAI-compatible servers, REQ-IDX-002).
+func (p *Provider) Embed(ctx context.Context, req domain.EmbedRequest) (domain.EmbedResponse, error) {
+	endpoint := strings.TrimSuffix(p.cfg.BaseURL, "/") + "/embeddings"
+	payload := map[string]any{
+		"model": req.Model,
+		"input": req.Inputs,
+	}
+	var res struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+		Usage struct {
+			PromptTokens int64 `json:"prompt_tokens"`
+		} `json:"usage"`
+	}
+	if err := fantasyconv.PostJSON(ctx, p.client, p.cfg.ID, endpoint, p.cfg.APIKey.Reveal(), payload, &res); err != nil {
+		return domain.EmbedResponse{}, err
+	}
+	vecs := make([][]float32, len(req.Inputs))
+	for i, item := range res.Data {
+		idx := item.Index
+		if idx < 0 || idx >= len(vecs) {
+			idx = i
+		}
+		if idx < len(vecs) {
+			vecs[idx] = item.Embedding
+		}
+	}
+	return domain.EmbedResponse{
+		Model:       req.Model,
+		Provider:    p.cfg.ID,
+		Vectors:     vecs,
+		InputTokens: res.Usage.PromptTokens,
+	}, nil
+}
