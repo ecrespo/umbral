@@ -46,7 +46,7 @@
 - **Depends on:** T-CFG-07
 - **Done:** `TestDesktopFullSettingsCategoriesSaveAndRestartBadges_REQ_CFG_006` passes under `-race`.
 
-### [ ] T-CFG-09 · Umbral Desktop 5-step Onboarding Wizard modal (`/onboarding`)
+### [x] 2026-12-12 T-CFG-09 · Umbral Desktop 5-step Onboarding Wizard modal (`/onboarding`)
 - **What:** Build `cmd/umbral-desktop/fyneapp/onboarding.go` (auto-open on first run when `needs_onboarding` unless `--no-onboarding`, re-openable via `/onboarding`, Command Palette, or Settings; 5 steps: Welcome/Theme/Offline → Provider/Ollama/Keyring/OAuth/Test → Agent/Safety → Semantic Index/Active AI → Review & Save; Skip/Esc safe dismissal; EN/ES i18n).
 - **REQ:** REQ-ONB-001, REQ-ONB-002, REQ-ONB-003
 - **Files:** `cmd/umbral-desktop/fyneapp/{onboarding.go,onboarding_test.go,app.go,threads.go,i18n.go}`, `cmd/umbral-desktop/main.go`

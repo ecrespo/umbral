@@ -96,6 +96,7 @@ type Shell struct {
 	palette        *CommandPalette
 	termSearch     *TerminalSearchBar
 	indexView      *IndexView
+	onboarding     *OnboardingWizard
 	root           fyne.CanvasObject
 }
 
@@ -181,6 +182,31 @@ func (s *Shell) OpenIndexModal() {
 		}
 	}
 	s.indexView.ShowModal(s.window)
+}
+
+// OnboardingWizard returns the Desktop Onboarding Wizard controller (REQ-ONB-001).
+func (s *Shell) OnboardingWizard() *OnboardingWizard { return s.onboarding }
+
+// OpenOnboardingModal displays the 5-step Onboarding Wizard modal (REQ-ONB-001).
+func (s *Shell) OpenOnboardingModal() {
+	if s.onboarding == nil {
+		return
+	}
+	s.onboarding.ShowModal(s.window)
+}
+
+// MaybeShowOnboarding queries the daemon for first-run onboarding status and opens the
+// Onboarding modal automatically when `needs_onboarding` is true (REQ-ONB-001, REQ-ONB-003).
+func (s *Shell) MaybeShowOnboarding() {
+	if s.onboarding == nil {
+		return
+	}
+	if _, err := s.onboarding.Load(); err != nil {
+		return
+	}
+	if s.onboarding.NeedsOnboarding() {
+		s.onboarding.ShowModal(s.window)
+	}
 }
 
 // ProvidersView returns the mounted Providers & Auth side panel, or nil in standalone shell mode.
@@ -282,6 +308,10 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 		PaletteItem{
 			ID: "action.settings", Category: catView, Title: "Settings (config.toml & models.toml)", Subtitle: cmdSettings, Shortcut: cmdSettings,
 			Run: func() { s.SelectSettingsTab() },
+		},
+		PaletteItem{
+			ID: "action.onboarding", Category: catView, Title: "Run Setup Wizard (Onboarding)", Subtitle: cmdOnboarding, Shortcut: cmdOnboarding,
+			Run: func() { s.OpenOnboardingModal() },
 		},
 		PaletteItem{
 			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
@@ -664,8 +694,17 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	tv.SetOnOpenAgents(func() { s.SelectAgentsTab() })
 	tv.SetOnOpenHooks(func() { s.SelectHooksTab() })
 	s.indexView = NewIndexView(bridge, s.status)
+	s.onboarding = NewOnboardingWizard(bridge, setv, s.i18n, s.status, func(_ desktop.OnboardingCompleteView) {
+		go func() {
+			_ = setv.LoadFullConfig()
+			_ = pv.Refresh()
+			_ = tv.RefreshModels(true)
+		}()
+	})
+	setv.SetOnRunOnboarding(func() { s.OpenOnboardingModal() })
 	tv.SetOnOpenIndex(func() { s.OpenIndexModal() })
 	tv.SetOnOpenSettings(func() { s.SelectSettingsTab() })
+	tv.SetOnOpenOnboarding(func() { s.OpenOnboardingModal() })
 	tv.SetOnJumpWorktree(func(_ string) {
 		if sideTabs != nil && worktreesTab != nil {
 			sideTabs.Select(worktreesTab)

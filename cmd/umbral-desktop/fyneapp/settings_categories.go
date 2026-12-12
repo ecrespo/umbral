@@ -96,7 +96,7 @@ func (v *SettingsView) buildCategoryAccordion() *widget.Accordion {
 		configDirLbl: widget.NewLabel(""),
 		notifCheck:   widget.NewCheck("Desktop & daemon notifications enabled (Requires restart)", nil),
 
-		policySel:      widget.NewSelect([]string{"local-first", "cost", "quality"}, nil),
+		policySel:      widget.NewSelect([]string{policyLocalFirst, "cost", "quality"}, nil),
 		offlineCheck:   widget.NewCheck("Offline mode — local providers only (Applies live)", nil),
 		maxCostEntry:   widget.NewEntry(),
 		classFastEntry: widget.NewEntry(),

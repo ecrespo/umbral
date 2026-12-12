@@ -157,12 +157,13 @@ type ThreadsView struct {
 	// Smart auto-follow scroll: stays glued to the bottom unless the user scrolls up.
 	chatFollowBottom bool
 
-	// Navigation callbacks for `/agents`, `/hooks`, `/index`, and subagent worktree inspection (REQ-DSK-017, REQ-IDX-006).
-	onOpenAgents   func()
-	onOpenHooks    func()
-	onOpenIndex    func()
-	onOpenSettings func()
-	onJumpWorktree func(worktreeID string)
+	// Navigation callbacks for `/agents`, `/hooks`, `/index`, `/settings`, `/onboarding`, and subagent worktree inspection (REQ-DSK-017, REQ-IDX-006, REQ-CFG-006, REQ-ONB-001).
+	onOpenAgents     func()
+	onOpenHooks      func()
+	onOpenIndex      func()
+	onOpenSettings   func()
+	onOpenOnboarding func()
+	onJumpWorktree   func(worktreeID string)
 
 	root         *fyne.Container
 	content      *fyne.Container
@@ -363,6 +364,13 @@ func (v *ThreadsView) SetOnOpenIndex(fn func()) {
 func (v *ThreadsView) SetOnOpenSettings(fn func()) {
 	v.mu.Lock()
 	v.onOpenSettings = fn
+	v.mu.Unlock()
+}
+
+// SetOnOpenOnboarding registers a callback invoked when the user runs `/onboarding` in chat (REQ-ONB-001).
+func (v *ThreadsView) SetOnOpenOnboarding(fn func()) {
+	v.mu.Lock()
+	v.onOpenOnboarding = fn
 	v.mu.Unlock()
 }
 
@@ -1083,6 +1091,15 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if text == cmdSettings {
 		v.mu.RLock()
 		cb := v.onOpenSettings
+		v.mu.RUnlock()
+		if cb != nil {
+			cb()
+		}
+		return nil
+	}
+	if text == cmdOnboarding {
+		v.mu.RLock()
+		cb := v.onOpenOnboarding
 		v.mu.RUnlock()
 		if cb != nil {
 			cb()
