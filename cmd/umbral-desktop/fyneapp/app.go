@@ -157,6 +157,19 @@ func (s *Shell) SelectHooksTab() {
 	}
 }
 
+// SelectSettingsTab switches the right-hand sidebar to the Settings tab and refreshes config (REQ-CFG-006).
+func (s *Shell) SelectSettingsTab() {
+	if s.sideTabs != nil && s.settingsTab != nil {
+		s.sideTabs.Select(s.settingsTab)
+	}
+	if s.settings != nil {
+		go func() {
+			_ = s.settings.LoadFullConfig()
+			_ = s.settings.RefreshHistory()
+		}()
+	}
+}
+
 // OpenIndexModal opens the Local Semantic Code Index modal seeded with the focused workspace directory (REQ-IDX-006).
 func (s *Shell) OpenIndexModal() {
 	if s.indexView == nil {
@@ -265,6 +278,10 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 		PaletteItem{
 			ID: "action.index", Category: catAgent, Title: "Local Semantic Code Index (Build / Search / Clear)", Subtitle: cmdIndex, Shortcut: cmdIndex,
 			Run: func() { s.OpenIndexModal() },
+		},
+		PaletteItem{
+			ID: "action.settings", Category: catView, Title: "Settings (config.toml & models.toml)", Subtitle: cmdSettings, Shortcut: cmdSettings,
+			Run: func() { s.SelectSettingsTab() },
 		},
 		PaletteItem{
 			ID: "action.recording", Category: "Recording", Title: "Start / Stop Session Recording", Shortcut: recStartLabel,
@@ -648,6 +665,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	tv.SetOnOpenHooks(func() { s.SelectHooksTab() })
 	s.indexView = NewIndexView(bridge, s.status)
 	tv.SetOnOpenIndex(func() { s.OpenIndexModal() })
+	tv.SetOnOpenSettings(func() { s.SelectSettingsTab() })
 	tv.SetOnJumpWorktree(func(_ string) {
 		if sideTabs != nil && worktreesTab != nil {
 			sideTabs.Select(worktreesTab)

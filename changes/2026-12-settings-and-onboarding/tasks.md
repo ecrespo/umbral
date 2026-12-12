@@ -39,7 +39,7 @@
 - **Depends on:** T-CFG-05
 - **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
 
-### [ ] T-CFG-08 · Umbral Desktop categorized full-schema Settings UI (`/settings`)
+### [x] 2026-12-12 T-CFG-08 · Umbral Desktop categorized full-schema Settings UI (`/settings`)
 - **What:** Upgrade `cmd/umbral-desktop/fyneapp/settings.go` to cover all `config.toml` & `models.toml` sections in organized categories with inline validation, live vs. restart badges, security warnings on sensitive toggles, EN/ES localization (`i18n.go`), `/settings` slash command + Command Palette entry, and "Run Setup Wizard" action.
 - **REQ:** REQ-CFG-006
 - **Files:** `cmd/umbral-desktop/fyneapp/{settings.go,settings_full_test.go,i18n.go,app.go,threads.go}`

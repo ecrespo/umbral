@@ -161,6 +161,7 @@ type ThreadsView struct {
 	onOpenAgents   func()
 	onOpenHooks    func()
 	onOpenIndex    func()
+	onOpenSettings func()
 	onJumpWorktree func(worktreeID string)
 
 	root         *fyne.Container
@@ -355,6 +356,13 @@ func (v *ThreadsView) SetOnOpenHooks(fn func()) {
 func (v *ThreadsView) SetOnOpenIndex(fn func()) {
 	v.mu.Lock()
 	v.onOpenIndex = fn
+	v.mu.Unlock()
+}
+
+// SetOnOpenSettings registers a callback invoked when the user runs `/settings` in chat (REQ-CFG-006).
+func (v *ThreadsView) SetOnOpenSettings(fn func()) {
+	v.mu.Lock()
+	v.onOpenSettings = fn
 	v.mu.Unlock()
 }
 
@@ -1066,6 +1074,15 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if text == cmdIndex {
 		v.mu.RLock()
 		cb := v.onOpenIndex
+		v.mu.RUnlock()
+		if cb != nil {
+			cb()
+		}
+		return nil
+	}
+	if text == cmdSettings {
+		v.mu.RLock()
+		cb := v.onOpenSettings
 		v.mu.RUnlock()
 		if cb != nil {
 			cb()
