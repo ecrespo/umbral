@@ -282,6 +282,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case onboardingCompletedMsg:
 		return m, m.onboardingCompleted(msg)
 
+	case settingsLoadedMsg:
+		m.settingsViewLoaded(msg)
+		return m, nil
+
+	case settingsSavedMsg:
+		m.settingsViewSaved(msg)
+		return m, nil
+
 	case agentProfilesLoadedMsg:
 		m.agentProfilesLoaded(msg)
 		return m, nil

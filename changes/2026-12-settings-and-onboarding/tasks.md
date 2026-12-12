@@ -64,7 +64,7 @@
 - **Depends on:** T-CFG-05
 - **Done:** `TestUmbralCodeOnboardingWizardCompleteAndSkip_REQ_ONB_001` passes under `-race`.
 
-### [ ] T-CFG-11 · Umbral Code interactive `/settings` overlay
+### [x] 2026-12-12 T-CFG-11 · Umbral Code interactive `/settings` overlay
 - **What:** Implement categorized `/settings` interactive overlay in `internal/tui/settings_view.go` (view/edit/toggle `config.toml` & `models.toml` sections, validation, live vs. restart notices, Command Palette entry).
 - **REQ:** REQ-CFG-007
 - **Files:** `internal/tui/{settings_view.go,settings_view_test.go,agents_manager.go,agent.go,model.go,palette.go}`

@@ -91,6 +91,7 @@ func (m *Model) closeAllAgentOverlays() {
 	m.agent.hooksMgr = nil
 	m.agent.indexView = nil
 	m.agent.onboarding = nil
+	m.agent.settingsView = nil
 }
 
 func (m *Model) openAgentsManagerView() tea.Cmd {

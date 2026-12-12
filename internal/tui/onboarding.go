@@ -417,7 +417,7 @@ func (m *Model) handleOnboardingKey(msg tea.KeyPressMsg) tea.Cmd {
 			v.fieldIdx = (v.fieldIdx - 1 + n) % n
 		}
 		return nil
-	case " ", keyRight, "l":
+	case keySpace, keyRight, "l":
 		v.cycleOrToggleField(+1)
 		return nil
 	case keyLeft, "h":

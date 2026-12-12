@@ -57,6 +57,7 @@ func (m *Model) openPaletteView() tea.Cmd {
 	m.agent.hooksMgr = nil
 	m.agent.indexView = nil
 	m.agent.onboarding = nil
+	m.agent.settingsView = nil
 
 	pv := &paletteView{
 		all: m.buildPaletteItems(),
@@ -137,6 +138,10 @@ func (m *Model) buildPaletteItems() []paletteItem {
 		{
 			id: "cmd.onboarding", category: catSlash, title: "/onboarding — Guided Setup Wizard", shortcut: "/onboarding",
 			run: func() tea.Cmd { return m.openOnboardingView() },
+		},
+		{
+			id: "cmd.settings", category: catSlash, title: "/settings — Interactive Settings (config.toml & models.toml)", shortcut: "/settings",
+			run: func() tea.Cmd { return m.openSettingsView() },
 		},
 		{
 			id: "cmd.context", category: catSlash, title: "/context — Context Usage Breakdown", shortcut: "alt+c",
