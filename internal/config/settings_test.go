@@ -405,3 +405,49 @@ func TestRemoteSSHIsReadFromConfig_REQ_RMT_001(t *testing.T) {
 		}
 	}
 }
+
+func TestSemanticIndexSettingsValidation_REQ_IDX_001(t *testing.T) {
+	t.Parallel()
+
+	settings, err := LoadSettings(nil, write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Index != DefaultSemanticIndex() {
+		t.Fatalf("default index = %+v, want %+v", settings.Index, DefaultSemanticIndex())
+	}
+	if settings.Index.AllowRemoteEmbeddings {
+		t.Fatal("allow_remote_embeddings must default to false (Art. 4)")
+	}
+
+	raw := "[index]\nenabled = false\nallow_remote_embeddings = true\nmax_file_bytes = 65536\nmax_chunks_per_root = 5000\nchunk_lines = 100\nchunk_overlap_lines = 16\n"
+	settings, err = LoadSettings(nil, write(t, raw))
+	if err != nil {
+		t.Fatalf("valid [index]: %v", err)
+	}
+	want := SemanticIndex{
+		Enabled:               false,
+		AllowRemoteEmbeddings: true,
+		MaxFileBytes:          65536,
+		MaxChunksPerRoot:      5000,
+		ChunkLines:            100,
+		ChunkOverlapLines:     16,
+	}
+	if settings.Index != want {
+		t.Fatalf("parsed index = %+v, want %+v", settings.Index, want)
+	}
+
+	for _, bad := range []string{
+		"enabled = maybe",
+		"allow_remote_embeddings = nope",
+		"max_file_bytes = 100",
+		"max_chunks_per_root = 10",
+		"chunk_lines = 5",
+		"chunk_overlap_lines = 500",
+	} {
+		_, err := LoadSettings(nil, write(t, "[index]\n"+bad+"\n"))
+		if !errors.Is(err, ErrSettingsInvalid) {
+			t.Errorf("%q: err = %v, want ErrSettingsInvalid", bad, err)
+		}
+	}
+}

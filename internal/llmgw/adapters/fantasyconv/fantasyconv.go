@@ -4,6 +4,7 @@
 package fantasyconv
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -258,6 +259,42 @@ func GetJSONWithHeaders(ctx context.Context, client *http.Client, provider, rawU
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return &domain.ProviderError{Provider: provider, Status: resp.StatusCode, Err: fmt.Errorf("model list: %w", err)}
+	}
+	return nil
+}
+
+// PostJSON encodes payload as JSON, POSTs it to rawURL with an optional Bearer key, and
+// decodes the JSON response into out (used by embedding endpoints, REQ-IDX-002).
+func PostJSON(ctx context.Context, client *http.Client, provider, rawURL, apiKey string, payload, out any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return &domain.ProviderError{Provider: provider, Err: fmt.Errorf("encode request: %w", err)}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(raw))
+	if err != nil {
+		return &domain.ProviderError{Provider: provider, Err: err}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return &domain.ProviderError{Provider: provider, Err: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryBody))
+	if err != nil {
+		return &domain.ProviderError{Provider: provider, Status: resp.StatusCode, Err: err}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return &domain.ProviderError{
+			Provider: provider, Status: resp.StatusCode,
+			Err: fmt.Errorf("post %s: %s", rawURL, http.StatusText(resp.StatusCode)),
+		}
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return &domain.ProviderError{Provider: provider, Status: resp.StatusCode, Err: fmt.Errorf("decode response: %w", err)}
 	}
 	return nil
 }
