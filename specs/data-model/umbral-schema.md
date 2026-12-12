@@ -1157,6 +1157,71 @@ ALTER TABLE threads ADD COLUMN agent_profile TEXT NOT NULL DEFAULT '';
 ALTER TABLE threads ADD COLUMN isolation TEXT NOT NULL DEFAULT 'inherit';
 ```
 
+### 2.24 `index_roots`, `index_chunks`, and `index_chunks_fts` (Migration `0021_semantic_index.sql`, DD-040)
+
+Forward-only pure-Go hybrid semantic code index tables (`REQ-IDX-001` … `005`). Chunk content is scrubbed through `security.Redactor` prior to persistence; `embedding` holds unit-normalized little-endian `float32` vectors (`NULL` in `lexical_only` mode).
+
+```sql
+CREATE TABLE index_roots (
+  id                 TEXT PRIMARY KEY CHECK (id LIKE 'idx\_%' ESCAPE '\'),
+  root_path          TEXT NOT NULL UNIQUE,
+  state              TEXT NOT NULL CHECK (state IN ('idle','indexing','ready','error')),
+  mode               TEXT NOT NULL DEFAULT 'lexical_only' CHECK (mode IN ('lexical_only','hybrid')),
+  embed_model        TEXT NOT NULL DEFAULT '',
+  embed_dims         INTEGER NOT NULL DEFAULT 0,
+  file_count         INTEGER NOT NULL DEFAULT 0,
+  chunk_count        INTEGER NOT NULL DEFAULT 0,
+  last_error         TEXT NOT NULL DEFAULT '',
+  last_indexed_at    INTEGER NOT NULL DEFAULT 0,
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL
+);
+
+CREATE TABLE index_chunks (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  root_id            TEXT NOT NULL REFERENCES index_roots(id) ON DELETE CASCADE,
+  rel_path           TEXT NOT NULL,
+  file_sha256        TEXT NOT NULL,
+  chunk_index        INTEGER NOT NULL,
+  symbol             TEXT NOT NULL DEFAULT '',
+  kind               TEXT NOT NULL DEFAULT 'text',
+  start_line         INTEGER NOT NULL,
+  end_line           INTEGER NOT NULL,
+  content            TEXT NOT NULL,
+  embedding          BLOB,
+  updated_at         INTEGER NOT NULL,
+  UNIQUE(root_id, rel_path, chunk_index)
+);
+CREATE INDEX idx_chunks_root_path ON index_chunks(root_id, rel_path);
+CREATE INDEX idx_chunks_root_sha  ON index_chunks(root_id, file_sha256);
+
+CREATE VIRTUAL TABLE index_chunks_fts USING fts5(
+  rel_path,
+  symbol,
+  content,
+  content='index_chunks',
+  content_rowid='id',
+  tokenize='porter unicode61'
+);
+
+CREATE TRIGGER index_chunks_ai AFTER INSERT ON index_chunks BEGIN
+  INSERT INTO index_chunks_fts(rowid, rel_path, symbol, content)
+  VALUES (new.id, new.rel_path, new.symbol, new.content);
+END;
+
+CREATE TRIGGER index_chunks_ad AFTER DELETE ON index_chunks BEGIN
+  INSERT INTO index_chunks_fts(index_chunks_fts, rowid, rel_path, symbol, content)
+  VALUES ('delete', old.id, old.rel_path, old.symbol, old.content);
+END;
+
+CREATE TRIGGER index_chunks_au AFTER UPDATE ON index_chunks BEGIN
+  INSERT INTO index_chunks_fts(index_chunks_fts, rowid, rel_path, symbol, content)
+  VALUES ('delete', old.id, old.rel_path, old.symbol, old.content);
+  INSERT INTO index_chunks_fts(rowid, rel_path, symbol, content)
+  VALUES (new.id, new.rel_path, new.symbol, new.content);
+END;
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1252,6 +1317,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0018_recordings.sql` | Stage 4c | `recordings` (§2.21): terminal asciicast v2 and correlated agent session recordings |
 | `0019_ssh_targets.sql` | Stage 4d | `ssh_hosts`, `threads.execution_target`, `sessions.execution_target` (§2.22): direct SSH hosts and execution targets |
 | `0020_agents_and_hooks.sql` | DD-038/039 | `agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation` (§2.23): declarative multi-agent profiles and trust-pinned lifecycle hooks |
+| `0021_semantic_index.sql` | DD-040 | `index_roots`, `index_chunks`, `index_chunks_fts` (§2.24): pure-Go local-first hybrid semantic code index |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -1352,3 +1418,4 @@ earlier drafts named.
 | 1.32 | 2026-12-04 | SDD package `2026-12-loop-harness-evals` (H1–H4): migrations `0013_turns_traces`, `0014_evals`, and `0015_triggers` (§2.16–§2.18, §5) for durable local traces, planning/subagents, `agentevals` datasets/runs, and opt-in Loop 3 event triggers |
 | 1.33 | 2026-12-05 | SDD package `2026-12-f3-platform` (Phase F3a): migration `0016_background_jobs.sql` (§2.19, §5) for persistent worktree-isolated background agent jobs |
 | 1.34 | 2026-12-11 | Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-02`): migration `0020_agents_and_hooks.sql` (§2.23, §5) for `agent_profiles`, `hooks`, `hook_trust`, and `threads.agent_profile`/`isolation` |
+| 1.35 | 2026-12-12 | Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-01`): migration `0021_semantic_index.sql` (§2.24, §5) for `index_roots`, `index_chunks`, and `index_chunks_fts` |

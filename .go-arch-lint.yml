@@ -123,6 +123,9 @@ components:
   # Declarative lifecycle hooks engine & SHA-256 trust pinning (T-AGH-07, DD-039).
   hooks-service: { in: internal/hooks }
   hooks-integration: { in: internal/hooks/integration }
+  # Pure-Go local-first hybrid semantic code index (T-IDX-03, DD-040).
+  semindex-service: { in: internal/semindex }
+  semindex-integration: { in: internal/semindex/integration }
 
   # The tree's integration tests wire the real store to the service, which is the job
   # Art. 3 reserves for a composition root — the same exception sessions-integration has.
@@ -285,6 +288,9 @@ components:
   hooks-domain:          { in: internal/hooks/domain }
   hooks-ports:           { in: internal/hooks/ports }
   hooks-adapters:        { in: internal/hooks/adapters/** }
+  semindex-domain:       { in: internal/semindex/domain }
+  semindex-ports:        { in: internal/semindex/ports }
+  semindex-adapters:     { in: internal/semindex/adapters/** }
 vendors:
   shell-syntax: { in: mvdan.cc/sh/v3/syntax }
   mldsa65:      { in: github.com/cloudflare/circl/sign/mldsa/mldsa65 }
@@ -682,6 +688,9 @@ deps:
       # hook.* (T-AGH-10, DD-039): declarative lifecycle hooks with SHA-256 trust pinning.
       - hooks-ports
       - hooks-domain
+      # index.* (T-IDX-05, DD-040): local-first hybrid semantic code index.
+      - semindex-ports
+      - semindex-domain
   client:
     anyVendorDeps: true
     mayDependOn:
@@ -965,6 +974,11 @@ deps:
       - hooks-ports
       - hooks-adapters
       - hooks-domain
+      # Local-first hybrid semantic code index (T-IDX-03..05, DD-040).
+      - semindex-service
+      - semindex-ports
+      - semindex-adapters
+      - semindex-domain
 
 
   # --- the workspace tree (Tech Design §5.2) ----------------------------------
@@ -1607,4 +1621,39 @@ deps:
       - hooks-ports
       - hooks-domain
       - hooks-adapters
+      - security-domain
+
+  # --- Local-first hybrid semantic code index (T-IDX-03, DD-040) --------------
+  semindex-domain:
+    anyVendorDeps: false
+    mayDependOn:
+      - semindex-domain
+  semindex-ports:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - semindex-domain
+  semindex-adapters:
+    anyVendorDeps: false
+    mayDependOn:
+      - semindex-adapters
+      - store
+      - semindex-ports
+      - semindex-domain
+  semindex-service:
+    anyVendorDeps: false
+    mayDependOn:
+      - bus
+      - semindex-ports
+      - semindex-domain
+      - security-domain
+  semindex-integration:
+    anyVendorDeps: false
+    mayDependOn:
+      - store
+      - bus
+      - semindex-service
+      - semindex-ports
+      - semindex-domain
+      - semindex-adapters
       - security-domain
