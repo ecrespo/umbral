@@ -1,6 +1,6 @@
-# Daemon & TUI Reference
+# Daemon, Umbral Code & Umbral Desktop Reference
 
-This page documents command-line flags, exit codes, filesystem paths, injected environment variables, and service units for `umbrald` and `umbral-code`.
+This page documents command-line flags, exit codes, filesystem paths, injected environment variables, diagnostics, and service units for `umbrald`, `umbral-code`, and `umbral-desktop`.
 
 ## `umbrald`
 
@@ -49,13 +49,31 @@ This page documents command-line flags, exit codes, filesystem paths, injected e
 
 ---
 
+## `umbral-desktop`
+
+### Launch & Flags
+
+```bash
+umbral-desktop [--socket PATH] [--daemon-path PATH] [--no-autostart] [--version]
+```
+
+- `umbral-desktop` connects to `umbrald` over the same local `0600` JSON-RPC socket / Windows named pipe and autostarts `umbrald` if needed.
+- On Linux Wayland, native builds use `-tags wayland`; release packages work across both X11 and Wayland with standard OpenGL (`libGL`) and zero WebKitGTK.
+
+---
+
 ## Filesystem paths by OS
 
 | Purpose | Linux | macOS | Windows |
 |---|---|---|---|
-| **Config** (`config.toml`, `models.toml`, `rules.local.toml`) | `$XDG_CONFIG_HOME/umbral` (`~/.config/umbral`) | `~/Library/Application Support/Umbral` | `%APPDATA%\Umbral` |
-| **Data** (`umbral.db`, worktrees, installed skills/plugins) | `$XDG_DATA_HOME/umbral` (`~/.local/share/umbral`) | `~/Library/Application Support/Umbral` | `%LOCALAPPDATA%\Umbral` |
-| **Runtime** (socket / auth token, hosted agent isolated `HOME`) | `$XDG_RUNTIME_DIR/umbral` (fallback `$TMPDIR/umbral-<uid>`, enforced `0700` owned by UID) | `~/Library/Application Support/Umbral` | `%LOCALAPPDATA%\Umbral\run` + named pipe `\\.\pipe\umbral-<16 hex>` |
+| **Config** (`config.toml`, `models.toml`, `rules.local.toml`, `AGENTS.md`, `agents/*.md`, `hooks.toml`) | `$XDG_CONFIG_HOME/umbral` (`~/.config/umbral`) | `~/Library/Application Support/Umbral` | `%APPDATA%\Umbral` |
+| **Data** (`umbral.db`, worktrees, installed skills/plugins, recordings) | `$XDG_DATA_HOME/umbral` (`~/.local/share/umbral`) | `~/Library/Application Support/Umbral` | `%LOCALAPPDATA%\Umbral` |
+| **Runtime** (socket, auth token, `umbrald.log`, hosted agent isolated `HOME`) | `$XDG_RUNTIME_DIR/umbral` (fallback `$TMPDIR/umbral-<uid>`, enforced `0700` owned by UID) | `~/Library/Application Support/Umbral` | `%LOCALAPPDATA%\Umbral\run` + named pipe `\\.\pipe\umbral-<16 hex>` |
+
+**Troubleshooting daemon startup:**
+1. Run `umbrald --check` to validate `config.toml`, `models.toml`, and SQLite schema migrations without launching a listener.
+2. Inspect `$XDG_RUNTIME_DIR/umbral/umbrald.log` (or the exact log path printed by `umb` / `umbral-desktop` when autostart fails fast).
+3. Run `umbrald --socket /tmp/test.sock` in a foreground terminal to observe live startup logs directly.
 
 **Security note:** On Unix, `umbrald` enforces `0700` permissions on the runtime directory and `0600` on the socket and auth token file. On Windows, the named pipe carries an owner-only DACL.
 

@@ -281,8 +281,11 @@ flowchart LR
 | Document | Purpose |
 |---|---|
 | [`docs/index.md`](docs/index.md) | full documentation home: user guides, CLI/daemon/config/protocol references, and architecture |
-| [`docs/user/installation.md`](docs/user/installation.md) & [`quickstart.md`](docs/user/quickstart.md) | install Umbral (Linux, macOS, Windows, or from source) and run your first session |
-| [`docs/reference/cli.md`](docs/reference/cli.md) | complete `umb` CLI reference (commands, flags, exit codes, scripting) |
+| [`docs/user/installation.md`](docs/user/installation.md) & [`quickstart.md`](docs/user/quickstart.md) | install Umbral (Linux, macOS, Windows, or from source) and step-by-step getting started guide |
+| [`docs/user/tui-and-desktop.md`](docs/user/tui-and-desktop.md) | complete guide to **Umbral Code** (`umbral-code`) and **Umbral Desktop** (`umbral-desktop`) |
+| [`docs/user/agents-and-subagents.md`](docs/user/agents-and-subagents.md) & [`hooks.md`](docs/user/hooks.md) | multi-provider agents & subagents (`.umbral/agents/*.md`), SHA-256 trust-pinned lifecycle hooks, and [starter examples](docs/examples/umbral-multi-agent/README.md) |
+| [`docs/user/agent-and-worktrees.md`](docs/user/agent-and-worktrees.md) & [`extensions.md`](docs/user/extensions.md) | git worktrees (`.worktreeinclude`, hunk review), `/context`, MCP servers, `SKILL.md` skills, plugins, and SSH port forwarding |
+| [`docs/reference/cli.md`](docs/reference/cli.md) & [`daemon.md`](docs/reference/daemon.md) | complete `umb` CLI, `umbrald` daemon, `umbral-code`, and `umbral-desktop` reference |
 | [`docs/reference/configuration.md`](docs/reference/configuration.md) | `config.toml` and `models.toml` schema, defaults, and bounds |
 | [`docs/reference/protocol.md`](docs/reference/protocol.md) | JSON-RPC 2.0 transport, handshake, error codes, notifications, and live schema |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | research (Warp, Wave, Crush, Zed/ACP) and conceptual architecture |

@@ -69,6 +69,11 @@ umb workspace list
 umb workspace focus WORKSPACE_ID
 umb workspace rename WORKSPACE_ID LABEL
 umb workspace close WORKSPACE_ID
+umb workspace context list WORKSPACE_ID [--json]
+umb workspace context add WORKSPACE_ID --folder|--file|--image PATH [--label LABEL] [--approve-write]
+umb workspace context approve WORKSPACE_ID ITEM_ID [--revoke]
+umb workspace context remove WORKSPACE_ID ITEM_ID
+umb workspace context clear WORKSPACE_ID [--kind folder|file|image]
 ```
 
 ### `umb tab`
@@ -120,17 +125,22 @@ umb layout apply WORKSPACE_ID --from FILE|- [--tab-label LABEL] [--no-focus] [--
 ### `umb thread`
 
 ```bash
-umb thread create [CWD] [--mode MODE] [--title TITLE] [--model PROVIDER/MODEL] [--agent ACP_NAME] [--worktree] [--workspace WORKSPACE_ID]
+umb thread create [CWD] [--mode MODE] [--title TITLE] [--model PROVIDER/MODEL] [--agent-profile NAME] [--agent ACP_NAME] [--worktree] [--workspace WORKSPACE_ID]
 umb thread send THREAD_ID TEXT [--wait STATES] [--timeout DURATION]
 umb thread wait THREAD_ID --until STATES [--timeout DURATION]
 umb thread get THREAD_ID
+umb thread context THREAD_ID [--json]
+umb thread compact THREAD_ID [--focus TEXT] [--json]
 umb thread cancel THREAD_ID
 umb thread fork THREAD_ID [--step N] [--title TITLE]
 ```
 
 - `--mode` — `ask`, `normal`, `auto-edit`, or `full-auto`.
+- `--agent-profile` — Bind a declarative agent profile (`.umbral/agents/*.md`, user scope, or built-in) to the thread.
 - `--agent` — Host a configured ACP agent from `config.toml` instead of Umbral's built-in agent.
 - `--worktree` — Provision an isolated git worktree for the thread.
+- `umb thread context` — Print the read-only token breakdown (categories, auto-compact threshold, loaded rules/skills/workspace files, and delegated subagents).
+- `umb thread compact` — Proactively compact an idle thread into a persisted summary checkpoint.
 - `--wait` / `--until` — Comma-separated states: `idle`, `done`, `blocked`, `stopped`.
 - `--timeout` — Wait deadline (`1s` to `1h`).
 
@@ -153,13 +163,42 @@ umb worktree discard WORKTREE_ID [--yes]
 - `merge` and `discard` prompt for confirmation unless `--yes` is given.
 - If the diff adds or modifies files under git `core.hooksPath` or `core.fsmonitor`, `diff` and `merge` surface a prominent landing warning.
 
-### `umb agent explain`
+### `umb agent`
+
+Manage declarative multi-agent & subagent profiles (`REQ-CLI-012`, `REQ-AGP-001`…`005`) and inspect pane agent detection:
 
 ```bash
+umb agent list [--repo PATH] [--mode primary|subagent|orchestrator|all] [--include-disabled] [--json]
+umb agent show ID_OR_NAME [--repo PATH] [--json]
+umb agent create --name NAME --description TEXT [--scope user|project] [--repo PATH] [--mode subagent|primary|orchestrator|all] [--runtime native|acp] [--acp-agent ID] [--model PROVIDER/MODEL] [--model-class fast|code|plan] [--fallback PROVIDER/MODEL]... [--local-only] [--isolation inherit|worktree] [--tools a,b] [--prompt TEXT] [--json]
+umb agent update ID [--description TEXT] [--model PROVIDER/MODEL] [--fallback PROVIDER/MODEL]... [--local-only] [--isolation inherit|worktree] [--prompt TEXT] [--json]
+umb agent enable ID [--json]
+umb agent disable ID [--json]
+umb agent rm ID [--json]
+umb agent import SOURCE_DIR [--scope user|project] [--repo PATH] [--overwrite] [--json]
 umb agent explain PANE_ID
 ```
 
-Shows which external agent (if any) Umbral detected inside `PANE_ID` and why.
+- `umb agent explain PANE_ID` shows which external agent (if any) Umbral detected inside `PANE_ID` and why.
+
+### `umb hook`
+
+Manage declarative lifecycle hooks, pin exact SHA-256 trust for repository hooks, and run dry-run tests (`REQ-CLI-012`, `REQ-HOK-001`…`006`):
+
+```bash
+umb hook list [--repo PATH] [--event EVENT] [--include-disabled] [--json]
+umb hook show HOOK_ID [--json]
+umb hook create --name NAME --event EVENT [--scope user|project] [--repo PATH] [--matcher GLOB] [--type command|prompt|wasm] [--command CMD] [--prompt TEXT] [--model PROVIDER/MODEL] [--local-only] [--wasm PLUGIN] [--timeout-ms N] [--fail-mode open|closed] [--json]
+umb hook update HOOK_ID [--matcher GLOB] [--command CMD] [--prompt TEXT] [--model PROVIDER/MODEL] [--fail-mode open|closed] [--json]
+umb hook enable HOOK_ID [--json]
+umb hook disable HOOK_ID [--json]
+umb hook trust HOOK_ID [--sha256 DIGEST] [--yes] [--json]
+umb hook test HOOK_ID [--tool TOOL] [--cwd DIR] [--thread THREAD_ID] [--json]
+umb hook import SOURCE_FILE [--scope user|project] [--repo PATH] [--json]
+umb hook rm HOOK_ID [--json]
+```
+
+- `umb hook trust` previews the hook's command and exact SHA-256 digest before confirming (refuses with `CONFLICT` if the file changed after inspection).
 
 ---
 
@@ -178,12 +217,14 @@ umb mcp remove NAME
 ### `umb skill`
 
 ```bash
+umb skill inspect PATH [--json]
 umb skill install PATH [--yes] [--replace]
-umb skill list
-umb skill show NAME [--body]
+umb skill list [--json]
+umb skill show NAME [--body] [--json]
 umb skill enable NAME
 umb skill disable NAME
 umb skill remove NAME
+umb skill export-builtins DEST_DIR
 ```
 
 ### `umb plugin`
@@ -197,16 +238,21 @@ umb plugin remove NAME
 umb plugin run PLUGIN COMMAND [--pane PANE_ID]
 ```
 
-### `umb remote`
+### `umb remote` & `umb forward`
 
 ```bash
 umb remote add NAME ssh://[user@]host[:port]
 umb remote list
 umb remote remove NAME
 umb remote endpoint
+
+umb forward add HOST --remote-port PORT [--remote-host 127.0.0.1] [--local-port PORT] [--json]
+umb forward list [HOST] [--json]
+umb forward remove FORWARD_ID [--json]
 ```
 
 - `umb remote endpoint` is run by a local `umbrald` on a remote host over SSH to retrieve the remote socket path and auth token.
+- `umb forward` creates localhost-only (`127.0.0.1`) TCP port forwards over an authenticated SSH connection (`REQ-RMT-011`).
 
 ---
 
@@ -244,11 +290,26 @@ umb model route CLASS [--json]
 
 - `CLASS` is one of `fast`, `code`, `plan`, or `embed`.
 
-### `umb config reload`
-Validate `config.toml` and `models.toml` and apply provider, router, and credential changes live without restarting `umbrald`:
+### `umb config`
+Validate and reload configuration live, or manage Umbral's strictly local-only Git configuration history (`REQ-CFG-001`…`003`):
 
 ```bash
 umb config reload [--json]
+umb config log [--limit N] [--json]
+umb config diff [REV]
+umb config snapshot [-m MESSAGE] [--json]
+umb config rollback REV [--json]
+```
+
+### `umb usage` & `umb record`
+Inspect token/USD cost summaries and capture terminal + agent session recordings:
+
+```bash
+umb usage [--period today|7d|30d|all] [--json]
+umb record start [--session SES_ID] [--thread THR_ID] [--title TITLE] [--json]
+umb record stop RECORDING_ID [--json]
+umb record list [--json]
+umb record export RECORDING_ID --format md|cast|bundle --out PATH
 ```
 
 ### `umb trace`
@@ -368,9 +429,10 @@ Emit the live JSON Schema (draft 2020-12) describing every JSON-RPC method, para
 umb api schema --json
 ```
 
-### `umb version` / `umb help`
+### `umb about` / `umb version` / `umb help`
 
 ```bash
+umb about [--json]
 umb version
 umb help
 ```

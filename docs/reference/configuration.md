@@ -29,7 +29,9 @@ Umbral uses two TOML files in your config directory (`~/.config/umbral/` on Linu
 | `[waits]` | `stall_local_s` | int | `120` | `5` – `3600` seconds before emitting `thread.stalled` for local models. |
 | `[waits]` | `stall_remote_s` | int | `30` | `5` – `3600` seconds before emitting `thread.stalled` for remote models. |
 | `[worktrees]` | `commit_timeout` | int | `60` | `5` – `3600` seconds for `git commit` during `worktree.merge`. |
-| `[agents]` | `max_concurrent_turns` | int | `3` | `1` – `64` parallel agent turns across threads. |
+| `[agents]` | `max_concurrent_turns` | int | `3` | `1` – `64` parallel agent turns across threads (and parallel subagent fan-out). |
+| `[agents]` | `compact_threshold_tokens` | int | `0` (server default) | Optional token threshold overriding when auto-compaction triggers (shown in `/context`). |
+| `[desktop]` | `theme` / `accent` / `language` / `sidebar_collapsed` | table | `"umbral-dark"` / `""` / `"en"` / `false` | Persisted Fyne Desktop appearance, locale (`en`/`es`), and sidebar state. |
 | `[active_ai]` | `enabled` | bool | `false` | Opt in to local-only `fast` model hints on failed commands. |
 | `[active_ai]` | `per_minute` | int | `4` | `1` – `60` hints per sliding minute. |
 | `[remote]` | `ssh` | string | `"ssh"` | SSH binary used for `umb remote` tunnels. |
@@ -46,7 +48,7 @@ Each hosted ACP agent is declared as an array-of-tables entry:
 | Key | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | Yes | Unique name passed to `umb thread create --agent <name>`. |
-| `manifest` | string | No | Built-in manifest name (e.g. `"opencode"`). |
+| `manifest` | string | No | Built-in manifest name (`"claude-code"`, `"codex"`, `"gemini-cli"`, `"grok"`, or `"opencode"`). |
 | `command` | string | Conditional | Executable to spawn (optional if supplied by `manifest`). |
 | `args` | string[] | No | Command arguments. |
 | `env_refs` | map[string]string | No | Environment variables injected from keyring (`keyring:<service>/<account>`). Mutually exclusive with `relay = true`. |
@@ -147,9 +149,10 @@ embed = ["ollama/nomic-embed-text"]
 | Key | Type | Description |
 |---|---|---|
 | `id` | string | Unique short ID referenced in `[classes]` (e.g. `"ollama"`, `"hf"`, `"openrouter"`). |
-| `type` | string | Adapter type: `"ollama"`, `"lmstudio"`, `"llamacpp"`, `"openai-compat"`, `"openrouter"`, or `"yzma"` (embedded GGUF). |
-| `base_url` | string | HTTP(S) endpoint (not used for `type = "yzma"`). Loopback URLs count as local. |
+| `type` | string | Adapter type: `"anthropic"`, `"openai"`, `"google"`, `"xai"`, `"ollama"`, `"lmstudio"`, `"llamacpp"`, `"openai-compat"`, `"openrouter"`, or `"yzma"` (embedded GGUF). |
+| `base_url` | string | HTTP(S) endpoint (optional for native cloud providers; not used for `type = "yzma"`). Loopback URLs count as local. |
 | `api_key` | string | Secret reference: `keyring:<service>/<account>` (or `env:<VAR>` only when `[secrets] allow_env = true`). Plaintext keys are rejected. |
+| `[providers.oauth]` | table | Optional OAuth 2.0 PKCE / Device Code settings (`google`, `openrouter`, or custom provider; tokens stored in OS keyring). |
 | `lib_path` | string | (`yzma` only) Path to `llama.cpp` shared library installed by `task deps:llama`. |
 | `models_dir` | string | (`yzma` only) Directory containing `<name>.gguf` files exposed as `<id>/<name>`. |
 | `[providers.options]` | table | Adapter-specific options such as `num_ctx` and `keep_alive`. |
