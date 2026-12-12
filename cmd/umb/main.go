@@ -137,6 +137,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdSSH(ctx, args[1:], out, errOut), out, stderr)
 	case "forward":
 		return finish(cmdForward(ctx, args[1:], out, errOut), out, stderr)
+	case "index":
+		return finish(cmdIndex(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "about":
@@ -235,6 +237,8 @@ Usage:
   umb provider list|test         manage provider API keys and OAuth 2.0 sessions (REQ-CLI-010)
   umb model list|route           inspect discovered models and routing order
   umb config reload              validate and reload config.toml and models.toml live
+  umb index status|build|search|clear
+                                 manage and query the local hybrid semantic code index (REQ-IDX-006)
   umb version
 
 Flags common to every command:

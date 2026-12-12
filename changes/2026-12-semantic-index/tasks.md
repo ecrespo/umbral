@@ -46,7 +46,7 @@
 - **Depends on:** T-IDX-04
 - **Done:** `TestIndexRPCUserOnlyAndEvents_REQ_IDX_005` passes under `-race`; `task schema` green.
 
-### [ ] T-IDX-06 · `umb index` CLI commands
+### [x] 2026-12-12 T-IDX-06 · `umb index` CLI commands
 - **What:** Implement `cmd/umb/index.go` (`umb index status|build|search|clear [--repo PATH] [--top-k N] [--force] [--json]`) with sanitized terminal output (`REQ-SEC-035`) and register in `cmd/umb/main.go`.
 - **REQ:** REQ-IDX-006
 - **Files:** `cmd/umb/index.go`, `cmd/umb/index_test.go`, `cmd/umb/main.go`
