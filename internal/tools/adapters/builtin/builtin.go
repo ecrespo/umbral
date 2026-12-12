@@ -39,6 +39,8 @@ type Config struct {
 	// TargetExec routes file, search, and shell tools when env.IsRemote() targets an
 	// ssh_direct host (DD-032, REQ-RMT-006). Nil refuses remote calls.
 	TargetExec ports.TargetExecutor
+	// SemanticIndex queries Umbral's local hybrid semantic code index (`semantic_search`, REQ-IDX-004).
+	SemanticIndex ports.SemanticSearcher
 }
 
 // All returns every built-in tool.
@@ -70,6 +72,9 @@ func All(cfg Config) []ports.Tool {
 	}
 	if cfg.Sandbox != nil {
 		tools = append(tools, sandboxRun{runner: cfg.Sandbox})
+	}
+	if cfg.SemanticIndex != nil {
+		tools = append(tools, semanticSearchTool{idx: cfg.SemanticIndex})
 	}
 	return tools
 }

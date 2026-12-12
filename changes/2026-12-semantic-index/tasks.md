@@ -32,7 +32,7 @@
 
 ## Phase 2 — Built-in `semantic_search` Tool, Daemon Wiring, JSON-RPC v1.81 & `umb index` CLI
 
-### [ ] T-IDX-04 · Built-in `semantic_search` (`ReadOnly`) tool & `cmd/umbrald` wiring
+### [x] 2026-12-12 T-IDX-04 · Built-in `semantic_search` (`ReadOnly`) tool & `cmd/umbrald` wiring
 - **What:** Add `SemanticSearch` port in `internal/tools/ports`, implement `semantic_search` in `internal/tools/adapters/builtin/semantic.go` confined to thread workspace/worktree or approved attached roots, and wire `semindex.Service` into `cmd/umbrald/semindex.go` and `cmd/umbrald/main.go`.
 - **REQ:** REQ-IDX-004
 - **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/{builtin.go,semantic.go,semantic_test.go}`, `cmd/umbrald/{semindex.go,main.go}`

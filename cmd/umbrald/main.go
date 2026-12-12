@@ -641,6 +641,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return exitCantCreate
 	}
 
+	// Local-first hybrid semantic code index (DD-040, REQ-IDX-001..006).
+	semIndexSvc, err := newSemIndexService(db, eventBus, models.router, settings.Index, confiner.protected, redact)
+	if err != nil {
+		logger.Error("cannot build the semantic index service", slog.Any("error", err))
+		return exitCantCreate
+	}
+
 	// The agent runtime (T-F1-13). Its turns run on the daemon's context; closing it waits
 	// for each to record how it ended.
 	harnessPipe := newHarnessPipeline(settings.Harness, filepath.Dir(db.Path()), models.router, harness.NewHookMiddleware(harness.HookMiddlewareConfig{Dispatcher: hooksDisp}))
@@ -654,6 +661,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		configVer:      newConfigToolAdapter(configVer, providers),
 		sandbox:        newDaemonSandboxRunner(sandbox, confiner, filepath.Dir(socket), newQEMUSandbox(settings.Sandbox.QEMU, confiner.protected)),
 		targetExec:     sshService,
+		semIndex:       toolSemanticSearchAdapter{svc: semIndexSvc},
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
 		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
