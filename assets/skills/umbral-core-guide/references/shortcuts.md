@@ -42,6 +42,7 @@
 | `Ctrl+Enter` (`Cmd+Enter` on macOS) | Send prompt in agent composer |
 | `/context` or **Context** button | Open visual Context Usage modal (proportional dot grid, categories, auto-compact, loaded files, subagent worktree jump, 1-click Compact) |
 | `/agents` / `/hooks` / `/agent <name>` / `@agent:<name>` | Manage agent profiles, trust-pin/dry-run hooks, switch thread profile, or delegate to a named subagent |
+| `/index` | Open Local Semantic Code Index modal (Build / Rebuild / Hybrid Search / Clear) |
 | `+ Add Context` button | Attach Files, Folders (Repositories), Images, `@ Mentions`, `/ Actions` (including `/skill`) |
 | Click `[RO]` / `[RW]` on folder chip | Toggle 1-by-1 write approval for that attached repository |
 | Right-hand tabs | `Threads`, `Worktrees`, `Files`, `MCP`, `Skills`, `Agents`, `Hooks`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |

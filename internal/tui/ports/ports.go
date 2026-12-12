@@ -827,3 +827,53 @@ type HookClient interface {
 	TestHook(ctx context.Context, id, tool, threadID, cwd string) (HookTestResult, error)
 	DeleteHook(ctx context.Context, id string) (bool, error)
 }
+
+// IndexRootStatus is one locally indexed workspace root view (API §5.63, REQ-IDX-006).
+type IndexRootStatus struct {
+	ID         string
+	RootPath   string
+	State      string
+	Mode       string
+	EmbedModel string
+	EmbedDims  int
+	FileCount  int
+	ChunkCount int
+	LastError  string
+}
+
+// IndexBuildStats summarizes an incremental `index.build` run.
+type IndexBuildStats struct {
+	Root          IndexRootStatus
+	FilesAdded    int
+	FilesUpdated  int
+	FilesRemoved  int
+	FilesSkipped  int
+	ChunksIndexed int
+	DurationMs    int64
+}
+
+// IndexSearchHit is one ranked code snippet returned by `index.search`.
+type IndexSearchHit struct {
+	Path      string
+	Symbol    string
+	Kind      string
+	StartLine int
+	EndLine   int
+	Score     float64
+	Snippet   string
+}
+
+// IndexSearchResult is `index.search`'s answer.
+type IndexSearchResult struct {
+	Mode       string
+	EmbedModel string
+	Hits       []IndexSearchHit
+}
+
+// IndexClient is an optional daemon port serving `index.*` (API §5.63, REQ-IDX-006).
+type IndexClient interface {
+	IndexStatus(ctx context.Context, rootPath string) ([]IndexRootStatus, error)
+	IndexBuild(ctx context.Context, rootPath string, force bool) (IndexBuildStats, error)
+	IndexSearch(ctx context.Context, rootPath, query string, topK int) (IndexSearchResult, error)
+	IndexClear(ctx context.Context, rootPath string) (bool, error)
+}

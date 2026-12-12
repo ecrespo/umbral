@@ -57,21 +57,21 @@
 
 ## Phase 3 — Umbral Code & Umbral Desktop UI, Documentation & Spec Fold
 
-### [ ] T-IDX-07 · Umbral Code (`/index` overlay, Command Palette & `/context` index readout)
+### [x] 2026-12-12 T-IDX-07 · Umbral Code (`/index` overlay, Command Palette & `/context` index readout)
 - **What:** Add `IndexClient` port in `internal/tui/ports` & `internal/tui/adapters/daemon/semindex.go`, implement `/index` interactive overlay (status, `b` build, `/` hybrid search, `c` clear), Command Palette entry, and index summary in `/context`.
 - **REQ:** REQ-IDX-006
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/semindex.go`, `internal/tui/{index_view.go,agent.go,model.go,palette.go,context_view.go,index_view_test.go}`
 - **Depends on:** T-IDX-05
 - **Done:** `TestUmbralCodeIndexOverlayAndSearch_REQ_IDX_006` passes under `-race`.
 
-### [ ] T-IDX-08 · Umbral Desktop (`Index` modal/view, Bridge methods & `/context` readout)
+### [x] 2026-12-12 T-IDX-08 · Umbral Desktop (`Index` modal/view, Bridge methods & `/context` readout)
 - **What:** Add `IndexStatus`, `IndexBuild`, `IndexSearch`, `IndexClear` to `internal/desktop/semindex.go` and `cmd/umbral-desktop/fyneapp/bridge_iface.go`, build Fyne `IndexView` modal wired to Command Palette & `/index` chat command, and display index status in Desktop's `/context` modal.
 - **REQ:** REQ-IDX-006
 - **Files:** `internal/desktop/semindex.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,index_view.go,app.go,threads.go,context_usage.go,workspace_test.go,index_view_test.go}`
 - **Depends on:** T-IDX-05
 - **Done:** `TestDesktopIndexViewBuildSearchAndClear_REQ_IDX_006` passes under `-race`; `scripts/desktop_imports.sh` green.
 
-### [ ] T-IDX-09 · User guide, spec fold (`Q-F2-07` closed), delta archive & full CI verification
+### [x] 2026-12-12 T-IDX-09 · User guide, spec fold (`Q-F2-07` closed), delta archive & full CI verification
 - **What:** Write `docs/user/semantic-index.md`, update `docs/index.md`, `docs/reference/{cli,configuration}.md`, and `assets/skills/umbral-core-guide/`, fold `DD-040`, `REQ-IDX-001`…`006`, `Q-F2-07` closure, and `T-IDX-01`…`09` into ratified `specs/`, archive delta under `changes/_archive/2026-12-semantic-index/`, and verify full CI green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/user/semantic-index.md`, `docs/index.md`, `docs/reference/{cli,configuration}.md`, `assets/skills/umbral-core-guide/*`, `specs/**`

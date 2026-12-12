@@ -153,6 +153,8 @@ type agentPanel struct {
 	agentsMgr *agentsManagerView
 	// hooksMgr is the open Hooks Manager overlay (/hooks, REQ-TUI-013).
 	hooksMgr *hooksManagerView
+	// indexView is the open Local Semantic Code Index overlay (/index, REQ-IDX-006).
+	indexView *indexOverlayView
 	// activeProfile tracks the active primary agent profile for Tab cycling and header display.
 	activeProfile string
 	profilesCache []ports.AgentProfile
@@ -388,6 +390,9 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if a.hooksMgr != nil {
 		return m.handleHooksManagerKey(msg)
+	}
+	if a.indexView != nil {
+		return m.handleIndexViewKey(msg)
 	}
 
 	switch key {
@@ -635,6 +640,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openHooksManagerView()
+	}
+	if text == "/index" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openIndexView()
 	}
 	if text == "/agent" || strings.HasPrefix(text, "/agent ") {
 		a.clearInput()
@@ -1542,6 +1552,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderAgentsManagerLines(width, room)
 	case a.hooksMgr != nil:
 		body = m.renderHooksManagerLines(width, room)
+	case a.indexView != nil:
+		body = m.renderIndexViewLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

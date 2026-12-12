@@ -89,6 +89,7 @@ func (m *Model) closeAllAgentOverlays() {
 	m.agent.sshTarget = nil
 	m.agent.agentsMgr = nil
 	m.agent.hooksMgr = nil
+	m.agent.indexView = nil
 }
 
 func (m *Model) openAgentsManagerView() tea.Cmd {

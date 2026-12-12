@@ -1626,6 +1626,69 @@ its matrix lists commands.
 - **Depends on:** T-AGH-01 … T-AGH-13
 - **Done:** Full CI green across all gates.
 
+### [x] 2026-12-12 T-IDX-01 · Migration `0021_semantic_index.sql`, `idx_` ID prefix & `[index]` config
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: forward-only migration `0021_semantic_index.sql` (`index_roots`, `index_chunks`, `index_chunks_fts` + FTS5 triggers), `PrefixIndexRoot = "idx"` in `internal/store/ids.go`, `[index]` config schema/validation (`allow_remote_embeddings = false` default per Art. 4), and `specs/data-model/umbral-schema.md` v1.35.
+- **REQ:** Art. 3, Art. 6, REQ-IDX-001
+- **Files:** `internal/store/migrations/0021_semantic_index.sql`, `internal/store/ids.go`, `internal/config/settings.go`, `internal/config/settings_test.go`, `specs/data-model/umbral-schema.md`
+- **Depends on:** Delta `2026-12-semantic-index` approval
+- **Done:** `TestSemanticIndexSettingsValidation_REQ_IDX_001`, `go test -race ./internal/store/... ./internal/config/...`, and `python3 tools/sdd_check.py` pass.
+
+### [x] 2026-12-12 T-IDX-02 · `internal/llmgw` `EmbeddingProvider` & `Router.Embed` (`LocalOnly` default)
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: `EmbedRequest`/`EmbedResponse`, optional `ports.EmbeddingProvider`, `Router.Embed` (`LocalOnly` default, `offline`, redaction, circuit breakers, `usage_log`, `egress_log`), and adapters for `ollama` (`/api/embed`), `openaicompat` (`/v1/embeddings`), and `openai` (`/v1/embeddings`).
+- **REQ:** REQ-IDX-002
+- **Files:** `internal/llmgw/domain/embed.go`, `internal/llmgw/ports/provider.go`, `internal/llmgw/embed.go`, `internal/llmgw/embed_test.go`, `internal/llmgw/adapters/{fantasyconv,ollama,openaicompat,openai}/*`
+- **Depends on:** T-IDX-01
+- **Done:** `TestRouterEmbedLocalOnlyDefaultOfflineAndEgress_REQ_IDX_002` passes under `-race`.
+
+### [x] 2026-12-12 T-IDX-03 · Hexagonal `internal/semindex` (pure-Go AST/structural chunker, safe walker, SQLite store & hybrid RRF search)
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: register `semindex-*` rules in `.go-arch-lint.yml` and implement `internal/semindex/{domain,ports,adapters/{walker,chunker,sqlstore},service.go,integration/service_test.go}` with `.gitignore` + safety filtering, Go `go/ast` + structural chunking, mandatory `security.Redactor`, incremental SHA-256 sync, unit `float32` cosine + FTS5 BM25 RRF (`k=60`), and graceful `lexical_only` fallback.
+- **REQ:** REQ-IDX-001, REQ-IDX-003
+- **Files:** `.go-arch-lint.yml`, `internal/semindex/**`
+- **Depends on:** T-IDX-01, T-IDX-02
+- **Done:** `TestSemanticIndexChunkingRedactionAndIncrementalSync_REQ_IDX_001` and `TestSemanticIndexHybridRRFAndLexicalFallback_REQ_IDX_003` pass under `-race`; `go-arch-lint check` green.
+
+### [x] 2026-12-12 T-IDX-04 · Built-in `semantic_search` (`ReadOnly`) tool & `cmd/umbrald` wiring
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: `SemanticSearcher` port in `internal/tools/ports`, `semantic_search` (`ReadOnly`) built-in tool confined strictly to thread workspace/worktree/attached roots with defensive redaction, and `cmd/umbrald/semindex.go` wiring.
+- **REQ:** REQ-IDX-004
+- **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/{builtin.go,semantic.go,semantic_test.go}`, `cmd/umbrald/{semindex.go,agents.go,main.go}`
+- **Depends on:** T-IDX-03
+- **Done:** `TestSemanticSearchToolConfinementAndRedaction_REQ_IDX_004` passes under `-race`.
+
+### [x] 2026-12-12 T-IDX-05 · JSON-RPC API v1.81 §5.63 (`index.*`, `userOnly` guards, `index.updated` & schema)
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: bump `specs/api/umbral-daemon-api-v1.md` to v1.81 (§5.63 `index.status`, `index.build` `userOnly`, `index.search`, `index.clear` `userOnly`, §6 `index.updated`), implement `internal/api/semindex.go`, wire notifications & JSON Schema, and verify `agent-terminal` peer refusal.
+- **REQ:** REQ-IDX-005
+- **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{semindex.go,semindex_wire_test.go,server.go,system.go,notify.go,schema.go,agentpeer_wire_test.go}`, `cmd/umbrald/main.go`
+- **Depends on:** T-IDX-04
+- **Done:** `TestIndexRPCUserOnlyAndEvents_REQ_IDX_005` passes under `-race`; `task schema` green.
+
+### [x] 2026-12-12 T-IDX-06 · `umb index` CLI commands
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: `umb index status|build|search|clear` with `--repo`, `--force`, `--top-k`, `--path-prefix`, `--kind`, `--json`, and `REQ-SEC-035` sanitized terminal output.
+- **REQ:** REQ-IDX-006
+- **Files:** `cmd/umb/{index.go,index_test.go,main.go}`
+- **Depends on:** T-IDX-05
+- **Done:** `TestUmbIndexCLICommands_REQ_IDX_006` passes under `-race`.
+
+### [x] 2026-12-12 T-IDX-07 · Umbral Code (`/index` overlay, Command Palette & `/context` index readout)
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: `IndexClient` port & daemon adapter, `/index` interactive overlay (status, `b`/`B` build/rebuild, `/` search, `c` clear, `r` refresh), Command Palette entry, and optional semantic index readout in `/context`.
+- **REQ:** REQ-IDX-006
+- **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/semindex.go`, `internal/tui/{index_view.go,index_view_test.go,agents_manager.go,context_view.go,palette.go,agent.go,model.go}`
+- **Depends on:** T-IDX-05
+- **Done:** `TestUmbralCodeIndexOverlayAndSearch_REQ_IDX_006` passes under `-race`.
+
+### [x] 2026-12-12 T-IDX-08 · Umbral Desktop (`Index` modal/view, Bridge methods & `/context` readout)
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: `IndexStatus`/`IndexBuild`/`IndexSearch`/`IndexClear` in `internal/desktop/semindex.go`, Fyne `IndexView` modal wired to Command Palette & `/index` chat command, and semantic index status readout in Desktop `/context` modal.
+- **REQ:** REQ-IDX-006
+- **Files:** `internal/desktop/semindex.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,index_view.go,index_view_test.go,app.go,threads.go,context_usage.go,workspace_test.go}`
+- **Depends on:** T-IDX-05
+- **Done:** `TestDesktopIndexViewBuildSearchAndClear_REQ_IDX_006` passes under `-race`; `scripts/desktop_imports.sh` green.
+
+### [x] 2026-12-12 T-IDX-09 · User guide, spec fold (`Q-F2-07` closed), delta archive & full CI verification
+- **What:** Folded from `changes/_archive/2026-12-semantic-index/tasks.md`: write `docs/user/semantic-index.md`, update `docs/index.md`, `docs/reference/{cli,configuration}.md`, and `assets/skills/umbral-core-guide/`, fold `DD-040`, `REQ-IDX-001`…`006`, `Q-F2-07` closure, and `T-IDX-01`…`09` into ratified `specs/`, archive delta under `changes/_archive/2026-12-semantic-index/`, and verify full CI green.
+- **REQ:** Art. 1, Art. 2, Art. 9
+- **Files:** `docs/user/semantic-index.md`, `docs/index.md`, `docs/reference/{cli,configuration}.md`, `assets/skills/umbral-core-guide/*`, `specs/**`
+- **Depends on:** T-IDX-01 … T-IDX-08
+- **Done:** Full CI green across all gates.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1787,6 +1850,12 @@ its matrix lists commands.
 | REQ-CLI-012 | T-AGH-11 | `TestUmbAgentAndHookCLICommands_REQ_CLI_012` |
 | REQ-TUI-013 | T-AGH-12 | `TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013` |
 | REQ-DSK-017 | T-AGH-13 | `TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017` |
+| REQ-IDX-001 | T-IDX-01, T-IDX-03 | `TestSemanticIndexSettingsValidation_REQ_IDX_001`, `TestSemanticIndexChunkingRedactionAndIncrementalSync_REQ_IDX_001` |
+| REQ-IDX-002 | T-IDX-02 | `TestRouterEmbedLocalOnlyDefaultOfflineAndEgress_REQ_IDX_002` |
+| REQ-IDX-003 | T-IDX-03 | `TestSemanticIndexHybridRRFAndLexicalFallback_REQ_IDX_003` |
+| REQ-IDX-004 | T-IDX-04 | `TestSemanticSearchToolConfinementAndRedaction_REQ_IDX_004` |
+| REQ-IDX-005 | T-IDX-05 | `TestIndexRPCUserOnlyAndEvents_REQ_IDX_005` |
+| REQ-IDX-006 | T-IDX-06, T-IDX-07, T-IDX-08 | `TestUmbIndexCLICommands_REQ_IDX_006`, `TestUmbralCodeIndexOverlayAndSearch_REQ_IDX_006`, `TestDesktopIndexViewBuildSearchAndClear_REQ_IDX_006` |
 
 ## Execution log
 
@@ -1883,3 +1952,4 @@ its matrix lists commands.
 | 2026-12-06 | T-HRD-43 … T-HRD-46 | done | Security Audit Pass 2 Phase 1 (High Priority, Delta `2026-12-security-audit-pass2`, PRD 1.34 `REQ-SEC-026`…`029`, Tech 1.132 DD-025): enforced runtime socket/token/env exclusion in `sandbox/domain.AgentProfile` and `acp/domain.EnvironmentWithExtra` (`T-HRD-43`), added `GitControlFile` destructive floor blocking unasked `WriteFS` to `.git/*` and `.gitmodules` in `security/domain` (`T-HRD-44`), hardened `gitcli.AddWorktree`/`Inspect`/`ResolveCommit`/`BranchExists` with `sanitized: true` + `protocol.file.allow=never` + `credential.helper=` after TDD reproduced real hook/smudge/fsmonitor execution (`T-HRD-45`), and verified hosted ACP non-worktree isolation (`T-HRD-46`). All tests pass with `-race`, `golangci-lint` (0 issues), `go-arch-lint`, `sdd_check.py`, and cross-OS Linux/macOS/Windows builds. |
 | 2026-12-07 | T-PKG-16 … T-PKG-19 | done | Delta `2026-12-multiarch-packaging` (PRD 1.35 `REQ-PKG-017`, Tech 1.133 `DD-033`, PR #161 `409f542`, 22/22 CI green across all 6 native OS×Arch runners): parameterized RPM, Flatpak, Snap, AppImage (SHA-256-pinned `appimagetool-aarch64` v1.9.1 & `runtime-aarch64` 20251108), Windows Inno Setup (`-Arch arm64`, `ArchitecturesAllowed=arm64`), and PE icon test (`IMAGE_FILE_MACHINE_ARM64`); verified natively on `ubuntu-24.04-arm`, `macos-15-intel`, and `windows-11-arm` (using SHA-256-pinned `zig-x86_64-windows-0.16.0` targeting `aarch64-windows-gnu` to avoid `zig-aarch64-windows` segfault), and expanded `.github/workflows/release.yml` to 22 attested packages. |
 | 2026-12-11 | T-AGH-01 … T-AGH-14 | done | Delta `2026-12-multi-agent-hooks-worktrees` (PRD 0.30 §6.23, Tech 1.139 `DD-038`/`DD-039`, API v1.80 §5.61/§5.62, Migration `0020_agents_and_hooks.sql`, PRs #178–#182): implemented `GEMINI.md` + global `AGENTS.md` precedence, hexagonal `internal/agentdefs` with 5 embedded built-in profiles and `.claude`/`.gemini`/`.opencode` import, independent multi-provider/model/fallback/`local_only`/ACP routing across orchestrators, primary agents, subagents, and prompt hooks, subagent `isolation: worktree` + safe `.worktreeinclude`, hexagonal `internal/hooks` with SHA-256 trust pinning strictly subordinate to `PolicyDecision`, `umb agent`/`umb hook`, Umbral Code `/agents` (`Alt+G`)/`/hooks`, Umbral Desktop `Agents`/`Hooks` views, `/context` subagent visibility, and curated `docs/examples/umbral-multi-agent/` starter kit. |
+| 2026-12-12 | T-IDX-01 … T-IDX-09 | done | Delta `2026-12-semantic-index` (PRD 0.31 §6.24 closing `Q-F2-07`, Tech 1.140 `DD-040`, API v1.81 §5.63, Schema 1.35 Migration `0021_semantic_index.sql`, PRs #186–#188): implemented 100% pure-Go local-first hybrid semantic code index (`internal/semindex` with Go `go/ast` + structural chunking, `.gitignore`/symlink-jailed/secret-excluding walker, mandatory `security.Redactor`, SQLite FTS5 BM25 + unit `float32` cosine RRF, local-first `llmgw.Router.Embed` with `allow_remote_embeddings = false` default and graceful `lexical_only` fallback), confined `ReadOnly` `semantic_search` tool, JSON-RPC `index.*` (`userOnly` on `build`/`clear`) + `index.updated`, `umb index`, Umbral Code `/index` + `/context`, Umbral Desktop `Index` modal + `/context`, user guide `docs/user/semantic-index.md`, and archived delta. |
