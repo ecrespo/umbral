@@ -32,21 +32,21 @@
 
 ## Phase 2 — Umbral Desktop Full Settings UI & 5-Step Onboarding Modal
 
-### [ ] T-CFG-07 · Desktop Bridge typed Settings & Onboarding methods
+### [x] 2026-12-12 T-CFG-07 · Desktop Bridge typed Settings & Onboarding methods
 - **What:** Add `FullSettingsView`, `ModelsConfigView`, `OnboardingStatusView`, and `SettingsGet`/`SettingsUpdate`/`OnboardingComplete` to `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/bridge_iface.go`, and `workspace_test.go` (`fakeBridge`).
 - **REQ:** REQ-CFG-005, REQ-CFG-006
 - **Files:** `internal/desktop/settings.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
 - **Depends on:** T-CFG-05
 - **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
 
-### [ ] T-CFG-08 · Umbral Desktop categorized full-schema Settings UI (`/settings`)
+### [x] 2026-12-12 T-CFG-08 · Umbral Desktop categorized full-schema Settings UI (`/settings`)
 - **What:** Upgrade `cmd/umbral-desktop/fyneapp/settings.go` to cover all `config.toml` & `models.toml` sections in organized categories with inline validation, live vs. restart badges, security warnings on sensitive toggles, EN/ES localization (`i18n.go`), `/settings` slash command + Command Palette entry, and "Run Setup Wizard" action.
 - **REQ:** REQ-CFG-006
 - **Files:** `cmd/umbral-desktop/fyneapp/{settings.go,settings_full_test.go,i18n.go,app.go,threads.go}`
 - **Depends on:** T-CFG-07
 - **Done:** `TestDesktopFullSettingsCategoriesSaveAndRestartBadges_REQ_CFG_006` passes under `-race`.
 
-### [ ] T-CFG-09 · Umbral Desktop 5-step Onboarding Wizard modal (`/onboarding`)
+### [x] 2026-12-12 T-CFG-09 · Umbral Desktop 5-step Onboarding Wizard modal (`/onboarding`)
 - **What:** Build `cmd/umbral-desktop/fyneapp/onboarding.go` (auto-open on first run when `needs_onboarding` unless `--no-onboarding`, re-openable via `/onboarding`, Command Palette, or Settings; 5 steps: Welcome/Theme/Offline → Provider/Ollama/Keyring/OAuth/Test → Agent/Safety → Semantic Index/Active AI → Review & Save; Skip/Esc safe dismissal; EN/ES i18n).
 - **REQ:** REQ-ONB-001, REQ-ONB-002, REQ-ONB-003
 - **Files:** `cmd/umbral-desktop/fyneapp/{onboarding.go,onboarding_test.go,app.go,threads.go,i18n.go}`, `cmd/umbral-desktop/main.go`

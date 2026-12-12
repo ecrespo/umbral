@@ -91,6 +91,9 @@ type BridgeClient interface {
 	IndexBuild(rootPath string, force bool) (desktop.IndexBuildStatsView, error)
 	IndexSearch(rootPath, query string, topK int) (desktop.IndexSearchResultView, error)
 	IndexClear(rootPath string) (bool, error)
+	SettingsGet() (desktop.FullConfigView, error)
+	SettingsUpdate(settings *desktop.SettingsPatchParams, models *desktop.ModelsPatchParams, message string) (desktop.SettingsUpdateView, error)
+	OnboardingComplete(req desktop.OnboardingCompleteParams) (desktop.OnboardingCompleteView, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

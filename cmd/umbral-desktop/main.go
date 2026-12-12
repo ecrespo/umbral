@@ -111,6 +111,8 @@ func run(ver string) error {
 				smokeDone <- err
 				fyne.Do(a.Quit)
 			}()
+		} else if !fyneapp.ShouldSuppressOnboarding(os.Args[1:], os.Getenv) && bridge != nil {
+			go shell.MaybeShowOnboarding()
 		}
 	})
 
