@@ -18,6 +18,7 @@ var agentRefused = []string{
 	"config.reload", "config.rollback",
 	"eval.compare", "eval.dataset.add_case", "eval.dataset.create", "eval.dataset.from_trace", "eval.dataset.list", "eval.results", "eval.run", "eval.runs",
 	"hook.create", "hook.delete", "hook.import", "hook.set_enabled", "hook.trust", "hook.update",
+	"index.build", "index.clear",
 	"layout.apply", "mcp.server.add", "mcp.server.remove", "mcp.server.trust", "pane.split", "plugin.install", "plugin.remove", "plugin.run",
 	"provider.test",
 	"recording.delete", "recording.export", "recording.pause", "recording.resume", "recording.start", "recording.stop",

@@ -228,6 +228,11 @@ func (s *Server) registry() map[string]method {
 		m.capability = capabilityHooks
 		table[name] = m
 	}
+	for name, m := range indexMethods() {
+		m.available = hasIndex
+		m.capability = capabilityIndex
+		table[name] = m
+	}
 	return table
 }
 

@@ -39,7 +39,7 @@
 - **Depends on:** T-IDX-03
 - **Done:** `TestSemanticSearchToolConfinementAndRedaction_REQ_IDX_004` passes under `-race`.
 
-### [ ] T-IDX-05 · JSON-RPC API v1.81 §5.63 (`index.*`, `userOnly` guards, `index.updated` & schema)
+### [x] 2026-12-12 T-IDX-05 · JSON-RPC API v1.81 §5.63 (`index.*`, `userOnly` guards, `index.updated` & schema)
 - **What:** Bump `specs/api/umbral-daemon-api-v1.md` to v1.81 (§5.63 `index.status`, `index.build`, `index.search`, `index.clear`, §6 `index.updated`, §2 `userOnly`), implement `internal/api/semindex.go`, wire notifications and JSON Schema, and verify `agent-terminal` peer refusal.
 - **REQ:** REQ-IDX-005
 - **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{semindex.go,notify.go,schema.go,agentpeer_wire_test.go,semindex_wire_test.go}`, `cmd/umbrald/main.go`

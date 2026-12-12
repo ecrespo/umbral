@@ -836,6 +836,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		SSH:              sshService,
 		AgentProfiles:    agentProfileSvc,
 		Hooks:            hooksSvc,
+		SemIndex:         semIndexSvc,
 		Integrations:     paneStates,
 		Notifications:    notifications,
 		Agents:           detector,
