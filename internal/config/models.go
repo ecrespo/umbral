@@ -187,20 +187,28 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // schema refuses is ErrSettingsInvalid naming why; a provider carrying a plaintext key is
 // left out and listed in Rejected.
 func LoadModels(path string) (Models, error) {
-	models := Models{
+	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return DefaultModels(), nil
+	}
+	if err != nil {
+		return DefaultModels(), fmt.Errorf("config: read %s: %w", path, err)
+	}
+	return parseModelsBytes(path, raw)
+}
+
+// DefaultModels returns an empty local-first models configuration.
+func DefaultModels() Models {
+	return Models{
 		Router: Router{
 			Policy: "local-first", BreakerFailures: DefaultBreakerFailures, BreakerCooldownS: DefaultBreakerCooldownS,
 		},
 		Classes: map[string][]string{},
 	}
+}
 
-	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
-	if errors.Is(err, fs.ErrNotExist) {
-		return models, nil
-	}
-	if err != nil {
-		return models, fmt.Errorf("config: read %s: %w", path, err)
-	}
+func parseModelsBytes(path string, raw []byte) (Models, error) {
+	models := DefaultModels()
 
 	var doc map[string]any
 	if err := toml.Unmarshal(raw, &doc); err != nil {
