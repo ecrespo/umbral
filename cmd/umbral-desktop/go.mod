@@ -45,7 +45,7 @@ require (
 	go.mitchellh.com/libghostty v0.0.0-20260908040635-9f448dfe8052 // indirect
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	mvdan.cc/sh/v3 v3.15.0 // indirect
