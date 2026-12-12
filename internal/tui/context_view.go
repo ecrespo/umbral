@@ -54,6 +54,7 @@ func (m *Model) openContextUsageView() tea.Cmd {
 	m.agent.agentsMgr = nil
 	m.agent.hooksMgr = nil
 	m.agent.indexView = nil
+	m.agent.onboarding = nil
 
 	if m.agent.threadID == "" {
 		m.agent.contextUsage = &contextUsageView{

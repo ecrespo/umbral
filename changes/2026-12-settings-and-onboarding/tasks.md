@@ -57,7 +57,7 @@
 
 ## Phase 3 — Umbral Code `/onboarding` & `/settings` Overlays, Docs & Spec Fold
 
-### [ ] T-CFG-10 · Umbral Code 5-step Onboarding Wizard overlay (`/onboarding`)
+### [x] 2026-12-12 T-CFG-10 · Umbral Code 5-step Onboarding Wizard overlay (`/onboarding`)
 - **What:** Add `SettingsClient` port in `internal/tui/ports/ports.go` & `internal/tui/adapters/daemon/settings.go`, and implement keyboard-first 5-step Onboarding Wizard overlay in `internal/tui/onboarding.go` (auto-open on first run unless `--no-onboarding`, re-openable via `/onboarding` & Command Palette, masked API key → Keyring, Skip/Esc).
 - **REQ:** REQ-ONB-001, REQ-ONB-002, REQ-ONB-003
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/settings.go`, `internal/tui/{onboarding.go,onboarding_test.go,agent.go,model.go,palette.go}`, `cmd/umbral-code/main.go`

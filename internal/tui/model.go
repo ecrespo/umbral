@@ -84,6 +84,9 @@ type Model struct {
 	activeRecID    string
 	activeRecState string
 
+	// noOnboarding suppresses automatic first-run Onboarding overlay (--no-onboarding, REQ-ONB-003).
+	noOnboarding bool
+
 	quitting bool
 }
 
@@ -180,6 +183,7 @@ func (m *Model) Init() tea.Cmd {
 		m.loadThreadsCmd(),
 		m.loadPluginKeysCmd(),
 		m.loadDefaultModelCmd(),
+		m.checkOnboardingCmd(),
 	)
 }
 
@@ -266,6 +270,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case indexClearedMsg:
 		return m, m.indexCleared(msg)
+
+	case onboardingCheckMsg:
+		m.onboardingChecked(msg)
+		return m, nil
+
+	case onboardingLoadedMsg:
+		m.onboardingLoaded(msg)
+		return m, nil
+
+	case onboardingCompletedMsg:
+		return m, m.onboardingCompleted(msg)
 
 	case agentProfilesLoadedMsg:
 		m.agentProfilesLoaded(msg)

@@ -155,6 +155,8 @@ type agentPanel struct {
 	hooksMgr *hooksManagerView
 	// indexView is the open Local Semantic Code Index overlay (/index, REQ-IDX-006).
 	indexView *indexOverlayView
+	// onboarding is the open 5-step Onboarding Wizard overlay (/onboarding, REQ-ONB-001).
+	onboarding *onboardingOverlayView
 	// activeProfile tracks the active primary agent profile for Tab cycling and header display.
 	activeProfile string
 	profilesCache []ports.AgentProfile
@@ -393,6 +395,9 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if a.indexView != nil {
 		return m.handleIndexViewKey(msg)
+	}
+	if a.onboarding != nil {
+		return m.handleOnboardingKey(msg)
 	}
 
 	switch key {
@@ -645,6 +650,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openIndexView()
+	}
+	if text == "/onboarding" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openOnboardingView()
 	}
 	if text == "/agent" || strings.HasPrefix(text, "/agent ") {
 		a.clearInput()
@@ -1554,6 +1564,8 @@ func (m *Model) renderAgentPanel(height int) []string {
 		body = m.renderHooksManagerLines(width, room)
 	case a.indexView != nil:
 		body = m.renderIndexViewLines(width, room)
+	case a.onboarding != nil:
+		body = m.renderOnboardingLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
 		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
 	case len(body) > room:

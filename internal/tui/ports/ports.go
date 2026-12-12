@@ -877,3 +877,201 @@ type IndexClient interface {
 	IndexSearch(ctx context.Context, rootPath, query string, topK int) (IndexSearchResult, error)
 	IndexClear(ctx context.Context, rootPath string) (bool, error)
 }
+
+// FullSettingsView mirrors API §5.64's structured `config.toml` snapshot (DD-041, REQ-CFG-007).
+type FullSettingsView struct {
+	DesktopTheme                 string `json:"desktop_theme"`
+	DesktopAccent                string `json:"desktop_accent,omitempty"`
+	DesktopLanguage              string `json:"desktop_language"`
+	DesktopSidebarCollapsed      bool   `json:"desktop_sidebar_collapsed"`
+	OnboardingCompleted          bool   `json:"onboarding_completed"`
+	OnboardingVersion            int    `json:"onboarding_version"`
+	OnboardingCompletedAt        string `json:"onboarding_completed_at,omitempty"`
+	MaxConcurrentTurns           int    `json:"max_concurrent_turns"`
+	DefaultBudgetTokens          int64  `json:"default_budget_tokens"`
+	CompactThresholdTokens       int64  `json:"compact_threshold_tokens"`
+	HarnessProfile               string `json:"harness_profile"`
+	HarnessDoomLoopThreshold     int    `json:"harness_doom_loop_threshold"`
+	HarnessDoomLoopWindow        int    `json:"harness_doom_loop_window"`
+	HarnessToolRepairConsecutive int    `json:"harness_tool_repair_consecutive"`
+	HarnessToolRepairPerTurn     int    `json:"harness_tool_repair_per_turn"`
+	HarnessReadOnlyParallelLimit int    `json:"harness_readonly_parallel_limit"`
+	HarnessOffloadThresholdBytes int    `json:"harness_offload_threshold_bytes"`
+	HarnessVerifyCommand         string `json:"harness_verify_command,omitempty"`
+	HarnessVerifyTimeoutS        int    `json:"harness_verify_timeout_s"`
+	HarnessMaxVerifyRetries      int    `json:"harness_max_verify_retries"`
+	HarnessRubricModel           string `json:"harness_rubric_model,omitempty"`
+	HarnessRubricPrompt          string `json:"harness_rubric_prompt,omitempty"`
+	IndexEnabled                 bool   `json:"index_enabled"`
+	IndexAllowRemoteEmbeddings   bool   `json:"index_allow_remote_embeddings"`
+	IndexMaxFileBytes            int    `json:"index_max_file_bytes"`
+	IndexMaxChunksPerRoot        int    `json:"index_max_chunks_per_root"`
+	IndexChunkLines              int    `json:"index_chunk_lines"`
+	IndexChunkOverlapLines       int    `json:"index_chunk_overlap_lines"`
+	ActiveAIEnabled              bool   `json:"active_ai_enabled"`
+	ActiveAIPerMinute            int    `json:"active_ai_per_minute"`
+	MaxMessageBytes              int    `json:"max_message_bytes"`
+	NotificationsEnabled         bool   `json:"notifications_enabled"`
+	PaneHistory                  bool   `json:"pane_history"`
+	AllowEnvSecrets              bool   `json:"allow_env_secrets"`
+	RulesCheck                   bool   `json:"rules_check"`
+	RulesURL                     string `json:"rules_url"`
+	RetentionRawOutputDays       int    `json:"retention_raw_output_days"`
+	RetentionPlainOutputDays     int    `json:"retention_plain_output_days"`
+	RetentionClosedStructureDays int    `json:"retention_closed_structure_days"`
+	RetentionAuditDays           int    `json:"retention_audit_days"`
+	StallLocalS                  int    `json:"stall_local_s"`
+	StallRemoteS                 int    `json:"stall_remote_s"`
+	WorktreeCommitTimeoutS       int    `json:"worktree_commit_timeout_s"`
+	OTelEndpoint                 string `json:"otel_endpoint,omitempty"`
+	RemoteSSH                    string `json:"remote_ssh,omitempty"`
+	RemoteUmb                    string `json:"remote_umb,omitempty"`
+}
+
+// ConfigProviderView describes one configured provider without raw secrets.
+type ConfigProviderView struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	BaseURL    string `json:"base_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Health     string `json:"health"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// ModelsConfigView is the secret-free summary of `models.toml`.
+type ModelsConfigView struct {
+	Policy              string               `json:"policy"`
+	Offline             bool                 `json:"offline"`
+	MaxCostUSDPerThread float64              `json:"max_cost_usd_per_thread"`
+	BreakerFailures     int                  `json:"breaker_failures"`
+	BreakerCooldownS    int                  `json:"breaker_cooldown"`
+	Classes             map[string][]string  `json:"classes"`
+	Providers           []ConfigProviderView `json:"providers"`
+}
+
+// OnboardingStatusView reports onboarding completion and local Ollama discovery.
+type OnboardingStatusView struct {
+	Completed           bool     `json:"completed"`
+	NeedsOnboarding     bool     `json:"needs_onboarding"`
+	Version             int      `json:"version"`
+	CompletedAt         string   `json:"completed_at,omitempty"`
+	OllamaDetected      bool     `json:"ollama_detected"`
+	OllamaModels        []string `json:"ollama_models"`
+	ConfiguredProviders int      `json:"configured_providers"`
+}
+
+// FullConfigView is `config.settings.get`'s answer (§5.64).
+type FullConfigView struct {
+	Settings   FullSettingsView     `json:"settings"`
+	Models     ModelsConfigView     `json:"models"`
+	Onboarding OnboardingStatusView `json:"onboarding"`
+	ConfigDir  string               `json:"config_dir"`
+}
+
+// SettingsPatch carries optional `config.toml` updates for `config.settings.update`.
+type SettingsPatch struct {
+	DesktopTheme                 *string `json:"desktop_theme,omitempty"`
+	DesktopAccent                *string `json:"desktop_accent,omitempty"`
+	DesktopLanguage              *string `json:"desktop_language,omitempty"`
+	DesktopSidebarCollapsed      *bool   `json:"desktop_sidebar_collapsed,omitempty"`
+	OnboardingCompleted          *bool   `json:"onboarding_completed,omitempty"`
+	MaxConcurrentTurns           *int    `json:"max_concurrent_turns,omitempty"`
+	DefaultBudgetTokens          *int64  `json:"default_budget_tokens,omitempty"`
+	CompactThresholdTokens       *int64  `json:"compact_threshold_tokens,omitempty"`
+	HarnessProfile               *string `json:"harness_profile,omitempty"`
+	HarnessDoomLoopThreshold     *int    `json:"harness_doom_loop_threshold,omitempty"`
+	HarnessDoomLoopWindow        *int    `json:"harness_doom_loop_window,omitempty"`
+	HarnessToolRepairConsecutive *int    `json:"harness_tool_repair_consecutive,omitempty"`
+	HarnessToolRepairPerTurn     *int    `json:"harness_tool_repair_per_turn,omitempty"`
+	HarnessReadOnlyParallelLimit *int    `json:"harness_readonly_parallel_limit,omitempty"`
+	HarnessOffloadThresholdBytes *int    `json:"harness_offload_threshold_bytes,omitempty"`
+	HarnessVerifyCommand         *string `json:"harness_verify_command,omitempty"`
+	HarnessVerifyTimeoutS        *int    `json:"harness_verify_timeout_s,omitempty"`
+	HarnessMaxVerifyRetries      *int    `json:"harness_max_verify_retries,omitempty"`
+	HarnessRubricModel           *string `json:"harness_rubric_model,omitempty"`
+	HarnessRubricPrompt          *string `json:"harness_rubric_prompt,omitempty"`
+	IndexEnabled                 *bool   `json:"index_enabled,omitempty"`
+	IndexAllowRemoteEmbeddings   *bool   `json:"index_allow_remote_embeddings,omitempty"`
+	IndexMaxFileBytes            *int    `json:"index_max_file_bytes,omitempty"`
+	IndexMaxChunksPerRoot        *int    `json:"index_max_chunks_per_root,omitempty"`
+	IndexChunkLines              *int    `json:"index_chunk_lines,omitempty"`
+	IndexChunkOverlapLines       *int    `json:"index_chunk_overlap_lines,omitempty"`
+	ActiveAIEnabled              *bool   `json:"active_ai_enabled,omitempty"`
+	ActiveAIPerMinute            *int    `json:"active_ai_per_minute,omitempty"`
+	MaxMessageBytes              *int    `json:"max_message_bytes,omitempty"`
+	NotificationsEnabled         *bool   `json:"notifications_enabled,omitempty"`
+	PaneHistory                  *bool   `json:"pane_history,omitempty"`
+	AllowEnvSecrets              *bool   `json:"allow_env_secrets,omitempty"`
+	RulesCheck                   *bool   `json:"rules_check,omitempty"`
+	RulesURL                     *string `json:"rules_url,omitempty"`
+	RetentionRawOutputDays       *int    `json:"retention_raw_output_days,omitempty"`
+	RetentionPlainOutputDays     *int    `json:"retention_plain_output_days,omitempty"`
+	RetentionClosedStructureDays *int    `json:"retention_closed_structure_days,omitempty"`
+	RetentionAuditDays           *int    `json:"retention_audit_days,omitempty"`
+	StallLocalS                  *int    `json:"stall_local_s,omitempty"`
+	StallRemoteS                 *int    `json:"stall_remote_s,omitempty"`
+	WorktreeCommitTimeoutS       *int    `json:"worktree_commit_timeout_s,omitempty"`
+	OTelEndpoint                 *string `json:"otel_endpoint,omitempty"`
+	RemoteSSH                    *string `json:"remote_ssh,omitempty"`
+	RemoteUmb                    *string `json:"remote_umb,omitempty"`
+}
+
+// ProviderPatch configures one provider entry in `models.toml` (references only, no plaintext secrets).
+type ProviderPatch struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	BaseURL     string `json:"base_url,omitempty"`
+	APIKeyRef   string `json:"api_key_ref,omitempty"`
+	MaxParallel int    `json:"max_parallel,omitempty"`
+}
+
+// ModelsPatch carries optional `models.toml` updates.
+type ModelsPatch struct {
+	Policy              *string             `json:"policy,omitempty"`
+	Offline             *bool               `json:"offline,omitempty"`
+	MaxCostUSDPerThread *float64            `json:"max_cost_usd_per_thread,omitempty"`
+	BreakerFailures     *int                `json:"breaker_failures,omitempty"`
+	BreakerCooldownS    *int                `json:"breaker_cooldown,omitempty"`
+	Classes             map[string][]string `json:"classes,omitempty"`
+	UpsertProvider      *ProviderPatch      `json:"upsert_provider,omitempty"`
+	RemoveProviderID    string              `json:"remove_provider_id,omitempty"`
+}
+
+// SettingsUpdateResult is `config.settings.update`'s answer.
+type SettingsUpdateResult struct {
+	Settings        FullSettingsView `json:"settings"`
+	Models          ModelsConfigView `json:"models"`
+	AppliedLive     []string         `json:"applied_live"`
+	RestartRequired []string         `json:"restart_required"`
+	SnapshotRev     string           `json:"snapshot_rev,omitempty"`
+}
+
+// OnboardingCompleteRequest drives `config.onboarding.complete` (§5.64).
+type OnboardingCompleteRequest struct {
+	Skip         bool                `json:"skip,omitempty"`
+	Language     string              `json:"language,omitempty"`
+	Theme        string              `json:"theme,omitempty"`
+	Offline      *bool               `json:"offline,omitempty"`
+	RouterPolicy string              `json:"router_policy,omitempty"`
+	Provider     *ProviderPatch      `json:"provider,omitempty"`
+	APIKey       string              `json:"api_key,omitempty"`
+	Classes      map[string][]string `json:"classes,omitempty"`
+	Settings     *SettingsPatch      `json:"settings,omitempty"`
+}
+
+// OnboardingCompleteResult is `config.onboarding.complete`'s answer.
+type OnboardingCompleteResult struct {
+	Onboarding      OnboardingStatusView `json:"onboarding"`
+	Settings        FullSettingsView     `json:"settings"`
+	Models          ModelsConfigView     `json:"models"`
+	RestartRequired []string             `json:"restart_required"`
+	SnapshotRev     string               `json:"snapshot_rev,omitempty"`
+}
+
+// SettingsClient is an optional daemon port serving `config.settings.*` and `config.onboarding.*`
+// (API §5.64, REQ-CFG-007, REQ-ONB-001..003).
+type SettingsClient interface {
+	SettingsGet(ctx context.Context) (FullConfigView, error)
+	SettingsUpdate(ctx context.Context, settings *SettingsPatch, models *ModelsPatch, message string) (SettingsUpdateResult, error)
+	OnboardingComplete(ctx context.Context, req OnboardingCompleteRequest) (OnboardingCompleteResult, error)
+}
