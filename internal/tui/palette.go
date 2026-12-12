@@ -55,6 +55,7 @@ func (m *Model) openPaletteView() tea.Cmd {
 	m.agent.sshTarget = nil
 	m.agent.agentsMgr = nil
 	m.agent.hooksMgr = nil
+	m.agent.indexView = nil
 
 	pv := &paletteView{
 		all: m.buildPaletteItems(),
@@ -127,6 +128,10 @@ func (m *Model) buildPaletteItems() []paletteItem {
 		{
 			id: "cmd.hooks", category: catSlash, title: "/hooks — Manage Declarative Lifecycle Hooks", shortcut: "/hooks",
 			run: func() tea.Cmd { return m.openHooksManagerView() },
+		},
+		{
+			id: "cmd.index", category: catSlash, title: "/index — Local Semantic Code Index (Build / Search / Clear)", shortcut: "/index",
+			run: func() tea.Cmd { return m.openIndexView() },
 		},
 		{
 			id: "cmd.context", category: catSlash, title: "/context — Context Usage Breakdown", shortcut: "alt+c",

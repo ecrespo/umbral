@@ -57,7 +57,7 @@
 
 ## Phase 3 — Umbral Code & Umbral Desktop UI, Documentation & Spec Fold
 
-### [ ] T-IDX-07 · Umbral Code (`/index` overlay, Command Palette & `/context` index readout)
+### [x] 2026-12-12 T-IDX-07 · Umbral Code (`/index` overlay, Command Palette & `/context` index readout)
 - **What:** Add `IndexClient` port in `internal/tui/ports` & `internal/tui/adapters/daemon/semindex.go`, implement `/index` interactive overlay (status, `b` build, `/` hybrid search, `c` clear), Command Palette entry, and index summary in `/context`.
 - **REQ:** REQ-IDX-006
 - **Files:** `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/semindex.go`, `internal/tui/{index_view.go,agent.go,model.go,palette.go,context_view.go,index_view_test.go}`

@@ -249,6 +249,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.contextUsageLoaded(msg)
 		return m, nil
 
+	case contextIndexLoadedMsg:
+		m.contextIndexLoaded(msg)
+		return m, nil
+
+	case indexStatusLoadedMsg:
+		m.indexStatusLoaded(msg)
+		return m, nil
+
+	case indexBuiltMsg:
+		return m, m.indexBuilt(msg)
+
+	case indexSearchLoadedMsg:
+		m.indexSearchLoaded(msg)
+		return m, nil
+
+	case indexClearedMsg:
+		return m, m.indexCleared(msg)
+
 	case agentProfilesLoadedMsg:
 		m.agentProfilesLoaded(msg)
 		return m, nil
