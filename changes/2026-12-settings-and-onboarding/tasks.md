@@ -21,7 +21,7 @@
 - **Depends on:** T-CFG-04
 - **Done:** `TestConfigSettingsAndOnboardingRPCUserOnlyAndSnapshots_REQ_CFG_005` passes under `-race`; `task schema` green.
 
-### [ ] T-CFG-06 · CLI `umb config show|set` & `umb onboarding status`
+### [x] 2026-12-12 T-CFG-06 · CLI `umb config show|set` & `umb onboarding status`
 - **What:** Add `umb config show [--json]`, `umb config set KEY VALUE`, and `umb onboarding status [--json]` in `cmd/umb/config.go` with `REQ-SEC-035` sanitized output and tests.
 - **REQ:** REQ-CFG-007
 - **Files:** `cmd/umb/config.go`, `cmd/umb/config_settings_test.go`, `cmd/umb/main.go`

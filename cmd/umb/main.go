@@ -139,6 +139,8 @@ func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return finish(cmdForward(ctx, args[1:], out, errOut), out, stderr)
 	case "index":
 		return finish(cmdIndex(ctx, args[1:], out, errOut), out, stderr)
+	case "onboarding":
+		return finish(cmdOnboarding(ctx, args[1:], out, errOut), out, stderr)
 	case famWorkspace, famTab, famPane, famLayout:
 		return finish(cmdTree(ctx, args[0], args[1:], out, errOut), out, stderr)
 	case "about":
@@ -236,7 +238,8 @@ Usage:
   umb auth set-key|delete-key|login|status|logout
   umb provider list|test         manage provider API keys and OAuth 2.0 sessions (REQ-CLI-010)
   umb model list|route           inspect discovered models and routing order
-  umb config reload              validate and reload config.toml and models.toml live
+  umb config show|set|reload     inspect, update or live-reload config.toml and models.toml (REQ-CFG-007)
+  umb onboarding status|skip     check or dismiss first-run onboarding state (REQ-ONB-002)
   umb index status|build|search|clear
                                  manage and query the local hybrid semantic code index (REQ-IDX-006)
   umb version
