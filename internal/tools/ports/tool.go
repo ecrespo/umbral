@@ -196,3 +196,35 @@ type TargetExecutor interface {
 	Grep(ctx context.Context, target, cwd, pattern, path string, maxMatches int) (string, error)
 	Glob(ctx context.Context, target, cwd, pattern string, maxMatches int) ([]string, error)
 }
+
+// SemanticSearchOptions configures one local hybrid semantic search call (`semantic_search`, REQ-IDX-004).
+type SemanticSearchOptions struct {
+	RootPath   string
+	Query      string
+	TopK       int
+	PathPrefix string
+	Kind       string
+}
+
+// SemanticSearchHit is one ranked code chunk returned by `semantic_search`.
+type SemanticSearchHit struct {
+	Path      string
+	Symbol    string
+	Kind      string
+	StartLine int
+	EndLine   int
+	Score     float64
+	Snippet   string
+}
+
+// SemanticSearchResult holds ranked chunks and retrieval mode (`hybrid` or `lexical_only`).
+type SemanticSearchResult struct {
+	Mode       string
+	EmbedModel string
+	Hits       []SemanticSearchHit
+}
+
+// SemanticSearcher queries Umbral's local hybrid semantic code index (DD-040, REQ-IDX-004).
+type SemanticSearcher interface {
+	Search(ctx context.Context, opts SemanticSearchOptions) (SemanticSearchResult, error)
+}

@@ -87,6 +87,10 @@ type BridgeClient interface {
 	HookTrust(id, expectedSHA256 string) (desktop.HookView, error)
 	HookTest(id, tool, threadID, cwd string) (desktop.HookTestResultView, error)
 	HookDelete(id string) (bool, error)
+	IndexStatus(rootPath string) ([]desktop.IndexRootStatusView, error)
+	IndexBuild(rootPath string, force bool) (desktop.IndexBuildStatsView, error)
+	IndexSearch(rootPath, query string, topK int) (desktop.IndexSearchResultView, error)
+	IndexClear(rootPath string) (bool, error)
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

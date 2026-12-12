@@ -429,6 +429,16 @@ Emit the live JSON Schema (draft 2020-12) describing every JSON-RPC method, para
 umb api schema --json
 ```
 
+### `umb index`
+Manage and query the local hybrid semantic code index (`DD-040`, `REQ-IDX-006`):
+
+```bash
+umb index status [--repo DIR] [--json]
+umb index build [--repo DIR] [--force] [--json]
+umb index search QUERY [--repo DIR] [--top-k N] [--path-prefix P] [--kind K] [--json]
+umb index clear [--repo DIR] [--json]
+```
+
 ### `umb about` / `umb version` / `umb help`
 
 ```bash

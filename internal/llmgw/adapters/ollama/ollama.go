@@ -383,3 +383,27 @@ func (p *Provider) read(body io.Reader, yield func(domain.Event, error) bool) {
 	}
 	fail(errors.New("the stream ended before done"))
 }
+
+// Embed implements ports.EmbeddingProvider using Ollama's `/api/embed` endpoint (REQ-IDX-002).
+func (p *Provider) Embed(ctx context.Context, req domain.EmbedRequest) (domain.EmbedResponse, error) {
+	payload := map[string]any{
+		"model": req.Model,
+		"input": req.Inputs,
+	}
+	if v, ok := p.cfg.Options["keep_alive"]; ok {
+		payload["keep_alive"] = v
+	}
+	var res struct {
+		Embeddings      [][]float32 `json:"embeddings"`
+		PromptEvalCount int64       `json:"prompt_eval_count"`
+	}
+	if err := fantasyconv.PostJSON(ctx, p.client, p.cfg.ID, p.base+"/api/embed", p.cfg.APIKey.Reveal(), payload, &res); err != nil {
+		return domain.EmbedResponse{}, err
+	}
+	return domain.EmbedResponse{
+		Model:       req.Model,
+		Provider:    p.cfg.ID,
+		Vectors:     res.Embeddings,
+		InputTokens: res.PromptEvalCount,
+	}, nil
+}

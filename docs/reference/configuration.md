@@ -183,3 +183,18 @@ Configures Umbral's composable Agent Harness middleware pipeline in `config.toml
 | `max_verify_retries` | int | `2` | Maximum Loop 2 self-correction retries before allowing stop (`0`–`10`). |
 | `rubric_model` | string | `""` | Optional opt-in Loop 2 judge model (`provider/model`) routed through `llmgw.Router`. |
 | `rubric_prompt` | string | `""` | Custom rubric evaluated when `rubric_model` is set. |
+
+---
+
+### `[index]` (Local Hybrid Semantic Code Index, `DD-040`)
+
+Configures Umbral's local-first pure-Go semantic code index in `config.toml` (`REQ-IDX-001`…`006`). Pair with `[classes] embed = ["ollama/nomic-embed-text"]` in `models.toml` for hybrid vector + BM25 search:
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | Enable or disable `index.*` RPCs and `semantic_search`. |
+| `allow_remote_embeddings` | bool | `false` | Art. 4 default: only local embedding providers (`LocalOnly = true`). Set `true` to permit remote embedding endpoints (redacted, logged in `egress_log`). |
+| `max_file_bytes` | int | `1048576` | Maximum regular file size in bytes indexed (`4096`–`16777216`). |
+| `max_chunks_per_root` | int | `50000` | Maximum chunks stored per repository root (`100`–`500000`). |
+| `chunk_lines` | int | `80` | Target line window for structural/fallback chunking (`10`–`500`). |
+| `chunk_overlap_lines` | int | `12` | Overlapping context lines between adjacent chunks (`0` to `chunk_lines - 1`). |

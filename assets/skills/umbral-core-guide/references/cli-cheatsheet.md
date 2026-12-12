@@ -24,6 +24,7 @@ Pass `--json` to any supported subcommand for stable machine-readable output.
 | `skill` | Inspect, install, toggle & export Agent Skills | `umb skill list`, `umb skill export-builtins ~/.agents/skills` |
 | `agent` | Declarative multi-agent/subagent profiles & heterogeneous model routing | `umb agent list`, `umb agent create ...`, `umb agent import .claude/agents` |
 | `hook` | Declarative lifecycle hooks, SHA-256 trust pinning & dry-run tests | `umb hook list`, `umb hook trust <id> --sha256 <hex>`, `umb hook test <id>` |
+| `index` | Local hybrid semantic code index (FTS5 + local embeddings RRF) | `umb index build`, `umb index status`, `umb index search "<query>"`, `umb index clear` |
 | `mcp` / `acp` | MCP client/server & ACP external agents | `umb mcp trust <name>`, `umb mcp serve`, `umb acp serve` |
 | `plugin` | Declarative & pure-Go WASM plugins | `umb plugin list`, `umb plugin install <path>` |
 | `config` | Live reload & strictly local Git history | `umb config reload`, `umb config log`, `umb config rollback <rev>` |

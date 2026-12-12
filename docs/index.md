@@ -11,7 +11,7 @@ flowchart LR
     CLI["umb (Scriptable CLI)"]
     GUI["umbral-desktop (Pure-Go Fyne v2)"]
   end
-  subgraph Daemon["umbrald (JSON-RPC 2.0 API v1.80)"]
+  subgraph Daemon["umbrald (JSON-RPC 2.0 API v1.81)"]
     API["JSON-RPC Server & userOnly Guards"]
     WSP["Workspaces, Layouts & Recordings"]
     SES["PTY + libghostty + OSC 133/7501/9;4"]
@@ -66,6 +66,7 @@ flowchart LR
 | [Agents, Subagents & Multi-Provider Routing](user/agents-and-subagents.md) | `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` hierarchy, built-in profiles, `.umbral/agents/*.md`, independent provider/model/fallback/`local_only`/ACP routing, `@agent:<name>`, foreign import, and CRUD across CLI/Code/Desktop. |
 | [Declarative Lifecycle Hooks](user/hooks.md) | `.umbral/hooks.toml`, all 13 events, `command`/`prompt`/`wasm` handlers, JSON `stdin`/`stdout` + exit `0`/`2` contract, SHA-256 trust pinning, policy subordination, and dry-run testing. |
 | [Agent, Modes, Context & Worktrees](user/agent-and-worktrees.md) | Permission modes, `/context` & `/compact`, top-level & subagent `isolation: worktree`, safe `.worktreeinclude`, per-hunk diff review, `.git` hook landing warnings, parallel turns, and hosted ACP agents. |
+| [Local Hybrid Semantic Code Index](user/semantic-index.md) | Pure-Go AST/structural chunking, `.gitignore` + secret redaction, local-first `[classes] embed` (Ollama/llama.cpp), SQLite FTS5 + cosine RRF, `semantic_search` tool, `umb index`, and `/index` in Code & Desktop. |
 | [Starter Multi-Agent Example Pack](examples/umbral-multi-agent/README.md) | Copy-pasteable `.umbral/agents/*.md`, `.umbral/hooks.toml`, and `.worktreeinclude` mixing Anthropic, OpenAI, Gemini, local Ollama (`local_only`), and hosted Claude ACP. |
 
 ### MCP, Skills, Security & Providers

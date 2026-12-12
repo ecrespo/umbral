@@ -84,6 +84,46 @@ type Settings struct {
 	// Desktop is `[desktop]`: desktop theme, custom accent, language, and sidebar state
 	// (REQ-DSK-006, REQ-DSK-007, REQ-DSK-008).
 	Desktop DesktopPrefs
+	// Index is `[index]`: local-first hybrid semantic code index settings (DD-040, REQ-IDX-001..005).
+	Index SemanticIndex
+}
+
+// SemanticIndex configures `[index]` in config.toml (DD-040, Q-F2-07).
+type SemanticIndex struct {
+	Enabled               bool // `enabled`, default true
+	AllowRemoteEmbeddings bool // `allow_remote_embeddings`, default false (LocalOnly, Art. 4)
+	MaxFileBytes          int  // `max_file_bytes`, default 1 MiB
+	MaxChunksPerRoot      int  // `max_chunks_per_root`, default 50000
+	ChunkLines            int  // `chunk_lines`, default 80
+	ChunkOverlapLines     int  // `chunk_overlap_lines`, default 12
+}
+
+// Bounds and defaults for `[index]`.
+const (
+	DefaultIndexMaxFileBytes      = 1 << 20 // 1 MiB
+	MinIndexMaxFileBytes          = 4096
+	MaxIndexMaxFileBytes          = 10 << 20 // 10 MiB
+	DefaultIndexMaxChunksPerRoot  = 50_000
+	MinIndexMaxChunksPerRoot      = 100
+	MaxIndexMaxChunksPerRoot      = 500_000
+	DefaultIndexChunkLines        = 80
+	MinIndexChunkLines            = 20
+	MaxIndexChunkLines            = 400
+	DefaultIndexChunkOverlapLines = 12
+	MinIndexChunkOverlapLines     = 0
+	MaxIndexChunkOverlapLines     = 100
+)
+
+// DefaultSemanticIndex returns DD-040's local-first defaults.
+func DefaultSemanticIndex() SemanticIndex {
+	return SemanticIndex{
+		Enabled:               true,
+		AllowRemoteEmbeddings: false,
+		MaxFileBytes:          DefaultIndexMaxFileBytes,
+		MaxChunksPerRoot:      DefaultIndexMaxChunksPerRoot,
+		ChunkLines:            DefaultIndexChunkLines,
+		ChunkOverlapLines:     DefaultIndexChunkOverlapLines,
+	}
 }
 
 // Remote is `[remote]` (delta `2026-10-remote-hosts`).
@@ -230,6 +270,7 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
 		Harness:  harnessdomain.DefaultProfile(),
 		Desktop:  DefaultDesktopPrefs(),
+		Index:    DefaultSemanticIndex(),
 	}
 
 	raw, err := ReadConfigFile(path, DefaultMaxConfigBytes)
@@ -355,6 +396,48 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 					ErrSettingsInvalid, path, value)
 			}
 			settings.ActiveAI.Enabled = on
+		case "index.enabled":
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: index.enabled is %q, want true or false",
+					ErrSettingsInvalid, path, value)
+			}
+			settings.Index.Enabled = on
+		case "index.allow_remote_embeddings":
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: index.allow_remote_embeddings is %q, want true or false",
+					ErrSettingsInvalid, path, value)
+			}
+			settings.Index.AllowRemoteEmbeddings = on
+		case "index.max_file_bytes":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinIndexMaxFileBytes || n > MaxIndexMaxFileBytes {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want bytes from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinIndexMaxFileBytes, MaxIndexMaxFileBytes)
+			}
+			settings.Index.MaxFileBytes = n
+		case "index.max_chunks_per_root":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinIndexMaxChunksPerRoot || n > MaxIndexMaxChunksPerRoot {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinIndexMaxChunksPerRoot, MaxIndexMaxChunksPerRoot)
+			}
+			settings.Index.MaxChunksPerRoot = n
+		case "index.chunk_lines":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinIndexChunkLines || n > MaxIndexChunkLines {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want lines from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinIndexChunkLines, MaxIndexChunkLines)
+			}
+			settings.Index.ChunkLines = n
+		case "index.chunk_overlap_lines":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinIndexChunkOverlapLines || n > MaxIndexChunkOverlapLines {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want lines from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinIndexChunkOverlapLines, MaxIndexChunkOverlapLines)
+			}
+			settings.Index.ChunkOverlapLines = n
 		case "remote.ssh", "remote.umb":
 			if value == "" || strings.ContainsAny(value, "\n\r\x00") || strings.HasPrefix(value, "-") {
 				return Settings{}, fmt.Errorf("%w: %s: %s must be a command, not empty or an option",

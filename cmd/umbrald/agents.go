@@ -84,6 +84,8 @@ type agentDeps struct {
 	sandbox toolsports.SandboxRunner
 	// targetExec routes agent tools to direct SSH targets (DD-032, REQ-RMT-006).
 	targetExec toolsports.TargetExecutor
+	// semIndex serves the built-in `semantic_search` tool (DD-040, REQ-IDX-004).
+	semIndex toolsports.SemanticSearcher
 }
 
 // newRuntime wires the agent runtime (T-F1-13) to the modules it reaches through their ports:
@@ -96,14 +98,15 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 	}
 	var rtRef atomic.Pointer[agents.Runtime]
 	builtins := builtin.Config{
-		Fetch:      builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
-		Terminal:   d.terminal,
-		Keys:       d.keys,
-		Plans:      runtimePlanUpdater{rt: &rtRef},
-		Subagents:  runtimeSubagentRunner{rt: &rtRef},
-		ConfigVer:  d.configVer,
-		Sandbox:    d.sandbox,
-		TargetExec: d.targetExec,
+		Fetch:         builtin.FetchConfig{Egress: d.egress, Redact: d.redact},
+		Terminal:      d.terminal,
+		Keys:          d.keys,
+		Plans:         runtimePlanUpdater{rt: &rtRef},
+		Subagents:     runtimeSubagentRunner{rt: &rtRef},
+		ConfigVer:     d.configVer,
+		Sandbox:       d.sandbox,
+		TargetExec:    d.targetExec,
+		SemanticIndex: d.semIndex,
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog

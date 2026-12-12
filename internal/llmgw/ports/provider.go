@@ -25,6 +25,12 @@ type Provider interface {
 	Stream(ctx context.Context, req domain.Request) (iter.Seq2[domain.Event, error], error)
 }
 
+// EmbeddingProvider is an optional capability implemented by providers that expose a
+// text-embedding endpoint (`/api/embed`, `/v1/embeddings`, DD-040, REQ-IDX-002).
+type EmbeddingProvider interface {
+	Embed(ctx context.Context, req domain.EmbedRequest) (domain.EmbedResponse, error)
+}
+
 // ModelStore persists the catalog (Data Model §2.10).
 type ModelStore interface {
 	// Replace makes provider's models exactly these.

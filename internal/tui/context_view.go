@@ -19,16 +19,21 @@ const (
 )
 
 type contextUsageView struct {
-	loading bool
-	err     error
-	data    ports.ContextUsage
-	scroll  int
+	loading      bool
+	err          error
+	data         ports.ContextUsage
+	indexSummary string
+	scroll       int
 }
 
 type contextUsageLoadedMsg struct {
 	threadID string
 	data     ports.ContextUsage
 	err      error
+}
+
+type contextIndexLoadedMsg struct {
+	summary string
 }
 
 // ContextUsageOpen reports whether the Umbral Code Context Usage overlay is open (REQ-CTX-008).
@@ -48,6 +53,7 @@ func (m *Model) openContextUsageView() tea.Cmd {
 	m.agent.sshTarget = nil
 	m.agent.agentsMgr = nil
 	m.agent.hooksMgr = nil
+	m.agent.indexView = nil
 
 	if m.agent.threadID == "" {
 		m.agent.contextUsage = &contextUsageView{
@@ -56,7 +62,33 @@ func (m *Model) openContextUsageView() tea.Cmd {
 		return nil
 	}
 	m.agent.contextUsage = &contextUsageView{loading: true}
-	return m.inspectContextCmd(m.agent.threadID)
+	return tea.Batch(m.inspectContextCmd(m.agent.threadID), m.loadContextIndexSummaryCmd())
+}
+
+func (m *Model) loadContextIndexSummaryCmd() tea.Cmd {
+	cli, ok := m.daemon.(ports.IndexClient)
+	if !ok {
+		return nil
+	}
+	root := m.activeRepoRoot()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		roots, err := cli.IndexStatus(ctx, root)
+		if err != nil || len(roots) == 0 {
+			return contextIndexLoadedMsg{}
+		}
+		r := roots[0]
+		return contextIndexLoadedMsg{
+			summary: fmt.Sprintf("%s · %s · %d files · %d chunks", r.State, r.Mode, r.FileCount, r.ChunkCount),
+		}
+	}
+}
+
+func (m *Model) contextIndexLoaded(msg contextIndexLoadedMsg) {
+	if m.agent.contextUsage != nil {
+		m.agent.contextUsage.indexSummary = msg.summary
+	}
 }
 
 func (m *Model) inspectContextCmd(threadID string) tea.Cmd {
@@ -221,6 +253,11 @@ func (m *Model) renderContextUsageLines(width, height int) []string {
 			fileLines = append(fileLines, fmt.Sprintf("  └ %s (%s) · %s · %s tokens%s",
 				oneLine(s.AgentProfile), oneLine(s.State), modelStr, formatShortTokens(s.TokensUsed), wt))
 		}
+	}
+
+	if cv.indexSummary != "" {
+		fileLines = append(fileLines, "", paint(sgrBold+fgWhite, "Semantic Index · /index"))
+		fileLines = append(fileLines, "  └ "+oneLine(cv.indexSummary))
 	}
 
 	all := append(lines, fileLines...)
