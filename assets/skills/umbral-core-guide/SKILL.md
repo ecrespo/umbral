@@ -76,6 +76,16 @@ Use this skill to operate Umbral reliably through its daemon (`umbrald`), script
   ```
 - In **Umbral Code** and **Umbral Desktop**, use `/agents` (`Alt+G`), `/hooks`, `/agent <name>`, `@agent:<name>`, and `/context` (including delegated subagent models, tokens, and worktree links).
 
+### 6. Build and Search the Local Hybrid Semantic Code Index
+- Build and query a local-first SQLite FTS5 + vector RRF index (pure Go, `allow_remote_embeddings = false` by default, automatic `lexical_only` fallback):
+  ```bash
+  umb index build
+  umb index status
+  umb index search "where is hook trust pinning enforced" --top-k 8
+  umb index clear
+  ```
+- Open `/index` in **Umbral Code** or **Umbral Desktop** (or Command Palette) for interactive build/search/clear; agents use the built-in read-only `semantic_search` tool automatically.
+
 ## Bundled References
 
 Load these on demand with `skill_load` when detailed lookups are needed:

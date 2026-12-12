@@ -71,7 +71,7 @@
 - **Depends on:** T-IDX-05
 - **Done:** `TestDesktopIndexViewBuildSearchAndClear_REQ_IDX_006` passes under `-race`; `scripts/desktop_imports.sh` green.
 
-### [ ] T-IDX-09 · User guide, spec fold (`Q-F2-07` closed), delta archive & full CI verification
+### [x] 2026-12-12 T-IDX-09 · User guide, spec fold (`Q-F2-07` closed), delta archive & full CI verification
 - **What:** Write `docs/user/semantic-index.md`, update `docs/index.md`, `docs/reference/{cli,configuration}.md`, and `assets/skills/umbral-core-guide/`, fold `DD-040`, `REQ-IDX-001`…`006`, `Q-F2-07` closure, and `T-IDX-01`…`09` into ratified `specs/`, archive delta under `changes/_archive/2026-12-semantic-index/`, and verify full CI green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/user/semantic-index.md`, `docs/index.md`, `docs/reference/{cli,configuration}.md`, `assets/skills/umbral-core-guide/*`, `specs/**`

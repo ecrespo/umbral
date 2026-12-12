@@ -107,7 +107,7 @@ The two MVP personas, plus:
 - Session sharing and real-time collaboration: outside the product.
 
 ### 5.3 Future considerations
-- Semantic code index (tree-sitter + embeddings): moved from F2 to F3 unless §10 Q-F2-07 decides
+- Semantic code index: **closed and delivered (`Q-F2-07`, `DD-040`, §6.24 `REQ-IDX-001`…`006`)** as a 100% pure-Go local-first hybrid SQLite FTS5 + vector RRF engine (zero CGo).
   otherwise; nothing in F2's exit criterion needs it.
 
 ## 6. Functional Requirements (EARS)
@@ -372,6 +372,17 @@ Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-01` … 
 - **REQ-TUI-013** · MUST · event — WHEN the user opens `/agents` (`Alt+G` / Command Palette) or `/hooks` (Command Palette) in **Umbral Code** (`umbral-code`), THE SYSTEM SHALL provide interactive overlays to list, inspect, create (from templates or custom fields including provider/model/fallback/isolation), edit, enable/disable, delete, and import agents/subagents, and to list, inspect, SHA-256 trust-approve held repo hooks, enable/disable, dry-run test, create, and delete hooks; users SHALL also be able to switch active primary agent via `/agent <name>` (or `Tab` on empty prompt) and invoke subagents via `@agent:<name>`.
 - **REQ-DSK-017** · MUST · event — WHEN the user opens the **Agents** or **Hooks** views in **Umbral Desktop** (`umbral-desktop`, via side panel / Command Palette / `/agents` / `/hooks`), THE SYSTEM SHALL render full CRUD management UIs with per-agent Provider, Model, Fallback Chain, `local_only`, Tools, and `isolation: worktree` selectors, SHA-256 trust approval cards for held project hooks, a dry-run hook tester, and direct jump links from subagent worktrees into the existing `Worktrees` diff/merge view.
 
+### 6.24 Local Hybrid Semantic Code Index (`IDX`) — v0.2 (closes `Q-F2-07`)
+
+Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-01` … `T-IDX-09`).
+
+- **REQ-IDX-001** · MUST · event — WHEN `index.build` is invoked for a local repository or workspace root, THE SYSTEM SHALL scan regular UTF-8 files while honoring `.gitignore` rules and excluding `.git/`, `node_modules/`, `vendor/`, binaries, oversized files, secret filenames (`.env*`, `*.pem`, `*.key`, `id_rsa*`), daemon-protected directories, and symlinks escaping the root, SHALL split source files into structural/AST chunks (`go/ast` for Go, structural boundaries + overlapping windows for other languages), SHALL scrub every chunk through `security.Redactor` prior to storage or embedding (Art. 4), and SHALL persist incremental SHA-256-tracked rows in SQLite (`index_roots`, `index_chunks`, `index_chunks_fts`, migration `0021_semantic_index.sql`, prefix `idx_`).
+- **REQ-IDX-002** · MUST · event — WHEN the semantic index generates or queries embeddings, THE SYSTEM SHALL route batches through `internal/llmgw`'s `Router.Embed` (`[classes] embed`) with `LocalOnly = true` by default (Art. 4, honoring `[index] allow_remote_embeddings = false`, `router.offline`, circuit breakers, `usage_log`, and `egress_log` when remote opt-in is enabled), supporting local Ollama (`/api/embed`), OpenAI-compatible (`/v1/embeddings`), and opt-in remote OpenAI adapters, AND IF no embedding provider is reachable or configured, THEN THE SYSTEM SHALL degrade gracefully to `lexical_only` mode without failing indexing or search.
+- **REQ-IDX-003** · MUST · event — WHEN `index.search` or `semantic_search` runs a query, THE SYSTEM SHALL sanitize user query syntax for FTS5 BM25 retrieval, SHALL compute unit-normalized `float32` cosine similarity over stored vectors when hybrid mode is active, and SHALL fuse lexical and vector candidate ranks deterministically via Reciprocal Rank Fusion (`k = 60`), supporting optional `top_k`, `path_prefix`, and `kind` filters.
+- **REQ-IDX-004** · MUST · event — WHEN an agent calls the built-in read-only `semantic_search` tool (`RiskReadOnly`), THE SYSTEM SHALL confine the resolved search path strictly to the thread's workspace/worktree root or explicitly attached workspace roots (refusing `..` traversal, symlink escapes, and remote SSH targets) and SHALL return compact redacted `path:start-end (symbol, kind)` snippets.
+- **REQ-IDX-005** · MUST · event — WHEN a client calls `index.status`, `index.build`, `index.search`, or `index.clear` (API v1.81 §5.63), THE SYSTEM SHALL enforce `userOnly` (`PERMISSION_DENIED` to `agent-terminal` peers) on mutating methods (`index.build`, `index.clear`), SHALL keep read methods (`index.status`, `index.search`) open, and SHALL emit `index.updated` bus notifications on state transitions.
+- **REQ-IDX-006** · MUST · event — THE SYSTEM SHALL expose local semantic index lifecycle and hybrid search across `umb index status|build|search|clear` (with `--json` and `REQ-SEC-035` sanitized output), Umbral Code's `/index` overlay (Command Palette + `/context` readout), and Umbral Desktop's `Index` modal (Command Palette + `/index` chat command + `/context` readout).
+
 ## 7. Non-functional requirements
 
 | ID | Requirement | Target |
@@ -452,7 +463,7 @@ Decided by the Tech Lead on 2026-10-22:
 
 Still open, with the draft's default:
 - **Q-F2-06 — Desktop toolkit (decided 2026-12-02, ADR-0003):** Replaced Wails v3 with pure-Go Fyne v2 (`T-FYN-01` … `T-FYN-08`), eliminating WebKitGTK 6.0 and WebView2 runtime dependencies.
-- **Q-F2-07 — Semantic index.** Kept in F3 unless decided otherwise.
+- **Q-F2-07 — Semantic index (decided & closed 2026-12-12, `DD-040`):** Implemented as a 100% pure-Go local-first hybrid SQLite FTS5 + unit `float32` cosine RRF engine (`internal/semindex`, migration `0021`, `REQ-IDX-001` … `006`, `T-IDX-01` … `T-IDX-09`) with zero new CGo dependencies and `allow_remote_embeddings = false` by default (Art. 4).
 
 ## 11. Constitution check
 
@@ -511,3 +522,4 @@ Still open, with the draft's default:
 | 0.28 | 2026-12-03 | E. Crespo (assisted draft) | Folds ratified delta `2026-12-desktop-fyne` (`ADR-0003`, `T-FYN-01` … `T-FYN-08`): §6.8 amends `REQ-DSK-001` to pure-Go Fyne v2 (zero WebView/WebKitGTK/WebView2), adds `REQ-DSK-004` (native VT widget, `fyne.Do` marshaling, headless `fyne/v2/test` suite + `xvfb` smoke), and closes `Q-F2-06` |
 | 0.29 | 2026-12-04 | E. Crespo (assisted draft) | Folds approved delta `2026-12-acp-agents-auth-ui` (`T-AUI-01` … `T-AUI-06`): adds `REQ-ACP-010` (`claude-code`, `codex`, `gemini-cli`, `grok` ACP manifests + `RelayEnv`), amends `REQ-XAG-001` (`grok` detection) and `REQ-SBX-009` (multi-provider + OAuth Model Relay), and adds `REQ-DSK-005` (Fyne Desktop `Providers` tab + typed `Bridge` auth methods) |
 | 0.30 | 2026-12-11 | E. Crespo (assisted draft) | Folds approved delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-01` … `T-AGH-14`): adds §6.23 with `REQ-CTX-009`, `REQ-AGP-001` … `006`, `REQ-HOK-001` … `006`, `REQ-WT-009`, `REQ-WT-010`, `REQ-CLI-012`, `REQ-TUI-013`, and `REQ-DSK-017` |
+| 0.31 | 2026-12-12 | E. Crespo (assisted draft) | Folds approved delta `2026-12-semantic-index` (`DD-040`, `T-IDX-01` … `T-IDX-09`): closes `Q-F2-07` and adds §6.24 with `REQ-IDX-001` … `006` (100% pure-Go local-first hybrid semantic code index) |
