@@ -86,6 +86,7 @@ var dispatchedKinds = []bus.Kind{
 	hooksports.KindHookChanged,
 	hooksports.KindHookExecuted,
 	semindexports.KindIndexUpdated,
+	KindConfigUpdated,
 }
 
 // Notify forwards module events to connected clients as JSON-RPC notifications
@@ -264,6 +265,8 @@ func toNotification(event bus.Event) (string, any) {
 			RootID: e.Event.RootID, RootPath: e.Event.RootPath, State: e.Event.State,
 			Mode: e.Event.Mode, FileCount: e.Event.FileCount, ChunkCount: e.Event.ChunkCount,
 		}
+	case configUpdatedEvent:
+		return "config.updated", e.payload
 
 	default:
 		return "", nil

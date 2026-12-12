@@ -14,7 +14,7 @@
 - **Depends on:** Delta `2026-12-settings-and-onboarding` approval
 - **Done:** `TestSaveSettingsAndModelsPatchPreservesCommentsAndRejectsSecrets_REQ_CFG_004` passes under `-race`.
 
-### [ ] T-CFG-05 · JSON-RPC API v1.82 §5.64 (`config.settings.*`, `config.onboarding.complete`, `config.updated`) & `umbrald` wiring
+### [x] 2026-12-12 T-CFG-05 · JSON-RPC API v1.82 §5.64 (`config.settings.*`, `config.onboarding.complete`, `config.updated`) & `umbrald` wiring
 - **What:** Bump `specs/api/umbral-daemon-api-v1.md` to v1.82 (§5.64, §2 `userOnly`, §6 `config.updated`), implement `internal/api/settings.go` + schema/notify wiring, wire `SettingsService` in `cmd/umbrald/settings.go` (loopback Ollama probe, Keyring `SetKey`, `configver` auto-snapshot, live reload, `restart_required`), and test `agent-terminal` refusal.
 - **REQ:** REQ-CFG-005
 - **Files:** `specs/api/umbral-daemon-api-v1.md`, `internal/api/{settings.go,settings_wire_test.go,server.go,system.go,notify.go,schema.go,agentpeer_wire_test.go}`, `cmd/umbrald/{settings.go,main.go}`

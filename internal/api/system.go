@@ -233,6 +233,10 @@ func (s *Server) registry() map[string]method {
 		m.capability = capabilityIndex
 		table[name] = m
 	}
+	for name, m := range settingsMethods() {
+		m.available = settingsWired
+		table[name] = m
+	}
 	return table
 }
 

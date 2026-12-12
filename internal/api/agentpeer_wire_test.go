@@ -15,7 +15,7 @@ var agentRefused = []string{
 	"approval.respond",
 	"auth.delete_key", "auth.logout", "auth.oauth.cancel", "auth.oauth.start", "auth.oauth.status", "auth.set_key", "auth.status",
 	"background.cancel", "background.get", "background.list", "background.pause", "background.resume", "background.submit",
-	"config.reload", "config.rollback",
+	"config.onboarding.complete", "config.reload", "config.rollback", "config.settings.update",
 	"eval.compare", "eval.dataset.add_case", "eval.dataset.create", "eval.dataset.from_trace", "eval.dataset.list", "eval.results", "eval.run", "eval.runs",
 	"hook.create", "hook.delete", "hook.import", "hook.set_enabled", "hook.trust", "hook.update",
 	"index.build", "index.clear",
