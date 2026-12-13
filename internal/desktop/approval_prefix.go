@@ -6,23 +6,57 @@ import (
 	"unicode"
 )
 
-var nonPrefixableExecBins = map[string]bool{
-	"rm": true, "unlink": true, "rmdir": true, "shred": true, "wipefs": true,
-	"srm": true, "trash": true, "trash-put": true, "gio": true, "del": true,
-	"erase": true, "remove-item": true,
-	"sh": true, "bash": true, "zsh": true, "dash": true, "ash": true,
-	"fish": true, "ksh": true, "csh": true, "tcsh": true, "pwsh": true,
-	"powershell": true, "cmd": true, "sudo": true, "su": true, "doas": true,
-	"pkexec": true, "env": true, "exec": true, "eval": true, "xargs": true,
-	"parallel": true, "ssh": true, "dd": true, "mkfs": true, "chmod": true,
-	"chown": true, "kill": true, "pkill": true, "killall": true,
-	"shutdown": true, "reboot": true, "halt": true, "poweroff": true, "umb": true,
+func execWordSet(words string) map[string]bool {
+	m := make(map[string]bool)
+	for _, w := range strings.Fields(words) {
+		m[w] = true
+	}
+	return m
 }
+
+var deleteExecBins = execWordSet("rm unlink rmdir shred wipefs srm trash trash-put del erase remove-item")
+
+var nonPrefixableExecBins = execWordSet(
+	"rm unlink rmdir shred wipefs srm trash trash-put gio del erase remove-item " +
+		"sh bash zsh dash ash fish ksh csh tcsh pwsh powershell cmd " +
+		"sudo su doas pkexec env exec eval xargs parallel ssh dd mkfs chmod chown " +
+		"kill pkill killall shutdown reboot halt poweroff umb",
+)
 
 var deleteSubstrings = []string{
 	"os.remove(", "os.unlink(", "os.rmdir(", "os.removedirs(", "shutil.rmtree(",
 	".unlink(", ".rm(", ".rmsync(", ".unlinksync(", ".rmdir(", ".rmdirsync(",
 	"fileutils.rm", "file.delete(", "os.removeall(", " -delete",
+}
+
+// IsDeleteExecCommand reports whether cmd is a file/directory deletion shell command so the UI
+// can avoid offering thread-scoped auto-approval buttons on delete operations.
+func IsDeleteExecCommand(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, tok := range deleteSubstrings {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(fields[0]))
+	if deleteExecBins[base] {
+		return true
+	}
+	switch base {
+	case "git":
+		return len(fields) >= 2 && (fields[1] == "rm" || fields[1] == "clean")
+	case "gio":
+		return len(fields) >= 2 && (fields[1] == "trash" || fields[1] == "remove")
+	}
+	return false
 }
 
 // SafeExecApprovalPrefix returns a safe `<binary> *` thread-scoped approval prefix hint for the

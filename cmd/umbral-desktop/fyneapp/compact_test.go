@@ -329,15 +329,20 @@ func TestDesktopApprovalPrefixButtonExcludesDeleteCommandsAndShowsFullAutoOnWork
 		t.Fatal("expected full-auto option in Mode selector when worktree_id is set")
 	}
 
-	// 2. Safe python3 command offers `Approve "python3 *" for thread` and sends pattern on tap.
+	// 2. Safe python3 command offers ONLY `Approve "python3 *" for thread` (no redundant plain
+	// `Approve for thread` button) and sends pattern on tap.
 	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_py","thread_id":"thr_ap","tool":"run_command","risk":"Exec","reason":"policy","summary":"python3 -c \"import os; print(1)\""}`))
 	placed = nil
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
 	var prefixBtn *widget.Button
 	for _, p := range placed {
-		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == `Approve "python3 *" for thread` {
-			prefixBtn = btn
-			break
+		if btn, ok := p.obj.(*widget.Button); ok {
+			if btn.Text == "Approve for thread" {
+				t.Fatal(`expected redundant "Approve for thread" button to be replaced by single prefix button`)
+			}
+			if btn.Text == `Approve "python3 *" for thread` {
+				prefixBtn = btn
+			}
 		}
 	}
 	if prefixBtn == nil {
@@ -348,14 +353,14 @@ func TestDesktopApprovalPrefixButtonExcludesDeleteCommandsAndShowsFullAutoOnWork
 		t.Fatalf("approval.respond payload = %+v, want pattern='python3 *' scope='thread'", responded)
 	}
 
-	// 3. Delete commands (`rm` or `python3` calling `os.remove`) NEVER show a prefix-approval button.
+	// 3. Delete commands (`rm` or `python3` calling `os.remove`) NEVER show any thread-approval button.
 	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_rm","thread_id":"thr_ap","tool":"run_command","risk":"Exec","reason":"policy","summary":"rm old.pdf"}`))
 	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_pyrm","thread_id":"thr_ap","tool":"run_command","risk":"Exec","reason":"policy","summary":"python3 -c \"import os; os.remove('old.pdf')\""}`))
 	placed = nil
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
 	for _, p := range placed {
-		if btn, ok := p.obj.(*widget.Button); ok && strings.Contains(btn.Text, `*" for thread`) {
-			t.Fatalf("delete approval must NOT offer prefix auto-approval button, got %q", btn.Text)
+		if btn, ok := p.obj.(*widget.Button); ok && (strings.Contains(btn.Text, `*" for thread`) || btn.Text == "Approve for thread") {
+			t.Fatalf("delete approval must NOT offer thread auto-approval button, got %q", btn.Text)
 		}
 	}
 }

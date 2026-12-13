@@ -2289,17 +2289,25 @@ func (v *ThreadsView) renderDetail() {
 		}
 		onceBtn := widget.NewButton("Approve once", func() { _ = v.RespondApproval(aprID, "approve", "once") })
 		onceBtn.Importance = widget.HighImportance
-		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
-		actionBtns := []fyne.CanvasObject{onceBtn, threadBtn}
-		if ap.Risk == "Exec" && ap.Reason != "destructive" && !strings.HasPrefix(ap.Reason, "[SSH:") {
-			if prefix := desktop.SafeExecApprovalPrefix(ap.Summary); prefix != "" {
-				p := prefix
-				prefixBtn := widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
-					_ = v.RespondApprovalWithPattern(aprID, "approve", "thread", p)
-				})
-				actionBtns = append(actionBtns, prefixBtn)
+		actionBtns := []fyne.CanvasObject{onceBtn}
+		if ap.Risk == "Exec" {
+			if ap.Reason != "destructive" && !strings.HasPrefix(ap.Reason, "[SSH:") && !desktop.IsDeleteExecCommand(ap.Summary) {
+				if prefix := desktop.SafeExecApprovalPrefix(ap.Summary); prefix != "" {
+					p := prefix
+					actionBtns = append(actionBtns, widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
+						_ = v.RespondApprovalWithPattern(aprID, "approve", "thread", p)
+					}))
+				} else {
+					actionBtns = append(actionBtns, widget.NewButton("Approve for thread", func() {
+						_ = v.RespondApproval(aprID, "approve", "thread")
+					}))
+				}
 			}
+		} else {
+			actionBtns = append(actionBtns, widget.NewButton("Approve for thread", func() {
+				_ = v.RespondApproval(aprID, "approve", "thread")
+			}))
 		}
 		actionBtns = append(actionBtns, denyBtn)
 		actions := container.NewHBox(actionBtns...)
