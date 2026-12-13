@@ -223,4 +223,13 @@ func TestDynamicCompactionTightensUnderBudgetPressureAndProviderTokens_REQ_CTX_0
 	if !sawLiveUsage {
 		t.Fatal("expected live ThreadUpdated with cumulative TokensUsed during turn")
 	}
+
+	// Verify minViableSoftWindow keeps tool-heavy requests compactable even when remaining budget is tight.
+	heavyReq := llm.Request{
+		System:   strings.Repeat("S", 24_000), // ~8k fixed tokens
+		Messages: []llm.Message{{Role: llm.RoleUser, Text: strings.Repeat("U", 3_000)}},
+	}
+	if floor := minViableSoftWindow(heavyReq); floor < 16_000 {
+		t.Fatalf("minViableSoftWindow(heavyReq) = %d, want >= 16000 so fixed+pin+summary fit", floor)
+	}
 }

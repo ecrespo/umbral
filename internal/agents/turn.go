@@ -619,6 +619,27 @@ func dynamicCompactionWindow(baseWindow, compactThreshold, threadBudget, spentTo
 	return win
 }
 
+// minViableSoftWindow computes the smallest soft compaction window that still leaves enough
+// budget for the fixed prompt overhead (system + tools), the pinned latest user message, the
+// compaction summary share (20%), and the response reserve (25%, capped at 8192). Without this
+// floor, tightening a soft window to 12k on tool-heavy sessions leaves negative keepBudget and
+// skips compaction instead of summarizing.
+func minViableSoftWindow(req llm.Request) int64 {
+	fixed := ctxdomain.EstimateRequest(llm.Request{System: req.System, Tools: req.Tools, ResponseSchema: req.ResponseSchema})
+	var pin int64
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].Role == llm.RoleUser {
+			pin = ctxdomain.EstimateMessage(req.Messages[i])
+			break
+		}
+	}
+	// Need Available() * 4/5 >= fixed + pin + headroom (leaving 1/5 for summary + headroom for recent turn).
+	minAvail := ((fixed + pin + 2048) * 5) / 4
+	// Account for NewBudget reserve (25% of window up to 8192).
+	reserve := min(minAvail/3, int64(8192))
+	return minAvail + reserve
+}
+
 // compact fits the request to the thread's budget (REQ-CTX-004). A compaction's summary is
 // persisted as a system_note before context.compacted is published (DD-007).
 func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, error) {
@@ -628,6 +649,11 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	sub := t.r.subagentUsage(t.thread.ID)
 	spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
 	win := dynamicCompactionWindow(baseWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens, spent, t.lastEstimatedTokens, t.lastActualInTokens)
+	if cfg.CompactThresholdTokens <= 0 {
+		if floor := minViableSoftWindow(req); floor > win && (modelWin <= 0 || floor < modelWin) {
+			win = floor
+		}
+	}
 	budget := ctxdomain.NewBudget(win, req.MaxOutputTokens)
 	if avail := budget.Available(); avail > 0 {
 		budget.ProactivePruneThreshold = min(defaultProactivePruneTokens, avail/2)
