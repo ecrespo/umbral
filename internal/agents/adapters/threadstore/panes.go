@@ -402,6 +402,20 @@ func (s *Store) DeleteThreadCascade(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: thread %s still has an active worktree; merge or discard it first", domain.ErrConflict, id)
 	}
 
+	// Delete child rows in strict child -> parent order because `approvals.tool_call_id`
+	// and `tool_calls.message_id` do not declare ON DELETE CASCADE (migration 0005).
+	if _, err := tx.ExecContext(ctx, `DELETE FROM approvals WHERE thread_id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete approvals: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE thread_id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete tool_calls: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE thread_id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete messages: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM thread_panes WHERE thread_id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete thread_panes: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner_thread_id = NULL WHERE owner_thread_id = ?`, id); err != nil {
 		return fmt.Errorf("threadstore: detach sessions: %w", err)
 	}

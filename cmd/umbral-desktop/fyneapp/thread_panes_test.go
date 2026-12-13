@@ -111,10 +111,12 @@ func TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020(t *testing.T
 		t.Fatal("expected w1:p2 detached after toggle")
 	}
 
-	// 3. Live Agent Terminal split attaches to thread's AgentSessionID, receives frames, and supports Take Over / Hand Back.
+	// 3. Live Agent Terminal opens in the MAIN center terminal area (never embedded inside chat),
+	// receives frames, supports Take Over / Hand Back, and returns cleanly on FocusTab.
 	tv.ToggleAgentTerminal()
-	if !tv.AgentTerminalVisible() || tv.AgentTerminalSessionID() != "ses_agent_a" {
-		t.Fatalf("agent terminal visible=%v sid=%q, want true / ses_agent_a", tv.AgentTerminalVisible(), tv.AgentTerminalSessionID())
+	active, tid, _, sid, taken := ws.AgentTerminalState()
+	if !active || tid != "thr_a" || sid != "ses_agent_a" || taken {
+		t.Fatalf("main-area AgentTerminalState = (%v, %q, %q, %v), want (true, thr_a, ses_agent_a, false)", active, tid, sid, taken)
 	}
 	ws.HandleEvent(fyneapp.Event{
 		Name: desktop.EventFrame,
@@ -126,16 +128,38 @@ func TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020(t *testing.T
 	if err := tv.TakeOverActiveThread(); err != nil {
 		t.Fatalf("TakeOverActiveThread: %v", err)
 	}
+	if _, _, _, _, taken := ws.AgentTerminalState(); !taken {
+		t.Fatal("expected main-area AgentTerminalState takenOver=true after TakeOverActiveThread")
+	}
 	if err := tv.HandBackActiveThread(); err != nil {
 		t.Fatalf("HandBackActiveThread: %v", err)
 	}
-
-	// 4. CreateThread auto-binds focused pane w1:p1.
-	if err := tv.CreateThread("/work", "normal"); err != nil {
-		t.Fatalf("CreateThread: %v", err)
+	if _, _, _, _, taken := ws.AgentTerminalState(); taken {
+		t.Fatal("expected main-area AgentTerminalState takenOver=false after HandBackActiveThread")
 	}
-	if !tv.IsPaneBoundToActiveThread("w1:p1") {
-		t.Fatalf("expected new thread to auto-bind focused pane w1:p1; got %+v", tv.BoundPanes())
+	ws.FocusTab("w1:t1")
+	if active, _, _, _, _ := ws.AgentTerminalState(); active {
+		t.Fatal("expected FocusTab(w1:t1) to switch main terminal area back to user tab")
+	}
+
+	// 4. Switching provider automatically selects the first model of that provider.
+	fb.modelsFn = func(bool) ([]desktop.ModelView, error) {
+		return []desktop.ModelView{
+			{ID: "gemini/gemini-3.5-flash", Provider: "gemini"},
+			{ID: "ollama/qwen2.5-coder:14b", Provider: "ollama"},
+			{ID: "ollama/gpt-oss:20b", Provider: "ollama"},
+		}, nil
+	}
+	if err := tv.RefreshModels(false); err != nil {
+		t.Fatalf("RefreshModels: %v", err)
+	}
+	tv.SelectProvider("ollama")
+	if got := tv.ActiveModel(); got != "ollama/qwen2.5-coder:14b" {
+		t.Fatalf("SelectProvider(ollama) ActiveModel = %q, want ollama/qwen2.5-coder:14b", got)
+	}
+	tv.SelectProvider("gemini")
+	if got := tv.ActiveModel(); got != "gemini/gemini-3.5-flash" {
+		t.Fatalf("SelectProvider(gemini) ActiveModel = %q, want gemini/gemini-3.5-flash", got)
 	}
 }
 
@@ -184,8 +208,8 @@ func TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021(t *
 	if err := tv.RenameThread("thr_yesterday", "Renamed MCP fix"); err != nil {
 		t.Fatalf("RenameThread: %v", err)
 	}
-	// Live dynamic auto-title arriving via `thread.updated`.
-	tv.HandleThreadUpdated(json.RawMessage(`{"thread":{"id":"thr_older","title":"Dynamic auto-generated title","pinned":false}}`))
+	// Live dynamic auto-title arriving via `thread.updated` (real daemon root-level Thread JSON).
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_older","title":"Dynamic auto-generated title","pinned":false}`))
 
 	// Verify updated state reflected in rows.
 	byID := map[string]desktop.ThreadRow{}

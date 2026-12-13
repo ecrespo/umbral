@@ -177,6 +177,10 @@ type ThreadsView struct {
 	listAllPanesProvider func() []PaneOption
 	onJumpPane           func(tabID, paneID string)
 	onBindingsChanged    func()
+	onAgentTerminalReady func(threadID, title, sessionID string, activate bool)
+	onAgentTerminalClear func()
+	onAgentTakenOver     func(taken bool)
+	onAgentTitleChanged  func(threadID, title string)
 	agentTermVisible     bool
 	agentTermDismissed   bool
 	agentTermTakenOver   bool
@@ -289,7 +293,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		bridge:              bridge,
 		status:              status,
 		scopeFilter:         scopeWorkspace,
-		autoBindFocusedPane: true,
+		autoBindFocusedPane: false,
 		content:             content,
 		scroll:              scroll,
 		detailTop:           detailTop,
@@ -790,14 +794,34 @@ func (v *ThreadsView) RefreshModels(refresh bool) error {
 }
 
 // SelectProvider filters the model selector to a specific provider ("all" shows every provider).
+// SelectProvider filters the model picker to provider ("all" shows every provider) and
+// automatically selects the first available model of that provider when the active model
+// belongs to a different provider.
 func (v *ThreadsView) SelectProvider(provider string) {
 	if provider == "" {
 		provider = providerAll
 	}
 	v.mu.Lock()
 	v.selectedProvider = provider
+	curModel := v.activeModel
 	active := v.activeThreadID
 	v.mu.Unlock()
+
+	filtered := v.FilteredModels()
+	if len(filtered) > 0 {
+		found := false
+		for _, m := range filtered {
+			if m.ID == curModel {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if err := v.SelectModel(filtered[0].ID); err == nil {
+				return
+			}
+		}
+	}
 	if active != "" {
 		v.renderDetail()
 	} else {
@@ -1061,13 +1085,16 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	}
 	v.loadApprovalsForThread(threadID)
 	v.loadBoundPanesForThread(threadID)
+	v.mu.RLock()
+	onReady := v.onAgentTerminalReady
+	onClear := v.onAgentTerminalClear
+	v.mu.RUnlock()
 	if detail.AgentSessionID != "" {
-		v.mu.RLock()
-		wantShow := v.agentTermVisible
-		v.mu.RUnlock()
-		if wantShow {
-			v.ensureAgentTerminalAttached()
+		if onReady != nil {
+			onReady(threadID, detail.Title, detail.AgentSessionID, false)
 		}
+	} else if onClear != nil {
+		onClear()
 	}
 
 	v.renderDetail()
@@ -1090,8 +1117,12 @@ func (v *ThreadsView) LeaveThread() {
 	v.confinement = ""
 	wsID := v.workspaceID
 	cb := v.onBindingsChanged
+	onClear := v.onAgentTerminalClear
 	v.mu.Unlock()
 
+	if onClear != nil {
+		onClear()
+	}
 	v.restorePromptDraft("")
 
 	if had != "" && v.bridge != nil {
@@ -1860,15 +1891,10 @@ func (v *ThreadsView) renderList() {
 	if curMode == "" {
 		curMode = defaultMode
 	}
-	curScope := v.scopeFilter
-	if curScope == "" {
-		curScope = scopeWorkspace
-	}
-	autoBind := v.autoBindFocusedPane
 	tr := v.i18n
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(rows)*3+8)
+	objs := make([]fyne.CanvasObject, 0, len(rows)*3+6)
 	modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
 	modeSelect.SetSelected(curMode)
 	modeSelect.OnChanged = func(chosen string) {
@@ -1885,40 +1911,6 @@ func (v *ThreadsView) renderList() {
 	if picker := v.buildModelPicker(); picker != nil {
 		objs = append(objs, picker)
 	}
-
-	// Scope filter: All Workspace | Current Tab | Focused Terminal (REQ-DSK-020).
-	scopeWSLbl := v.trThread("threads.filter_workspace")
-	scopeTabLbl := v.trThread("threads.filter_tab")
-	scopePaneLbl := v.trThread("threads.filter_pane")
-	scopeSelect := widget.NewSelect([]string{scopeWSLbl, scopeTabLbl, scopePaneLbl}, nil)
-	switch curScope {
-	case scopeTab:
-		scopeSelect.SetSelected(scopeTabLbl)
-	case scopePane:
-		scopeSelect.SetSelected(scopePaneLbl)
-	default:
-		scopeSelect.SetSelected(scopeWSLbl)
-	}
-	scopeSelect.OnChanged = func(chosen string) {
-		next := scopeWorkspace
-		switch chosen {
-		case scopeTabLbl:
-			next = scopeTab
-		case scopePaneLbl:
-			next = scopePane
-		}
-		if next != v.ScopeFilter() {
-			_ = v.SetScopeFilter(next)
-		}
-	}
-	autoBindChk := widget.NewCheck("Link terminal", nil)
-	autoBindChk.SetChecked(autoBind)
-	autoBindChk.OnChanged = func(on bool) {
-		v.mu.Lock()
-		v.autoBindFocusedPane = on
-		v.mu.Unlock()
-	}
-	objs = append(objs, container.NewBorder(nil, nil, nil, autoBindChk, scopeSelect))
 
 	if wsID == "" {
 		objs = append(objs, widget.NewLabel("No workspace is focused."))
@@ -1956,9 +1948,6 @@ func (v *ThreadsView) renderList() {
 			menuBtn.Importance = widget.LowImportance
 
 			metaText := shortThreadID(row.ID) + " · " + FormatThreadMeta(row)
-			if len(row.BoundPaneIDs) > 0 {
-				metaText += " · 🖥 " + strings.Join(row.BoundPaneIDs, ", ")
-			}
 			meta := widget.NewLabel(metaText)
 			meta.Wrapping = fyne.TextWrapWord
 			objs = append(objs, container.NewBorder(nil, nil, nil, menuBtn, btn), meta)
@@ -1984,37 +1973,28 @@ func (v *ThreadsView) renderDetail() {
 	approvals := append([]approvalItem(nil), v.pendingApprovals...)
 	others := append([]approvalItem(nil), v.otherApprovals...)
 	othersExpanded := v.otherApprovalsExpanded
-	boundPanes := append([]desktop.BoundPaneView(nil), v.boundPanes...)
-	agentTermVisible := v.agentTermVisible
 	pickers := make(map[string]*HunkPicker, len(v.approvalPickers))
 	for k, p := range v.approvalPickers {
 		pickers[k] = p
 	}
 	v.mu.RUnlock()
 
-	topObjs := make([]fyne.CanvasObject, 0, len(plan)+10)
+	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
 	title := SanitizeLine(d.Title, 100)
 	if title == "" {
 		title = d.ID
 	}
 	titleLbl := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	titleLbl.Truncation = fyne.TextTruncateEllipsis
-	agentTermBtn := widget.NewButton("🖥", func() {
-		v.ToggleAgentTerminal()
-	})
-	if agentTermVisible {
-		agentTermBtn.Importance = widget.HighImportance
-	}
 	contextBtn := widget.NewButton("Context", func() {
 		_, _ = v.InspectActiveThreadContext(true)
 	})
 	topObjs = append(topObjs, container.NewBorder(
 		nil, nil,
 		widget.NewButton("← threads", func() { v.LeaveThread() }),
-		container.NewHBox(agentTermBtn, contextBtn),
+		contextBtn,
 		titleLbl,
 	))
-	topObjs = append(topObjs, v.buildBoundTerminalsStrip(boundPanes))
 	if banner := v.buildOtherApprovalsStrip(others, rows, othersExpanded); banner != nil {
 		topObjs = append(topObjs, banner)
 	}
@@ -2195,14 +2175,10 @@ func (v *ThreadsView) renderDetail() {
 	v.chatBox.Objects = chatObjs
 	v.chatBox.Refresh()
 	v.chatScroll.Refresh()
-	if agentPanel := v.buildAgentTerminalPanel(); agentPanel != nil {
-		split := container.NewVSplit(v.chatScroll, agentPanel)
-		split.SetOffset(0.62)
-		v.chatHost.Objects = []fyne.CanvasObject{split}
-	} else {
+	if len(v.chatHost.Objects) != 1 || v.chatHost.Objects[0] != v.chatScroll {
 		v.chatHost.Objects = []fyne.CanvasObject{v.chatScroll}
+		v.chatHost.Refresh()
 	}
-	v.chatHost.Refresh()
 	if len(v.root.Objects) != 1 || v.root.Objects[0] != v.detailView {
 		v.root.Objects = []fyne.CanvasObject{v.detailView}
 		v.root.Refresh()

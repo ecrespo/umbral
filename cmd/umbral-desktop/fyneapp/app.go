@@ -668,14 +668,16 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		},
 		ws.RefreshPaneHeaders,
 	)
-	ws.SetPaneLinkProvider(func(paneID string) (bool, bool, func()) {
-		if tv.ActiveThreadID() == "" {
-			return false, false, nil
-		}
-		return true, tv.IsPaneBoundToActiveThread(paneID), func() {
-			_ = tv.TogglePaneLinkForActiveThread(paneID)
-		}
-	})
+	ws.SetAgentControlHandlers(
+		func(_ string) error { return tv.TakeOverActiveThread() },
+		func(_ string) error { return tv.HandBackActiveThread() },
+	)
+	tv.SetAgentTerminalHandlers(
+		ws.SetAgentTerminal,
+		ws.ClearAgentTerminal,
+		ws.SetAgentTakenOver,
+		ws.UpdateAgentTerminalTitle,
+	)
 	ws.SetExtraFrameHandler(tv.HandleFrame)
 	ws.SetOnDaemonNotification(func(method string, params []byte) {
 		switch method {

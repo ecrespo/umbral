@@ -21,7 +21,6 @@ const (
 	scopeTab        = "tab"
 	scopePane       = "pane"
 	cmdTerminals    = "/terminals"
-	rolePrimary     = "primary"
 	paramIncMsgs    = "include_messages"
 	groupKeyPinned  = "pinned"
 	groupKeyToday   = "today"
@@ -448,43 +447,68 @@ func (v *ThreadsView) loadBoundPanesForThread(threadID string) {
 	}
 }
 
+// SetAgentTerminalHandlers routes live Agent PTY presentation into the main center terminal
+// area instead of embedding a terminal inside the right chat panel (DD-042).
+func (v *ThreadsView) SetAgentTerminalHandlers(
+	onReady func(threadID, title, sessionID string, activate bool),
+	onClear func(),
+	onTakenOver func(taken bool),
+	onTitleChanged func(threadID, title string),
+) {
+	v.mu.Lock()
+	v.onAgentTerminalReady = onReady
+	v.onAgentTerminalClear = onClear
+	v.onAgentTakenOver = onTakenOver
+	v.onAgentTitleChanged = onTitleChanged
+	v.mu.Unlock()
+}
+
 // HandleThreadUpdated processes live `thread.updated` notifications (dynamic auto-title, pin, rename, agent PTY).
+// Accepts both the daemon's root-level Thread payload (`{"id":...}`) and wrapped (`{"thread":{"id":...}}`).
 func (v *ThreadsView) HandleThreadUpdated(raw json.RawMessage) {
-	var p struct {
-		Thread struct {
-			ID             string   `json:"id"`
-			Title          string   `json:"title"`
-			State          string   `json:"state"`
-			AttentionState string   `json:"attention_state"`
-			Pinned         bool     `json:"pinned"`
-			BoundPaneIDs   []string `json:"bound_pane_ids"`
-			AgentSessionID *string  `json:"agent_session_id"`
-			UpdatedAt      int64    `json:"updated_at"`
-		} `json:"thread"`
+	type wireThread struct {
+		ID             string   `json:"id"`
+		Title          string   `json:"title"`
+		State          string   `json:"state"`
+		AttentionState string   `json:"attention_state"`
+		Pinned         bool     `json:"pinned"`
+		BoundPaneIDs   []string `json:"bound_pane_ids"`
+		AgentSessionID *string  `json:"agent_session_id"`
+		UpdatedAt      int64    `json:"updated_at"`
 	}
-	if err := json.Unmarshal(raw, &p); err != nil || p.Thread.ID == "" {
+	var wt wireThread
+	if err := json.Unmarshal(raw, &wt); err != nil {
 		return
 	}
+	if wt.ID == "" {
+		var wrapped struct {
+			Thread wireThread `json:"thread"`
+		}
+		if err := json.Unmarshal(raw, &wrapped); err != nil || wrapped.Thread.ID == "" {
+			return
+		}
+		wt = wrapped.Thread
+	}
 	agentSID := ""
-	if p.Thread.AgentSessionID != nil {
-		agentSID = *p.Thread.AgentSessionID
+	if wt.AgentSessionID != nil {
+		agentSID = *wt.AgentSessionID
 	}
 	v.mu.Lock()
 	for i := range v.rows {
-		if v.rows[i].ID == p.Thread.ID {
-			v.rows[i].Title = p.Thread.Title
-			v.rows[i].Pinned = p.Thread.Pinned
-			if p.Thread.State != "" {
-				v.rows[i].State = p.Thread.State
+		if v.rows[i].ID == wt.ID {
+			v.rows[i].Title = wt.Title
+			v.rows[i].Pinned = wt.Pinned
+			if wt.State != "" {
+				v.rows[i].State = wt.State
 			}
-			if p.Thread.AttentionState != "" {
-				v.rows[i].Attention = p.Thread.AttentionState
+			if wt.AttentionState != "" {
+				v.rows[i].Attention = wt.AttentionState
 			}
-			if p.Thread.UpdatedAt > 0 {
-				v.rows[i].UpdatedAt = p.Thread.UpdatedAt
+			if wt.UpdatedAt > 0 {
+				v.rows[i].UpdatedAt = wt.UpdatedAt
 			}
-			if p.Thread.BoundPaneIDs != nil {
-				v.rows[i].BoundPaneIDs = append([]string(nil), p.Thread.BoundPaneIDs...)
+			if wt.BoundPaneIDs != nil {
+				v.rows[i].BoundPaneIDs = append([]string(nil), wt.BoundPaneIDs...)
 			}
 			if agentSID != "" {
 				v.rows[i].AgentSessionID = agentSID
@@ -492,16 +516,20 @@ func (v *ThreadsView) HandleThreadUpdated(raw json.RawMessage) {
 		}
 	}
 	active := v.activeThreadID
-	if active == p.Thread.ID {
-		v.activeDetail.Title = p.Thread.Title
-		v.activeDetail.Pinned = p.Thread.Pinned
+	if active == wt.ID {
+		v.activeDetail.Title = wt.Title
+		v.activeDetail.Pinned = wt.Pinned
 		if agentSID != "" {
 			v.activeDetail.AgentSessionID = agentSID
 		}
 	}
+	onTitle := v.onAgentTitleChanged
 	v.mu.Unlock()
+	if onTitle != nil && wt.Title != "" {
+		onTitle(wt.ID, wt.Title)
+	}
 	switch active {
-	case p.Thread.ID:
+	case wt.ID:
 		v.renderDetail()
 	case "":
 		v.renderList()
@@ -611,40 +639,6 @@ func (v *ThreadsView) showRenameThreadDialog(threadID, currentTitle string) {
 	d.Show()
 }
 
-// buildBoundTerminalsStrip renders clickable bound terminal chips and `+ Link Terminal` (REQ-DSK-020).
-func (v *ThreadsView) buildBoundTerminalsStrip(bound []desktop.BoundPaneView) fyne.CanvasObject {
-	chips := make([]fyne.CanvasObject, 0, len(bound)+1)
-	for _, bp := range bound {
-		paneID := bp.PaneID
-		tabID := bp.TabID
-		label := paneID
-		if bp.Label != "" {
-			label = fmt.Sprintf("%s (%s)", SanitizeLine(bp.Label, 18), paneID)
-		}
-		if bp.Role == rolePrimary {
-			label += " ★"
-		}
-		jumpBtn := widget.NewButton("🖥 "+label, func() {
-			v.mu.RLock()
-			jump := v.onJumpPane
-			v.mu.RUnlock()
-			if jump != nil {
-				jump(tabID, paneID)
-			}
-		})
-		detachBtn := widget.NewButton("×", func() {
-			_ = v.DetachPanesFromActiveThread([]string{paneID})
-		})
-		detachBtn.Importance = widget.LowImportance
-		chips = append(chips, container.NewHBox(jumpBtn, detachBtn))
-	}
-	linkBtn := widget.NewButton(v.trThread("threads.link_terminal"), func() {
-		v.showLinkTerminalsDialog()
-	})
-	chips = append(chips, linkBtn)
-	return container.NewHScroll(container.NewHBox(chips...))
-}
-
 func (v *ThreadsView) showLinkTerminalsDialog() {
 	v.mu.RLock()
 	win := v.win
@@ -736,19 +730,31 @@ func (v *ThreadsView) AgentTerminalSessionID() string {
 	return v.agentTermSessionID
 }
 
-// ToggleAgentTerminal shows or hides the live Agent Terminal split viewer for the open thread.
+// ToggleAgentTerminal shows or hides the live Agent Terminal in the main terminal area.
 func (v *ThreadsView) ToggleAgentTerminal() {
 	v.mu.Lock()
 	wantShow := !v.agentTermVisible
 	v.agentTermVisible = wantShow
 	v.agentTermDismissed = !wantShow
+	tid := v.activeThreadID
+	title := v.activeDetail.Title
+	sid := v.activeDetail.AgentSessionID
+	onReady := v.onAgentTerminalReady
+	onClear := v.onAgentTerminalClear
 	v.mu.Unlock()
+	if onReady != nil {
+		if wantShow && sid != "" {
+			onReady(tid, title, sid, true)
+		} else if !wantShow && onClear != nil {
+			onClear()
+		}
+		return
+	}
 	if !wantShow {
 		v.detachAgentTerminal()
 	} else {
 		v.ensureAgentTerminalAttached()
 	}
-	v.renderDetail()
 }
 
 // TakeOverActiveThread hands interactive keyboard control of the agent's PTY to the user (REQ-FTU-002).
@@ -765,8 +771,11 @@ func (v *ThreadsView) TakeOverActiveThread() error {
 	}
 	v.mu.Lock()
 	v.agentTermTakenOver = true
+	cb := v.onAgentTakenOver
 	v.mu.Unlock()
-	v.renderDetail()
+	if cb != nil {
+		cb(true)
+	}
 	return nil
 }
 
@@ -784,8 +793,11 @@ func (v *ThreadsView) HandBackActiveThread() error {
 	}
 	v.mu.Lock()
 	v.agentTermTakenOver = false
+	cb := v.onAgentTakenOver
 	v.mu.Unlock()
-	v.renderDetail()
+	if cb != nil {
+		cb(false)
+	}
 	return nil
 }
 
@@ -875,46 +887,15 @@ func (v *ThreadsView) refreshAgentSessionForActiveThread() {
 			v.agentTermVisible = true
 		}
 	}
+	title := v.activeDetail.Title
 	show := v.agentTermVisible
+	onReady := v.onAgentTerminalReady
 	v.mu.Unlock()
+	if onReady != nil {
+		onReady(tid, title, resp.AgentSessionID, show)
+		return
+	}
 	if show {
 		v.ensureAgentTerminalAttached()
 	}
-}
-
-func (v *ThreadsView) buildAgentTerminalPanel() fyne.CanvasObject {
-	v.mu.RLock()
-	visible := v.agentTermVisible
-	sid := v.activeDetail.AgentSessionID
-	taken := v.agentTermTakenOver
-	term := v.agentTerm
-	v.mu.RUnlock()
-	if !visible {
-		return nil
-	}
-	statusText := "🖥 " + v.trThread("threads.agent_terminal") + " · Read-Only"
-	var ctrlBtn *widget.Button
-	if taken {
-		statusText = "🖥 " + v.trThread("threads.agent_terminal") + " · Taken Over"
-		ctrlBtn = widget.NewButton(v.trThread("threads.hand_back"), func() {
-			_ = v.HandBackActiveThread()
-		})
-	} else {
-		ctrlBtn = widget.NewButton(v.trThread("threads.take_over"), func() {
-			_ = v.TakeOverActiveThread()
-		})
-	}
-	hideBtn := widget.NewButton("×", func() {
-		v.ToggleAgentTerminal()
-	})
-	hideBtn.Importance = widget.LowImportance
-	hdr := container.NewBorder(nil, nil, nil, container.NewHBox(ctrlBtn, hideBtn), widget.NewLabelWithStyle(statusText, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
-
-	var body fyne.CanvasObject
-	if sid != "" && term != nil {
-		body = term
-	} else {
-		body = container.NewCenter(widget.NewLabel("Agent terminal starts automatically when the agent executes a command."))
-	}
-	return container.NewBorder(container.NewVBox(widget.NewSeparator(), hdr), nil, nil, nil, body)
 }

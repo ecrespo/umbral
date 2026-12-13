@@ -151,12 +151,25 @@ func TestThreadDynamicAutoTitlePinRenameAndDelete_REQ_ORC_007(t *testing.T) {
 		t.Fatalf("expected pinned older thread first, got %+v, err=%v", list, err)
 	}
 
-	// 3. DeleteThreadCascade refuses running thread with ErrConflict, deletes idle thread cleanly.
+	// 3. DeleteThreadCascade refuses running thread with ErrConflict, and cleanly deletes
+	// an idle thread that has messages, tool_calls, and approvals (non-cascading FKs in migration 0005).
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO messages(id, thread_id, turn_id, role, content, created_at) VALUES ('msg_del_1', ?, 'trn_1', 'assistant', 'running', 210)`, t1.ID); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO tool_calls(id, thread_id, message_id, tool, risk, args_json, status, started_at) VALUES ('tc_del_1', ?, 'msg_del_1', 'run_command', 'Exec', '{}', 'ok', 211)`, t1.ID); err != nil {
+		t.Fatalf("insert tool_call: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO approvals(id, thread_id, tool_call_id, tool, risk, reason, summary, state, created_at) VALUES ('apr_del_1', ?, 'tc_del_1', 'run_command', 'Exec', 'policy', 'run ls', 'approved', 212)`, t1.ID); err != nil {
+		t.Fatalf("insert approval: %v", err)
+	}
 	if err := st.DeleteThreadCascade(ctx, t2.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("DeleteThreadCascade(running) = %v, want ErrConflict", err)
 	}
 	if err := st.DeleteThreadCascade(ctx, t1.ID); err != nil {
-		t.Fatalf("DeleteThreadCascade(idle) = %v", err)
+		t.Fatalf("DeleteThreadCascade(idle with messages+tool_calls+approvals) = %v", err)
 	}
 	if _, err := st.Thread(ctx, t1.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("deleted thread lookup = %v, want ErrNotFound", err)
