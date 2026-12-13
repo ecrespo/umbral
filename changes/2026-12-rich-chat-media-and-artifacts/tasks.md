@@ -32,7 +32,7 @@
 - **Depends on:** Delta approval
 - **Done:** `TestAudioAndVideoAttachmentSniffingBoundsAndWire_REQ_CTX_010` passes under `-race`; `task schema` green.
 
-### [ ] T-RCM-04 · Multimodal `MediaPart` gateway forwarding (`fantasy.FilePart`) & provider capability disclosure
+### [x] 2026-12-13 T-RCM-04 · Multimodal `MediaPart` gateway forwarding (`fantasy.FilePart`) & provider capability disclosure
 - **What:** Add `MediaPart` & `Message.Media` to `internal/llmgw/domain`, forward via `fantasy.FilePart` in `internal/llmgw/adapters/fantasyconv`, declare `AudioInput`/`VideoInput` model capabilities, wire `internal/agents/{runtime.go,turn.go}` to attach audio/video media to turns, and fail fast with clear `unsupported_media` guidance listing compatible configured models when the active provider/model lacks support.
 - **REQ:** REQ-LLM-012
 - **Files:** `internal/llmgw/{domain/stream.go,adapters/fantasyconv/fantasyconv.go,adapters/fantasyconv/fantasyconv_media_test.go}`, `internal/agents/{runtime.go,turn.go,media_turn_test.go}`

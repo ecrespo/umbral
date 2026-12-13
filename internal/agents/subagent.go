@@ -251,7 +251,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 			}
 			r.mu.Unlock()
 		}()
-		stop, _, childUsage, childTainted, resolvedModel = r.runTurnDetailed(childCtx, child, msg, nil, nil)
+		stop, _, childUsage, childTainted, resolvedModel = r.runTurnDetailed(childCtx, child, msg, nil, nil, nil)
 		ct.stop = stop
 	}()
 

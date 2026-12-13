@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Role is who wrote a message.
@@ -32,12 +33,57 @@ type ImagePart struct {
 	Data      []byte
 }
 
+// MediaPart is one validated binary media attachment (audio or video) carried on a user
+// message for multimodal providers (DD-043, REQ-CTX-010, REQ-LLM-012).
+type MediaPart struct {
+	Kind      string
+	Filename  string
+	MediaType string
+	Data      []byte
+}
+
+// ProviderSupportsMedia reports whether the provider/model named by modelID supports binary
+// audio or video input of mimeType (DD-043, REQ-LLM-012). An empty modelID (unpinned class
+// routing) returns true so the router can select a capable candidate.
+func ProviderSupportsMedia(modelID, kind, mimeType string) (bool, string) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return true, ""
+	}
+	lower := strings.ToLower(modelID)
+	provider := lower
+	if idx := strings.IndexByte(lower, '/'); idx >= 0 {
+		provider = lower[:idx]
+	}
+	isGemini := provider == "google" || provider == "gemini" ||
+		(provider == "openrouter" && strings.Contains(lower, "/google/gemini"))
+	switch kind {
+	case "audio":
+		if isGemini {
+			return true, ""
+		}
+		if (provider == "openai" || provider == "openrouter") &&
+			(mimeType == "" || mimeType == "audio/wav" || mimeType == "audio/mpeg" || mimeType == "audio/mp3") {
+			return true, ""
+		}
+		return false, fmt.Sprintf("active model %q does not support audio (%s) input; switch to a multimodal audio-capable model (e.g. Gemini or OpenAI WAV/MP3)", modelID, mimeType)
+	case "video":
+		if isGemini {
+			return true, ""
+		}
+		return false, fmt.Sprintf("active model %q does not support video (%s) input; switch to a multimodal video-capable model (e.g. Gemini)", modelID, mimeType)
+	default:
+		return true, ""
+	}
+}
+
 // Message is one turn of the conversation sent to a model. A tool message carries the result
 // of ToolCallID in Text; an assistant message may carry the tool calls it made.
 type Message struct {
 	Role       Role
 	Text       string
 	Images     []ImagePart
+	Media      []MediaPart
 	ToolCalls  []ToolCall
 	ToolCallID string
 	// ToolName is the tool a tool message answers; Ollama matches results by name.
