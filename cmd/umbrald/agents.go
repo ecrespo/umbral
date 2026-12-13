@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +36,7 @@ import (
 	"github.com/ecrespo/umbral/internal/store"
 	"github.com/ecrespo/umbral/internal/tools/adapters/builtin"
 	"github.com/ecrespo/umbral/internal/tools/adapters/registry"
+	toolsdomain "github.com/ecrespo/umbral/internal/tools/domain"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
 
@@ -46,10 +49,11 @@ type agentDeps struct {
 	egress   llmports.EgressLog
 	terminal sessports.AgentTerminal
 	// keys drives the same PTY for terminal_interact (T-F2-20).
-	keys    sessports.AgentKeys
-	blocks  *sessions.Reader
-	metrics *obs.Metrics
-	tracer  agentsports.Tracer
+	keys     sessports.AgentKeys
+	sessions *sessions.Service
+	blocks   *sessions.Reader
+	metrics  *obs.Metrics
+	tracer   agentsports.Tracer
 	// maxCost is the thread cost cap now in force, in micro-USD (REQ-AGT-008).
 	maxCost func() int64
 	// redact and policy are the rules in force (REQ-SEC-010).
@@ -107,6 +111,9 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Sandbox:       d.sandbox,
 		TargetExec:    d.targetExec,
 		SemanticIndex: d.semIndex,
+	}
+	if d.sessions != nil {
+		builtins.Panes = runtimeBoundPaneReader{rt: &rtRef, sessions: d.sessions, blocks: d.blocks}
 	}
 	// Set only when there is a store: a nil *skills.Service in an interface is not nil.
 	var catalog ctxports.SkillCatalog
@@ -206,6 +213,65 @@ func (s runtimeSubagentRunner) DelegateSubagent(ctx context.Context, req toolspo
 		return toolsports.SubagentResult{}, errors.New("agents runtime not initialized")
 	}
 	return rt.DelegateSubagent(ctx, req)
+}
+
+type runtimeBoundPaneReader struct {
+	rt       *atomic.Pointer[agents.Runtime]
+	sessions *sessions.Service
+	blocks   *sessions.Reader
+}
+
+func (r runtimeBoundPaneReader) ReadBoundPane(ctx context.Context, threadID, paneID string, maxBlocks int) (toolsports.BoundPaneSnapshot, error) {
+	rt := r.rt.Load()
+	if rt == nil {
+		return toolsports.BoundPaneSnapshot{}, errors.New("agents runtime not initialized")
+	}
+	bound, err := rt.ListBoundPanes(ctx, threadID)
+	if err != nil {
+		return toolsports.BoundPaneSnapshot{}, err
+	}
+	targetID := strings.TrimSpace(paneID)
+	var matched *int
+	for i := range bound {
+		if bound[i].PaneID == targetID {
+			idx := i
+			matched = &idx
+			break
+		}
+	}
+	if matched == nil {
+		return toolsports.BoundPaneSnapshot{}, fmt.Errorf("%w: pane %q is not bound to this thread", toolsdomain.ErrNotAuthorized, targetID)
+	}
+	bp := bound[*matched]
+	snap := toolsports.BoundPaneSnapshot{
+		PaneID:    bp.PaneID,
+		TabID:     bp.TabID,
+		Title:     bp.Label,
+		Cwd:       bp.CWD,
+		Role:      bp.Role,
+		SessionID: bp.SessionID,
+	}
+	if bp.SessionID != "" && r.sessions != nil {
+		if text, _, _, serr := r.sessions.ScreenText(ctx, bp.SessionID); serr == nil {
+			snap.ScreenText = text
+		}
+	}
+	if bp.SessionID != "" && r.blocks != nil && maxBlocks > 0 {
+		if page, lerr := r.blocks.List(ctx, sessdomain.BlockFilter{SessionID: bp.SessionID, Limit: maxBlocks}); lerr == nil {
+			for _, blk := range page.Items {
+				summary := toolsports.PaneBlockSummary{
+					ID:       blk.ID,
+					Command:  blk.Command,
+					ExitCode: blk.ExitCode,
+				}
+				if _, out, gerr := r.blocks.Get(ctx, blk.ID, bp.SessionID, sessdomain.IncludePlain); gerr == nil {
+					summary.Plain = out.Plain
+				}
+				snap.RecentBlocks = append(snap.RecentBlocks, summary)
+			}
+		}
+	}
+	return snap, nil
 }
 
 // routerModels is the runtime's model gateway: the router, a thread's model or class.

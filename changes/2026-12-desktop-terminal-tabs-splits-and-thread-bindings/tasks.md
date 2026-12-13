@@ -21,7 +21,7 @@
 - **Depends on:** T-MTB-01
 - **Done:** `TestThreadPaneBindingsMultiTerminalUserOnlyMoveAndCascade_REQ_ORC_006` and `TestThreadDynamicAutoTitlePinRenameAndDelete_REQ_ORC_007` pass under `-race`; `task schema` green.
 
-### [ ] T-MTB-03 · Confined `read_pane` built-in agent tool & bound-pane context manifest
+### [x] 2026-12-13 T-MTB-03 · Confined `read_pane` built-in agent tool & bound-pane context manifest
 - **What:** Add `PaneReader` port in `internal/tools/ports`, implement `RiskReadOnly` tool `read_pane` in `internal/tools/adapters/builtin/readpane.go` (strictly confined to panes in `thread_panes`, redacted via `security.Redactor`, marks turn tainted per `REQ-SEC-034`), and include bound-pane metadata in thread system context.
 - **REQ:** REQ-AGT-019
 - **Files:** `internal/tools/ports/`, `internal/tools/adapters/builtin/{readpane.go,readpane_test.go,builtin.go}`, `internal/context/`, `cmd/umbrald/`

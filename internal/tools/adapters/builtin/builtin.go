@@ -41,6 +41,9 @@ type Config struct {
 	TargetExec ports.TargetExecutor
 	// SemanticIndex queries Umbral's local hybrid semantic code index (`semantic_search`, REQ-IDX-004).
 	SemanticIndex ports.SemanticSearcher
+	// Panes reads live screen text and recent blocks of user terminal panes explicitly bound
+	// to the thread (`read_pane`, DD-042, REQ-AGT-019).
+	Panes ports.PaneReader
 }
 
 // All returns every built-in tool.
@@ -75,6 +78,9 @@ func All(cfg Config) []ports.Tool {
 	}
 	if cfg.SemanticIndex != nil {
 		tools = append(tools, semanticSearchTool{idx: cfg.SemanticIndex})
+	}
+	if cfg.Panes != nil {
+		tools = append(tools, readPaneTool{panes: cfg.Panes, redact: cfg.Fetch.Redact})
 	}
 	return tools
 }

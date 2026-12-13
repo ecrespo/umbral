@@ -663,7 +663,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		targetExec:     sshService,
 		semIndex:       toolSemanticSearchAdapter{svc: semIndexSvc},
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
-		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
+		terminal: sessionService, keys: sessionService, sessions: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
 		stallLocal:             time.Duration(settings.Stall.LocalS) * time.Second,
 		stallRemote:            time.Duration(settings.Stall.RemoteS) * time.Second,

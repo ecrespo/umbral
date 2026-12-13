@@ -56,9 +56,23 @@ func (t *turnRun) loadWorkspaceContext(ctx context.Context) error {
 }
 
 // gatherWorkspacePromptContext populates bounded <workspace_roots> manifest entries
-// (git branch/dirty state + detected ecosystems) and workspace-level attached files
-// into the turn's system prompt input (REQ-CTX-006).
+// (git branch/dirty state + detected ecosystems), workspace-level attached files (REQ-CTX-006),
+// and bound user terminal panes (<bound_terminals>, REQ-AGT-019) into the turn's system prompt input.
 func (t *turnRun) gatherWorkspacePromptContext(ctx context.Context, in *ctxdomain.SystemInput) {
+	if bound, err := t.r.ListBoundPanes(ctx, t.thread.ID); err == nil && len(bound) > 0 {
+		for _, bp := range bound {
+			if len(in.BoundTerminals) >= maxPromptWorkspaceFolders {
+				break
+			}
+			in.BoundTerminals = append(in.BoundTerminals, ctxdomain.BoundTerminal{
+				PaneID: bp.PaneID,
+				TabID:  bp.TabID,
+				Title:  bp.Label,
+				Cwd:    bp.CWD,
+				Role:   bp.Role,
+			})
+		}
+	}
 	if len(t.workspaceItems) == 0 {
 		return
 	}
