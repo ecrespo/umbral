@@ -725,9 +725,12 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 }
 
 // The summarizing call (delta `2026-09-context-budget`, decision 6).
+// summaryMaxTokens gives thinking/reasoning models (e.g. Gemini 2.5/3.5 Flash) enough output
+// headroom for internal reasoning plus the concise prose summary instead of hitting MAX_TOKENS
+// with zero text output.
 const (
 	summaryClass     = "fast"
-	summaryMaxTokens = 1024
+	summaryMaxTokens = 4096
 	summaryPrompt    = "Summarize the conversation below for the assistant that will continue it. " +
 		"Keep the user's goals, decisions, file paths, commands and their outcomes, and what is still to do. " +
 		"Write plain prose, no preamble."

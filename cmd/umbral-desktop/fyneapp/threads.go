@@ -2233,10 +2233,20 @@ func (v *ThreadsView) renderDetail() {
 		approvalObjs = append(approvalObjs, budgetCard)
 	case d.BudgetTokens > 0 && d.TokensUsed*100 >= d.BudgetTokens*proactiveContextWarnPct && !warnDismissed:
 		pct := (d.TokensUsed * 100) / d.BudgetTokens
-		compactBtn := makeCompactBtn(true)
+		turnRunning := d.State == stateRunning
+		var compactBtn *widget.Button
+		if turnRunning && !isCompacting {
+			compactBtn = widget.NewButton("Compact (when idle)", nil)
+			compactBtn.Disable()
+		} else {
+			compactBtn = makeCompactBtn(!turnRunning)
+		}
 		forkBtn := widget.NewButton("Fork thread", func() {
 			_ = v.ForkActiveThread()
 		})
+		if turnRunning {
+			forkBtn.Importance = widget.HighImportance
+		}
 		tidForDismiss := d.ID
 		dismissBtn := widget.NewButton("×", func() {
 			v.mu.Lock()
@@ -2248,10 +2258,11 @@ func (v *ThreadsView) renderDetail() {
 			v.renderDetail()
 		})
 		dismissBtn.Importance = widget.LowImportance
-		warnLbl := widget.NewLabelWithStyle(
-			fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — compact or fork to continue", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
-			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
-		)
+		warnText := fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — compact or fork to continue", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+		if turnRunning {
+			warnText = fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — fork now (fresh budget) or Cancel/wait to compact", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+		}
+		warnLbl := widget.NewLabelWithStyle(warnText, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		warnLbl.Wrapping = fyne.TextWrapWord
 		warnCard := container.NewVBox(
 			widget.NewSeparator(),

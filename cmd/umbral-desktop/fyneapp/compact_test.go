@@ -246,11 +246,12 @@ func TestLiveTokenCounterProactive60PercentBannerAndToolPreview_REQ_CTX_004(t *t
 		t.Fatalf("at 25%%: sawLiveHeader=%v sawWarnBanner=%v, want true/false", sawLiveHeader, sawWarnBanner)
 	}
 
-	// 3. Crossing 60% (248k / 400k = 62%): live header shows 62% AND proactive Compact + Fork banner appears.
+	// 3. Crossing 60% while running (248k / 400k = 62%): live header shows 62%, Fork is offered
+	// immediately, and Compact clearly indicates `(when idle)` while disabled.
 	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":248000}`))
 	placed = nil
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
-	sawLive62, sawWarn62, sawCompact, sawFork := false, false, false, false
+	sawLive62, sawWarn62, sawCompactIdleHint, sawFork := false, false, false, false
 	for _, p := range placed {
 		switch obj := p.obj.(type) {
 		case *widget.Label:
@@ -261,17 +262,31 @@ func TestLiveTokenCounterProactive60PercentBannerAndToolPreview_REQ_CTX_004(t *t
 				sawWarn62 = true
 			}
 		case *widget.Button:
-			if obj.Text == "Compact" {
-				sawCompact = true
+			if obj.Text == "Compact (when idle)" && obj.Disabled() {
+				sawCompactIdleHint = true
 			}
 			if obj.Text == "Fork thread" {
 				sawFork = true
 			}
 		}
 	}
-	if !sawLive62 || !sawWarn62 || !sawCompact || !sawFork {
-		t.Fatalf("at 62%%: sawLive62=%v sawWarn62=%v sawCompact=%v sawFork=%v, want all true",
-			sawLive62, sawWarn62, sawCompact, sawFork)
+	if !sawLive62 || !sawWarn62 || !sawCompactIdleHint || !sawFork {
+		t.Fatalf("at 62%% running: sawLive62=%v sawWarn62=%v sawCompactIdleHint=%v sawFork=%v, want all true",
+			sawLive62, sawWarn62, sawCompactIdleHint, sawFork)
+	}
+
+	// 4. Once the turn becomes idle, the Compact button enables cleanly.
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"idle","budget_tokens":400000,"tokens_used":248000}`))
+	placed = nil
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	sawEnabledCompact := false
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Compact" && !btn.Disabled() {
+			sawEnabledCompact = true
+		}
+	}
+	if !sawEnabledCompact {
+		t.Fatal("expected enabled Compact button once thread returns to idle")
 	}
 }
 
