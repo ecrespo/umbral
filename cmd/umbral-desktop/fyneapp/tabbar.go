@@ -47,12 +47,12 @@ func NewTerminalTabBar(ws *WorkspaceView, tr *Translator) *TerminalTabBar {
 	})
 	tb.splitHBtn = widget.NewButton("⇥ "+tr.T("term.split_h"), func() {
 		if tb.ws != nil {
-			tb.ws.SplitFocusedPane("right")
+			tb.ws.SplitFocusedPane(dirRight)
 		}
 	})
 	tb.splitVBtn = widget.NewButton("⇣ "+tr.T("term.split_v"), func() {
 		if tb.ws != nil {
-			tb.ws.SplitFocusedPane("down")
+			tb.ws.SplitFocusedPane(dirDown)
 		}
 	})
 	actions := container.NewHBox(tb.newTabBtn, tb.splitHBtn, tb.splitVBtn)

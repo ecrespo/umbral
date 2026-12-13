@@ -258,6 +258,48 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 			Run: func() { _ = s.ToggleSidebar() },
 		},
 		PaletteItem{
+			ID: "action.tab.new", Category: catTerminal, Title: "New Terminal Tab", Shortcut: "Ctrl+Shift+T",
+			Run: func() {
+				if s.workspace != nil {
+					_ = s.workspace.CreateTab("")
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.tab.close", Category: catTerminal, Title: "Close Active Terminal Tab", Shortcut: "Ctrl+Shift+W",
+			Run: func() {
+				if s.tabBar != nil {
+					s.tabBar.CloseActiveTab()
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.split.h", Category: catTerminal, Title: "Split Pane Horizontally (Right)", Shortcut: "Ctrl+Shift+D",
+			Run: func() {
+				if s.workspace != nil {
+					s.workspace.SplitFocusedPane(dirRight)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.split.v", Category: catTerminal, Title: "Split Pane Vertically (Down)", Shortcut: "Ctrl+Shift+E",
+			Run: func() {
+				if s.workspace != nil {
+					s.workspace.SplitFocusedPane(dirDown)
+				}
+			},
+		},
+		PaletteItem{
+			ID: "action.pane.close", Category: catTerminal, Title: "Close Active Pane",
+			Run: func() {
+				if s.workspace != nil {
+					if pid := s.workspace.FocusedPaneID(); pid != "" {
+						s.workspace.ClosePane(pid)
+					}
+				}
+			},
+		},
+		PaletteItem{
 			ID: "action.search", Category: catTerminal, Title: "Search Terminal Scrollback", Shortcut: "Ctrl+Shift+F",
 			Run: func() {
 				if s.termSearch != nil {
@@ -925,6 +967,28 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		w.Canvas().AddShortcut(
 			&fynedesktop.CustomShortcut{KeyName: key, Modifier: fyne.KeyModifierAlt},
 			func(_ fyne.Shortcut) { ws.FocusTabByIndex(idx) },
+		)
+	}
+	// REQ-DSK-019: Horizontal & vertical split shortcuts (Ctrl+Shift+D / Ctrl+Shift+E)
+	// and spatial split focus navigation (Ctrl+Alt+Arrows).
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyD, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { ws.SplitFocusedPane(dirRight) },
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyE, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { ws.SplitFocusedPane(dirDown) },
+	)
+	for dir, key := range map[string]fyne.KeyName{
+		"left":   fyne.KeyLeft,
+		dirRight: fyne.KeyRight,
+		"up":     fyne.KeyUp,
+		dirDown:  fyne.KeyDown,
+	} {
+		d := dir
+		w.Canvas().AddShortcut(
+			&fynedesktop.CustomShortcut{KeyName: key, Modifier: fyne.KeyModifierControl | fyne.KeyModifierAlt},
+			func(_ fyne.Shortcut) { ws.FocusAdjacentPane(d) },
 		)
 	}
 	// REQ-DSK-016: Read-only Terminal & Protocol Inspector modal (Ctrl+Shift+I).

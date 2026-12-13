@@ -53,7 +53,7 @@
 - **Depends on:** T-MTB-05
 - **Done:** `TestDesktopTerminalTabBarCreateSwitchRenameCloseAndShortcuts_REQ_DSK_018` passes under `-race`.
 
-### [ ] T-MTB-07 · Umbral Desktop Enhanced Horizontal/Vertical Splits, Focus Border & Divider Persistence
+### [x] 2026-12-13 T-MTB-07 · Umbral Desktop Enhanced Horizontal/Vertical Splits, Focus Border & Divider Persistence
 - **What:** Upgrade pane headers and toolbar with labeled Split Right (`Split H`) / Split Down (`Split V`) controls, distinct focused-pane accent highlight, debounced `pane.resize` persistence when dragging split dividers, spatial focus navigation (`Ctrl+Shift+D`, `Ctrl+Shift+E`, `Ctrl+Alt+Arrows`), and Command Palette split/tab entries.
 - **REQ:** REQ-DSK-019
 - **Files:** `cmd/umbral-desktop/fyneapp/{workspace.go,splits_test.go,app.go,i18n.go}`

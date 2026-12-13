@@ -73,6 +73,8 @@ func run(ver string) error {
 			homeDir = "/"
 		}
 		shell.MountWorkspace(w, bridge, homeDir)
+		obsCtx, stopObs := context.WithCancel(context.Background())
+		shell.WorkspaceView().StartSplitObserver(obsCtx)
 		shell.SetStatus("connected")
 		_ = shell.WorkspaceView().EnsureInitialWorkspace()
 		_ = shell.ThreadsView().Refresh(shell.WorkspaceView().FocusedWorkspaceID())
@@ -81,6 +83,7 @@ func run(ver string) error {
 		_ = shell.MCPView().Refresh()
 		_ = shell.SkillsView().Refresh()
 		defer func() {
+			stopObs()
 			if tv := shell.ThreadsView(); tv != nil {
 				tv.FlushDrafts()
 			}
