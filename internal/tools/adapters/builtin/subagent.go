@@ -20,6 +20,7 @@ type delegateSubagentInput struct {
 	Agent        string `json:"agent,omitempty"`
 	Title        string `json:"title,omitempty"`
 	Prompt       string `json:"prompt"`
+	Cwd          string `json:"cwd,omitempty"`
 	Mode         string `json:"mode,omitempty"`
 	Model        string `json:"model,omitempty"`
 	ModelClass   string `json:"model_class,omitempty"`
@@ -37,6 +38,7 @@ func (delegateSubagent) Spec() domain.Spec {
 			"agent":         map[string]any{kType: tString, kDescription: "Optional declarative agent profile name (e.g., explorer, coder, reviewer, security-auditor)."},
 			fTitle:          map[string]any{kType: tString, kDescription: "Optional short title for the child thread."},
 			"prompt":        map[string]any{kType: tString, kDescription: "Self-contained task prompt for the child subagent."},
+			"cwd":           map[string]any{kType: tString, kDescription: "Optional working directory for the child thread (must be within the parent directory or an attached workspace root)."},
 			"mode":          map[string]any{kType: tString, kEnum: []string{"ask", "normal", "auto-edit"}, kDescription: "Optional narrowed permission mode (cannot widen parent mode)."},
 			"model":         map[string]any{kType: tString, kDescription: "Optional canonical provider/model override (e.g., ollama/qwen2.5:7b, anthropic/claude-sonnet-4-6)."},
 			"model_class":   map[string]any{kType: tString, kEnum: []string{"fast", "code", "plan"}, kDescription: "Optional model class override (fast, code, or plan)."},
@@ -90,6 +92,7 @@ func (d delegateSubagent) Run(ctx context.Context, env domain.Env, input json.Ra
 		Agent:          in.Agent,
 		Title:          in.Title,
 		Prompt:         in.Prompt,
+		Cwd:            in.Cwd,
 		Mode:           in.Mode,
 		Model:          in.Model,
 		ModelClass:     in.ModelClass,

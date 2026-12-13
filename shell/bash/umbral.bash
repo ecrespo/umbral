@@ -35,6 +35,12 @@ __umbral_active=1
 
 __umbral_hostname="${HOSTNAME:-$(uname -n 2>/dev/null || echo localhost)}"
 
+# Disable interactive pagers in agent-owned shells after sourcing the user's bashrc so commands
+# such as `git branch -a` or `git log` never hang inside `less`.
+if [[ -n "${UMBRAL_AGENT_SESSION-}" ]]; then
+	export PAGER=cat GIT_PAGER=cat GH_PAGER=cat GH_PROMPT_DISABLED=1 MANPAGER=cat SYSTEMD_PAGER=cat AWS_PAGER="" GIT_TERMINAL_PROMPT=0 PIP_NO_INPUT=1 LESS="-FRX"
+fi
+
 # __umbral_esc writes an OSC sequence terminated by BEL, which every terminal accepts and
 # which cannot be confused with the ST form inside a command line.
 __umbral_esc() { printf '\033]%s\007' "$1"; }
