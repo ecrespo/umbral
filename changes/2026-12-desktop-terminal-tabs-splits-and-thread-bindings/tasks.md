@@ -46,7 +46,7 @@
 - **Depends on:** T-MTB-02
 - **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
 
-### [ ] T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
+### [x] 2026-12-13 T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
 - **What:** Implement `cmd/umbral-desktop/fyneapp/tabbar.go` rendered above `panesHost` (always visible when sidebar is collapsed): live attention/progress badges, active highlight, `+` New Tab button, inline Rename & Close (with `REQ-DSK-014` safe-close), and shortcuts (`Ctrl+Shift+T`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1..9`, `Ctrl+Shift+W`). Redesign the left `Workspaces` rail into compact workspace rows with readable name/CWD, tab count, active highlight, `⋮` Rename/Close menu, and clean `+ New Workspace` button (removing redundant inline tabs & fixed `cwd` field).
 - **REQ:** REQ-DSK-018
 - **Files:** `cmd/umbral-desktop/fyneapp/{tabbar.go,tabbar_test.go,workspace.go,app.go,i18n.go}`

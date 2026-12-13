@@ -138,8 +138,10 @@ type WorkspaceView struct {
 	panesRoot          fyne.CanvasObject
 	onWorkspaceFocus   func(workspaceID string)
 	onPaneFocus        func(paneID, sessionID string)
+	onTabsChanged      func()
 	onDaemonNotify     func(method string, params []byte)
 	window             fyne.Window
+	i18n               *Translator
 	confirmClose       func(title, body string, onConfirm func())
 	isThreadRunning    func(threadID string) bool
 	onOpenURL          func(rawURL string)
@@ -178,6 +180,31 @@ func (v *WorkspaceView) SetOnPaneFocus(fn func(paneID, sessionID string)) {
 	v.mu.Lock()
 	v.onPaneFocus = fn
 	v.mu.Unlock()
+}
+
+// SetOnTabsChanged registers a callback invoked whenever tabs or workspace state change (REQ-DSK-018).
+func (v *WorkspaceView) SetOnTabsChanged(fn func()) {
+	v.mu.Lock()
+	v.onTabsChanged = fn
+	v.mu.Unlock()
+}
+
+// SetTranslator configures localized strings for the Workspaces rail and dialogs.
+func (v *WorkspaceView) SetTranslator(tr *Translator) {
+	v.mu.Lock()
+	v.i18n = tr
+	v.mu.Unlock()
+	v.rebuildTree()
+}
+
+func (v *WorkspaceView) tr(key string) string {
+	v.mu.RLock()
+	tr := v.i18n
+	v.mu.RUnlock()
+	if tr == nil {
+		return NewTranslator(langEN).T(key)
+	}
+	return tr.T(key)
 }
 
 // SetOnDaemonNotification registers a listener for daemon notifications (threads, approvals, MCP).
@@ -418,10 +445,14 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 	}
 	curWS := v.focusedWorkspaceID
 	wsCB := v.onWorkspaceFocus
+	tabsCB := v.onTabsChanged
 	v.mu.Unlock()
 
 	v.rebuildTree()
 	v.rebuildPanes(false)
+	if tabsCB != nil {
+		tabsCB()
+	}
 	if wsCB != nil && curWS != "" && curWS != prevWS {
 		wsCB(curWS)
 	}
@@ -440,10 +471,14 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 	}
 	curWS := v.focusedWorkspaceID
 	wsCB := v.onWorkspaceFocus
+	tabsCB := v.onTabsChanged
 	v.mu.Unlock()
 
 	v.rebuildTree()
 	v.rebuildPanes(false)
+	if tabsCB != nil {
+		tabsCB()
+	}
 	if v.bridge != nil {
 		if err := callJSON(v.bridge, "tab.focus", map[string]string{"tab_id": tabID}, nil); err != nil && v.status != nil {
 			v.status.ShowError(err)
@@ -560,21 +595,62 @@ func isTreeNotification(method string) bool {
 func (v *WorkspaceView) rebuildTree() {
 	v.mu.RLock()
 	snap := v.snap
-	focusedTab := v.focusedTabID
+	focusedWS := v.focusedWorkspaceID
 	v.mu.RUnlock()
 
-	items := make([]fyne.CanvasObject, 0, len(snap.Workspaces)*3+2)
+	tabsByWS := make(map[string]int, len(snap.Workspaces))
+	firstCWDByWS := make(map[string]string, len(snap.Workspaces))
+	tabToWS := make(map[string]string, len(snap.Tabs))
+	for _, tab := range snap.Tabs {
+		if tab.ClosedAt != nil {
+			continue
+		}
+		tabsByWS[tab.WorkspaceID]++
+		tabToWS[tab.ID] = tab.WorkspaceID
+	}
+	for _, p := range snap.Panes {
+		wsID := tabToWS[p.TabID]
+		if wsID != "" && firstCWDByWS[wsID] == "" && strings.TrimSpace(p.CWD) != "" {
+			firstCWDByWS[wsID] = p.CWD
+		}
+	}
+
+	items := make([]fyne.CanvasObject, 0, len(snap.Workspaces)*2+2)
 	summaries := make([]string, 0, len(snap.Workspaces))
 
 	for _, ws := range snap.Workspaces {
 		if ws.ClosedAt != nil {
 			continue
 		}
-		label := formatWorkspaceSummary(ws)
-		summaries = append(summaries, label)
+		summary := formatWorkspaceSummary(ws)
+		summaries = append(summaries, summary)
 
 		wsID := ws.ID
-		wsBtn := widget.NewButton(label, func() {
+		currentLabel := ws.Label
+		displayName := SanitizeLine(ws.Label, 28)
+		if displayName == "" {
+			if dir := firstCWDByWS[wsID]; dir != "" {
+				if base := filepath.Base(dir); base != "" && base != "." && base != "/" {
+					displayName = SanitizeLine(base, 24)
+				}
+			}
+		}
+		if displayName == "" {
+			displayName = ws.ID
+		}
+		nTabs := tabsByWS[wsID]
+		var tabSuffix string
+		if nTabs == 1 {
+			tabSuffix = v.tr("ws.tabs_singular")
+		} else {
+			tabSuffix = fmt.Sprintf(v.tr("ws.tabs_plural"), nTabs)
+		}
+		btnText := fmt.Sprintf("%s · %s", displayName, tabSuffix)
+		if ws.AttentionState != "" && ws.AttentionState != stateIdle && ws.AttentionState != stateUnknown {
+			btnText += " [" + SanitizeLine(ws.AttentionState, 16) + "]"
+		}
+
+		wsBtn := widget.NewButton(btnText, func() {
 			if v.bridge != nil {
 				if err := callJSON(v.bridge, "workspace.focus", map[string]string{paramWorkspaceID: wsID}, nil); err != nil && v.status != nil {
 					v.status.ShowError(err)
@@ -584,47 +660,24 @@ func (v *WorkspaceView) rebuildTree() {
 			}
 		})
 		wsBtn.Alignment = widget.ButtonAlignLeading
-		items = append(items, wsBtn)
-
-		for _, tab := range snap.Tabs {
-			if tab.WorkspaceID != ws.ID || tab.ClosedAt != nil {
-				continue
-			}
-			tabLabel := SanitizeLine(tab.Label, 40)
-			if tabLabel == "" {
-				tabLabel = tab.ID
-			}
-			if tab.ID == focusedTab {
-				tabLabel = "▸ " + tabLabel
-			} else {
-				tabLabel = "  " + tabLabel
-			}
-			tabID := tab.ID
-			tabBtn := widget.NewButton(tabLabel, func() {
-				v.FocusTab(tabID)
-			})
-			tabBtn.Alignment = widget.ButtonAlignLeading
-			items = append(items, tabBtn)
+		if wsID == focusedWS {
+			wsBtn.Importance = widget.HighImportance
 		}
 
-		addTabBtn := widget.NewButton("+ tab", func() {
-			if v.bridge != nil {
-				if err := callJSON(v.bridge, "tab.create", map[string]string{paramWorkspaceID: wsID}, nil); err != nil && v.status != nil {
-					v.status.ShowError(err)
-					return
-				}
-				_ = v.Refresh()
-			}
+		var menuBtn *widget.Button
+		menuBtn = widget.NewButton("⋮", func() {
+			v.showWorkspaceMenu(wsID, currentLabel, displayName, menuBtn)
 		})
-		items = append(items, addTabBtn, widget.NewSeparator())
+		menuBtn.Importance = widget.LowImportance
+
+		items = append(items, container.NewBorder(nil, nil, nil, menuBtn, wsBtn))
 	}
 
-	wsCwdEntry := widget.NewEntry()
-	wsCwdEntry.SetPlaceHolder("cwd (default: " + v.homeDir + ")")
-	addWsBtn := widget.NewButton("+ workspace", func() {
-		_ = v.CreateWorkspace(wsCwdEntry.Text)
+	addWsBtn := widget.NewButton(v.tr("ws.new_workspace"), func() {
+		v.showNewWorkspaceDialog()
 	})
-	items = append(items, wsCwdEntry, addWsBtn)
+	addWsBtn.Importance = widget.MediumImportance
+	items = append(items, widget.NewSeparator(), addWsBtn)
 
 	v.mu.Lock()
 	v.workspaceSummaries = summaries
@@ -632,6 +685,211 @@ func (v *WorkspaceView) rebuildTree() {
 
 	v.treeBox.Objects = items
 	v.treeBox.Refresh()
+}
+
+func (v *WorkspaceView) showWorkspaceMenu(wsID, currentLabel, displayName string, anchor fyne.CanvasObject) {
+	v.mu.RLock()
+	win := v.window
+	v.mu.RUnlock()
+	if win == nil {
+		return
+	}
+	menu := fyne.NewMenu("",
+		fyne.NewMenuItem(v.tr("ws.new_tab"), func() {
+			_ = v.CreateTabInWorkspace(wsID, "")
+		}),
+		fyne.NewMenuItem(v.tr("ws.rename"), func() {
+			v.showRenameWorkspaceDialog(wsID, currentLabel)
+		}),
+		fyne.NewMenuItem(v.tr("ws.close"), func() {
+			v.confirmSafeClose(
+				v.tr("ws.close_confirm_title"),
+				fmt.Sprintf(v.tr("ws.close_confirm_body"), displayName),
+				func() { _ = v.CloseWorkspace(wsID) },
+			)
+		}),
+	)
+	pos := fyne.CurrentApp().Driver().AbsolutePositionForObject(anchor)
+	pos.Y += anchor.Size().Height
+	widget.ShowPopUpMenuAtPosition(menu, win.Canvas(), pos)
+}
+
+func (v *WorkspaceView) showRenameWorkspaceDialog(wsID, currentLabel string) {
+	v.mu.RLock()
+	win := v.window
+	v.mu.RUnlock()
+	if win == nil {
+		return
+	}
+	entry := widget.NewEntry()
+	entry.SetText(currentLabel)
+	d := dialog.NewForm(
+		v.tr("ws.rename_title"),
+		v.tr("settings.apply"),
+		v.tr("about.close"),
+		[]*widget.FormItem{widget.NewFormItem(v.tr("ws.label"), entry)},
+		func(ok bool) {
+			if ok {
+				_ = v.RenameWorkspace(wsID, strings.TrimSpace(entry.Text))
+			}
+		},
+		win,
+	)
+	d.Resize(fyne.NewSize(360, 150))
+	d.Show()
+}
+
+func (v *WorkspaceView) showNewWorkspaceDialog() {
+	v.mu.RLock()
+	win := v.window
+	v.mu.RUnlock()
+	if win == nil {
+		_ = v.CreateWorkspace("")
+		return
+	}
+	cwdEntry := widget.NewEntry()
+	cwdEntry.SetText(v.homeDir)
+	cwdEntry.SetPlaceHolder(v.homeDir)
+	labelEntry := widget.NewEntry()
+	labelEntry.SetPlaceHolder("e.g. backend, docs")
+	d := dialog.NewForm(
+		v.tr("ws.new_workspace_title"),
+		v.tr("ws.new_workspace"),
+		v.tr("about.close"),
+		[]*widget.FormItem{
+			widget.NewFormItem(v.tr("ws.folder_path"), cwdEntry),
+			widget.NewFormItem(v.tr("ws.label"), labelEntry),
+		},
+		func(ok bool) {
+			if ok {
+				_ = v.CreateWorkspaceWithLabel(cwdEntry.Text, labelEntry.Text)
+			}
+		},
+		win,
+	)
+	d.Resize(fyne.NewSize(420, 190))
+	d.Show()
+}
+
+// WorkspaceTabs returns all open tabs belonging to workspaceID in snapshot order.
+func (v *WorkspaceView) WorkspaceTabs(workspaceID string) []TabInfo {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	var out []TabInfo
+	for _, t := range v.snap.Tabs {
+		if t.ClosedAt == nil && (workspaceID == "" || t.WorkspaceID == workspaceID) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// CreateTab creates a new terminal tab in the currently focused workspace (REQ-DSK-018).
+func (v *WorkspaceView) CreateTab(label string) error {
+	return v.CreateTabInWorkspace(v.FocusedWorkspaceID(), label)
+}
+
+// CreateTabInWorkspace creates a new terminal tab in workspaceID and focuses it (REQ-DSK-018).
+func (v *WorkspaceView) CreateTabInWorkspace(workspaceID, label string) error {
+	if v.bridge == nil || workspaceID == "" {
+		return nil
+	}
+	tabID, err := v.bridge.CreateTab(workspaceID, label)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	if tabID != "" {
+		v.mu.Lock()
+		v.focusedWorkspaceID = workspaceID
+		v.focusedTabID = tabID
+		v.mu.Unlock()
+	}
+	return v.Refresh()
+}
+
+// RenameTab renames tabID via the daemon and refreshes the tab bar (REQ-DSK-018).
+func (v *WorkspaceView) RenameTab(tabID, label string) error {
+	if v.bridge == nil || tabID == "" {
+		return nil
+	}
+	if err := v.bridge.RenameTab(tabID, label); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.Refresh()
+}
+
+// RenameWorkspace renames workspaceID via the daemon and refreshes the workspace rail (REQ-DSK-018).
+func (v *WorkspaceView) RenameWorkspace(workspaceID, label string) error {
+	if v.bridge == nil || workspaceID == "" {
+		return nil
+	}
+	if err := v.bridge.RenameWorkspace(workspaceID, label); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.Refresh()
+}
+
+// CloseWorkspace closes workspaceID via the daemon and refreshes the workspace rail (REQ-DSK-018).
+func (v *WorkspaceView) CloseWorkspace(workspaceID string) error {
+	if v.bridge == nil || workspaceID == "" {
+		return nil
+	}
+	if err := v.bridge.CloseWorkspace(workspaceID); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	return v.Refresh()
+}
+
+// CycleTab switches to the next (+1) or previous (-1) open tab of the active workspace (REQ-DSK-018).
+func (v *WorkspaceView) CycleTab(delta int) {
+	tabs := v.WorkspaceTabs(v.FocusedWorkspaceID())
+	if len(tabs) <= 1 {
+		return
+	}
+	cur := v.FocusedTabID()
+	idx := 0
+	for i, t := range tabs {
+		if t.ID == cur {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta) % len(tabs)
+	if next < 0 {
+		next += len(tabs)
+	}
+	v.FocusTab(tabs[next].ID)
+}
+
+// FocusTabByIndex switches to the 1-based open tab index (Alt+1..Alt+9) of the active workspace.
+func (v *WorkspaceView) FocusTabByIndex(oneBased int) {
+	if oneBased < 1 {
+		return
+	}
+	tabs := v.WorkspaceTabs(v.FocusedWorkspaceID())
+	if oneBased > len(tabs) {
+		return
+	}
+	v.FocusTab(tabs[oneBased-1].ID)
+}
+
+// SplitFocusedPane splits the currently focused pane horizontally ("right") or vertically ("down").
+func (v *WorkspaceView) SplitFocusedPane(direction string) {
+	if paneID := v.FocusedPaneID(); paneID != "" {
+		v.splitPane(paneID, direction)
+	}
 }
 
 func (v *WorkspaceView) rebuildPanes(forceReattach bool) {
@@ -1046,6 +1304,11 @@ func formatWorkspaceSummary(ws WorkspaceInfo) string {
 // CreateWorkspace creates a new workspace at cwd (expanding leading "~/" against homeDir,
 // falling back to homeDir or focused pane CWD when empty) and refreshes the tree (DD-024).
 func (v *WorkspaceView) CreateWorkspace(cwd string) error {
+	return v.CreateWorkspaceWithLabel(cwd, "")
+}
+
+// CreateWorkspaceWithLabel creates a new workspace at cwd with an optional human label (REQ-DSK-018).
+func (v *WorkspaceView) CreateWorkspaceWithLabel(cwd, label string) error {
 	if v.bridge == nil {
 		return nil
 	}
@@ -1056,7 +1319,11 @@ func (v *WorkspaceView) CreateWorkspace(cwd string) error {
 			dir = v.focusedCWD()
 		}
 	}
-	if err := callJSON(v.bridge, "workspace.create", map[string]string{paramCWD: dir}, nil); err != nil {
+	params := map[string]string{paramCWD: dir}
+	if l := strings.TrimSpace(label); l != "" {
+		params["label"] = l
+	}
+	if err := callJSON(v.bridge, "workspace.create", params, nil); err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}

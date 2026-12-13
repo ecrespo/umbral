@@ -93,6 +93,7 @@ type Shell struct {
 	sidebarBody    *fyne.Container
 	sidebarOffset  float64
 	leftRail       *LeftRailView
+	tabBar         *TerminalTabBar
 	palette        *CommandPalette
 	termSearch     *TerminalSearchBar
 	indexView      *IndexView
@@ -235,6 +236,9 @@ func (s *Shell) TerminalSearchBar() *TerminalSearchBar { return s.termSearch }
 
 // LeftRail returns the `Workspaces | Activity` left rail controller (REQ-DSK-015).
 func (s *Shell) LeftRail() *LeftRailView { return s.leftRail }
+
+// TabBar returns the horizontal terminal tab bar rendered above the center pane area (REQ-DSK-018).
+func (s *Shell) TabBar() *TerminalTabBar { return s.tabBar }
 
 // OpenCommandPalette builds fresh entries from live workspaces, tabs, panes, threads, and
 // built-in actions and displays the Command Palette overlay (REQ-DSK-012).
@@ -764,6 +768,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	}
 	bv.SetOnSendToAgent(sendBlockToAgent)
 	ws.SetWindow(w)
+	ws.SetTranslator(s.i18n)
 	ws.SetThreadRunningChecker(tv.IsThreadRunning)
 	ws.SetSSHHostProvider(func() string {
 		target := tv.ExecutionTarget()
@@ -800,7 +805,11 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		sendBlockToAgent,
 	)
 	termSearch.SetWindow(w)
-	centerPaneArea := container.NewBorder(termSearch.Object(), nil, nil, nil, ws.PanesObject())
+	tabBar := NewTerminalTabBar(ws, s.i18n)
+	tabBar.SetWindow(w)
+	ws.SetOnTabsChanged(tabBar.Sync)
+	centerTop := container.NewVBox(tabBar.Object(), termSearch.Object())
+	centerPaneArea := container.NewBorder(centerTop, nil, nil, nil, ws.PanesObject())
 
 	centerRight := container.NewHSplit(centerPaneArea, sideTabs)
 	centerRight.SetOffset(0.72)
@@ -842,6 +851,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	s.sidebarBody = sidebarBody
 	s.sidebarOffset = 0.16
 	s.leftRail = leftRail
+	s.tabBar = tabBar
 	s.palette = NewCommandPalette()
 	s.termSearch = termSearch
 	s.root = root
@@ -889,6 +899,34 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			}
 		},
 	)
+	// REQ-DSK-018: Terminal tab shortcuts (Ctrl+Shift+T new, Ctrl+Shift+W close,
+	// Ctrl+Tab / Ctrl+Shift+Tab cycle, Alt+1..Alt+9 direct jump).
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyT, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { _ = ws.CreateTab("") },
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyW, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { tabBar.CloseActiveTab() },
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyTab, Modifier: fyne.KeyModifierControl},
+		func(_ fyne.Shortcut) { ws.CycleTab(+1) },
+	)
+	w.Canvas().AddShortcut(
+		&fynedesktop.CustomShortcut{KeyName: fyne.KeyTab, Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift},
+		func(_ fyne.Shortcut) { ws.CycleTab(-1) },
+	)
+	for i, key := range []fyne.KeyName{
+		fyne.Key1, fyne.Key2, fyne.Key3, fyne.Key4, fyne.Key5,
+		fyne.Key6, fyne.Key7, fyne.Key8, fyne.Key9,
+	} {
+		idx := i + 1
+		w.Canvas().AddShortcut(
+			&fynedesktop.CustomShortcut{KeyName: key, Modifier: fyne.KeyModifierAlt},
+			func(_ fyne.Shortcut) { ws.FocusTabByIndex(idx) },
+		)
+	}
 	// REQ-DSK-016: Read-only Terminal & Protocol Inspector modal (Ctrl+Shift+I).
 	w.Canvas().AddShortcut(
 		&fynedesktop.CustomShortcut{KeyName: fyne.KeyI, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
@@ -1007,6 +1045,12 @@ func (s *Shell) applyLabels() {
 	}
 	if s.settings != nil {
 		s.settings.ApplyLabels(s.i18n)
+	}
+	if s.tabBar != nil {
+		s.tabBar.ApplyLabels(s.i18n)
+	}
+	if s.workspace != nil {
+		s.workspace.SetTranslator(s.i18n)
 	}
 	s.updateTabBadges()
 }
