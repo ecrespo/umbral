@@ -86,6 +86,7 @@ type turnRun struct {
 	lastEstimatedTokens int64
 	lastActualInTokens  int64
 	compactedAt70       bool
+	lastCompactStep     int
 	turnImages          []llm.ImagePart
 	vision              bool
 	lastAnswer          string
@@ -566,7 +567,8 @@ const (
 	defaultMinSoftCompactionWindow int64 = 24_000
 	defaultMaxSoftCompactionWindow int64 = 64_000
 	minDynamicCompactionWindow     int64 = 12_000
-	defaultProactivePruneTokens    int64 = 16_000
+	defaultProactivePruneTokens    int64 = 12_000
+	minStepsBetweenSoftCompactions       = 4
 )
 
 // effectiveCompactionWindow bounds automatic compaction by both the model's native window and
@@ -635,8 +637,10 @@ func minViableSoftWindow(req llm.Request) int64 {
 			break
 		}
 	}
-	// Need Available() * 4/5 >= fixed + pin + headroom (leaving 1/5 for summary + headroom for recent turn).
-	minAvail := ((fixed + pin + 2048) * 5) / 4
+	// Need Available() * 4/5 >= fixed + pin + 10k headroom so after a compaction (~fixed+2k)
+	// the agent gets ~8k-10k tokens of working history before soft compaction can fire again
+	// (preventing back-to-back compaction thrashing).
+	minAvail := ((fixed + pin + 10_000) * 5) / 4
 	// Account for NewBudget reserve (25% of window up to 8192).
 	reserve := min(minAvail/3, int64(8192))
 	return minAvail + reserve
@@ -661,6 +665,23 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 		if out, ok := t.forceMidTurnCheckpoint(ctx, req, modelWin, cacheSafe); ok {
 			return out, nil
 		}
+	}
+
+	// Cooldown: after a soft LLM compaction, avoid thrashing back-to-back for the next few steps
+	// while the request still comfortably fits the model's native window (zero-cost micro-pruning
+	// of stale large tool outputs still runs).
+	if cfg.CompactThresholdTokens <= 0 && t.lastCompactStep > 0 && t.stepIdx-t.lastCompactStep < minStepsBetweenSoftCompactions &&
+		(modelWin <= 0 || ctxdomain.EstimateRequest(req) <= ctxdomain.NewBudget(modelWin, req.MaxOutputTokens).Available()) {
+		if prunedMsgs, prunedCount := ctxdomain.MicroPruneToolOutputs(req.Messages, 1536, 4); prunedCount > 0 {
+			req.Messages = prunedMsgs
+			t.history = prunedMsgs
+		}
+		if cacheSafe {
+			out, _, _ := ctxdomain.CompactCacheSafe(ctx, req, t.summary, ctxdomain.Budget{}, nil)
+			return out, nil
+		}
+		out, _, _ := ctxdomain.Compact(ctx, req, t.summary, ctxdomain.Budget{}, nil)
+		return out, nil
 	}
 
 	win := dynamicCompactionWindow(baseWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens, spent, t.lastEstimatedTokens, t.lastActualInTokens)
@@ -728,6 +749,7 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 			return llm.Request{}, storageErr(err)
 		}
 		t.summary = compacted.Summary
+		t.lastCompactStep = t.stepIdx
 		t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
 	}
 	if cacheSafe {
@@ -747,9 +769,11 @@ const (
 	summaryMaxTokens          = 4096
 	fastSummaryTimeout        = 25 * time.Second
 	proactiveBudgetCompactPct = int64(70)
-	summaryPrompt             = "Summarize the conversation below for the assistant that will continue it. " +
-		"Keep the user's goals, decisions, file paths, commands and their outcomes, and what is still to do. " +
-		"Write plain prose, no preamble."
+	summaryPrompt             = "Produce a concise, structured continuation state for the assistant resuming this task in progress. " +
+		"Write plain text with no preamble using these exact sections:\n" +
+		"COMPLETED: steps, commands, and discoveries already finished (explicitly note what MUST NOT be re-run).\n" +
+		"KEY DATA: exact file paths, folder structure, counts, and facts required to finish.\n" +
+		"NEXT ACTION: the single immediate next action to execute right now (do NOT restart from step 1)."
 )
 
 // forceMidTurnCheckpoint pauses before the next model call at 70% budget spend to summarize
@@ -794,15 +818,9 @@ func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, m
 		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
 		return llm.Request{}, false
 	}
-	// Keep the latest user prompt verbatim alongside the fresh checkpoint summary so the model
-	// retains the active instruction while dropping earlier tool-heavy turns.
-	var kept []llm.Message
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if req.Messages[i].Role == llm.RoleUser {
-			kept = []llm.Message{req.Messages[i]}
-			break
-		}
-	}
+	// Keep the latest user prompt AND the most recent assistant/tool exchange (if any) so the
+	// model resumes mid-turn without amnesia and does NOT restart completed discovery steps.
+	kept := keepRecentTurnSlice(pruned)
 	out := req
 	out.Messages = kept
 	if cacheSafe {
@@ -814,11 +832,38 @@ func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, m
 	}
 	afterTokens := ctxdomain.EstimateRequest(out)
 	t.summary = summary
+	t.lastCompactStep = t.stepIdx
 	t.lastEstimatedTokens = 0
 	t.lastActualInTokens = 0
 	endCompact("ok", map[string]any{"before_tokens": beforeTokens, "after_tokens": afterTokens})
 	t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: beforeTokens, AfterTokens: afterTokens})
 	return out, true
+}
+
+// keepRecentTurnSlice preserves the latest user message plus the most recent assistant message
+// and its tool results (if present after that user message) so mid-turn compaction keeps active
+// momentum instead of dropping back to step 1.
+func keepRecentTurnSlice(msgs []llm.Message) []llm.Message {
+	var userMsg llm.Message
+	lastUser := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleUser {
+			lastUser = i
+			userMsg = msgs[i]
+			break
+		}
+	}
+	if lastUser < 0 {
+		return nil
+	}
+	kept := []llm.Message{userMsg}
+	for i := len(msgs) - 1; i > lastUser; i-- {
+		if msgs[i].Role == llm.RoleAssistant {
+			kept = append(kept, msgs[i:]...)
+			break
+		}
+	}
+	return kept
 }
 
 // summarize is ctxdomain.Summarize over the `fast` class, falling back to the thread's own

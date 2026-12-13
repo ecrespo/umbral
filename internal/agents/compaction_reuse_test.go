@@ -258,4 +258,18 @@ func TestDynamicCompactionTightensUnderBudgetPressureAndProviderTokens_REQ_CTX_0
 	if len(reqs70) != 2 || !strings.Contains(reqs70[1].Request.Messages[0].Text, "checkpoint at 70%") {
 		t.Fatalf("expected 70%% checkpoint compaction + slim main call, got %d calls", len(reqs70))
 	}
+
+	// Verify keepRecentTurnSlice preserves the latest user request + latest assistant/tool pair
+	// so mid-turn compaction does not trigger amnesia or restart step 1.
+	midTurn := []llm.Message{
+		{Role: llm.RoleUser, Text: "organize books"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "c1", Name: "run_command"}}},
+		{Role: llm.RoleTool, ToolCallID: "c1", ToolName: "run_command", Text: "old output"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "c2", Name: "run_command"}}},
+		{Role: llm.RoleTool, ToolCallID: "c2", ToolName: "run_command", Text: "latest inventory result"},
+	}
+	kept := keepRecentTurnSlice(midTurn)
+	if len(kept) != 3 || kept[0].Text != "organize books" || kept[2].Text != "latest inventory result" {
+		t.Fatalf("keepRecentTurnSlice = %+v, want [user, latest assistant, latest tool]", kept)
+	}
 }
