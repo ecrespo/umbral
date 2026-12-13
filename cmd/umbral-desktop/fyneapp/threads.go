@@ -21,23 +21,24 @@ import (
 )
 
 const (
-	threadPageLimit         = 1000
-	ulidAlphabet            = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-	stateConfined           = "confined"
-	stateIdle               = "idle"
-	paramThreadID           = "thread_id"
-	planStatusDone          = "done"
-	providerAll             = "all"
-	defaultMode             = "normal"
-	modeAsk                 = "ask"
-	modeAutoEdit            = "auto-edit"
-	modeFullAuto            = "full-auto"
-	roleStatus              = "status"
-	roleUser                = "user"
-	paramText               = "text"
-	proactiveContextWarnPct = int64(70)
-	maxAutoForkDepth        = 3
-	autoForkContinuationMsg = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
+	threadPageLimit          = 1000
+	ulidAlphabet             = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	stateConfined            = "confined"
+	stateIdle                = "idle"
+	paramThreadID            = "thread_id"
+	planStatusDone           = "done"
+	providerAll              = "all"
+	defaultMode              = "normal"
+	modeAsk                  = "ask"
+	modeAutoEdit             = "auto-edit"
+	modeFullAuto             = "full-auto"
+	roleStatus               = "status"
+	roleUser                 = "user"
+	paramText                = "text"
+	proactiveContextWarnPct  = int64(70)
+	maxAutoForkDepth         = 3
+	autoForkContinuationMsg  = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
+	autoForkContinuationNote = "✦ Auto-continuing from compacted summary…"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -125,6 +126,7 @@ type ThreadsView struct {
 	compacting           bool
 	autoForkOnBudget     bool
 	autoForking          bool
+	autoForkFinishing    bool
 	autoForkDepth        int
 	contextWarnDismissed map[string]bool
 	cwdProvider          func() string
@@ -1071,6 +1073,13 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 				})
 				continue
 			}
+			if role == roleUser && strings.TrimSpace(text) == autoForkContinuationMsg {
+				msgs = append(msgs, ThreadMessage{
+					Role: roleStatus,
+					Text: autoForkContinuationNote,
+				})
+				continue
+			}
 			msgs = append(msgs, ThreadMessage{
 				Role: role,
 				Text: text,
@@ -1448,7 +1457,7 @@ func (v *ThreadsView) AutoForkOnBudget() bool {
 func (v *ThreadsView) IsAutoForking() bool {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	return v.autoForking
+	return v.autoForking || v.autoForkFinishing
 }
 
 // HandleTurnFinished updates thread state when a turn completes in the currently open thread.
@@ -1464,6 +1473,7 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	}
 	v.activeDetail.State = stateIdle
 	if p.StopReason == "end_turn" {
+		v.activeDetail.AttentionState = stateIdle
 		v.autoForkDepth = 0
 	}
 	if p.StopReason != "" && p.StopReason != "end_turn" {
@@ -1611,8 +1621,12 @@ func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, next
 	defer func() {
 		v.mu.Lock()
 		v.autoForking = false
+		v.autoForkFinishing = true
 		v.mu.Unlock()
 		runOnUI(v.renderDetail)
+		v.mu.Lock()
+		v.autoForkFinishing = false
+		v.mu.Unlock()
 	}()
 
 	res, err := v.bridge.CompactThread(parentID, "")
@@ -1719,8 +1733,8 @@ func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, next
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: roleUser,
-			Text: autoForkContinuationMsg,
+			Role: roleStatus,
+			Text: autoForkContinuationNote,
 		})
 	}
 	v.mu.Unlock()
@@ -1860,6 +1874,14 @@ func (v *ThreadsView) refreshBudgetStats(threadID string) {
 		if v.activeDetail.TokensUsed != detail.TokensUsed || v.activeDetail.BudgetTokens != detail.BudgetTokens {
 			v.activeDetail.TokensUsed = detail.TokensUsed
 			v.activeDetail.BudgetTokens = detail.BudgetTokens
+			changed = true
+		}
+		if detail.AttentionState != "" && v.activeDetail.AttentionState != detail.AttentionState {
+			v.activeDetail.AttentionState = detail.AttentionState
+			changed = true
+		}
+		if detail.State != "" && v.activeDetail.State != detail.State {
+			v.activeDetail.State = detail.State
 			changed = true
 		}
 	}
@@ -2367,7 +2389,7 @@ func (v *ThreadsView) renderDetail() {
 		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok (%d%%)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens), pct))
 	}
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
-		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
+		metaParts = append(metaParts, parentRelationLabel(d.Title)+SanitizeLine(*d.ParentThreadID, 40))
 	}
 	metaLbl := widget.NewLabel(SanitizeLine(strings.Join(metaParts, " · "), 180))
 	metaLbl.Truncation = fyne.TextTruncateEllipsis
@@ -2398,7 +2420,7 @@ func (v *ThreadsView) renderDetail() {
 		topObjs = append(topObjs, modeBox)
 	}
 
-	// Subagent child links (REQ-HRN-007).
+	// Subagent and fork child links (REQ-HRN-007, REQ-HRN-008).
 	for _, r := range rows {
 		if r.ParentThreadID == d.ID {
 			cid := r.ID
@@ -2406,7 +2428,11 @@ func (v *ThreadsView) renderDetail() {
 			if label == "" {
 				label = cid
 			}
-			topObjs = append(topObjs, widget.NewButton("↳ Subagent: "+label, func() {
+			prefix := "↳ Subagent: "
+			if isForkTitle(r.Title) {
+				prefix = "↳ Fork: "
+			}
+			topObjs = append(topObjs, widget.NewButton(prefix+label, func() {
 				_ = v.OpenThread(cid)
 			}))
 		}
@@ -2765,7 +2791,7 @@ func FormatThreadMeta(r desktop.ThreadRow) string {
 		parts = append(parts, fmt.Sprintf("%d approvals", r.Pending))
 	}
 	if r.ParentThreadID != "" {
-		parts = append(parts, "subagent of "+SanitizeLine(r.ParentThreadID, 32))
+		parts = append(parts, parentRelationLabel(r.Title)+SanitizeLine(r.ParentThreadID, 32))
 	}
 	if len(r.Plan) > 0 {
 		done := 0
@@ -2778,6 +2804,17 @@ func FormatThreadMeta(r desktop.ThreadRow) string {
 	}
 	parts = append(parts, nonEmpty(r.State, r.Mode, r.Agent)...)
 	return SanitizeLine(strings.Join(parts, " · "), 200)
+}
+
+func isForkTitle(title string) bool {
+	return strings.HasPrefix(title, "fork:") || strings.HasPrefix(title, "fork (")
+}
+
+func parentRelationLabel(title string) string {
+	if isForkTitle(title) {
+		return "forked from "
+	}
+	return "subagent of "
 }
 
 func planStepIcon(status string) string {

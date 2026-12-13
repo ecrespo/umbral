@@ -413,6 +413,7 @@ func TestAutoForkOnBudgetCompactsForksAndContinuesUpToSafetyCap_REQ_HRN_008(t *t
 					return json.RawMessage(`{
 						"id":"` + req.ThreadID + `",
 						"title":"fork: books",
+						"parent_thread_id":"thr_root",
 						"mode":"auto-edit",
 						"state":"idle",
 						"attention_state":"idle",
@@ -498,16 +499,38 @@ func TestAutoForkOnBudgetCompactsForksAndContinuesUpToSafetyCap_REQ_HRN_008(t *t
 	if !strings.Contains(gotPrompt, "NEXT ACTION") {
 		t.Fatalf("expected continuation prompt to reference NEXT ACTION, got %q", gotPrompt)
 	}
-	// Verify compacted summary checkpoint is visible in the forked child transcript.
-	sawSummary := false
+	// Verify compacted summary checkpoint and clean status continuation row (not fake user prompt)
+	// are visible in the forked child transcript, and header reads "forked from" (not "subagent of").
+	sawSummary, sawAutoContStatus := false, false
 	for _, m := range tv.Messages() {
 		if strings.Contains(m.Text, "scanned 923 PDFs") {
 			sawSummary = true
-			break
+		}
+		if m.Role == "status" && strings.Contains(m.Text, "Auto-continuing from compacted summary") {
+			sawAutoContStatus = true
+		}
+		if m.Role == "user" && strings.Contains(m.Text, "Continue seamlessly") {
+			t.Fatalf("auto-fork continuation should render as status row, not raw user message: %+v", m)
 		}
 	}
-	if !sawSummary {
-		t.Fatalf("expected compacted summary in forked child chat, got %+v", tv.Messages())
+	if !sawSummary || !sawAutoContStatus {
+		t.Fatalf("expected summary (%v) and auto-continuing status (%v) in forked child chat, got %+v", sawSummary, sawAutoContStatus, tv.Messages())
+	}
+	var placedFork []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placedFork)
+	sawForkedFrom := false
+	for _, p := range placedFork {
+		if lbl, ok := p.obj.(*widget.Label); ok {
+			if strings.Contains(lbl.Text, "subagent of thr_root") {
+				t.Fatalf("forked thread header should say 'forked from', not 'subagent of': %q", lbl.Text)
+			}
+			if strings.Contains(lbl.Text, "forked from thr_root") {
+				sawForkedFrom = true
+			}
+		}
+	}
+	if !sawForkedFrom {
+		t.Fatal("expected 'forked from thr_root' in forked thread metadata header")
 	}
 
 	// 2nd and 3rd budget hits continue up to the 3/3 safety cap.
