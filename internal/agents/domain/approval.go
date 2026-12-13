@@ -64,14 +64,23 @@ type Response struct {
 	Scope      Scope
 	// Hunks, when not nil, are the only hunks of the diff approved (decision 3).
 	Hunks []string
+	// Pattern, when non-empty, widens a thread-scoped Exec approval to a safe `<binary> *` prefix
+	// (API §5.25); validated against the approval's own command and never permitted for delete/shell
+	// binaries.
+	Pattern string
 }
 
-// Validate checks the scope, and that hunks come with an approval for this call alone.
+// Validate checks the scope, optional pattern, and that hunks come with an approval for this call alone.
 func (r Response) Validate() error {
 	switch r.Scope {
 	case ScopeOnce, ScopeThread, ScopeAlways:
 	default:
 		return fmt.Errorf("%w: scope %q is not once, thread or always", ErrValidation, r.Scope)
+	}
+	if strings.TrimSpace(r.Pattern) != "" {
+		if !r.Approve || r.Scope != ScopeThread || r.Hunks != nil {
+			return fmt.Errorf("%w: pattern is only allowed with decision=approve, scope=thread, and no hunks", ErrValidation)
+		}
 	}
 	switch {
 	case r.Hunks == nil:

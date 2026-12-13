@@ -146,6 +146,7 @@ func (tb *TerminalTabBar) Sync() {
 	snap := tb.ws.Snapshot()
 	activeWS := tb.ws.FocusedWorkspaceID()
 	activeTab := tb.ws.FocusedTabID()
+	agentActive, _, agentTitle, agentSID, _ := tb.ws.AgentTerminalState()
 
 	panesByTab := make(map[string][]PaneInfo)
 	for _, p := range snap.Panes {
@@ -165,7 +166,7 @@ func (tb *TerminalTabBar) Sync() {
 
 		tabID := tab.ID
 		currentLabel := tab.Label
-		isActive := tab.ID == activeTab
+		isActive := !agentActive && tab.ID == activeTab
 
 		btn := widget.NewButton(title, func() {
 			tb.ws.FocusTab(tabID)
@@ -188,6 +189,20 @@ func (tb *TerminalTabBar) Sync() {
 		} else {
 			items = append(items, container.NewHBox(btn, closeBtn))
 		}
+	}
+
+	if agentSID != "" {
+		agentLbl := "Agent"
+		if clean := SanitizeLine(agentTitle, 20); clean != "" {
+			agentLbl = "Agent: " + clean
+		}
+		agentBtn := widget.NewButton(agentLbl, func() {
+			tb.ws.FocusAgentTerminal()
+		})
+		if agentActive {
+			agentBtn.Importance = widget.HighImportance
+		}
+		items = append(items, agentBtn)
 	}
 
 	tb.mu.Lock()

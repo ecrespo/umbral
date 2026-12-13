@@ -1145,14 +1145,79 @@ func findCommand(words []string) ([]string, bool) {
 // written — so a caller can tell whether a rule on the whole line would ever match again.
 func CommandParts(line string) []string { return commandParts(line) }
 
-// commandParts splits a command line at its separators, as simpleCommands does, but keeps
-// each part as written — rules match what the user would type, wrappers included.
+// commandParts splits a command line at its unquoted shell separators while keeping quoted
+// arguments (such as `python3 -c "import os; print(1)"`) intact. Command substitutions (`$(...)`
+// and backticks) inside double quotes still split conservatively, and unclosed quotes fall back
+// to raw separator splitting (fail-closed).
 func commandParts(line string) []string {
 	var out []string
-	for _, part := range separators.Split(line, -1) {
-		if part = strings.TrimSpace(part); part != "" {
+	var cur strings.Builder
+	flush := func() {
+		if part := strings.TrimSpace(cur.String()); part != "" {
 			out = append(out, part)
 		}
+		cur.Reset()
 	}
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			cur.WriteByte(ch)
+			continue
+		}
+		if inDouble {
+			switch {
+			case ch == '"':
+				inDouble = false
+				cur.WriteByte(ch)
+			case ch == '`':
+				flush()
+			case ch == '$' && i+1 < len(line) && line[i+1] == '(':
+				flush()
+				i++
+			default:
+				cur.WriteByte(ch)
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+			cur.WriteByte(ch)
+		case '"':
+			inDouble = true
+			cur.WriteByte(ch)
+		case ';', '|', '&', '\n', '`', '(', ')', '{', '}':
+			flush()
+			if (ch == '&' || ch == '|') && i+1 < len(line) && line[i+1] == ch {
+				i++
+			}
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	if inSingle || inDouble || escaped {
+		out = nil
+		for _, part := range separators.Split(line, -1) {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+		return out
+	}
+	flush()
 	return out
 }

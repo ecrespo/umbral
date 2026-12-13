@@ -194,9 +194,10 @@ const GitControlFile = "git_control_file"
 //     a matching `deny` rule still denies it;
 //  2. a matching `deny` rule denies;
 //  3. taint asks for Exec and Network (REQ-SEC-006);
-//  4. the mode: `auto-edit` allows WriteFS inside the write root and asks with
-//     `outside_write_root` outside it, whatever the `allow` rules say (REQ-AGT-013);
-//     `full-auto` does the same for WriteFS and for Exec by the command's cwd (REQ-ORC-004);
+//  4. the mode: `auto-edit` allows WriteFS and non-destructive, non-deleting Exec inside the
+//     write root and asks with `outside_write_root` outside it, whatever the `allow` rules say
+//     (REQ-AGT-013); `full-auto` does the same for WriteFS and for Exec by the command's cwd
+//     (REQ-ORC-004);
 //  5. a matching `allow` rule allows (REQ-AGT-014);
 //  6. the mode default: ReadOnly is allowed, anything else asks.
 //
@@ -241,9 +242,12 @@ func (p Policy) Decide(action Action, mode Mode, rules []Rule, tainted bool) Dec
 	isTainted := tainted && (action.Risk == RiskExec || action.Risk == RiskNetwork)
 	add(StepTaint, isTainted, taintDetail(isTainted))
 
-	// Keys typed to a program have no cwd that bounds what they do: full-auto never runs them
-	// unasked (delta `2026-10-terminal-interact`, decision 4).
-	modeDecides := (mode == ModeAutoEdit && action.Risk == RiskWriteFS) ||
+	// Keys typed to a program have no cwd that bounds what they do: never run them unasked
+	// (delta `2026-10-terminal-interact`, decision 4). In `auto-edit`, non-destructive shell
+	// commands inside the write root run without asking EXCEPT file/directory deletion commands
+	// (`rm`, `unlink`, `rmdir`, `os.remove`, `shutil.rmtree`, etc.), which always ask (REQ-AGT-013).
+	isDeleteExec := action.Risk == RiskExec && ContainsDeleteOperation(action.Target)
+	modeDecides := (mode == ModeAutoEdit && (action.Risk == RiskWriteFS || (action.Risk == RiskExec && !action.ProgramInput && !isDeleteExec))) ||
 		(mode == ModeFullAuto && (action.Risk == RiskWriteFS || (action.Risk == RiskExec && !action.ProgramInput)))
 	inside := false
 	switch {
@@ -351,10 +355,20 @@ func matchAllow(rules []Rule, action Action) (*Rule, bool) {
 		return nil, false
 	}
 	var first *Rule
+	hasDelete := action.Risk == RiskExec && ContainsDeleteOperation(action.Target)
 	for _, part := range parts {
 		found := false
 		for i, r := range rules {
-			if r.Decision == VerdictAllow && ruleApplies(r, action) && matchTarget(pattern(r), part, action.Risk) {
+			if r.Decision != VerdictAllow || !ruleApplies(r, action) {
+				continue
+			}
+			pat := pattern(r)
+			// Thread-scoped wildcard allow rules (e.g. `python3 *`) must never auto-approve
+			// commands that delete files or directories; those always require explicit approval.
+			if hasDelete && r.ThreadID != "" && strings.ContainsAny(pat, "*?") {
+				continue
+			}
+			if matchTarget(pat, part, action.Risk) {
 				if first == nil {
 					first = &rules[i]
 				}

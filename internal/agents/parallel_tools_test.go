@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ func TestParallelReadOnlyToolsPreserveOrderTaintAndPolicy_REQ_HRN_003(t *testing
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
 	bothStarted := make(chan struct{})
+	var bothStartedOnce sync.Once
 
 	step1 := []llm.Event{
 		{Kind: llm.EventToolCall, ToolCall: llm.ToolCall{ID: "c1", Name: "read_file", Input: `{"path":"a.go"}`}},
@@ -42,11 +44,7 @@ func TestParallelReadOnlyToolsPreserveOrderTaintAndPolicy_REQ_HRN_003(t *testing
 			}
 		}
 		if cur >= 2 {
-			select {
-			case <-bothStarted:
-			default:
-				close(bothStarted)
-			}
+			bothStartedOnce.Do(func() { close(bothStarted) })
 		}
 		switch p.Path {
 		case "a.go":

@@ -63,7 +63,7 @@ func (r *Runtime) Compact(ctx context.Context, p ports.CompactParams) (ports.Com
 	if prevSummary != "" {
 		beforeTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + prevSummary)
 	}
-	if len(history) < minMessagesToCompact {
+	if len(history) == 0 || (prevSummary == "" && len(history) < minMessagesToCompact) {
 		return ports.CompactResult{
 			BeforeTokens: beforeTokens,
 			AfterTokens:  beforeTokens,

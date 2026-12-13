@@ -112,11 +112,13 @@ type giver struct {
 	// the unit's processes — every shell the new daemon adopted (delta `2026-10-service-units`).
 	manager string
 	// handedOver is called once the new daemon has everything: the old one's serve returns.
-	handedOver func()
+	handedOver     func()
+	abandonHandoff func()
 }
 
 // serveHandoff answers handoff requests one at a time until ctx ends or one succeeds.
 func (g *giver) serveHandoff(ctx context.Context, ln *handoff.Listener) {
+	g.abandonHandoff = ln.Abandon
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -129,7 +131,6 @@ func (g *giver) serveHandoff(ctx context.Context, ln *handoff.Listener) {
 		ok := g.give(ctx, c)
 		_ = c.Close()
 		if ok {
-			ln.Abandon()
 			g.handedOver()
 			return
 		}
@@ -221,9 +222,14 @@ func (g *giver) give(ctx context.Context, c *handoff.Conn) bool {
 	}
 
 	// The new daemon has built everything and waits only for this daemon to let go: from here
-	// nothing resumes.
+	// nothing resumes. Abandon both the API socket and the handoff socket BEFORE sending
+	// opReleased so the old daemon's exit cannot unlink the new daemon's freshly created
+	// handoff.sock during a chained `--takeover`.
 	g.sessions.ReleaseHanded()
 	g.server.Abandon()
+	if g.abandonHandoff != nil {
+		g.abandonHandoff()
+	}
 	if err := c.Send(handoffFrame{Op: opReleased}); err != nil {
 		g.logger.Error("the sessions are handed over, but the new daemon was not told",
 			slog.Any("error", err))

@@ -181,10 +181,12 @@ func shannon(s string) float64 {
 	return h
 }
 
-// wordLike reports whether a token is built like an identifier, a path or a test name:
-// split at its separators, case changes and letter–digit boundaries, at most a tenth of its
-// characters fall in pieces shorter than three (the `v2` of `config_v2`). Random keys
-// break into one- and two-character pieces almost everywhere.
+// wordLike reports whether a token is built like an identifier, a path, a filename, or a test
+// name: split at its separators, case changes and letter–digit boundaries, at most a tenth of
+// its characters fall in pieces shorter than three (the `v2` of `config_v2`). In addition, a
+// snake/kebab/path-separated name with at least 4 distinct underscore/hyphen-separated human word
+// segments (pure alphabetic words of length >= 4 in lowercase, UPPERCASE, TitleCase, or CamelCase)
+// and no `+` or `=` is treated as a human filename/identifier rather than a random key.
 func wordLike(tok string) bool {
 	runes := []rune(tok)
 	short, total, piece := 0, 0, 0
@@ -206,7 +208,52 @@ func wordLike(tok string) bool {
 		piece++
 	}
 	flush()
-	return total > 0 && short*10 <= total
+	if total == 0 {
+		return false
+	}
+	if short*10 <= total {
+		return true
+	}
+	return snakeOrKebabWords(tok)
+}
+
+// snakeOrKebabWords detects multi-word filenames/identifiers separated by `_` or `-` (optionally
+// across `/` path components) without triggering on random base64url strings.
+func snakeOrKebabWords(tok string) bool {
+	if strings.ContainsAny(tok, "+=") || !strings.ContainsAny(tok, "_-") {
+		return false
+	}
+	parts := strings.FieldsFunc(tok, func(r rune) bool {
+		return r == '_' || r == '-' || r == '/'
+	})
+	if len(parts) < 4 {
+		return false
+	}
+	cleanWords := 0
+	for _, p := range parts {
+		if isCleanAlphaWord(p) {
+			cleanWords++
+		}
+	}
+	return cleanWords >= 4 && cleanWords*2 >= len(parts)
+}
+
+func isCleanAlphaWord(s string) bool {
+	runes := []rune(s)
+	if len(runes) < 3 {
+		return false
+	}
+	transitions := 0
+	for i, r := range runes {
+		if !unicode.IsLetter(r) {
+			return false
+		}
+		if i > 0 && unicode.IsLower(runes[i-1]) && unicode.IsUpper(r) {
+			transitions++
+		}
+	}
+	// Pure lowercase, pure UPPERCASE, TitleCase, or 2-word CamelCase (e.g. MotherDuck, DuckDB).
+	return transitions <= 1
 }
 
 // boundary is a split point inside a run: lower to upper (`fooBar`), and letter to digit or

@@ -84,6 +84,9 @@ type respondParams struct {
 	Scope      string `json:"scope"`
 	// Hunks, when given, are the only hunks of the approval's diff approved.
 	Hunks []string `json:"hunks" api:"optional"`
+	// Pattern, when given with decision="approve" and scope="thread", widens an Exec approval to
+	// a safe `<binary> *` thread prefix (never permitted for delete/shell binaries).
+	Pattern string `json:"pattern" api:"optional"`
 }
 
 func handleApprovalRespond(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -102,7 +105,7 @@ func handleApprovalRespond(ctx context.Context, c *conn, raw json.RawMessage) (a
 		return nil, ValidationError("decision must be approve or deny", ErrorField{Field: "decision", Issue: "invalid"})
 	}
 	a, err := svc.Respond(ctx, agentsdomain.Response{
-		ApprovalID: p.ApprovalID, Approve: p.Decision == "approve", Scope: agentsdomain.Scope(p.Scope), Hunks: p.Hunks,
+		ApprovalID: p.ApprovalID, Approve: p.Decision == "approve", Scope: agentsdomain.Scope(p.Scope), Hunks: p.Hunks, Pattern: p.Pattern,
 	})
 	if err != nil {
 		return nil, err

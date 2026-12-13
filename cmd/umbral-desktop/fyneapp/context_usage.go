@@ -71,11 +71,13 @@ func (v *ThreadsView) showContextUsageModal(win fyne.Window, threadID string, in
 		body := BuildContextUsageContentWithActions(
 			data,
 			func() {
-				if _, err := v.CompactActiveThread(""); err == nil {
-					if fresh, fErr := v.bridge.ThreadContext(threadID); fErr == nil {
-						fyne.Do(func() { rebuild(fresh) })
+				go func() {
+					if _, err := v.CompactActiveThread(""); err == nil {
+						if fresh, fErr := v.bridge.ThreadContext(threadID); fErr == nil {
+							fyne.Do(func() { rebuild(fresh) })
+						}
 					}
-				}
+				}()
 			},
 			func() {
 				if fresh, fErr := v.bridge.ThreadContext(threadID); fErr == nil {

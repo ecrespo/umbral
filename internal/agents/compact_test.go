@@ -134,3 +134,24 @@ func TestManualCompactAllowedWhenBudgetExceeded_REQ_CTX_004(t *testing.T) {
 		t.Fatalf("expected compacted=true, got %+v", res)
 	}
 }
+
+func TestManualCompactFoldsPostCheckpointMessagesEvenBelowFour_REQ_CTX_004(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t, answer("COMPLETED: scanned + moved.\nNEXT ACTION: update README."))
+	th := r.thread(t, domain.CreateParams{BudgetTokens: 1000})
+	r.store.mu.Lock()
+	r.store.messages = append(r.store.messages,
+		domain.Message{ID: newID("msg"), ThreadID: th.ID, TurnID: "trn_1", Role: domain.RoleSystemNote, Content: "COMPLETED: scanned.\nNEXT ACTION: move."},
+		domain.Message{ID: newID("msg"), ThreadID: th.ID, TurnID: "trn_2", Role: domain.RoleAssistant, Content: "moved the pdf"},
+	)
+	r.store.mu.Unlock()
+
+	res, err := r.rt.Compact(t.Context(), ports.CompactParams{ThreadID: th.ID})
+	if err != nil {
+		t.Fatalf("Compact with 1 post-checkpoint msg failed: %v", err)
+	}
+	if !res.Compacted {
+		t.Fatalf("expected post-checkpoint message to be folded into updated summary, got %+v", res)
+	}
+}

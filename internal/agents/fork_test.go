@@ -104,3 +104,57 @@ func TestThreadForkCopiesHistoryPlanAndTaintAtStepN_REQ_HRN_008(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for missing thread, got %v", err)
 	}
 }
+
+// TestThreadForkAfterCompactionCopiesOnlyCheckpointOnwardAndPreservesTaintAndMetadata_REQ_HRN_008
+// verifies that full-thread fork (Step == 0) after compaction starts cleanly from the latest
+// RoleSystemNote checkpoint, preserves pre-checkpoint taint, copies ExecutionTarget/AgentProfile,
+// avoids nested "fork: fork: " titles, and starts with a fresh zero TokensUsed budget.
+func TestThreadForkAfterCompactionCopiesOnlyCheckpointOnwardAndPreservesTaintAndMetadata_REQ_HRN_008(t *testing.T) {
+	r := newRig(t, answer("COMPLETED: scanned books.\nKEY DATA: 923 PDFs.\nNEXT ACTION: move DuckDB PDF."))
+	src := r.thread(t, domain.CreateParams{
+		Title:           "fork: classify books",
+		Mode:            secdomain.ModeAutoEdit,
+		Model:           "gemini/gemini-3.5-flash",
+		Cwd:             "/srv/books",
+		BudgetTokens:    400_000,
+		ExecutionTarget: "ssh:devbox",
+	})
+	// Seed pre-checkpoint tainted history + post-checkpoint message.
+	r.store.mu.Lock()
+	th := r.store.threads[src.ID]
+	th.TokensUsed = 403_000
+	th.AgentProfile = "researcher"
+	r.store.threads[src.ID] = th
+	r.store.messages = append(r.store.messages,
+		domain.Message{ID: "msg_u1", ThreadID: src.ID, TurnID: "trn_1", Role: domain.RoleUser, Content: "scan books", Tainted: true},
+		domain.Message{ID: "msg_a1", ThreadID: src.ID, TurnID: "trn_1", Role: domain.RoleAssistant, Content: "scanning..."},
+		domain.Message{ID: "msg_cp", ThreadID: src.ID, TurnID: "trn_1", Role: domain.RoleSystemNote, Content: "COMPLETED: scanned.\nNEXT ACTION: move file."},
+		domain.Message{ID: "msg_u2", ThreadID: src.ID, TurnID: "trn_2", Role: domain.RoleUser, Content: "continue"},
+	)
+	r.store.mu.Unlock()
+
+	forked, err := r.rt.Fork(t.Context(), ports.ForkParams{ThreadID: src.ID})
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if forked.TokensUsed != 0 || forked.BudgetTokens != 400_000 {
+		t.Fatalf("expected fresh 0/400k budget, got %d/%d", forked.TokensUsed, forked.BudgetTokens)
+	}
+	if forked.Title != "fork: classify books" {
+		t.Fatalf("expected deduplicated fork title %q, got %q", "fork: classify books", forked.Title)
+	}
+	if forked.ExecutionTarget != "ssh:devbox" || forked.AgentProfile != "researcher" {
+		t.Fatalf("expected preserved ExecutionTarget/AgentProfile, got target=%q profile=%q", forked.ExecutionTarget, forked.AgentProfile)
+	}
+	msgs, _ := r.rt.Messages(t.Context(), forked.ID)
+	if len(msgs) != 2 || msgs[0].Role != domain.RoleSystemNote || msgs[1].Content != "continue" {
+		t.Fatalf("expected only [checkpoint, post-checkpoint user] copied, got %+v", msgs)
+	}
+	if !msgs[0].Tainted {
+		t.Fatal("expected pre-checkpoint taint carried onto copied RoleSystemNote checkpoint")
+	}
+	tr := &turnRun{r: r.rt, thread: forked}
+	if err := tr.loadHistory(t.Context()); err != nil || !tr.tainted || tr.summary == "" {
+		t.Fatalf("expected loadHistory to restore summary and tainted=true, got summary=%q tainted=%v err=%v", tr.summary, tr.tainted, err)
+	}
+}

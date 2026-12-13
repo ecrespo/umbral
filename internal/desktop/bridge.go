@@ -285,6 +285,20 @@ func (b *Bridge) current() *client.Stream {
 	return b.stream
 }
 
+// callDedicated runs a long-running RPC (such as `thread.compact` or `index.build`) over a
+// short-lived dedicated daemon connection when redial is configured so it never holds the main
+// interactive Stream's mutex and never blocks terminal input, resize, or UI clicks (REQ-DSK-004).
+func (b *Bridge) callDedicated(ctx context.Context, method string, params, out any) error {
+	if b.redial != nil {
+		s, err := b.redial(ctx)
+		if err == nil {
+			defer func() { _ = s.Close() }()
+			return s.Call(ctx, method, params, out)
+		}
+	}
+	return b.current().Call(ctx, method, params, out)
+}
+
 // pump reads the stream: output goes into its screen, everything else to the page as it came.
 // When the daemon closes it and the bridge can redial, it follows the daemon to its new
 // connection (REQ-HND-001).

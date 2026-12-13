@@ -49,10 +49,24 @@ func (b *brandTrigger) Cursor() fynedesktop.Cursor {
 	return fynedesktop.PointerCursor
 }
 
+// runOnUI marshals widget mutations onto Fyne's main UI thread whenever an active Fyne app
+// exists (REQ-DSK-004), and executes inline in pure unit tests with no initialized app.
+func runOnUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if fyne.CurrentApp() != nil {
+		fyne.Do(fn)
+		return
+	}
+	fn()
+}
+
 // StatusBar renders the top chrome bar (sidebar toggle, clickable brand logo, live status/notice/reconnect
 // line, and version).
 type StatusBar struct {
 	mu           sync.Mutex
+	currentText  string
 	lastNormal   string
 	showingError bool
 
@@ -92,6 +106,7 @@ func NewStatusBar(version string) *StatusBar {
 	row := container.NewHBox(sidebarBtn, trigger, widget.NewSeparator(), status, layout.NewSpacer(), recBtn, recListBtn, ver)
 	root := container.NewVBox(row, widget.NewSeparator())
 	return &StatusBar{
+		currentText:  "connecting…",
 		sidebarBtn:   sidebarBtn,
 		logo:         logo,
 		brand:        brand,
@@ -123,19 +138,22 @@ func (s *StatusBar) RecordingButton() *widget.Button { return s.recBtn }
 func (s *StatusBar) RecordingsListButton() *widget.Button { return s.recListBtn }
 
 // SetRecordingState updates the top-bar recording indicator label and visual emphasis.
+// Safe to call from any goroutine.
 func (s *StatusBar) SetRecordingState(active bool, label, listLabel string) {
-	if s.recBtn != nil {
-		s.recBtn.SetText(label)
-		if active {
-			s.recBtn.Importance = widget.DangerImportance
-		} else {
-			s.recBtn.Importance = widget.LowImportance
+	runOnUI(func() {
+		if s.recBtn != nil {
+			s.recBtn.SetText(label)
+			if active {
+				s.recBtn.Importance = widget.DangerImportance
+			} else {
+				s.recBtn.Importance = widget.LowImportance
+			}
+			s.recBtn.Refresh()
 		}
-		s.recBtn.Refresh()
-	}
-	if s.recListBtn != nil && listLabel != "" {
-		s.recListBtn.SetText(listLabel)
-	}
+		if s.recListBtn != nil && listLabel != "" {
+			s.recListBtn.SetText(listLabel)
+		}
+	})
 }
 
 // BindAbout wires the click handler for the top-bar brand logo (REQ-DSK-010).
@@ -158,12 +176,15 @@ func (s *StatusBar) BindSidebarToggle(onToggle func()) {
 }
 
 // SetSidebarCollapsed updates the toggle button glyph (`«` when expanded, `»` when collapsed).
+// Safe to call from any goroutine.
 func (s *StatusBar) SetSidebarCollapsed(collapsed bool) {
+	glyph := sidebarCollapseGlyph
 	if collapsed {
-		s.sidebarBtn.SetText(sidebarExpandGlyph)
-	} else {
-		s.sidebarBtn.SetText(sidebarCollapseGlyph)
+		glyph = sidebarExpandGlyph
 	}
+	runOnUI(func() {
+		s.sidebarBtn.SetText(glyph)
+	})
 }
 
 // Logo returns the embedded Umbral brand image shown in the top-left header.
@@ -175,32 +196,51 @@ func (s *StatusBar) Object() fyne.CanvasObject { return s.root }
 // VersionText returns the version label text.
 func (s *StatusBar) VersionText() string { return s.version.Text }
 
-// StatusText returns the current status text.
-func (s *StatusBar) StatusText() string { return s.status.Text }
+// StatusText returns the current status text. Safe to call from any goroutine.
+func (s *StatusBar) StatusText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.currentText
+}
+
+func (s *StatusBar) applyStatusText() {
+	runOnUI(func() {
+		s.mu.Lock()
+		txt := s.currentText
+		s.mu.Unlock()
+		s.status.SetText(txt)
+	})
+}
 
 // SetStatus sets sanitized status text and clears any displayed error state.
+// Safe to call from any goroutine.
 func (s *StatusBar) SetStatus(msg string) {
 	clean := SanitizeLine(msg, 240)
 	s.mu.Lock()
+	s.currentText = clean
 	s.lastNormal = clean
 	s.showingError = false
 	s.mu.Unlock()
-	s.status.SetText(clean)
+	s.applyStatusText()
 }
 
 // ShowError displays an error message in the status bar while remembering the previous
 // normal status so ClearError can restore it on the next successful action.
+// Safe to call from any goroutine.
 func (s *StatusBar) ShowError(err error) {
 	if err == nil {
 		return
 	}
+	clean := SanitizeLine("error: "+err.Error(), 240)
 	s.mu.Lock()
+	s.currentText = clean
 	s.showingError = true
 	s.mu.Unlock()
-	s.status.SetText(SanitizeLine("error: "+err.Error(), 240))
+	s.applyStatusText()
 }
 
 // ClearError restores the previous non-error status if an error is currently displayed.
+// Safe to call from any goroutine.
 func (s *StatusBar) ClearError() {
 	s.mu.Lock()
 	if !s.showingError {
@@ -211,12 +251,14 @@ func (s *StatusBar) ClearError() {
 	if restore == "" {
 		restore = "connected"
 	}
+	s.currentText = restore
 	s.showingError = false
 	s.mu.Unlock()
-	s.status.SetText(restore)
+	s.applyStatusText()
 }
 
 // ShowNotice displays a foreground notification.posted event (REQ-NTF-001).
+// Safe to call from any goroutine.
 func (s *StatusBar) ShowNotice(title, body string) {
 	parts := make([]string, 0, 2)
 	if t := SanitizeLine(title, 120); t != "" {
@@ -228,12 +270,19 @@ func (s *StatusBar) ShowNotice(title, body string) {
 	if len(parts) == 0 {
 		return
 	}
-	s.status.SetText(strings.Join(parts, ": "))
+	s.mu.Lock()
+	s.currentText = strings.Join(parts, ": ")
+	s.mu.Unlock()
+	s.applyStatusText()
 }
 
 // ShowReconnecting displays the live-handoff reconnect state (REQ-HND-001).
+// Safe to call from any goroutine.
 func (s *StatusBar) ShowReconnecting() {
-	s.status.SetText("reconnecting…")
+	s.mu.Lock()
+	s.currentText = "reconnecting…"
+	s.mu.Unlock()
+	s.applyStatusText()
 }
 
 // ShowReconnected displays completion of live-handoff reconnection (REQ-HND-001).
@@ -246,6 +295,10 @@ func (s *StatusBar) ShowReconnected(lost []string) {
 }
 
 // ShowDisconnected displays daemon disconnection.
+// Safe to call from any goroutine.
 func (s *StatusBar) ShowDisconnected() {
-	s.status.SetText("disconnected from umbrald")
+	s.mu.Lock()
+	s.currentText = "disconnected from umbrald"
+	s.mu.Unlock()
+	s.applyStatusText()
 }
