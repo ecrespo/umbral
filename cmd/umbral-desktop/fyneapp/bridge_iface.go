@@ -94,6 +94,22 @@ type BridgeClient interface {
 	SettingsGet() (desktop.FullConfigView, error)
 	SettingsUpdate(settings *desktop.SettingsPatchParams, models *desktop.ModelsPatchParams, message string) (desktop.SettingsUpdateView, error)
 	OnboardingComplete(req desktop.OnboardingCompleteParams) (desktop.OnboardingCompleteView, error)
+	ResizePane(paneID string, ratio float64) error
+	CreateTab(workspaceID, label string) (string, error)
+	RenameTab(tabID, label string) error
+	CloseTab(tabID string) error
+	RenameWorkspace(workspaceID, label string) error
+	CloseWorkspace(workspaceID string) error
+	ThreadPanesList(threadID string) ([]desktop.BoundPaneView, error)
+	ThreadPanesAttach(threadID string, paneIDs []string, primaryPaneID string) ([]desktop.BoundPaneView, error)
+	ThreadPanesDetach(threadID string, paneIDs []string) ([]desktop.BoundPaneView, error)
+	ThreadsFiltered(workspaceID, tabID, paneID string) ([]desktop.ThreadRow, error)
+	CreateThreadWithPanes(workspaceID, cwd, mode, model, title string, paneIDs []string) (string, error)
+	RenameThread(threadID, title string) error
+	SetThreadPinned(threadID string, pinned bool) error
+	DeleteThread(threadID string) error
+	TakeOverThread(threadID string) error
+	HandBackThread(threadID string) error
 }
 
 func callJSON(b BridgeClient, method string, params, out any) error {

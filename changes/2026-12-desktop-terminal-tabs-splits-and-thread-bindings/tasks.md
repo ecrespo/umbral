@@ -39,21 +39,21 @@
 
 ## Phase 2 — Umbral Desktop Terminal Tab Bar & Enhanced Horizontal/Vertical Splits
 
-### [ ] T-MTB-05 · Typed Desktop Bridge methods for tabs, `pane.resize`, `thread.panes.*`, pin/rename & `thread.delete`
+### [x] 2026-12-13 T-MTB-05 · Typed Desktop Bridge methods for tabs, `pane.resize`, `thread.panes.*`, pin/rename & `thread.delete`
 - **What:** Add `ResizePane`, `CreateTab`, `RenameTab`, `CloseTab`, `ThreadPanesList`, `ThreadPanesAttach`, `ThreadPanesDetach`, `ThreadsFiltered`, `CreateThreadWithPanes`, `RenameThread`, `SetThreadPinned`, and `DeleteThread` to `internal/desktop/` and `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`.
 - **REQ:** REQ-WS-012, REQ-ORC-006, REQ-ORC-007
 - **Files:** `internal/desktop/panes.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
 - **Depends on:** T-MTB-02
 - **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
 
-### [ ] T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
+### [x] 2026-12-13 T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
 - **What:** Implement `cmd/umbral-desktop/fyneapp/tabbar.go` rendered above `panesHost` (always visible when sidebar is collapsed): live attention/progress badges, active highlight, `+` New Tab button, inline Rename & Close (with `REQ-DSK-014` safe-close), and shortcuts (`Ctrl+Shift+T`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1..9`, `Ctrl+Shift+W`). Redesign the left `Workspaces` rail into compact workspace rows with readable name/CWD, tab count, active highlight, `⋮` Rename/Close menu, and clean `+ New Workspace` button (removing redundant inline tabs & fixed `cwd` field).
 - **REQ:** REQ-DSK-018
 - **Files:** `cmd/umbral-desktop/fyneapp/{tabbar.go,tabbar_test.go,workspace.go,app.go,i18n.go}`
 - **Depends on:** T-MTB-05
 - **Done:** `TestDesktopTerminalTabBarCreateSwitchRenameCloseAndShortcuts_REQ_DSK_018` passes under `-race`.
 
-### [ ] T-MTB-07 · Umbral Desktop Enhanced Horizontal/Vertical Splits, Focus Border & Divider Persistence
+### [x] 2026-12-13 T-MTB-07 · Umbral Desktop Enhanced Horizontal/Vertical Splits, Focus Border & Divider Persistence
 - **What:** Upgrade pane headers and toolbar with labeled Split Right (`Split H`) / Split Down (`Split V`) controls, distinct focused-pane accent highlight, debounced `pane.resize` persistence when dragging split dividers, spatial focus navigation (`Ctrl+Shift+D`, `Ctrl+Shift+E`, `Ctrl+Alt+Arrows`), and Command Palette split/tab entries.
 - **REQ:** REQ-DSK-019
 - **Files:** `cmd/umbral-desktop/fyneapp/{workspace.go,splits_test.go,app.go,i18n.go}`

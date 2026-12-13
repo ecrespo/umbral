@@ -134,7 +134,7 @@ func (b *Bridge) TraceAnnotate(traceID, label string, score *float64, comment st
 	defer cancel()
 	params := map[string]any{
 		paramTraceID: strings.TrimSpace(traceID),
-		"label":      strings.TrimSpace(label),
+		paramLabel:   strings.TrimSpace(label),
 		"comment":    comment,
 	}
 	if score != nil {

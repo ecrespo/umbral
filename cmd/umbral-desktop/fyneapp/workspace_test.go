@@ -75,6 +75,14 @@ type fakeBridge struct {
 	fullConfig        desktop.FullConfigView
 	settingsUpdates   int
 	onboardingCommits []desktop.OnboardingCompleteParams
+	paneResizes       []string
+	boundPanes        map[string][]desktop.BoundPaneView
+	renamedThreads    map[string]string
+	pinnedThreads     map[string]bool
+	deletedThreads    []string
+	takenOverThreads  map[string]bool
+	threadsFilteredFn func(workspaceID, tabID, paneID string) ([]desktop.ThreadRow, error)
+	createThreadFn    func(workspaceID, cwd, mode, model, title string, paneIDs []string) (string, error)
 }
 
 func newFakeBridge() *fakeBridge {
@@ -638,6 +646,195 @@ func (f *fakeBridge) OnboardingComplete(req desktop.OnboardingCompleteParams) (d
 		RestartRequired: []string{},
 		SnapshotRev:     "onb001",
 	}, nil
+}
+
+func (f *fakeBridge) ResizePane(paneID string, ratio float64) error {
+	f.mu.Lock()
+	f.paneResizes = append(f.paneResizes, fmt.Sprintf("%s=%.2f", paneID, ratio))
+	f.mu.Unlock()
+	_, err := f.Call("pane.resize", json.RawMessage(fmt.Sprintf(`{"pane_id":%q,"ratio":%.4f}`, paneID, ratio)))
+	return err
+}
+
+func (f *fakeBridge) CreateTab(workspaceID, label string) (string, error) {
+	raw, err := f.Call("tab.create", json.RawMessage(fmt.Sprintf(`{"workspace_id":%q,"label":%q}`, workspaceID, label)))
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Tab struct {
+			ID string `json:"id"`
+		} `json:"tab"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out.Tab.ID, nil
+}
+
+func (f *fakeBridge) RenameTab(tabID, label string) error {
+	_, err := f.Call("tab.rename", json.RawMessage(fmt.Sprintf(`{"tab_id":%q,"label":%q}`, tabID, label)))
+	return err
+}
+
+func (f *fakeBridge) CloseTab(tabID string) error {
+	_, err := f.Call("tab.close", json.RawMessage(fmt.Sprintf(`{"tab_id":%q}`, tabID)))
+	return err
+}
+
+func (f *fakeBridge) RenameWorkspace(workspaceID, label string) error {
+	_, err := f.Call("workspace.rename", json.RawMessage(fmt.Sprintf(`{"workspace_id":%q,"label":%q}`, workspaceID, label)))
+	return err
+}
+
+func (f *fakeBridge) CloseWorkspace(workspaceID string) error {
+	_, err := f.Call("workspace.close", json.RawMessage(fmt.Sprintf(`{"workspace_id":%q}`, workspaceID)))
+	return err
+}
+
+func (f *fakeBridge) ThreadPanesList(threadID string) ([]desktop.BoundPaneView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]desktop.BoundPaneView(nil), f.boundPanes[threadID]...), nil
+}
+
+func (f *fakeBridge) ThreadPanesAttach(threadID string, paneIDs []string, primaryPaneID string) ([]desktop.BoundPaneView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.boundPanes == nil {
+		f.boundPanes = map[string][]desktop.BoundPaneView{}
+	}
+	existing := f.boundPanes[threadID]
+	seen := map[string]bool{}
+	for _, bp := range existing {
+		seen[bp.PaneID] = true
+	}
+	for _, pid := range paneIDs {
+		if !seen[pid] {
+			role := "attached"
+			if len(existing) == 0 || pid == primaryPaneID {
+				role = "primary"
+			}
+			existing = append(existing, desktop.BoundPaneView{PaneID: pid, Role: role})
+			seen[pid] = true
+		}
+	}
+	if primaryPaneID != "" {
+		for i := range existing {
+			if existing[i].PaneID == primaryPaneID {
+				existing[i].Role = "primary"
+			} else {
+				existing[i].Role = "attached"
+			}
+		}
+	}
+	f.boundPanes[threadID] = existing
+	return append([]desktop.BoundPaneView(nil), existing...), nil
+}
+
+func (f *fakeBridge) ThreadPanesDetach(threadID string, paneIDs []string) ([]desktop.BoundPaneView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	drop := map[string]bool{}
+	for _, pid := range paneIDs {
+		drop[pid] = true
+	}
+	var kept []desktop.BoundPaneView
+	for _, bp := range f.boundPanes[threadID] {
+		if !drop[bp.PaneID] {
+			kept = append(kept, bp)
+		}
+	}
+	f.boundPanes[threadID] = kept
+	return append([]desktop.BoundPaneView(nil), kept...), nil
+}
+
+func (f *fakeBridge) ThreadsFiltered(workspaceID, tabID, paneID string) ([]desktop.ThreadRow, error) {
+	f.mu.Lock()
+	fn := f.threadsFilteredFn
+	fallback := f.threadsFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(workspaceID, tabID, paneID)
+	}
+	if fallback != nil {
+		return fallback(workspaceID)
+	}
+	return nil, nil
+}
+
+func (f *fakeBridge) CreateThreadWithPanes(workspaceID, cwd, mode, model, title string, paneIDs []string) (string, error) {
+	f.mu.Lock()
+	fn := f.createThreadFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(workspaceID, cwd, mode, model, title, paneIDs)
+	}
+	p, _ := json.Marshal(map[string]any{
+		"workspace": workspaceID, "cwd": cwd, "mode": mode, "model": model, "title": title, "pane_ids": paneIDs,
+	})
+	raw, err := f.Call("thread.create", p)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	if out.ID != "" && len(paneIDs) > 0 {
+		_, _ = f.ThreadPanesAttach(out.ID, paneIDs, paneIDs[0])
+	}
+	return out.ID, nil
+}
+
+func (f *fakeBridge) RenameThread(threadID, title string) error {
+	f.mu.Lock()
+	if f.renamedThreads == nil {
+		f.renamedThreads = map[string]string{}
+	}
+	f.renamedThreads[threadID] = title
+	f.mu.Unlock()
+	_, err := f.Call("thread.update", json.RawMessage(fmt.Sprintf(`{"thread_id":%q,"title":%q}`, threadID, title)))
+	return err
+}
+
+func (f *fakeBridge) SetThreadPinned(threadID string, pinned bool) error {
+	f.mu.Lock()
+	if f.pinnedThreads == nil {
+		f.pinnedThreads = map[string]bool{}
+	}
+	f.pinnedThreads[threadID] = pinned
+	f.mu.Unlock()
+	_, err := f.Call("thread.update", json.RawMessage(fmt.Sprintf(`{"thread_id":%q,"pinned":%v}`, threadID, pinned)))
+	return err
+}
+
+func (f *fakeBridge) DeleteThread(threadID string) error {
+	f.mu.Lock()
+	f.deletedThreads = append(f.deletedThreads, threadID)
+	f.mu.Unlock()
+	_, err := f.Call("thread.delete", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	return err
+}
+
+func (f *fakeBridge) TakeOverThread(threadID string) error {
+	f.mu.Lock()
+	if f.takenOverThreads == nil {
+		f.takenOverThreads = map[string]bool{}
+	}
+	f.takenOverThreads[threadID] = true
+	f.mu.Unlock()
+	_, err := f.Call("thread.takeover", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	return err
+}
+
+func (f *fakeBridge) HandBackThread(threadID string) error {
+	f.mu.Lock()
+	if f.takenOverThreads == nil {
+		f.takenOverThreads = map[string]bool{}
+	}
+	f.takenOverThreads[threadID] = false
+	f.mu.Unlock()
+	_, err := f.Call("thread.handback", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	return err
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {
