@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
+	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	harnessdomain "github.com/ecrespo/umbral/internal/harness/domain"
 	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
@@ -208,5 +209,18 @@ func TestDynamicCompactionTightensUnderBudgetPressureAndProviderTokens_REQ_CTX_0
 	}
 	if !strings.Contains(reqs[1].Request.Messages[0].Text, "dynamic budget summary") {
 		t.Fatalf("expected dynamic compaction checkpoint at Messages[0], got %+v", reqs[1].Request.Messages[0])
+	}
+
+	// Live per-step token counter: at least one ThreadUpdated event must publish cumulative
+	// TokensUsed > 300_000 while the turn is running (before turn_finished).
+	var sawLiveUsage bool
+	for _, ev := range r.bus.events() {
+		if tu, ok := ev.(ports.ThreadUpdated); ok && tu.Thread.ID == th.ID && tu.Thread.TokensUsed > 300_000 {
+			sawLiveUsage = true
+			break
+		}
+	}
+	if !sawLiveUsage {
+		t.Fatal("expected live ThreadUpdated with cumulative TokensUsed during turn")
 	}
 }

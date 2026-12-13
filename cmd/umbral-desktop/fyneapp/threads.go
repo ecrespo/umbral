@@ -21,17 +21,18 @@ import (
 )
 
 const (
-	threadPageLimit = 1000
-	ulidAlphabet    = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-	stateConfined   = "confined"
-	stateIdle       = "idle"
-	paramThreadID   = "thread_id"
-	planStatusDone  = "done"
-	providerAll     = "all"
-	defaultMode     = "normal"
-	modeAsk         = "ask"
-	modeAutoEdit    = "auto-edit"
-	roleStatus      = "status"
+	threadPageLimit         = 1000
+	ulidAlphabet            = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	stateConfined           = "confined"
+	stateIdle               = "idle"
+	paramThreadID           = "thread_id"
+	planStatusDone          = "done"
+	providerAll             = "all"
+	defaultMode             = "normal"
+	modeAsk                 = "ask"
+	modeAutoEdit            = "auto-edit"
+	roleStatus              = "status"
+	proactiveContextWarnPct = int64(60)
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -57,9 +58,10 @@ type ThreadDetail struct {
 
 // ThreadMessage is one normalized transcript message displayed in the thread view.
 type ThreadMessage struct {
-	ID   string
-	Role string
-	Text string
+	ID          string
+	Role        string
+	Text        string
+	ToolPreview string
 }
 
 type rawThreadMessage struct {
@@ -105,17 +107,18 @@ type ThreadsView struct {
 	bridge BridgeClient
 	status *StatusBar
 
-	mu             sync.RWMutex
-	workspaceID    string
-	rows           []desktop.ThreadRow
-	activeThreadID string
-	activeDetail   ThreadDetail
-	activePlan     []desktop.PlanStep
-	messages       []ThreadMessage
-	confinement    string
-	compacting     bool
-	cwdProvider    func() string
-	homeDir        string
+	mu                   sync.RWMutex
+	workspaceID          string
+	rows                 []desktop.ThreadRow
+	activeThreadID       string
+	activeDetail         ThreadDetail
+	activePlan           []desktop.PlanStep
+	messages             []ThreadMessage
+	confinement          string
+	compacting           bool
+	contextWarnDismissed map[string]bool
+	cwdProvider          func() string
+	homeDir              string
 
 	// Provider → Model picker & thread creation defaults (DD-024).
 	models           []desktop.ModelView
@@ -1353,12 +1356,17 @@ func (v *ThreadsView) HandleToolCall(raw json.RawMessage) {
 		v.mu.Unlock()
 		return
 	}
-	summary := formatToolCallSummary(p)
+	preview := extractToolArgPreview(p.Tool, p.Args)
 	updated := false
 	if p.ID != "" {
 		for i := range v.messages {
 			if v.messages[i].ID == p.ID {
-				v.messages[i].Text = summary
+				if preview == "" {
+					preview = v.messages[i].ToolPreview
+				} else {
+					v.messages[i].ToolPreview = preview
+				}
+				v.messages[i].Text = formatToolCallSummary(p, preview)
 				updated = true
 				break
 			}
@@ -1366,9 +1374,10 @@ func (v *ThreadsView) HandleToolCall(raw json.RawMessage) {
 	}
 	if !updated {
 		v.messages = append(v.messages, ThreadMessage{
-			ID:   p.ID,
-			Role: "tool",
-			Text: summary,
+			ID:          p.ID,
+			Role:        "tool",
+			Text:        formatToolCallSummary(p, preview),
+			ToolPreview: preview,
 		})
 	}
 	v.mu.Unlock()
@@ -1470,11 +1479,21 @@ func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultVi
 		return desktop.CompactResultView{}, nil
 	}
 	v.compacting = true
+	if v.activeThreadID == tid {
+		v.chatFollowBottom = true
+		v.messages = append(v.messages, ThreadMessage{
+			ID:   "status:compacting",
+			Role: roleStatus,
+			Text: "⏳ Compacting context…",
+		})
+	}
 	v.mu.Unlock()
+	runOnUI(v.renderDetail)
 	defer func() {
 		v.mu.Lock()
 		v.compacting = false
 		v.mu.Unlock()
+		runOnUI(v.renderDetail)
 	}()
 
 	if v.status != nil {
@@ -1482,8 +1501,17 @@ func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultVi
 	}
 	res, err := v.bridge.CompactThread(tid, focus)
 	if err != nil {
+		v.mu.Lock()
+		if v.activeThreadID == tid {
+			v.removeMessageByIDLocked("status:compacting")
+		}
+		v.mu.Unlock()
 		if v.status != nil {
-			v.status.ShowError(err)
+			if strings.Contains(err.Error(), "CONFLICT") || strings.Contains(err.Error(), "turn is currently active") {
+				v.status.SetStatus("Turn still active — wait for it to finish (or Cancel) to compact, or click Fork thread")
+			} else {
+				v.status.ShowError(err)
+			}
 		}
 		return desktop.CompactResultView{}, err
 	}
@@ -1501,10 +1529,13 @@ func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultVi
 	}
 	v.mu.Lock()
 	if v.activeThreadID == tid {
+		v.removeMessageByIDLocked("status:compacting")
 		v.appendCompactionNoteLocked(note)
+		if res.Compacted && v.contextWarnDismissed != nil {
+			delete(v.contextWarnDismissed, tid)
+		}
 	}
 	v.mu.Unlock()
-	runOnUI(v.renderDetail)
 	return res, nil
 }
 
@@ -1536,6 +1567,15 @@ func (v *ThreadsView) appendCompactionNoteLocked(note string) {
 	}
 	v.chatFollowBottom = true
 	v.messages = append(v.messages, ThreadMessage{Role: roleStatus, Text: note})
+}
+
+func (v *ThreadsView) removeMessageByIDLocked(id string) {
+	for i := len(v.messages) - 1; i >= 0; i-- {
+		if v.messages[i].ID == id {
+			v.messages = append(v.messages[:i], v.messages[i+1:]...)
+			return
+		}
+	}
 }
 
 // refreshBudgetStats refreshes only tokens_used and budget_tokens for the open thread so live
@@ -1855,7 +1895,35 @@ func (v *ThreadsView) buildOtherApprovalsStrip(others []approvalItem, rows []des
 	return box
 }
 
-func formatToolCallSummary(p threadToolCallPayload) string {
+func extractToolArgPreview(tool string, raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return ""
+	}
+	var args struct {
+		Command  string `json:"command"`
+		Path     string `json:"path"`
+		FilePath string `json:"file_path"`
+		Pattern  string `json:"pattern"`
+		Query    string `json:"query"`
+		URL      string `json:"url"`
+		PaneID   string `json:"pane_id"`
+	}
+	if err := json.Unmarshal(raw, &args); err == nil {
+		candidates := []string{args.Path, args.FilePath, args.Command, args.Pattern, args.Query, args.URL, args.PaneID}
+		if tool == "run_command" {
+			candidates = []string{args.Command, args.Path, args.FilePath, args.Pattern, args.Query, args.URL, args.PaneID}
+		}
+		for _, s := range candidates {
+			if strings.TrimSpace(s) != "" {
+				return SanitizeLine(s, 88)
+			}
+		}
+	}
+	return SanitizeLine(trimmed, 88)
+}
+
+func formatToolCallSummary(p threadToolCallPayload, preview string) string {
 	tool := SanitizeLine(p.Tool, 64)
 	status := SanitizeLine(p.Status, 32)
 	if status == "" {
@@ -1864,8 +1932,11 @@ func formatToolCallSummary(p threadToolCallPayload) string {
 	line := fmt.Sprintf("⚙ %s [%s]", tool, status)
 	if p.ResultSummary != nil && strings.TrimSpace(*p.ResultSummary) != "" {
 		line += " — " + SanitizeLine(*p.ResultSummary, 160)
-	} else if len(p.Args) > 0 && string(p.Args) != "{}" {
-		line += " " + SanitizeLine(string(p.Args), 120)
+		if preview != "" {
+			line += " · " + preview
+		}
+	} else if preview != "" {
+		line += " · " + preview
 	}
 	return line
 }
@@ -1989,6 +2060,8 @@ func (v *ThreadsView) renderDetail() {
 	for k, p := range v.approvalPickers {
 		pickers[k] = p
 	}
+	warnDismissed := v.contextWarnDismissed[d.ID]
+	isCompacting := v.compacting
 	v.mu.RUnlock()
 
 	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
@@ -2013,7 +2086,8 @@ func (v *ThreadsView) renderDetail() {
 
 	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
 	if d.BudgetTokens > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)))
+		pct := (d.TokensUsed * 100) / d.BudgetTokens
+		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok (%d%%)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens), pct))
 	}
 	if d.ParentThreadID != nil && *d.ParentThreadID != "" {
 		metaParts = append(metaParts, "subagent of "+SanitizeLine(*d.ParentThreadID, 40))
@@ -2100,20 +2174,35 @@ func (v *ThreadsView) renderDetail() {
 		chatObjs = append(chatObjs, line)
 	}
 
-	// Pin pending approval cards (and inline budget-exhausted recovery actions when the
-	// thread spent its token budget) in a bounded area above the fixed composer so action
-	// buttons and the bottom composer toolbar are ALWAYS visible on screen.
+	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery
+	// actions) in a bounded area above the fixed composer so action buttons and the bottom
+	// composer toolbar are ALWAYS visible on screen.
 	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals)+1)
-	if d.BudgetTokens > 0 && d.TokensUsed >= d.BudgetTokens {
-		extendBtn := widget.NewButton("+400k tokens", func() {
-			_ = v.ExtendBudget(defaultBudgetExtensionStep)
-		})
-		extendBtn.Importance = widget.HighImportance
-		compactBtn := widget.NewButton("Compact", func() {
+	makeCompactBtn := func(high bool) *widget.Button {
+		label := "Compact"
+		if isCompacting {
+			label = "Compacting…"
+		}
+		btn := widget.NewButton(label, func() {
 			go func() {
 				_, _ = v.CompactActiveThread("")
 			}()
 		})
+		if high && !isCompacting {
+			btn.Importance = widget.HighImportance
+		}
+		if isCompacting {
+			btn.Disable()
+		}
+		return btn
+	}
+	switch {
+	case d.BudgetTokens > 0 && d.TokensUsed >= d.BudgetTokens:
+		extendBtn := widget.NewButton("+400k tokens", func() {
+			_ = v.ExtendBudget(defaultBudgetExtensionStep)
+		})
+		extendBtn.Importance = widget.HighImportance
+		compactBtn := makeCompactBtn(false)
 		forkBtn := widget.NewButton("Fork thread", func() {
 			_ = v.ForkActiveThread()
 		})
@@ -2126,6 +2215,34 @@ func (v *ThreadsView) renderDetail() {
 			container.NewHBox(extendBtn, compactBtn, forkBtn),
 		)
 		approvalObjs = append(approvalObjs, budgetCard)
+	case d.BudgetTokens > 0 && d.TokensUsed*100 >= d.BudgetTokens*proactiveContextWarnPct && !warnDismissed:
+		pct := (d.TokensUsed * 100) / d.BudgetTokens
+		compactBtn := makeCompactBtn(true)
+		forkBtn := widget.NewButton("Fork thread", func() {
+			_ = v.ForkActiveThread()
+		})
+		tidForDismiss := d.ID
+		dismissBtn := widget.NewButton("×", func() {
+			v.mu.Lock()
+			if v.contextWarnDismissed == nil {
+				v.contextWarnDismissed = make(map[string]bool)
+			}
+			v.contextWarnDismissed[tidForDismiss] = true
+			v.mu.Unlock()
+			v.renderDetail()
+		})
+		dismissBtn.Importance = widget.LowImportance
+		warnLbl := widget.NewLabelWithStyle(
+			fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — compact or fork to continue", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+		)
+		warnLbl.Wrapping = fyne.TextWrapWord
+		warnCard := container.NewVBox(
+			widget.NewSeparator(),
+			container.NewBorder(nil, nil, nil, dismissBtn, warnLbl),
+			container.NewHBox(compactBtn, forkBtn),
+		)
+		approvalObjs = append(approvalObjs, warnCard)
 	}
 	for _, ap := range approvals {
 		aprID := ap.ID

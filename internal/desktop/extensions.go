@@ -174,7 +174,7 @@ func (b *Bridge) CompactThread(threadID, focus string) (CompactResultView, error
 		params["focus"] = f
 	}
 	var out CompactResultView
-	if err := b.current().Call(ctx, "thread.compact", params, &out); err != nil {
+	if err := b.callDedicated(ctx, "thread.compact", params, &out); err != nil {
 		return CompactResultView{}, err
 	}
 	out.SummaryPreview = printable(out.SummaryPreview)

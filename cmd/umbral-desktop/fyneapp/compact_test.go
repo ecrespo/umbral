@@ -161,6 +161,11 @@ func TestCompactActiveThreadMarshalsUIAndDeduplicatesConcurrentClicks_REQ_CTX_00
 		}()
 	}
 	time.Sleep(30 * time.Millisecond)
+	// While compaction is in flight, an inline progress note is shown in chat.
+	inFlightMsgs := tv.Messages()
+	if len(inFlightMsgs) == 0 || !strings.Contains(inFlightMsgs[len(inFlightMsgs)-1].Text, "Compacting context") {
+		t.Fatalf("expected inline 'Compacting context' progress row while in flight, got %+v", inFlightMsgs)
+	}
 	close(gate)
 	wg.Wait()
 
@@ -169,5 +174,103 @@ func TestCompactActiveThreadMarshalsUIAndDeduplicatesConcurrentClicks_REQ_CTX_00
 	}
 	if !strings.Contains(sb.StatusText(), "Context compacted: 38k → 2k tokens") {
 		t.Fatalf("unexpected status text after background compaction: %q", sb.StatusText())
+	}
+	// After completion, the temporary progress note is replaced by the compacted summary note.
+	finalMsgs := tv.Messages()
+	for _, m := range finalMsgs {
+		if strings.Contains(m.Text, "Compacting context") {
+			t.Fatalf("transient progress message should be removed after completion: %+v", finalMsgs)
+		}
+	}
+	if !strings.Contains(finalMsgs[len(finalMsgs)-1].Text, "Context compacted: 38k → 2k tokens") {
+		t.Fatalf("expected final compacted summary note, got %+v", finalMsgs)
+	}
+}
+
+func TestLiveTokenCounterProactive60PercentBannerAndToolPreview_REQ_CTX_004(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_live",
+					"title":"books",
+					"mode":"normal",
+					"state":"running",
+					"attention_state":"working",
+					"cwd":"/tmp/books",
+					"budget_tokens":400000,
+					"tokens_used":0,
+					"messages":[{"id":"m1","role":"user","content":"classify"}]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_live"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// 1. Live tool call preserves the command preview even after completion ("exit 0").
+	tv.HandleToolCall(json.RawMessage(`{"id":"tc_live_1","thread_id":"thr_live","tool":"run_command","status":"running","args":{"command":"python3 -c \"print(1)\""}}`))
+	tv.HandleToolCall(json.RawMessage(`{"id":"tc_live_1","thread_id":"thr_live","tool":"run_command","status":"ok","result_summary":"exit 0"}`))
+	msgs := tv.Messages()
+	last := msgs[len(msgs)-1].Text
+	if !strings.Contains(last, "run_command [ok] — exit 0") || !strings.Contains(last, `python3 -c "print(1)"`) {
+		t.Fatalf("expected completed tool row to keep command preview, got %q", last)
+	}
+
+	// 2. Below 60% (100k / 400k = 25%): live header updates, no proactive banner yet.
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":100000}`))
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	sawLiveHeader, sawWarnBanner := false, false
+	for _, p := range placed {
+		if lbl, ok := p.obj.(*widget.Label); ok {
+			if strings.Contains(lbl.Text, "100k / 400k tok (25%)") {
+				sawLiveHeader = true
+			}
+			if strings.Contains(lbl.Text, "Context at") {
+				sawWarnBanner = true
+			}
+		}
+	}
+	if !sawLiveHeader || sawWarnBanner {
+		t.Fatalf("at 25%%: sawLiveHeader=%v sawWarnBanner=%v, want true/false", sawLiveHeader, sawWarnBanner)
+	}
+
+	// 3. Crossing 60% (248k / 400k = 62%): live header shows 62% AND proactive Compact + Fork banner appears.
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":248000}`))
+	placed = nil
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	sawLive62, sawWarn62, sawCompact, sawFork := false, false, false, false
+	for _, p := range placed {
+		switch obj := p.obj.(type) {
+		case *widget.Label:
+			if strings.Contains(obj.Text, "248k / 400k tok (62%)") {
+				sawLive62 = true
+			}
+			if strings.Contains(obj.Text, "Context at 62%") {
+				sawWarn62 = true
+			}
+		case *widget.Button:
+			if obj.Text == "Compact" {
+				sawCompact = true
+			}
+			if obj.Text == "Fork thread" {
+				sawFork = true
+			}
+		}
+	}
+	if !sawLive62 || !sawWarn62 || !sawCompact || !sawFork {
+		t.Fatalf("at 62%%: sawLive62=%v sawWarn62=%v sawCompact=%v sawFork=%v, want all true",
+			sawLive62, sawWarn62, sawCompact, sawFork)
 	}
 }

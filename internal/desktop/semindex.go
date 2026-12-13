@@ -85,7 +85,7 @@ func (b *Bridge) IndexBuild(rootPath string, force bool) (IndexBuildStatsView, e
 	ctx, cancel := context.WithTimeout(context.Background(), indexBuildTimeout)
 	defer cancel()
 	var out IndexBuildStatsView
-	if err := b.current().Call(ctx, "index.build", map[string]any{
+	if err := b.callDedicated(ctx, "index.build", map[string]any{
 		paramRootPath: rootPath,
 		"force":       force,
 	}, &out); err != nil {

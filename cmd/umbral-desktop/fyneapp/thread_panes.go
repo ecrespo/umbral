@@ -472,6 +472,8 @@ func (v *ThreadsView) HandleThreadUpdated(raw json.RawMessage) {
 		State          string   `json:"state"`
 		AttentionState string   `json:"attention_state"`
 		Pinned         bool     `json:"pinned"`
+		BudgetTokens   int64    `json:"budget_tokens"`
+		TokensUsed     int64    `json:"tokens_used"`
 		BoundPaneIDs   []string `json:"bound_pane_ids"`
 		AgentSessionID *string  `json:"agent_session_id"`
 		UpdatedAt      int64    `json:"updated_at"`
@@ -496,7 +498,9 @@ func (v *ThreadsView) HandleThreadUpdated(raw json.RawMessage) {
 	v.mu.Lock()
 	for i := range v.rows {
 		if v.rows[i].ID == wt.ID {
-			v.rows[i].Title = wt.Title
+			if wt.Title != "" {
+				v.rows[i].Title = wt.Title
+			}
 			v.rows[i].Pinned = wt.Pinned
 			if wt.State != "" {
 				v.rows[i].State = wt.State
@@ -517,8 +521,22 @@ func (v *ThreadsView) HandleThreadUpdated(raw json.RawMessage) {
 	}
 	active := v.activeThreadID
 	if active == wt.ID {
-		v.activeDetail.Title = wt.Title
+		if wt.Title != "" {
+			v.activeDetail.Title = wt.Title
+		}
 		v.activeDetail.Pinned = wt.Pinned
+		if wt.State != "" {
+			v.activeDetail.State = wt.State
+		}
+		if wt.AttentionState != "" {
+			v.activeDetail.AttentionState = wt.AttentionState
+		}
+		if wt.BudgetTokens > 0 {
+			v.activeDetail.BudgetTokens = wt.BudgetTokens
+		}
+		if wt.TokensUsed > 0 {
+			v.activeDetail.TokensUsed = wt.TokensUsed
+		}
 		if agentSID != "" {
 			v.activeDetail.AgentSessionID = agentSID
 		}

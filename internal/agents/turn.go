@@ -500,6 +500,15 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 			}
 			t.lastEstimatedTokens = stepEstimated
 			t.lastActualInTokens = stepInTokens
+			if t.usage.InTokens > 0 || t.usage.OutTokens > 0 {
+				live := t.thread
+				sub := t.r.subagentUsage(t.thread.ID)
+				live.State = domain.StateRunning
+				live.TokensUsed = t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
+				live.CostMicroUSD = t.thread.CostMicroUSD + t.usage.CostMicroUSD + sub.CostMicroUSD
+				live.UpdatedAt = t.r.now()
+				t.r.publish(ports.ThreadUpdated{Thread: live})
+			}
 			succeeded = true
 			break
 		}
