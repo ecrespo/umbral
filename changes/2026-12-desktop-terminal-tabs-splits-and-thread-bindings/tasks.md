@@ -71,10 +71,10 @@
 - **Depends on:** T-MTB-05, T-MTB-06
 - **Done:** `TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020` and `TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021` pass under `-race`.
 
-### [ ] T-MTB-09 · Real-daemon integration test for multi-tab, H/V splits, 1:N bindings & `read_pane`
+### [x] 2026-12-13 T-MTB-09 · Real-daemon integration test for multi-tab, H/V splits, 1:N bindings & `read_pane`
 - **What:** End-to-end integration test against real `umbrald` exercising multi-tab creation, H/V splits, `pane.resize` persistence across snapshot refresh, 1:N thread-to-panes binding across tabs, `read_pane` redaction/taint/refusal on unbound pane, `pane.move` binding preservation, and `pane.close` cascade cleanup.
 - **REQ:** REQ-WS-012, REQ-ORC-006, REQ-AGT-019
-- **Files:** `internal/api/thread_panes_integration_test.go`
+- **Files:** `cmd/umbrald/thread_panes_e2e_test.go`
 - **Depends on:** T-MTB-03, T-MTB-08
 - **Done:** `TestMultiTabSplitsAndThreadPaneBindingsEndToEnd_REQ_ORC_006` passes under `-race`.
 
