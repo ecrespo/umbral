@@ -6,7 +6,7 @@
 |---|---|
 | **Author** | Ernesto Crespo · assisted draft |
 | **Status** | `DRAFT` |
-| **API version** | v1.82 (`protocol_version = 1`; every version since 1.0 is additive) |
+| **API version** | v1.83 (`protocol_version = 1`; every version since 1.0 is additive) |
 | **Date** | 2026-09-11 |
 | **Related PRD** | `specs/prd/umbral-mvp.md` |
 | **Transport** | JSON-RPC 2.0 over Unix socket `$XDG_RUNTIME_DIR/umbral/umbral.sock` (macOS: `~/Library/Application Support/Umbral/umbral.sock`; Linux without `XDG_RUNTIME_DIR`: `$TMPDIR/umbral-<uid>/umbral.sock`; Windows: the named pipe `\\.\pipe\umbral-<16 hex>`, see §2) |
@@ -680,9 +680,11 @@ Bootstrap without gaps, for clients that keep their own cache:
 `list` params: `{workspace_id}`. `focus` params: `{tab_id}`. `rename` params: `{tab_id, label}`.
 `close` params: `{tab_id}`.
 
-### 5.6 `pane.split` / `list` / `get` / `focus` / `rename` / `move` / `close` — REQ-WS-003, REQ-WS-007
+### 5.6 `pane.split` / `resize` / `list` / `get` / `focus` / `rename` / `move` / `close` — REQ-WS-003, REQ-WS-007, REQ-WS-012
 `split` params: `{pane_id, direction:"right"|"down", ratio?: 0.1-0.9 (default 0.5), cwd?, command?: string[], env?: object, focus?: true}`.
 `split` result: `{pane: Pane, layout: Layout}`.
+
+`resize` params: `{pane_id, ratio: 0.1-0.9}`. Updates the enclosing split node's ratio in the tab layout, persists it in SQLite, and emits `layout.updated` (DD-042, REQ-WS-012). Result: `{layout: Layout}`. Rejects out-of-range ratios or a tab's sole root pane with `VALIDATION_ERROR`.
 
 `move` params: `{pane_id, destination:{type:"tab"|"new_tab"|"new_workspace", …}}`. The pane keeps its terminal and its process; it receives a new identifier and the previous one remains a resolvable alias while that terminal lives (REQ-WS-007). The daemon emits `pane.moved`, never a `pane.closed` / `pane.created` pair.
 
@@ -2285,3 +2287,4 @@ printf '%s\n' \
 | 1.80 | 2026-12-11 | Additive within `protocol_version = 1`. Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-10`): new §5.61 `agent.profile.*` (`list`, `get`, `create`, `update`, `set_enabled`, `delete`, `import`), new §5.62 `hook.*` (`list`, `get`, `create`, `update`, `set_enabled`, `trust`, `test`, `delete`, `import`), `thread.create` optional `agent_profile`/`isolation`, `thread.context` `agent_profile`/`subagents`, and §6 `agent.profile_changed`, `hook.changed`, `hook.executed` (`REQ-AGP-003`, `REQ-AGP-006`, `REQ-HOK-005`) |
 | 1.81 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-05`): new §5.63 `index.status`, `index.build` (`userOnly`), `index.search`, `index.clear` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `index.updated` (`REQ-IDX-005`) |
 | 1.82 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-settings-and-onboarding` (`DD-041`, `T-CFG-05`): new §5.64 `config.settings.get`, `config.settings.update` (`userOnly`), `config.onboarding.complete` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `config.updated` (`REQ-CFG-005`, `REQ-ONB-001`) |
+| 1.83 | 2026-12-13 | Additive within `protocol_version = 1`. Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (`DD-042`, `T-MTB-01` … `T-MTB-02`): §5.6 adds `pane.resize` (`REQ-WS-012`) |
