@@ -34,6 +34,7 @@ const (
 	modeAutoEdit             = "auto-edit"
 	modeFullAuto             = "full-auto"
 	roleStatus               = "status"
+	roleSystemNote           = "system_note"
 	roleUser                 = "user"
 	roleAssistant            = "assistant"
 	paramText                = "text"
@@ -557,6 +558,8 @@ func chatRoleTitle(role string) string {
 		return "You"
 	case roleAssistant:
 		return "Assistant"
+	case roleSystemNote:
+		return "System"
 	default:
 		return role
 	}
@@ -1439,10 +1442,10 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 			if strings.TrimSpace(text) == "" && len(atts) == 0 {
 				continue
 			}
-			if role == "system_note" {
+			if role == roleSystemNote {
 				msgs = append(msgs, ThreadMessage{
-					Role: roleStatus,
-					Text: "✦ Compacted context summary:\n" + text,
+					Role: roleSystemNote,
+					Text: "✦ Compacted context summary:\n\n" + text,
 				})
 				continue
 			}
@@ -2946,9 +2949,15 @@ func (v *ThreadsView) renderDetail() {
 		hdr := container.NewBorder(nil, nil, roleLbl, copyBtn, nil)
 		rowItems := []fyne.CanvasObject{hdr}
 		if strings.TrimSpace(m.Text) != "" {
-			body := widget.NewLabel(m.Text)
-			body.Wrapping = fyne.TextWrapWord
-			rowItems = append(rowItems, body)
+			if m.Role == roleAssistant || m.Role == roleSystemNote {
+				rt := widget.NewRichTextFromMarkdown(m.Text)
+				rt.Wrapping = fyne.TextWrapWord
+				rowItems = append(rowItems, rt)
+			} else {
+				body := widget.NewLabel(m.Text)
+				body.Wrapping = fyne.TextWrapWord
+				rowItems = append(rowItems, body)
+			}
 		}
 		if mediaRow := v.renderMessageAttachments(m.Attachments); mediaRow != nil {
 			rowItems = append(rowItems, mediaRow)

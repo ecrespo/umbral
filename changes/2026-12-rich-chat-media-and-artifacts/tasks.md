@@ -14,7 +14,7 @@
 - **Depends on:** Delta `2026-12-rich-chat-media-and-artifacts` approval
 - **Done:** `TestDesktopChatHistoryImageThumbnailsAndLightbox_REQ_DSK_022` passes under `-race`.
 
-### [ ] T-RCM-02 · Markdown rendering for assistant & system chat messages (raw Markdown Copy preserved)
+### [x] 2026-12-13 T-RCM-02 · Markdown rendering for assistant & system chat messages (raw Markdown Copy preserved)
 - **What:** Render `assistant` and `system_note` rows in `ThreadsView` via `widget.NewRichTextFromMarkdown` (`TextWrapWord`), keeping **Copy** bound to the exact unmodified raw Markdown source and keeping streaming updates flicker-free and race-free.
 - **REQ:** REQ-DSK-022
 - **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,chat_rich_media_test.go}`

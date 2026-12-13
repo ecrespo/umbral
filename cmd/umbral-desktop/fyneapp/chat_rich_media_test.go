@@ -172,3 +172,78 @@ func TestDesktopChatHistoryImageThumbnailsAndLightbox_REQ_DSK_022(t *testing.T) 
 		t.Fatalf("exported image bytes mismatch")
 	}
 }
+
+func TestDesktopChatMarkdownRenderPreservesRawCopy_REQ_DSK_022(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	win := test.NewWindow(nil)
+	defer win.Close()
+
+	assistantMD := "### Release Summary\n\n- Published **reflex-hairline** `0.4.0`\n- See [PyPI](https://pypi.org/project/reflex-hairline/)\n\n```bash\nuv sync\n```"
+	systemMD := "## Compacted Context\n- **COMPLETED:** upgraded packages"
+
+	fb := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.Marshal(map[string]any{
+					"id":    "thr_md1",
+					"title": "Markdown thread",
+					"state": "idle",
+					"messages": []map[string]any{
+						{"role": "user", "content": "Show me **raw** prompt_with_underscores"},
+						{"role": "assistant", "content": assistantMD},
+						{"role": "system_note", "content": systemMD},
+					},
+				})
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	tv := fyneapp.NewThreadsView(fb, fyneapp.NewStatusBar("0.1.0-test"))
+	tv.SetWindow(win)
+	if err := tv.OpenThread("thr_md1"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+
+	var richTexts []*widget.RichText
+	var copyBtns []*widget.Button
+	for _, p := range placed {
+		if rt, ok := p.obj.(*widget.RichText); ok {
+			richTexts = append(richTexts, rt)
+		}
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Copy" {
+			copyBtns = append(copyBtns, btn)
+		}
+	}
+	if len(richTexts) < 2 {
+		t.Fatalf("expected >=2 RichText widgets for assistant + system_note Markdown, got %d", len(richTexts))
+	}
+	for idx, rt := range richTexts {
+		if rt.Wrapping != fyne.TextWrapWord {
+			t.Fatalf("RichText[%d].Wrapping = %v, want TextWrapWord", idx, rt.Wrapping)
+		}
+		if len(rt.Segments) < 2 {
+			t.Fatalf("RichText[%d] did not parse Markdown into multiple rich segments: %+v", idx, rt.Segments)
+		}
+	}
+	if len(copyBtns) < 3 {
+		t.Fatalf("expected >=3 Copy buttons (user, assistant, system_note), got %d", len(copyBtns))
+	}
+
+	// Copy on assistant row must copy exact unmodified raw Markdown source.
+	test.Tap(copyBtns[1])
+	if got := a.Clipboard().Content(); got != assistantMD {
+		t.Fatalf("assistant Copy = %q, want exact raw Markdown %q", got, assistantMD)
+	}
+	// Copy on system_note row preserves its raw Markdown text.
+	test.Tap(copyBtns[2])
+	if got := a.Clipboard().Content(); !strings.Contains(got, "## Compacted Context") || !strings.Contains(got, "**COMPLETED:**") {
+		t.Fatalf("system_note Copy = %q, want raw Markdown preserved", got)
+	}
+}
