@@ -379,3 +379,164 @@ func TestDesktopApprovalPrefixButtonExcludesDeleteCommandsAndShowsFullAutoOnWork
 		}
 	}
 }
+
+func TestAutoForkOnBudgetCompactsForksAndContinuesUpToSafetyCap_REQ_HRN_008(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	var mu sync.Mutex
+	var events []string
+	var sentPrompts []string
+	forkCount := 0
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(raw json.RawMessage) (json.RawMessage, error) {
+				var req struct {
+					ThreadID string `json:"thread_id"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				switch req.ThreadID {
+				case "thr_root":
+					return json.RawMessage(`{
+						"id":"thr_root",
+						"title":"books",
+						"mode":"auto-edit",
+						"state":"running",
+						"attention_state":"working",
+						"cwd":"/tmp/books",
+						"budget_tokens":400000,
+						"tokens_used":403000,
+						"messages":[{"id":"m1","role":"user","content":"classify books"}]
+					}`), nil
+				default:
+					return json.RawMessage(`{
+						"id":"` + req.ThreadID + `",
+						"title":"fork: books",
+						"mode":"auto-edit",
+						"state":"idle",
+						"attention_state":"idle",
+						"cwd":"/tmp/books",
+						"budget_tokens":400000,
+						"tokens_used":0,
+						"messages":[{"id":"m_cp","role":"system_note","content":"COMPLETED: scanned 923 PDFs.\nNEXT ACTION: move DuckDB PDF."}]
+					}`), nil
+				}
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+			"thread.send": func(raw json.RawMessage) (json.RawMessage, error) {
+				var req struct {
+					ThreadID string `json:"thread_id"`
+					Text     string `json:"text"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				mu.Lock()
+				events = append(events, "send:"+req.ThreadID)
+				sentPrompts = append(sentPrompts, req.Text)
+				mu.Unlock()
+				return json.RawMessage(`{"turn_id":"trn_cont"}`), nil
+			},
+		},
+		compactThreadFn: func(threadID, _ string) (desktop.CompactResultView, error) {
+			mu.Lock()
+			events = append(events, "compact:"+threadID)
+			mu.Unlock()
+			return desktop.CompactResultView{
+				BeforeTokens: 8000,
+				AfterTokens:  420,
+				Compacted:    true,
+			}, nil
+		},
+		forkThreadFn: func(threadID string) (string, error) {
+			mu.Lock()
+			forkCount++
+			child := "thr_child_" + string(rune('0'+forkCount))
+			events = append(events, "fork:"+threadID+"->"+child)
+			mu.Unlock()
+			return child, nil
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_root"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	waitForActive := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if tv.ActiveThreadID() == want && !tv.IsAutoForking() {
+				mu.Lock()
+				nSent := len(sentPrompts)
+				nForks := forkCount
+				mu.Unlock()
+				if nSent >= nForks {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for active thread %q (got %q, autoForking=%v)", want, tv.ActiveThreadID(), tv.IsAutoForking())
+	}
+
+	// 1st budget hit: compacts thr_root -> forks thr_child_1 -> opens -> auto-continues.
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_root","stop_reason":"budget"}`))
+	waitForActive("thr_child_1")
+
+	mu.Lock()
+	gotEvents := append([]string(nil), events...)
+	gotPrompt := sentPrompts[0]
+	mu.Unlock()
+	wantPrefix := []string{"compact:thr_root", "fork:thr_root->thr_child_1", "send:thr_child_1"}
+	if len(gotEvents) < 3 || gotEvents[0] != wantPrefix[0] || gotEvents[1] != wantPrefix[1] || gotEvents[2] != wantPrefix[2] {
+		t.Fatalf("unexpected auto-fork event sequence: %v, want %v", gotEvents, wantPrefix)
+	}
+	if !strings.Contains(gotPrompt, "NEXT ACTION") {
+		t.Fatalf("expected continuation prompt to reference NEXT ACTION, got %q", gotPrompt)
+	}
+	// Verify compacted summary checkpoint is visible in the forked child transcript.
+	sawSummary := false
+	for _, m := range tv.Messages() {
+		if strings.Contains(m.Text, "scanned 923 PDFs") {
+			sawSummary = true
+			break
+		}
+	}
+	if !sawSummary {
+		t.Fatalf("expected compacted summary in forked child chat, got %+v", tv.Messages())
+	}
+
+	// 2nd and 3rd budget hits continue up to the 3/3 safety cap.
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_child_1","stop_reason":"budget"}`))
+	waitForActive("thr_child_2")
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_child_2","stop_reason":"budget"}`))
+	waitForActive("thr_child_3")
+
+	// 4th budget hit MUST stop at the safety cap (no 4th fork, preventing infinite spend).
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_child_3","stop_reason":"budget"}`))
+	time.Sleep(80 * time.Millisecond)
+	mu.Lock()
+	gotForks := forkCount
+	mu.Unlock()
+	if gotForks != 3 || tv.ActiveThreadID() != "thr_child_3" {
+		t.Fatalf("expected auto-fork safety cap at 3 forks on thr_child_3, got forks=%d active=%q", gotForks, tv.ActiveThreadID())
+	}
+
+	// Disabling auto-fork prevents automatic continuation even at depth 0.
+	tv.SetAutoForkOnBudget(false)
+	if err := tv.OpenThread("thr_root"); err != nil {
+		t.Fatalf("re-open thr_root: %v", err)
+	}
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_root","stop_reason":"budget"}`))
+	time.Sleep(80 * time.Millisecond)
+	mu.Lock()
+	gotForks = forkCount
+	mu.Unlock()
+	if gotForks != 3 || tv.ActiveThreadID() != "thr_root" {
+		t.Fatalf("expected disabled auto-fork to stay on thr_root with 3 total forks, got forks=%d active=%q", gotForks, tv.ActiveThreadID())
+	}
+}

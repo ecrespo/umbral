@@ -780,7 +780,7 @@ const (
 // post-checkpoint history into a persisted RoleSystemNote and emit `context.compacted`.
 func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, modelWin int64, cacheSafe bool) (llm.Request, bool) {
 	cfg := t.r.cfg
-	beforeTokens := ctxdomain.EstimateRequest(req)
+	beforeTokens := ctxdomain.EstimateRequest(llm.Request{Messages: req.Messages})
 	if t.summary != "" {
 		beforeTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + t.summary)
 	}
@@ -830,7 +830,10 @@ func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, m
 		out, _, _ = ctxdomain.Compact(compactCtx, out, summary, ctxdomain.Budget{}, nil)
 		t.history = out.Messages
 	}
-	afterTokens := ctxdomain.EstimateRequest(out)
+	afterTokens := ctxdomain.EstimateRequest(llm.Request{Messages: out.Messages})
+	if !cacheSafe {
+		afterTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + summary)
+	}
 	t.summary = summary
 	t.lastCompactStep = t.stepIdx
 	t.lastEstimatedTokens = 0

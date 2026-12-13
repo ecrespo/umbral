@@ -33,7 +33,11 @@ const (
 	modeAutoEdit            = "auto-edit"
 	modeFullAuto            = "full-auto"
 	roleStatus              = "status"
+	roleUser                = "user"
+	paramText               = "text"
 	proactiveContextWarnPct = int64(70)
+	maxAutoForkDepth        = 3
+	autoForkContinuationMsg = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -109,6 +113,7 @@ type ThreadsView struct {
 	bridge BridgeClient
 	status *StatusBar
 
+	renderMu             sync.Mutex
 	mu                   sync.RWMutex
 	workspaceID          string
 	rows                 []desktop.ThreadRow
@@ -118,6 +123,9 @@ type ThreadsView struct {
 	messages             []ThreadMessage
 	confinement          string
 	compacting           bool
+	autoForkOnBudget     bool
+	autoForking          bool
+	autoForkDepth        int
 	contextWarnDismissed map[string]bool
 	cwdProvider          func() string
 	homeDir              string
@@ -300,6 +308,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		status:              status,
 		scopeFilter:         scopeWorkspace,
 		autoBindFocusedPane: true,
+		autoForkOnBudget:    true,
 		content:             content,
 		scroll:              scroll,
 		detailTop:           detailTop,
@@ -922,7 +931,7 @@ func (v *ThreadsView) seedPromptHistoryLocked(msgs []ThreadMessage) {
 		seen[existing] = struct{}{}
 	}
 	for _, m := range msgs {
-		if m.Role != "user" {
+		if m.Role != roleUser {
 			continue
 		}
 		text := strings.TrimSpace(m.Text)
@@ -1018,6 +1027,12 @@ func (v *ThreadsView) Refresh(workspaceID string) error {
 // OpenThread paginates thread.get, focuses the thread via thread.focus, and renders the transcript
 // with its sandbox confinement notice (REQ-SBX-003, REQ-SBX-006).
 func (v *ThreadsView) OpenThread(threadID string) error {
+	return v.openThread(threadID, false)
+}
+
+// openThread loads and opens threadID. When marshalUI is true (background goroutines such as
+// auto-fork), all Fyne widget updates are marshaled onto the UI thread via runOnUI.
+func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	if v.bridge == nil || threadID == "" {
 		return nil
 	}
@@ -1047,6 +1062,13 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 			// Skip empty assistant turns (tool-call-only placeholders) so the chat never fills
 			// with blank "assistant:" rows.
 			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			if role == "system_note" {
+				msgs = append(msgs, ThreadMessage{
+					Role: roleStatus,
+					Text: "✦ Compacted context summary:\n" + text,
+				})
 				continue
 			}
 			msgs = append(msgs, ThreadMessage{
@@ -1087,7 +1109,6 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 		v.agentTermDismissed = false
 		v.mu.Unlock()
 		v.FlushDrafts()
-		v.restorePromptDraft(restoredDraft)
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
 	}
 	v.loadApprovalsForThread(threadID)
@@ -1096,15 +1117,25 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	onReady := v.onAgentTerminalReady
 	onClear := v.onAgentTerminalClear
 	v.mu.RUnlock()
-	if detail.AgentSessionID != "" {
-		if onReady != nil {
-			onReady(threadID, detail.Title, detail.AgentSessionID, false)
-		}
-	} else if onClear != nil {
-		onClear()
-	}
 
-	v.renderDetail()
+	applyUI := func() {
+		if prev != threadID {
+			v.restorePromptDraft(restoredDraft)
+		}
+		if detail.AgentSessionID != "" {
+			if onReady != nil {
+				onReady(threadID, detail.Title, detail.AgentSessionID, false)
+			}
+		} else if onClear != nil {
+			onClear()
+		}
+		v.renderDetail()
+	}
+	if marshalUI {
+		runOnUI(applyUI)
+	} else {
+		applyUI()
+	}
 	return nil
 }
 
@@ -1269,7 +1300,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 
 	params := map[string]any{
 		paramThreadID:   threadID,
-		"text":          text,
+		paramText:       text,
 		"client_msg_id": newClientMsgID(),
 	}
 	if len(pending) > 0 {
@@ -1290,6 +1321,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	}
 	v.mu.Lock()
 	v.pendingAttachments = nil
+	v.autoForkDepth = 0
 	v.recordPromptLocked(text)
 	if v.drafts != nil {
 		delete(v.drafts, threadID)
@@ -1298,7 +1330,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: "user",
+			Role: roleUser,
 			Text: SanitizeMultiline(text),
 		})
 	}
@@ -1318,6 +1350,9 @@ func (v *ThreadsView) Cancel() error {
 	if threadID == "" || v.bridge == nil {
 		return nil
 	}
+	v.mu.Lock()
+	v.autoForkDepth = 0
+	v.mu.Unlock()
 	if err := callJSON(v.bridge, "thread.cancel", map[string]string{paramThreadID: threadID}, nil); err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
@@ -1330,7 +1365,7 @@ func (v *ThreadsView) Cancel() error {
 // HandleDelta appends a live text delta if it belongs to the currently opened thread.
 func (v *ThreadsView) HandleDelta(raw json.RawMessage) {
 	var p threadDeltaPayload
-	if err := json.Unmarshal(raw, &p); err != nil || p.Kind != "text" || p.Text == "" {
+	if err := json.Unmarshal(raw, &p); err != nil || p.Kind != paramText || p.Text == "" {
 		return
 	}
 	v.mu.Lock()
@@ -1390,6 +1425,32 @@ func (v *ThreadsView) HandleToolCall(raw json.RawMessage) {
 	v.renderDetail()
 }
 
+// SetAutoForkOnBudget enables or disables automatic compact-and-fork continuation when a
+// thread hits its token budget (`stop_reason == "budget"`).
+func (v *ThreadsView) SetAutoForkOnBudget(enabled bool) {
+	v.mu.Lock()
+	v.autoForkOnBudget = enabled
+	hasActive := v.activeThreadID != ""
+	v.mu.Unlock()
+	if hasActive {
+		runOnUI(v.renderDetail)
+	}
+}
+
+// AutoForkOnBudget reports whether automatic compact-and-fork on budget is enabled.
+func (v *ThreadsView) AutoForkOnBudget() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.autoForkOnBudget
+}
+
+// IsAutoForking reports whether an auto-fork or compact-and-fork flow is currently in flight.
+func (v *ThreadsView) IsAutoForking() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.autoForking
+}
+
 // HandleTurnFinished updates thread state when a turn completes in the currently open thread.
 func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	var p threadTurnFinishedPayload
@@ -1402,15 +1463,33 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		return
 	}
 	v.activeDetail.State = stateIdle
+	if p.StopReason == "end_turn" {
+		v.autoForkDepth = 0
+	}
 	if p.StopReason != "" && p.StopReason != "end_turn" {
 		v.messages = append(v.messages, ThreadMessage{
 			Role: roleStatus,
 			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
 		})
 	}
+	shouldAutoFork := p.StopReason == "budget" &&
+		v.activeDetail.Agent == "" &&
+		v.autoForkOnBudget &&
+		!v.autoForking &&
+		!v.compacting &&
+		v.autoForkDepth < maxAutoForkDepth
+	nextDepth := v.autoForkDepth + 1
+	if shouldAutoFork {
+		v.autoForking = true
+	}
 	v.mu.Unlock()
 	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
+	if shouldAutoFork {
+		go func() {
+			_, _ = v.runCompactAndFork(p.ThreadID, true, nextDepth)
+		}()
+	}
 }
 
 // defaultBudgetExtensionStep is the token increment offered by the inline "+400k tokens" button.
@@ -1469,6 +1548,186 @@ func (v *ThreadsView) ForkActiveThread() error {
 		return v.OpenThread(forkedID)
 	}
 	return nil
+}
+
+// CompactAndForkActiveThread compacts the active thread into a fresh summary checkpoint (when
+// idle) and forks it into a child thread with a fresh token budget (`thread.compact` +
+// `thread.fork`). Safe to call from a background goroutine.
+func (v *ThreadsView) CompactAndForkActiveThread(autoContinue bool) (string, error) {
+	v.mu.Lock()
+	tid := v.activeThreadID
+	if tid == "" || v.bridge == nil || v.autoForking || v.compacting {
+		v.mu.Unlock()
+		return "", nil
+	}
+	v.autoForking = true
+	nextDepth := 0
+	if autoContinue {
+		nextDepth = v.autoForkDepth + 1
+	}
+	v.mu.Unlock()
+	return v.runCompactAndFork(tid, autoContinue, nextDepth)
+}
+
+func (v *ThreadsView) forkActiveThreadAsync() {
+	tid := v.ActiveThreadID()
+	if tid == "" || v.bridge == nil {
+		return
+	}
+	forkedID, err := v.bridge.ForkThread(tid)
+	if err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return
+	}
+	if forkedID != "" {
+		_ = v.openThread(forkedID, true)
+	}
+}
+
+func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, nextDepth int) (string, error) {
+	progressText := "⏳ Summarizing context & forking thread…"
+	statusText := "Summarizing context & forking thread…"
+	if autoContinue {
+		progressText = fmt.Sprintf("⏳ Budget reached — summarizing context & auto-forking (%d/%d)…", nextDepth, maxAutoForkDepth)
+		statusText = fmt.Sprintf("Budget reached — summarizing & auto-forking (%d/%d)…", nextDepth, maxAutoForkDepth)
+	}
+	v.mu.Lock()
+	if v.activeThreadID == parentID {
+		v.chatFollowBottom = true
+		v.messages = append(v.messages, ThreadMessage{
+			ID:   "status:autofork",
+			Role: roleStatus,
+			Text: progressText,
+		})
+	}
+	v.mu.Unlock()
+	if v.status != nil {
+		v.status.SetStatus(statusText)
+	}
+	runOnUI(v.renderDetail)
+
+	defer func() {
+		v.mu.Lock()
+		v.autoForking = false
+		v.mu.Unlock()
+		runOnUI(v.renderDetail)
+	}()
+
+	res, err := v.bridge.CompactThread(parentID, "")
+	if err != nil {
+		// On manual fork, allow falling back to direct fork if the turn became active;
+		// on auto-fork, stop cleanly on compaction error so we don't spin against a broken model.
+		if autoContinue || (!strings.Contains(err.Error(), "CONFLICT") && !strings.Contains(err.Error(), "turn is currently active")) {
+			v.mu.Lock()
+			if v.activeThreadID == parentID {
+				v.removeMessageByIDLocked("status:autofork")
+				v.messages = append(v.messages, ThreadMessage{
+					Role: roleStatus,
+					Text: "⚠ Auto-fork paused: compaction failed (" + SanitizeLine(err.Error(), 120) + "). Use +400k tokens or Fork thread.",
+				})
+			}
+			v.mu.Unlock()
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return "", err
+		}
+	} else if res.Compacted {
+		v.mu.Lock()
+		if v.activeThreadID == parentID {
+			v.removeMessageByIDLocked("status:autofork")
+			v.appendCompactionNoteLocked(fmt.Sprintf("✦ Context compacted: %s → %s tokens", formatTokenCount(res.BeforeTokens), formatTokenCount(res.AfterTokens)))
+			v.messages = append(v.messages, ThreadMessage{
+				ID:   "status:autofork",
+				Role: roleStatus,
+				Text: "⏳ Creating forked thread with compacted context…",
+			})
+		}
+		v.mu.Unlock()
+		runOnUI(v.renderDetail)
+	}
+
+	if v.ActiveThreadID() != parentID {
+		return "", nil
+	}
+	forkedID, err := v.bridge.ForkThread(parentID)
+	if err != nil {
+		v.mu.Lock()
+		if v.activeThreadID == parentID {
+			v.removeMessageByIDLocked("status:autofork")
+		}
+		v.mu.Unlock()
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return "", err
+	}
+	if forkedID == "" || v.ActiveThreadID() != parentID {
+		return forkedID, nil
+	}
+
+	if err := v.openThread(forkedID, true); err != nil {
+		return forkedID, err
+	}
+
+	note := "✦ Forked with compacted context (fresh budget)"
+	if autoContinue {
+		note = fmt.Sprintf("✦ Auto-forked with compacted context (fresh budget · continuation %d/%d)", nextDepth, maxAutoForkDepth)
+	}
+	v.mu.Lock()
+	if autoContinue {
+		v.autoForkDepth = nextDepth
+	} else {
+		v.autoForkDepth = 0
+	}
+	if v.activeThreadID == forkedID {
+		v.appendCompactionNoteLocked(note)
+	}
+	v.mu.Unlock()
+
+	if !autoContinue {
+		if v.status != nil {
+			v.status.SetStatus("Forked with compacted context (fresh budget)")
+		}
+		return forkedID, nil
+	}
+
+	// Automatically continue the task from the persisted checkpoint summary in the child thread.
+	sendParams := map[string]any{
+		paramThreadID:   forkedID,
+		paramText:       autoForkContinuationMsg,
+		"client_msg_id": newClientMsgID(),
+	}
+	if err := callJSON(v.bridge, "thread.send", sendParams, nil); err != nil {
+		v.mu.Lock()
+		if v.activeThreadID == forkedID {
+			v.messages = append(v.messages, ThreadMessage{
+				Role: roleStatus,
+				Text: "⚠ Auto-fork continuation could not start: " + SanitizeLine(err.Error(), 120),
+			})
+		}
+		v.mu.Unlock()
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return forkedID, err
+	}
+	v.mu.Lock()
+	if v.activeThreadID == forkedID {
+		v.activeDetail.State = stateRunning
+		v.chatFollowBottom = true
+		v.messages = append(v.messages, ThreadMessage{
+			Role: roleUser,
+			Text: autoForkContinuationMsg,
+		})
+	}
+	v.mu.Unlock()
+	if v.status != nil {
+		v.status.SetStatus(fmt.Sprintf("Auto-forked (%d/%d) — continuing with fresh budget", nextDepth, maxAutoForkDepth))
+	}
+	return forkedID, nil
 }
 
 // CompactActiveThread invokes `thread.compact` (API §5.58) on the currently open thread,
@@ -1833,7 +2092,7 @@ func (v *ThreadsView) loadApprovalsForThread(threadID string) {
 	onCount := v.onApprovalsCount
 	v.mu.Unlock()
 	if onCount != nil {
-		onCount(total)
+		runOnUI(func() { onCount(total) })
 	}
 }
 
@@ -2058,6 +2317,9 @@ func (v *ThreadsView) renderList() {
 }
 
 func (v *ThreadsView) renderDetail() {
+	v.renderMu.Lock()
+	defer v.renderMu.Unlock()
+
 	v.mu.RLock()
 	d := v.activeDetail
 	plan := append([]desktop.PlanStep(nil), v.activePlan...)
@@ -2074,6 +2336,9 @@ func (v *ThreadsView) renderDetail() {
 	}
 	warnDismissed := v.contextWarnDismissed[d.ID]
 	isCompacting := v.compacting
+	isAutoForking := v.autoForking
+	autoForkEnabled := v.autoForkOnBudget
+	autoForkDepth := v.autoForkDepth
 	v.mu.RUnlock()
 
 	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
@@ -2212,6 +2477,15 @@ func (v *ThreadsView) renderDetail() {
 		}
 		return btn
 	}
+	makeAutoForkCheck := func() *widget.Check {
+		chk := widget.NewCheck("Auto-fork at 100%", func(checked bool) {
+			v.mu.Lock()
+			v.autoForkOnBudget = checked
+			v.mu.Unlock()
+		})
+		chk.Checked = autoForkEnabled
+		return chk
+	}
 	switch {
 	case d.BudgetTokens > 0 && d.TokensUsed >= d.BudgetTokens:
 		extendBtn := widget.NewButton("+400k tokens", func() {
@@ -2219,16 +2493,29 @@ func (v *ThreadsView) renderDetail() {
 		})
 		extendBtn.Importance = widget.HighImportance
 		compactBtn := makeCompactBtn(false)
-		forkBtn := widget.NewButton("Fork thread", func() {
-			_ = v.ForkActiveThread()
+		forkLabel := "Fork thread"
+		if isAutoForking {
+			forkLabel = "Auto-forking…"
+		}
+		forkBtn := widget.NewButton(forkLabel, func() {
+			go func() {
+				_, _ = v.CompactAndForkActiveThread(false)
+			}()
 		})
+		if isAutoForking {
+			forkBtn.Disable()
+			compactBtn.Disable()
+		}
+		hdr := fmt.Sprintf("⚠ Token budget reached (%s / %s tok)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+		if autoForkDepth >= maxAutoForkDepth {
+			hdr += fmt.Sprintf(" · auto-fork cap (%d/%d) reached", autoForkDepth, maxAutoForkDepth)
+		}
+		hdrLbl := widget.NewLabelWithStyle(hdr, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		hdrLbl.Wrapping = fyne.TextWrapWord
 		budgetCard := container.NewVBox(
 			widget.NewSeparator(),
-			widget.NewLabelWithStyle(
-				fmt.Sprintf("⚠ Token budget reached (%s / %s tok)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens)),
-				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
-			),
-			container.NewHBox(extendBtn, compactBtn, forkBtn),
+			hdrLbl,
+			container.NewHBox(extendBtn, compactBtn, forkBtn, makeAutoForkCheck()),
 		)
 		approvalObjs = append(approvalObjs, budgetCard)
 	case d.BudgetTokens > 0 && d.TokensUsed*100 >= d.BudgetTokens*proactiveContextWarnPct && !warnDismissed:
@@ -2242,10 +2529,19 @@ func (v *ThreadsView) renderDetail() {
 			compactBtn = makeCompactBtn(!turnRunning)
 		}
 		forkBtn := widget.NewButton("Fork thread", func() {
-			_ = v.ForkActiveThread()
+			if turnRunning {
+				go v.forkActiveThreadAsync()
+			} else {
+				go func() {
+					_, _ = v.CompactAndForkActiveThread(false)
+				}()
+			}
 		})
 		if turnRunning {
 			forkBtn.Importance = widget.HighImportance
+		}
+		if isAutoForking {
+			forkBtn.Disable()
 		}
 		tidForDismiss := d.ID
 		dismissBtn := widget.NewButton("×", func() {
@@ -2260,14 +2556,18 @@ func (v *ThreadsView) renderDetail() {
 		dismissBtn.Importance = widget.LowImportance
 		warnText := fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — compact future context or fork for fresh budget", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
 		if turnRunning {
-			warnText = fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — auto-compacting at 70%% · fork now for fresh budget", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+			if autoForkEnabled {
+				warnText = fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — auto-forking with summary at 100%% · or fork now", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+			} else {
+				warnText = fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — auto-compacting at 70%% · fork now for fresh budget", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+			}
 		}
 		warnLbl := widget.NewLabelWithStyle(warnText, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		warnLbl.Wrapping = fyne.TextWrapWord
 		warnCard := container.NewVBox(
 			widget.NewSeparator(),
 			container.NewBorder(nil, nil, nil, dismissBtn, warnLbl),
-			container.NewHBox(compactBtn, forkBtn),
+			container.NewHBox(compactBtn, forkBtn, makeAutoForkCheck()),
 		)
 		approvalObjs = append(approvalObjs, warnCard)
 	}

@@ -419,7 +419,7 @@ func (v *ThreadsView) applyBoundPanes(threadID string, panes []desktop.BoundPane
 		v.renderList()
 	}
 	if cb != nil {
-		cb()
+		runOnUI(cb)
 	}
 }
 
@@ -443,7 +443,7 @@ func (v *ThreadsView) loadBoundPanesForThread(threadID string) {
 	cb := v.onBindingsChanged
 	v.mu.Unlock()
 	if cb != nil {
-		cb()
+		runOnUI(cb)
 	}
 }
 
