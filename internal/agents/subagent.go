@@ -3,6 +3,8 @@ package agents
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
@@ -150,6 +152,11 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 
+	childCwd, err := r.resolveSubagentCwd(ctx, parent, req.Cwd)
+	if err != nil {
+		return toolsports.SubagentResult{}, err
+	}
+
 	createParams := domain.CreateParams{
 		Title:          title,
 		Mode:           childMode,
@@ -159,7 +166,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		AgentProfile:   childProfileName,
 		Isolation:      childIsolation,
 		Worktree:       childIsolation == string(agentdefsdomain.IsolationWorktree),
-		Cwd:            parent.Cwd,
+		Cwd:            childCwd,
 		Workspace:      parent.WorkspaceID,
 		ParentThreadID: parent.ID,
 		HarnessProfile: parent.HarnessProfile,
@@ -452,4 +459,61 @@ func (r *Runtime) activeTurnUsage(threadID string) domain.Usage {
 		OutTokens:    tr.liveUsage.OutTokens + tr.subUsage.OutTokens,
 		CostMicroUSD: tr.liveUsage.CostMicroUSD + tr.subUsage.CostMicroUSD,
 	}
+}
+
+// resolveSubagentCwd validates an optional subagent working directory override, confining it to
+// either the parent thread's CWD or one of the workspace's attached folder roots (REQ-HRN-007).
+func (r *Runtime) resolveSubagentCwd(ctx context.Context, parent domain.Thread, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return parent.Cwd, nil
+	}
+	cand := raw
+	if !filepath.IsAbs(cand) {
+		cand = filepath.Join(parent.Cwd, cand)
+	}
+	cand = filepath.Clean(cand)
+	info, err := os.Stat(cand)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: subagent cwd %q is not an existing directory", domain.ErrValidation, raw)
+	}
+	candReal := evalSymlinksOrClean(cand)
+
+	allowedRoots := []string{evalSymlinksOrClean(parent.Cwd)}
+	if parent.WorkspaceID != "" && r.cfg.WorkspaceContext != nil {
+		if items, err := r.cfg.WorkspaceContext.ListWorkspaceContext(ctx, parent.WorkspaceID); err == nil {
+			for _, it := range items {
+				if it.Kind == "folder" && strings.TrimSpace(it.Path) != "" {
+					allowedRoots = append(allowedRoots, evalSymlinksOrClean(it.Path))
+				}
+			}
+		}
+	}
+	for _, root := range allowedRoots {
+		if root == "" {
+			continue
+		}
+		if pathWithinRoot(candReal, root) {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("%w: subagent cwd %q is outside parent directory and attached workspace roots", domain.ErrValidation, raw)
+}
+
+func evalSymlinksOrClean(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(p)
+}
+
+func pathWithinRoot(target, root string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

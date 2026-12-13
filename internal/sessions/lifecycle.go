@@ -208,7 +208,21 @@ var umbralOwned = map[string]bool{
 func (s *Service) umbralEnv(id string, pane domain.PaneLocation, agent bool) []string {
 	env := []string{"UMBRAL_SESSION=1", "UMBRAL_ENV=1", "UMBRAL_SESSION_ID=" + id}
 	if agent {
-		env = append(env, "UMBRAL_AGENT_SESSION=1")
+		// Disable interactive pagers and credential prompts in agent-owned PTYs so commands
+		// such as `git branch -a`, `git log`, `git diff`, or `gh` never block waiting for `q`.
+		env = append(env,
+			"UMBRAL_AGENT_SESSION=1",
+			"PAGER=cat",
+			"GIT_PAGER=cat",
+			"GH_PAGER=cat",
+			"GH_PROMPT_DISABLED=1",
+			"MANPAGER=cat",
+			"SYSTEMD_PAGER=cat",
+			"AWS_PAGER=",
+			"GIT_TERMINAL_PROMPT=0",
+			"PIP_NO_INPUT=1",
+			"LESS=-FRX",
+		)
 	}
 	for _, v := range []struct{ name, value string }{
 		{"UMBRAL_SOCKET_PATH", s.cfg.SocketPath},

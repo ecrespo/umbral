@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
@@ -413,7 +415,7 @@ func (v *ThreadsView) openFilePicker(kind string) {
 		_ = v.AddPendingAttachment(kind, filePath)
 	}, win)
 	if kind == ctxKindImage {
-		d.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".webp", ".gif"}))
+		d.SetFilter(storage.NewExtensionFileFilter([]string{extPNG, extJPG, ".jpeg", extWebP, extGIF}))
 	}
 	d.Show()
 }
@@ -529,9 +531,9 @@ func (v *ThreadsView) renderContextChips() {
 		chips := make([]fyne.CanvasObject, 0, len(wsItems)+len(pending))
 		for _, it := range wsItems {
 			id := it.ID
-			label := SanitizeLine(it.Label, 28)
+			label := SanitizeLine(it.Label, 22)
 			if label == "" {
-				label = SanitizeLine(filepath.Base(it.Path), 28)
+				label = SanitizeLine(filepath.Base(it.Path), 22)
 			}
 			switch it.Kind {
 			case ctxKindFolder:
@@ -549,11 +551,10 @@ func (v *ThreadsView) renderContextChips() {
 				rmBtn.Importance = widget.LowImportance
 				chips = append(chips, container.NewHBox(toggleBtn, rmBtn))
 			case ctxKindImage:
-				rmBtn := widget.NewButton("🖼 "+label+" ×", func() {
+				imgPath := it.Path
+				chips = append(chips, newImageChipThumbnail(imgPath, label, func() {
 					_ = v.RemoveWorkspaceContext(id)
-				})
-				rmBtn.Importance = widget.LowImportance
-				chips = append(chips, rmBtn)
+				}))
 			default:
 				rmBtn := widget.NewButton("📄 "+label+" ×", func() {
 					_ = v.RemoveWorkspaceContext(id)
@@ -564,14 +565,17 @@ func (v *ThreadsView) renderContextChips() {
 		}
 		for idx, att := range pending {
 			i := idx
+			if att.Kind == ctxKindImage {
+				chips = append(chips, newImageChipThumbnail(att.Ref, SanitizeLine(att.Label, 22), func() {
+					v.RemovePendingAttachment(i)
+				}))
+				continue
+			}
 			icon := "📎 "
-			switch att.Kind {
-			case ctxKindImage:
-				icon = "🖼 "
-			case ctxKindDir:
+			if att.Kind == ctxKindDir {
 				icon = "📁 "
 			}
-			rmBtn := widget.NewButton(icon+SanitizeLine(att.Label, 28)+" ×", func() {
+			rmBtn := widget.NewButton(icon+SanitizeLine(att.Label, 22)+" ×", func() {
 				v.RemovePendingAttachment(i)
 			})
 			rmBtn.Importance = widget.LowImportance
@@ -591,4 +595,20 @@ func (v *ThreadsView) renderContextChips() {
 			v.detailView.Refresh()
 		}
 	})
+}
+
+func newImageChipThumbnail(path, fallbackLabel string, onRemove func()) fyne.CanvasObject {
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		img := canvas.NewImageFromFile(path)
+		img.FillMode = canvas.ImageFillContain
+		img.ScaleMode = canvas.ImageScaleSmooth
+		img.SetMinSize(fyne.NewSize(56, 40))
+
+		rmBtn := widget.NewButton("×", onRemove)
+		rmBtn.Importance = widget.LowImportance
+		return container.NewHBox(img, rmBtn)
+	}
+	rmBtn := widget.NewButton("🖼 "+fallbackLabel+" ×", onRemove)
+	rmBtn.Importance = widget.LowImportance
+	return rmBtn
 }
