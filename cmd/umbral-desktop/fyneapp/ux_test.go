@@ -296,13 +296,13 @@ func TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009(t *testing.T) {
 
 	// 1. Verify Antigravity-style `+ Add Context` menu labels in EN and ES.
 	enLabels := tv.AddContextMenuLabels()
-	if len(enLabels) != 5 || enLabels[0] != "Files" || !strings.Contains(enLabels[1], "Folder") || enLabels[2] != "Images" {
+	if len(enLabels) != 7 || enLabels[0] != "Files" || !strings.Contains(enLabels[1], "Folder") || enLabels[2] != "Images" || enLabels[3] != "Audio" || enLabels[4] != "Video" {
 		t.Fatalf("EN menu labels = %v", enLabels)
 	}
 	shell.Translator().SetLanguage("es")
 	tv.ApplyLabels(shell.Translator())
 	esLabels := tv.AddContextMenuLabels()
-	if len(esLabels) != 5 || esLabels[0] != "Archivos" || !strings.Contains(esLabels[1], "Carpeta") || esLabels[2] != "Imágenes" {
+	if len(esLabels) != 7 || esLabels[0] != "Archivos" || !strings.Contains(esLabels[1], "Carpeta") || esLabels[2] != "Imágenes" || esLabels[3] != "Audio" || esLabels[4] != "Vídeo" {
 		t.Fatalf("ES menu labels = %v", esLabels)
 	}
 

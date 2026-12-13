@@ -46,7 +46,7 @@
 - **Depends on:** T-RCM-02
 - **Done:** `TestDesktopVoiceRecorderAudioPlayerAndVideoPoster_REQ_DSK_023` passes under `-race` with zero leaked subprocesses.
 
-### [ ] T-RCM-06 · Desktop composer `🎙` voice recording, audio/video attach & inline chat media cards
+### [x] 2026-12-13 T-RCM-06 · Desktop composer `🎙` voice recording, audio/video attach & inline chat media cards
 - **What:** Wire **Attach Audio** / **Attach Video** (`+ Add Context`, Drag & Drop, clipboard file URI), composer **🎙 Record** (`● Recording 00:08`, **Stop**, **Cancel**), inline audio cards (`▶/⏹`, duration, progress, **Save as…**), and video poster cards (`160×96` poster, duration badge, **▶ Play**, **Save as…**) into `context_composer.go`, `threads.go`, `app.go` (close cleanup), and `i18n.go`.
 - **REQ:** REQ-DSK-023
 - **Files:** `cmd/umbral-desktop/fyneapp/{context_composer.go,threads.go,app.go,i18n.go,media_av_test.go}`

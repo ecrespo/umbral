@@ -22,7 +22,8 @@ func ShellEscapePath(raw string) string {
 	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
 }
 
-// ClassifyDroppedPath determines whether localPath is a folder, image, or regular file (REQ-DSK-016).
+// ClassifyDroppedPath determines whether localPath is a folder, image, audio, video, or
+// regular file (REQ-DSK-016, REQ-DSK-023).
 func ClassifyDroppedPath(localPath string) string {
 	if info, err := os.Stat(localPath); err == nil && info.IsDir() {
 		return ctxKindFolder
@@ -30,6 +31,10 @@ func ClassifyDroppedPath(localPath string) string {
 	switch strings.ToLower(filepath.Ext(localPath)) {
 	case extPNG, extJPG, ".jpeg", extGIF, extWebP, ".bmp", ".svg":
 		return ctxKindImage
+	case extWAV, ".mp3", ".ogg", ".flac", ".m4a", ".aac", ".opus":
+		return ctxKindAudio
+	case ".mp4", extWebM, ".mov", ".mkv":
+		return ctxKindVideo
 	default:
 		return ctxKindFile
 	}

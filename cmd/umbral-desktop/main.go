@@ -85,6 +85,7 @@ func run(ver string) error {
 		defer func() {
 			stopObs()
 			if tv := shell.ThreadsView(); tv != nil {
+				tv.StopMedia()
 				tv.FlushDrafts()
 			}
 			dispatcher.Close()

@@ -2,11 +2,17 @@ package fyneapp_test
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
 )
@@ -196,5 +202,142 @@ func TestDesktopVoiceRecorderAudioPlayerAndVideoPoster_REQ_DSK_023(t *testing.T)
 	}
 	if poster1 != poster2 || extractCalls != 1 {
 		t.Fatalf("expected cached video poster reuse: p1=%q p2=%q calls=%d", poster1, poster2, extractCalls)
+	}
+}
+
+func TestDesktopChatVoiceNoteAudioPlaybackAndVideoPosterCard_REQ_DSK_023(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	win := test.NewWindow(nil)
+	defer win.Close()
+
+	dir := t.TempDir()
+	wavPath := writeTestWAVWithDuration(t, dir, "note.wav", 4)
+	mp4Path := filepath.Join(dir, "walkthrough.mp4")
+	if err := os.WriteFile(mp4Path, []byte("\x00\x00\x00\x14ftypisom\x00\x00\x02\x00demo"), 0o600); err != nil {
+		t.Fatalf("write mp4: %v", err)
+	}
+
+	var sentAttachments []map[string]any
+	fb := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.Marshal(map[string]any{
+					"id":    "thr_av1",
+					"title": "Audio & Video thread",
+					"state": "idle",
+					"messages": []map[string]any{
+						{
+							"role": "user",
+							"content": "Listen and watch\n\n" +
+								`<attachment kind="audio" ref="` + wavPath + `" bytes="3244" mime_type="audio/wav">` + "\n[audio attached]\n</attachment>",
+							"attachments": []map[string]any{
+								{"kind": "audio", "ref": wavPath, "bytes": 3244},
+								{"kind": "video", "ref": mp4Path, "bytes": 24},
+							},
+						},
+					},
+				})
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+			"thread.send": func(raw json.RawMessage) (json.RawMessage, error) {
+				var req struct {
+					Attachments []map[string]any `json:"attachments"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				sentAttachments = req.Attachments
+				return json.RawMessage(`{"turn_id":"trn_av"}`), nil
+			},
+		},
+	}
+
+	recDir := filepath.Join(dir, "rec")
+	rec := fyneapp.NewVoiceRecorderWithRunner(recDir, func(outPath string) (fyneapp.MediaCommandSpec, error) {
+		return fyneapp.MediaCommandSpec{Name: "fake-rec", Args: []string{outPath}}, nil
+	}, func(spec fyneapp.MediaCommandSpec) (fyneapp.MediaProcess, error) {
+		out := spec.Args[0]
+		return newFakeMediaProc(func() {
+			data, _ := os.ReadFile(wavPath)
+			_ = os.WriteFile(out, data, 0o600)
+		}), nil
+	})
+	var playCount int
+	player := fyneapp.NewAudioPlayerWithRunner(func(p string) (fyneapp.MediaCommandSpec, error) {
+		return fyneapp.MediaCommandSpec{Name: "fake-play", Args: []string{p}}, nil
+	}, func(fyneapp.MediaCommandSpec) (fyneapp.MediaProcess, error) {
+		playCount++
+		return newFakeMediaProc(nil), nil
+	})
+
+	tv := fyneapp.NewThreadsView(fb, fyneapp.NewStatusBar("0.1.0-test"))
+	tv.SetWindow(win)
+	tv.SetMediaControllers(rec, player)
+	defer tv.StopMedia()
+
+	if err := tv.OpenThread("thr_av1"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// Verify inline audio Play button and video Play + Save as… buttons are rendered in chat history.
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var playBtns []*widget.Button
+	var saveBtns int
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok {
+			if strings.Contains(btn.Text, "Play") {
+				playBtns = append(playBtns, btn)
+			}
+			if strings.Contains(btn.Text, "Save as") {
+				saveBtns++
+			}
+		}
+	}
+	if len(playBtns) < 2 {
+		t.Fatalf("expected >=2 Play buttons (audio + video), got %d", len(playBtns))
+	}
+	if saveBtns < 2 {
+		t.Fatalf("expected >=2 Save as buttons (audio + video), got %d", saveBtns)
+	}
+
+	// Tapping the inline audio Play button starts AudioPlayer.
+	test.Tap(playBtns[0])
+	if playCount != 1 || !player.IsPlaying(wavPath) {
+		t.Fatalf("expected audio playback started: playCount=%d playing=%q", playCount, player.PlayingPath())
+	}
+	tv.StopMedia()
+	if player.PlayingPath() != "" {
+		t.Fatalf("StopMedia did not stop AudioPlayer: %q", player.PlayingPath())
+	}
+
+	// Voice recording toggle: Start -> Stop attaches WAV to pendingAttachments -> SendPrompt sends audio-only turn!
+	if err := tv.ToggleVoiceRecording(); err != nil {
+		t.Fatalf("ToggleVoiceRecording(start): %v", err)
+	}
+	if !rec.IsRecording() {
+		t.Fatal("expected voice recorder active")
+	}
+	if err := tv.ToggleVoiceRecording(); err != nil {
+		t.Fatalf("ToggleVoiceRecording(stop): %v", err)
+	}
+	pending := tv.PendingAttachments()
+	if len(pending) != 1 || pending[0].Kind != "audio" {
+		t.Fatalf("pending after voice stop = %+v, want 1 audio attachment", pending)
+	}
+	if err := tv.SendPrompt(""); err != nil {
+		t.Fatalf("SendPrompt(voice-only): %v", err)
+	}
+	if len(sentAttachments) != 1 || sentAttachments[0]["kind"] != "audio" {
+		t.Fatalf("sentAttachments = %+v, want audio attachment", sentAttachments)
+	}
+
+	// Drag-and-drop / classifier recognizes audio and video extensions.
+	if got := fyneapp.ClassifyDroppedPath(wavPath); got != "audio" {
+		t.Fatalf("ClassifyDroppedPath(wav) = %q, want audio", got)
+	}
+	if got := fyneapp.ClassifyDroppedPath(mp4Path); got != "video" {
+		t.Fatalf("ClassifyDroppedPath(mp4) = %q, want video", got)
 	}
 }

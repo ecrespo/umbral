@@ -242,7 +242,7 @@ func DetectAudioPlayerCommand(path string) (MediaCommandSpec, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch runtime.GOOS {
 	case osLinux:
-		if ext == ".wav" {
+		if ext == extWAV {
 			if p, err := exec.LookPath("pw-play"); err == nil {
 				return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 			}
@@ -275,7 +275,7 @@ func DetectAudioPlayerCommand(path string) (MediaCommandSpec, error) {
 		if p, err := exec.LookPath("ffplay"); err == nil {
 			return ffplayAudioSpec(p, path), nil
 		}
-		if ext == ".wav" {
+		if ext == extWAV {
 			if p, err := exec.LookPath("powershell"); err == nil {
 				escaped := strings.ReplaceAll(path, "'", "''")
 				return MediaCommandSpec{Name: p, Args: []string{"-NoProfile", "-Command", fmt.Sprintf("(New-Object Media.SoundPlayer '%s').PlaySync()", escaped)}}, nil
