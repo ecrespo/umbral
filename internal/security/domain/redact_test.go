@@ -153,6 +153,13 @@ func TestTheEntropyDetectorsThresholds(t *testing.T) {
 	if e := shannon(""); e != 0 {
 		t.Errorf("shannon of nothing = %v", e)
 	}
+
+	// Book / document filenames with underscore/hyphen-separated words (e.g. DuckDB_In_Action_MEAP_v03_...)
+	// must NOT be falsely redacted as high-entropy secrets.
+	bookPath := "Data_Engineering/DuckDB_In_Action_MEAP_v03_MotherDuck_Chptrs_1to8_MotherDuck.pdf"
+	if got := Redact(bookPath); got.Text != bookPath || len(got.Counts) != 0 {
+		t.Errorf("book filename falsely redacted: got=%q counts=%v", got.Text, got.Counts)
+	}
 }
 
 // TestRedactionIsIdempotent: redacting redacted text changes nothing, so a message that

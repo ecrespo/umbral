@@ -148,7 +148,7 @@ func (b *Bridge) ForkThread(threadID string) (string, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := b.current().Call(ctx, "thread.fork", map[string]any{
+	if err := b.callDedicated(ctx, "thread.fork", map[string]any{
 		paramThreadID: threadID,
 	}, &out); err != nil {
 		return "", err
@@ -174,7 +174,7 @@ func (b *Bridge) CompactThread(threadID, focus string) (CompactResultView, error
 		params["focus"] = f
 	}
 	var out CompactResultView
-	if err := b.current().Call(ctx, "thread.compact", params, &out); err != nil {
+	if err := b.callDedicated(ctx, "thread.compact", params, &out); err != nil {
 		return CompactResultView{}, err
 	}
 	out.SummaryPreview = printable(out.SummaryPreview)

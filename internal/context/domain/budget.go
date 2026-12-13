@@ -281,7 +281,7 @@ func CompactCacheSafe(ctx context.Context, req llm.Request, summary string, b Bu
 	before := EstimateRequest(baseReq)
 	if before <= b.Available() {
 		if b.ProactivePruneThreshold > 0 && before > b.ProactivePruneThreshold {
-			prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 2048, 6)
+			prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 1536, 4)
 			if prunedCount > 0 {
 				candidate := req
 				candidate.Messages = prunedMsgs
@@ -299,8 +299,8 @@ func CompactCacheSafe(ctx context.Context, req llm.Request, summary string, b Bu
 		return baseReq, nil, nil
 	}
 
-	// Step 1: Micro-prune stale large tool outputs (>2 KiB outside the last 6 messages).
-	prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 2048, 6)
+	// Step 1: Micro-prune stale large tool outputs (>1.5 KiB outside the last 4 messages).
+	prunedMsgs, prunedCount := MicroPruneToolOutputs(req.Messages, 1536, 4)
 	if prunedCount > 0 {
 		candidate := req
 		candidate.Messages = prunedMsgs

@@ -106,17 +106,29 @@ func (r *Runtime) Respond(ctx context.Context, resp domain.Response) (domain.App
 		return domain.Approval{}, err
 	}
 	scope := resp.Scope
-	if scope != domain.ScopeOnce && !rememberable(a) {
+	pattern := strings.TrimSpace(resp.Pattern)
+	if pattern != "" {
+		if a.Risk != string(secdomain.RiskExec) ||
+			a.Reason == secdomain.ReasonDestructive ||
+			strings.HasPrefix(a.Reason, "[SSH:") ||
+			!secdomain.ValidateExecApprovalPrefix(pattern, a.Summary) {
+			return domain.Approval{}, fmt.Errorf("%w: pattern %q is not a safe command prefix for this approval", domain.ErrValidation, pattern)
+		}
+	} else if scope != domain.ScopeOnce && !rememberable(a) {
 		scope = domain.ScopeOnce
 	}
 	state, verdict := domain.ApprovalDenied, secdomain.VerdictDeny
 	if resp.Approve {
 		state, verdict = domain.ApprovalApproved, secdomain.VerdictAllow
 	}
+	rulePattern := a.Summary
+	if pattern != "" {
+		rulePattern = pattern
+	}
 	var rule *secdomain.Rule
 	switch scope {
 	case domain.ScopeThread:
-		rule = &secdomain.Rule{ThreadID: a.ThreadID, Tool: a.Tool, Pattern: a.Summary, Decision: verdict, Source: secdomain.RuleSourceUser}
+		rule = &secdomain.Rule{ThreadID: a.ThreadID, Tool: a.Tool, Pattern: rulePattern, Decision: verdict, Source: secdomain.RuleSourceUser}
 	case domain.ScopeAlways:
 		rule = &secdomain.Rule{Tool: a.Tool, Pattern: a.Summary, Decision: verdict, Source: secdomain.RuleSourceUser}
 	case domain.ScopeOnce:

@@ -58,7 +58,7 @@ func (runCommand) Spec() domain.Spec {
 			"Set sandbox=\"on\" to require kernel confinement on demand.",
 		Risk: secdomain.RiskExec,
 		InputSchema: object([]string{fCommand}, map[string]any{
-			fCommand: nonEmpty("The command line."),
+			fCommand: nonEmpty("Single-line shell command with NO newline characters (join steps with && or ;). For multi-line Python or shell scripts, write a file with write_file first and execute it (e.g. python3 script.py)."),
 			"cwd":    str("Optional working directory to execute the command in (e.g., an attached workspace repository folder)."),
 			"timeout_seconds": map[string]any{
 				kType: tInteger, kMinimum: 1, kMaximum: runMaxTimeout,

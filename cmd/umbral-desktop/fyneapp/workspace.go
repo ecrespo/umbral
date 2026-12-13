@@ -155,6 +155,14 @@ type WorkspaceView struct {
 	sshHostProvider    func() string
 	paneLinkProvider   func(paneID string) (active, linked bool, toggle func())
 	extraFrameHandler  func(sessionID string, frame deskports.Frame) bool
+	agentViewThreadID  string
+	agentViewTitle     string
+	agentViewSessionID string
+	agentViewTakenOver bool
+	agentViewActive    bool
+	agentViewTerm      *Terminal
+	onAgentTakeOver    func(threadID string) error
+	onAgentHandBack    func(threadID string) error
 	trackedSplits      []trackedSplit
 	paneFocusBars      map[string]*canvas.Rectangle
 	resizeDebounce     time.Duration
@@ -285,6 +293,167 @@ func (v *WorkspaceView) SetExtraFrameHandler(fn func(sessionID string, frame des
 	v.mu.Lock()
 	v.extraFrameHandler = fn
 	v.mu.Unlock()
+}
+
+// SetAgentControlHandlers registers callbacks for Take Over and Hand Back buttons on the main-area
+// Agent Terminal tab (REQ-FTU-002, DD-042).
+func (v *WorkspaceView) SetAgentControlHandlers(takeOver, handBack func(threadID string) error) {
+	v.mu.Lock()
+	v.onAgentTakeOver = takeOver
+	v.onAgentHandBack = handBack
+	v.mu.Unlock()
+}
+
+// AgentTerminalState reports the current main-area Agent Terminal tab state.
+func (v *WorkspaceView) AgentTerminalState() (active bool, threadID, title, sessionID string, takenOver bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.agentViewActive, v.agentViewThreadID, v.agentViewTitle, v.agentViewSessionID, v.agentViewTakenOver
+}
+
+// SetAgentTerminal attaches a thread's live Agent PTY to the main center terminal area as a dedicated
+// tab alongside normal user tabs (keeping the chat panel clean and preserving Art. 5 isolation).
+func (v *WorkspaceView) SetAgentTerminal(threadID, title, sessionID string, activate bool) {
+	if sessionID == "" {
+		return
+	}
+	v.mu.Lock()
+	prevSID := v.agentViewSessionID
+	needAttach := prevSID != sessionID || v.agentViewTerm == nil
+	v.agentViewThreadID = threadID
+	v.agentViewTitle = title
+	v.agentViewSessionID = sessionID
+	if prevSID != sessionID {
+		v.agentViewTakenOver = false
+	}
+	if activate {
+		v.agentViewActive = true
+	}
+	if needAttach {
+		sid := sessionID
+		v.agentViewTerm = NewTerminal(TerminalConfig{
+			SessionID: sid,
+			OnInput: func(s, data string) {
+				v.mu.RLock()
+				taken := v.agentViewTakenOver
+				v.mu.RUnlock()
+				if !taken || v.bridge == nil {
+					return
+				}
+				_ = v.bridge.Input(s, data)
+			},
+			OnResize: func(s string, cols, rows int) {
+				if v.bridge != nil {
+					_ = v.bridge.Resize(s, cols, rows)
+				}
+			},
+		})
+	}
+	showNow := v.agentViewActive
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+
+	if prevSID != "" && prevSID != sessionID && v.bridge != nil {
+		_ = v.bridge.Detach(prevSID)
+	}
+	if needAttach && v.bridge != nil {
+		_ = v.bridge.Attach(sessionID, defaultAttachCols, defaultAttachRows)
+	}
+	if showNow {
+		v.rebuildPanes(false)
+	}
+	if tabsCB != nil {
+		tabsCB()
+	}
+}
+
+// FocusAgentTerminal switches the main center terminal area to the active thread's Agent Terminal.
+func (v *WorkspaceView) FocusAgentTerminal() {
+	v.mu.Lock()
+	if v.agentViewSessionID == "" {
+		v.mu.Unlock()
+		return
+	}
+	v.agentViewActive = true
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+
+	v.rebuildPanes(false)
+	if tabsCB != nil {
+		tabsCB()
+	}
+}
+
+// HideAgentTerminal returns the main center terminal area to the active user terminal tab while
+// keeping the Agent Terminal tab available in the horizontal tab bar.
+func (v *WorkspaceView) HideAgentTerminal() {
+	v.mu.Lock()
+	wasActive := v.agentViewActive
+	v.agentViewActive = false
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+
+	if wasActive {
+		v.rebuildPanes(false)
+	}
+	if tabsCB != nil {
+		tabsCB()
+	}
+}
+
+// ClearAgentTerminal detaches any attached Agent PTY and removes the Agent Terminal tab from the bar.
+func (v *WorkspaceView) ClearAgentTerminal() {
+	v.mu.Lock()
+	oldSID := v.agentViewSessionID
+	wasActive := v.agentViewActive
+	v.agentViewThreadID = ""
+	v.agentViewTitle = ""
+	v.agentViewSessionID = ""
+	v.agentViewTakenOver = false
+	v.agentViewActive = false
+	v.agentViewTerm = nil
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+
+	if oldSID != "" && v.bridge != nil {
+		_ = v.bridge.Detach(oldSID)
+	}
+	if wasActive {
+		v.rebuildPanes(false)
+	}
+	if tabsCB != nil {
+		tabsCB()
+	}
+}
+
+// SetAgentTakenOver updates whether the main-area Agent Terminal currently forwards user keystrokes.
+func (v *WorkspaceView) SetAgentTakenOver(taken bool) {
+	v.mu.Lock()
+	v.agentViewTakenOver = taken
+	active := v.agentViewActive
+	v.mu.Unlock()
+	if active {
+		v.rebuildPanes(false)
+	}
+}
+
+// UpdateAgentTerminalTitle updates the title displayed on the Agent Terminal tab and header.
+func (v *WorkspaceView) UpdateAgentTerminalTitle(threadID, title string) {
+	v.mu.Lock()
+	if v.agentViewThreadID != threadID {
+		v.mu.Unlock()
+		return
+	}
+	v.agentViewTitle = title
+	active := v.agentViewActive
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+	if active {
+		v.rebuildPanes(false)
+	}
+	if tabsCB != nil {
+		tabsCB()
+	}
 }
 
 // RefreshPaneHeaders re-renders the active tab's pane layout (e.g. when thread pane link state changes).
@@ -539,6 +708,7 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 func (v *WorkspaceView) FocusTab(tabID string) {
 	v.mu.Lock()
 	prevWS := v.focusedWorkspaceID
+	v.agentViewActive = false
 	v.focusedTabID = tabID
 	for _, t := range v.snap.Tabs {
 		if t.ID == tabID {
@@ -855,8 +1025,14 @@ func (v *WorkspaceView) handleFrameEvent(data any) {
 		return
 	}
 	v.mu.RLock()
+	agentSID := v.agentViewSessionID
+	agentTerm := v.agentViewTerm
 	extra := v.extraFrameHandler
 	v.mu.RUnlock()
+	if agentSID != "" && agentSID == sid && agentTerm != nil {
+		agentTerm.SetFrame(frame)
+		return
+	}
 	if extra != nil {
 		extra(sid, frame)
 	}
@@ -1207,7 +1383,58 @@ func (v *WorkspaceView) rebuildPanes(forceReattach bool) {
 	snap := v.snap
 	focusedTab := v.focusedTabID
 	focusedPane := v.focusedPaneID
+	agentActive := v.agentViewActive
+	agentTID := v.agentViewThreadID
+	agentTitle := v.agentViewTitle
+	agentSID := v.agentViewSessionID
+	agentTaken := v.agentViewTakenOver
+	agentTerm := v.agentViewTerm
+	takeOverCB := v.onAgentTakeOver
+	handBackCB := v.onAgentHandBack
 	v.mu.RUnlock()
+
+	if agentActive && agentSID != "" && agentTerm != nil {
+		if forceReattach && v.bridge != nil {
+			_ = v.bridge.Attach(agentSID, defaultAttachCols, defaultAttachRows)
+		}
+		label := "Agent Terminal"
+		if clean := SanitizeLine(agentTitle, 48); clean != "" {
+			label += " · " + clean
+		}
+		var ctrlBtn *widget.Button
+		if agentTaken {
+			label += " · Taken Over"
+			ctrlBtn = widget.NewButton(v.tr("threads.hand_back"), func() {
+				if handBackCB != nil {
+					_ = handBackCB(agentTID)
+				}
+			})
+		} else {
+			label += " · Read-Only"
+			ctrlBtn = widget.NewButton(v.tr("threads.take_over"), func() {
+				if takeOverCB != nil {
+					_ = takeOverCB(agentTID)
+				}
+			})
+		}
+		backBtn := widget.NewButton("×", func() {
+			v.HideAgentTerminal()
+		})
+		backBtn.Importance = widget.LowImportance
+		focusBar := canvas.NewRectangle(colorAccent)
+		focusBar.SetMinSize(fyne.NewSize(0, 3))
+		hdr := container.NewVBox(
+			focusBar,
+			container.NewBorder(nil, nil, nil, container.NewHBox(ctrlBtn, backBtn), widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})),
+		)
+		agentRoot := container.NewBorder(hdr, nil, nil, nil, agentTerm)
+		v.mu.Lock()
+		v.panesRoot = agentRoot
+		v.mu.Unlock()
+		v.panesHost.Objects = []fyne.CanvasObject{agentRoot}
+		v.panesHost.Refresh()
+		return
+	}
 
 	var activeLayout *LayoutInfo
 	for i := range snap.Layouts {
@@ -1342,22 +1569,6 @@ func (v *WorkspaceView) buildLayoutNode(
 		}
 		if extra := len(p.ListeningPorts) - shown; extra > 0 {
 			controls = append(controls, widget.NewLabel(fmt.Sprintf("+%d", extra)))
-		}
-	}
-	v.mu.RLock()
-	linkProv := v.paneLinkProvider
-	v.mu.RUnlock()
-	if linkProv != nil {
-		if active, linked, toggle := linkProv(paneID); active && toggle != nil {
-			linkLbl := "🔗"
-			if linked {
-				linkLbl = "🔗✓"
-			}
-			linkBtn := widget.NewButton(linkLbl, toggle)
-			if linked {
-				linkBtn.Importance = widget.HighImportance
-			}
-			controls = append(controls, linkBtn)
 		}
 	}
 	splitRight := widget.NewButton("⇥ "+v.tr("term.split_h"), func() { v.splitPane(paneID, dirRight) })

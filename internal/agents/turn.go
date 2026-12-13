@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
@@ -79,15 +80,19 @@ type turnRun struct {
 
 	// system is the base prompt; summary is the one compaction left (delta
 	// `2026-09-context-budget`, decision 5); history is what the model reads after them.
-	system      string
-	summary     string
-	history     []llm.Message
-	turnImages  []llm.ImagePart
-	vision      bool
-	lastAnswer  string
-	htc         *harnessdomain.TurnContext
-	abortReason domain.StopReason
-	profile     *agentdefsdomain.Profile
+	system              string
+	summary             string
+	history             []llm.Message
+	lastEstimatedTokens int64
+	lastActualInTokens  int64
+	compactedAt70       bool
+	lastCompactStep     int
+	turnImages          []llm.ImagePart
+	vision              bool
+	lastAnswer          string
+	htc                 *harnessdomain.TurnContext
+	abortReason         domain.StopReason
+	profile             *agentdefsdomain.Profile
 }
 
 // runTurn is the turn's loop: a model call, then the tools it asked for, until the model
@@ -440,6 +445,7 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 
 	var lastErr error
 	var succeeded bool
+	stepEstimated := ctxdomain.EstimateRequest(req)
 	for idx, cand := range candidates {
 		if len(candidates) > 1 && idx < len(candidates)-1 && !cfg.Models.Available(ctx, cand.Class, cand.Model) {
 			lastErr = fmt.Errorf("%w: model %q unavailable", domain.ErrProviderUnavailable, cand.Model)
@@ -456,6 +462,7 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 			continue
 		}
 		var streamErr error
+		var stepInTokens int64
 		for ev, err := range stream {
 			if err != nil {
 				streamErr = err
@@ -478,6 +485,7 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 			case llm.EventToolCall:
 				asked = append(asked, ev.ToolCall)
 			case llm.EventUsage:
+				stepInTokens += ev.Usage.InputTokens
 				t.usage.InTokens += ev.Usage.InputTokens
 				t.usage.OutTokens += ev.Usage.OutputTokens
 				t.usage.CacheReadTokens += ev.Usage.CacheReadTokens
@@ -492,6 +500,17 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 		if streamErr == nil {
 			if t.model == "" && cand.Model != "" {
 				t.model = cand.Model
+			}
+			t.lastEstimatedTokens = stepEstimated
+			t.lastActualInTokens = stepInTokens
+			if t.usage.InTokens > 0 || t.usage.OutTokens > 0 {
+				live := t.thread
+				sub := t.r.subagentUsage(t.thread.ID)
+				live.State = domain.StateRunning
+				live.TokensUsed = t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
+				live.CostMicroUSD = t.thread.CostMicroUSD + t.usage.CostMicroUSD + sub.CostMicroUSD
+				live.UpdatedAt = t.r.now()
+				t.r.publish(ports.ThreadUpdated{Thread: live})
 			}
 			succeeded = true
 			break
@@ -547,7 +566,9 @@ func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
 const (
 	defaultMinSoftCompactionWindow int64 = 24_000
 	defaultMaxSoftCompactionWindow int64 = 64_000
-	defaultProactivePruneTokens    int64 = 16_000
+	minDynamicCompactionWindow     int64 = 12_000
+	defaultProactivePruneTokens    int64 = 12_000
+	minStepsBetweenSoftCompactions       = 4
 )
 
 // effectiveCompactionWindow bounds automatic compaction by both the model's native window and
@@ -569,15 +590,106 @@ func effectiveCompactionWindow(modelWindow, compactThreshold, threadBudget int64
 	return soft
 }
 
+// dynamicCompactionWindow adapts baseWindow mid-turn based on:
+//  1. Remaining thread budget pressure (when compactThreshold == 0), tightening down toward
+//     `max(12000, remaining/5)` so multi-step tool loops compact dynamically instead of
+//     re-sending a 35k-token history until cumulative spend hits BudgetTokens; and
+//  2. Provider-reported input token calibration, subtracting any excess when the real model
+//     reports more input tokens than our heuristic bytes/3 estimator.
+func dynamicCompactionWindow(baseWindow, compactThreshold, threadBudget, spentTokens, lastEstimated, lastActualIn int64) int64 {
+	win := baseWindow
+	if win <= 0 {
+		return win
+	}
+	if compactThreshold <= 0 && threadBudget > 0 && win > minDynamicCompactionWindow {
+		if remaining := threadBudget - spentTokens; remaining > 0 {
+			tight := max(minDynamicCompactionWindow, remaining/5)
+			if tight < win {
+				win = tight
+			}
+		}
+	}
+	if lastActualIn > lastEstimated && lastEstimated > 0 {
+		gap := lastActualIn - lastEstimated
+		floor := minDynamicCompactionWindow
+		if baseWindow < floor {
+			floor = max(baseWindow/2, 1)
+		}
+		calibrated := max(floor, win-gap)
+		if calibrated < win {
+			win = calibrated
+		}
+	}
+	return win
+}
+
+// minViableSoftWindow computes the smallest soft compaction window that still leaves enough
+// budget for the fixed prompt overhead (system + tools), the pinned latest user message, the
+// compaction summary share (20%), and the response reserve (25%, capped at 8192). Without this
+// floor, tightening a soft window to 12k on tool-heavy sessions leaves negative keepBudget and
+// skips compaction instead of summarizing.
+func minViableSoftWindow(req llm.Request) int64 {
+	fixed := ctxdomain.EstimateRequest(llm.Request{System: req.System, Tools: req.Tools, ResponseSchema: req.ResponseSchema})
+	var pin int64
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].Role == llm.RoleUser {
+			pin = ctxdomain.EstimateMessage(req.Messages[i])
+			break
+		}
+	}
+	// Need Available() * 4/5 >= fixed + pin + 10k headroom so after a compaction (~fixed+2k)
+	// the agent gets ~8k-10k tokens of working history before soft compaction can fire again
+	// (preventing back-to-back compaction thrashing).
+	minAvail := ((fixed + pin + 10_000) * 5) / 4
+	// Account for NewBudget reserve (25% of window up to 8192).
+	reserve := min(minAvail/3, int64(8192))
+	return minAvail + reserve
+}
+
 // compact fits the request to the thread's budget (REQ-CTX-004). A compaction's summary is
 // persisted as a system_note before context.compacted is published (DD-007).
 func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, error) {
 	cfg := t.r.cfg
-	win := effectiveCompactionWindow(
-		cfg.Models.Window(ctx, t.thread.ModelClass, t.thread.Model),
-		cfg.CompactThresholdTokens,
-		t.thread.BudgetTokens,
-	)
+	modelWin := cfg.Models.Window(ctx, t.thread.ModelClass, t.thread.Model)
+	baseWin := effectiveCompactionWindow(modelWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens)
+	sub := t.r.subagentUsage(t.thread.ID)
+	spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
+	cacheSafe := t.r.cfg.Harness != nil || t.r.cfg.HarnessProfile.Name != ""
+
+	// Proactive 70% budget checkpoint: once cumulative thread spend crosses 70% of BudgetTokens
+	// during a multi-step turn, pause right before the next model call to summarize post-checkpoint
+	// history into a persisted RoleSystemNote so the remaining 30% budget runs on a tiny context.
+	if cfg.CompactThresholdTokens <= 0 && t.thread.BudgetTokens > 0 && !t.compactedAt70 &&
+		spent*100 >= t.thread.BudgetTokens*proactiveBudgetCompactPct && len(t.history) >= minMessagesToCompact {
+		t.compactedAt70 = true
+		if out, ok := t.forceMidTurnCheckpoint(ctx, req, modelWin, cacheSafe); ok {
+			return out, nil
+		}
+	}
+
+	// Cooldown: after a soft LLM compaction, avoid thrashing back-to-back for the next few steps
+	// while the request still comfortably fits the model's native window (zero-cost micro-pruning
+	// of stale large tool outputs still runs).
+	if cfg.CompactThresholdTokens <= 0 && t.lastCompactStep > 0 && t.stepIdx-t.lastCompactStep < minStepsBetweenSoftCompactions &&
+		(modelWin <= 0 || ctxdomain.EstimateRequest(req) <= ctxdomain.NewBudget(modelWin, req.MaxOutputTokens).Available()) {
+		if prunedMsgs, prunedCount := ctxdomain.MicroPruneToolOutputs(req.Messages, 1536, 4); prunedCount > 0 {
+			req.Messages = prunedMsgs
+			t.history = prunedMsgs
+		}
+		if cacheSafe {
+			out, _, _ := ctxdomain.CompactCacheSafe(ctx, req, t.summary, ctxdomain.Budget{}, nil)
+			return out, nil
+		}
+		out, _, _ := ctxdomain.Compact(ctx, req, t.summary, ctxdomain.Budget{}, nil)
+		return out, nil
+	}
+
+	win := dynamicCompactionWindow(baseWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens, spent, t.lastEstimatedTokens, t.lastActualInTokens)
+	if cfg.CompactThresholdTokens <= 0 {
+		if floor := minViableSoftWindow(req); floor > win && (modelWin <= 0 || floor < modelWin) {
+			win = floor
+		}
+	}
 	budget := ctxdomain.NewBudget(win, req.MaxOutputTokens)
 	if avail := budget.Available(); avail > 0 {
 		budget.ProactivePruneThreshold = min(defaultProactivePruneTokens, avail/2)
@@ -599,7 +711,6 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	var out llm.Request
 	var compacted *ctxdomain.Compacted
 	var err error
-	cacheSafe := t.r.cfg.Harness != nil || t.r.cfg.HarnessProfile.Name != ""
 	if cacheSafe {
 		out, compacted, err = ctxdomain.CompactCacheSafe(compactCtx, req, t.summary, budget, t.summarize)
 	} else {
@@ -607,11 +718,27 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	}
 	if err != nil {
 		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
+		// When a dynamic soft-threshold compaction fails (e.g. tightened window or transient
+		// summarizer error) while the request still comfortably fits the model's native window,
+		// degrade gracefully instead of aborting the turn with context_overflow.
+		if ctx.Err() == nil && errors.Is(err, ctxdomain.ErrContextOverflow) && cfg.CompactThresholdTokens <= 0 &&
+			(modelWin <= 0 || (win < modelWin && ctxdomain.EstimateRequest(req) <= ctxdomain.NewBudget(modelWin, req.MaxOutputTokens).Available())) {
+			cfg.Logger.WarnContext(ctx, "soft compaction skipped; request still fits model window",
+				slog.String("thread", t.thread.ID), slog.Int64("soft_window", win), slog.Int64("model_window", modelWin), slog.Any("error", err))
+			if cacheSafe {
+				fallback, _, _ := ctxdomain.CompactCacheSafe(compactCtx, req, t.summary, ctxdomain.Budget{}, nil)
+				return fallback, nil
+			}
+			fallback, _, _ := ctxdomain.Compact(compactCtx, req, t.summary, ctxdomain.Budget{}, nil)
+			return fallback, nil
+		}
 		return out, err
 	}
 	if compacted == nil {
 		return out, nil
 	}
+	t.lastEstimatedTokens = 0
+	t.lastActualInTokens = 0
 	endCompact("ok", map[string]any{"before_tokens": compacted.BeforeTokens, "after_tokens": compacted.AfterTokens})
 	if compacted.Summary != "" && compacted.Summary != t.summary {
 		note := domain.Message{
@@ -622,6 +749,7 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 			return llm.Request{}, storageErr(err)
 		}
 		t.summary = compacted.Summary
+		t.lastCompactStep = t.stepIdx
 		t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: compacted.BeforeTokens, AfterTokens: compacted.AfterTokens})
 	}
 	if cacheSafe {
@@ -633,13 +761,113 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 }
 
 // The summarizing call (delta `2026-09-context-budget`, decision 6).
+// summaryMaxTokens gives thinking/reasoning models (e.g. Gemini 2.5/3.5 Flash) enough output
+// headroom for internal reasoning plus the concise prose summary instead of hitting MAX_TOKENS
+// with zero text output.
 const (
-	summaryClass     = "fast"
-	summaryMaxTokens = 1024
-	summaryPrompt    = "Summarize the conversation below for the assistant that will continue it. " +
-		"Keep the user's goals, decisions, file paths, commands and their outcomes, and what is still to do. " +
-		"Write plain prose, no preamble."
+	summaryClass              = "fast"
+	summaryMaxTokens          = 4096
+	fastSummaryTimeout        = 25 * time.Second
+	proactiveBudgetCompactPct = int64(70)
+	summaryPrompt             = "Produce a concise, structured continuation state for the assistant resuming this task in progress. " +
+		"Write plain text with no preamble using these exact sections:\n" +
+		"COMPLETED: steps, commands, and discoveries already finished (explicitly note what MUST NOT be re-run).\n" +
+		"KEY DATA: exact file paths, folder structure, counts, and facts required to finish.\n" +
+		"NEXT ACTION: the single immediate next action to execute right now (do NOT restart from step 1)."
 )
+
+// forceMidTurnCheckpoint pauses before the next model call at 70% budget spend to summarize
+// post-checkpoint history into a persisted RoleSystemNote and emit `context.compacted`.
+func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, modelWin int64, cacheSafe bool) (llm.Request, bool) {
+	cfg := t.r.cfg
+	beforeTokens := ctxdomain.EstimateRequest(llm.Request{Messages: req.Messages})
+	if t.summary != "" {
+		beforeTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + t.summary)
+	}
+	pruned, _ := ctxdomain.MicroPruneToolOutputs(req.Messages, 2048, 4)
+	win := cfg.Models.Window(ctx, summaryClass, "")
+	if win <= 0 {
+		win = modelWin
+	}
+	if win <= 0 {
+		win = defaultMaxSoftCompactionWindow
+	}
+	inputLimit := ctxdomain.NewBudget(win, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
+	if inputLimit < 1024 {
+		inputLimit = 1024
+	}
+	transcript := ctxdomain.SummaryInput(pruned, t.summary, inputLimit)
+
+	compactCtx, endCompact := t.startSpan(ctx, "compact", "context.compact.70pct", t.stepIdx, nil)
+	summary, err := t.summarize(compactCtx, transcript)
+	if err != nil || strings.TrimSpace(summary) == "" {
+		if err != nil {
+			endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
+			cfg.Logger.WarnContext(ctx, "70% checkpoint compaction skipped", slog.String("thread", t.thread.ID), slog.Any("error", err))
+		} else {
+			endCompact(spanStatusError, map[string]any{spanStatusError: "empty summary"})
+		}
+		return llm.Request{}, false
+	}
+
+	note := domain.Message{
+		ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
+		Content: summary, CreatedAt: t.r.now(),
+	}
+	if err := cfg.Store.AppendMessage(ctx, note); err != nil {
+		endCompact(spanStatusError, map[string]any{spanStatusError: err.Error()})
+		return llm.Request{}, false
+	}
+	// Keep the latest user prompt AND the most recent assistant/tool exchange (if any) so the
+	// model resumes mid-turn without amnesia and does NOT restart completed discovery steps.
+	kept := keepRecentTurnSlice(pruned)
+	out := req
+	out.Messages = kept
+	if cacheSafe {
+		out, _, _ = ctxdomain.CompactCacheSafe(compactCtx, out, summary, ctxdomain.Budget{}, nil)
+		t.history = ctxdomain.StripSummaryCheckpoint(out.Messages)
+	} else {
+		out, _, _ = ctxdomain.Compact(compactCtx, out, summary, ctxdomain.Budget{}, nil)
+		t.history = out.Messages
+	}
+	afterTokens := ctxdomain.EstimateRequest(llm.Request{Messages: out.Messages})
+	if !cacheSafe {
+		afterTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + summary)
+	}
+	t.summary = summary
+	t.lastCompactStep = t.stepIdx
+	t.lastEstimatedTokens = 0
+	t.lastActualInTokens = 0
+	endCompact("ok", map[string]any{"before_tokens": beforeTokens, "after_tokens": afterTokens})
+	t.r.publish(ports.ContextCompacted{ThreadID: t.thread.ID, BeforeTokens: beforeTokens, AfterTokens: afterTokens})
+	return out, true
+}
+
+// keepRecentTurnSlice preserves the latest user message plus the most recent assistant message
+// and its tool results (if present after that user message) so mid-turn compaction keeps active
+// momentum instead of dropping back to step 1.
+func keepRecentTurnSlice(msgs []llm.Message) []llm.Message {
+	var userMsg llm.Message
+	lastUser := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleUser {
+			lastUser = i
+			userMsg = msgs[i]
+			break
+		}
+	}
+	if lastUser < 0 {
+		return nil
+	}
+	kept := []llm.Message{userMsg}
+	for i := len(msgs) - 1; i > lastUser; i-- {
+		if msgs[i].Role == llm.RoleAssistant {
+			kept = append(kept, msgs[i:]...)
+			break
+		}
+	}
+	return kept
+}
 
 // summarize is ctxdomain.Summarize over the `fast` class, falling back to the thread's own
 // model if `fast` is unavailable or fails; what it consumes counts to the turn.
@@ -670,8 +898,8 @@ func (r *Runtime) summarizeTranscript(
 		MaxOutputTokens: summaryMaxTokens,
 		Messages:        []llm.Message{{Role: llm.RoleUser, Text: transcript}},
 	}
-	tryCall := func(class, model string) (string, domain.Usage, error) {
-		stream, err := streamFn(ctx, ports.ModelCall{
+	tryCall := func(callCtx context.Context, class, model string) (string, domain.Usage, error) {
+		stream, err := streamFn(callCtx, ports.ModelCall{
 			ThreadID: thread.ID, TurnID: turnID, Class: class, Model: model, Request: req,
 		})
 		if err != nil {
@@ -698,33 +926,49 @@ func (r *Runtime) summarizeTranscript(
 		return strings.TrimSpace(out.String()), usage, nil
 	}
 
+	hasFallback := (thread.Model != "" || (thread.ModelClass != "" && thread.ModelClass != summaryClass)) &&
+		r.cfg.Models.Available(ctx, thread.ModelClass, thread.Model)
+
 	var totalUsage domain.Usage
 	var firstErr error
 	if r.cfg.Models.Available(ctx, summaryClass, "") {
-		text, usage, err := tryCall(summaryClass, "")
+		fastCtx := ctx
+		var cancelFast context.CancelFunc
+		if hasFallback {
+			fastCtx, cancelFast = context.WithTimeout(ctx, fastSummaryTimeout)
+		}
+		text, usage, err := tryCall(fastCtx, summaryClass, "")
+		if cancelFast != nil {
+			cancelFast()
+		}
 		totalUsage = usage
-		if err == nil {
+		if err == nil && text != "" {
 			return text, totalUsage, nil
 		}
 		if ctx.Err() != nil {
 			return "", totalUsage, err
 		}
-		firstErr = err
+		if err != nil {
+			firstErr = err
+		} else {
+			firstErr = errors.New("compaction model returned an empty summary")
+		}
 	}
-	// Fall back to the thread's own model / class when `fast` is unavailable or failed.
-	if thread.Model != "" || (thread.ModelClass != "" && thread.ModelClass != summaryClass) {
-		if r.cfg.Models.Available(ctx, thread.ModelClass, thread.Model) {
-			text, usage, err := tryCall(thread.ModelClass, thread.Model)
-			totalUsage.InTokens += usage.InTokens
-			totalUsage.OutTokens += usage.OutTokens
-			totalUsage.CacheReadTokens += usage.CacheReadTokens
-			totalUsage.ReasoningTokens += usage.ReasoningTokens
-			totalUsage.CostMicroUSD += usage.CostMicroUSD
-			if err == nil {
-				return text, totalUsage, nil
-			}
+	// Fall back to the thread's own model / class when `fast` is unavailable, timed out, failed, or empty.
+	if hasFallback {
+		text, usage, err := tryCall(ctx, thread.ModelClass, thread.Model)
+		totalUsage.InTokens += usage.InTokens
+		totalUsage.OutTokens += usage.OutTokens
+		totalUsage.CacheReadTokens += usage.CacheReadTokens
+		totalUsage.ReasoningTokens += usage.ReasoningTokens
+		totalUsage.CostMicroUSD += usage.CostMicroUSD
+		if err == nil && text != "" {
+			return text, totalUsage, nil
+		}
+		if err != nil {
 			return "", totalUsage, err
 		}
+		return "", totalUsage, errors.New("compaction model returned an empty summary")
 	}
 	if firstErr != nil {
 		return "", totalUsage, firstErr

@@ -999,16 +999,23 @@ thread, or no thread for `null` (REQ-AGT-016, delta `2026-10-attention-focus`):
 narrows to one thread. Oldest first. Interactive clients only (§2).
 
 ### 5.25 `approval.respond` — REQ-AGT-004, REQ-AGT-005
-**Params:** `{approval_id, decision:"approve"|"deny", scope:"once"|"thread"|"always", hunks?}`.
+**Params:** `{approval_id, decision:"approve"|"deny", scope:"once"|"thread"|"always", hunks?, pattern?}`.
 
 Rules:
 - `scope = always` persists an `allow` or `deny` rule (table `policy_rules`).
 - Destructive patterns ignore `always` (REQ-SEC-005).
-- `scope = thread` persists the rule for that thread only. The rule's pattern is the call's
-  target (`summary`: the command line, the path, the URL). A destructive command, and a target
-  holding `*` or `?` — which a rule's glob would read as a wider pattern — and a compound command
-  line — which the rules read one command at a time — are decided `once`
-  whatever the scope asked; the result's `decision_scope` says so.
+- `scope = thread` persists the rule for that thread only. By default the rule's pattern is the
+  call's target (`summary`: the command line, the path, the URL). A destructive command, and a
+  target holding `*` or `?` — which a rule's glob would read as a wider pattern — and a compound
+  command line — which the rules read one command at a time — are decided `once` whatever the scope
+  asked; the result's `decision_scope` says so.
+- `pattern` (optional; only with `decision: "approve"`, `scope: "thread"`, and no `hunks`) widens
+  a single non-destructive, non-SSH `Exec` approval into the exact safe `<binary> *` prefix derived
+  from `summary` (for example `python3 *` or `mv *`). Delete binaries (`rm`, `unlink`, `rmdir`,
+  `shred`, `trash`, …), shells/wrappers (`sh`, `bash`, `sudo`, `env`, `umb`, …), compound commands,
+  and inline deletion calls (`os.remove`, `shutil.rmtree`, `.unlink(`, …) are rejected with
+  `VALIDATION_ERROR`; thread-scoped wildcard allow rules never auto-approve commands that delete
+  files or directories.
 - The decision is persisted, then the paused turn resumes; a denial gives the model a
   `denied_by_user` result and the turn goes on (REQ-AGT-005). A turn cancelled while it waits
   leaves the approval `expired`.

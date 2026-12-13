@@ -38,7 +38,7 @@ func (r *Runtime) Fork(ctx context.Context, p ports.ForkParams) (domain.Thread, 
 
 	title := strings.TrimSpace(p.Title)
 	if title == "" {
-		base := src.Title
+		base := strings.TrimSpace(strings.TrimPrefix(src.Title, "fork: "))
 		if base == "" {
 			base = src.ID
 		}
@@ -50,19 +50,32 @@ func (r *Runtime) Fork(ctx context.Context, p ports.ForkParams) (domain.Thread, 
 	}
 
 	forked, err := r.Create(ctx, domain.CreateParams{
-		Title:          title,
-		Mode:           src.Mode,
-		Model:          src.Model,
-		ModelClass:     src.ModelClass,
-		Cwd:            src.Cwd,
-		Workspace:      src.WorkspaceID,
-		ParentThreadID: src.ID,
-		HarnessProfile: src.HarnessProfile,
-		MaxSteps:       src.MaxSteps,
-		BudgetTokens:   src.BudgetTokens,
+		Title:           title,
+		Mode:            src.Mode,
+		Model:           src.Model,
+		ModelClass:      src.ModelClass,
+		Cwd:             src.Cwd,
+		Workspace:       src.WorkspaceID,
+		ParentThreadID:  src.ID,
+		HarnessProfile:  src.HarnessProfile,
+		MaxSteps:        src.MaxSteps,
+		BudgetTokens:    src.BudgetTokens,
+		ExecutionTarget: src.ExecutionTarget,
+		AgentProfile:    src.AgentProfile,
+		Isolation:       src.Isolation,
 	})
 	if err != nil {
 		return domain.Thread{}, err
+	}
+
+	if len(src.BoundPaneIDs) > 0 {
+		if panes, err := r.AttachPanes(ctx, forked.ID, src.BoundPaneIDs, src.BoundPaneIDs[0]); err == nil {
+			ids := make([]string, 0, len(panes))
+			for _, bp := range panes {
+				ids = append(ids, bp.PaneID)
+			}
+			forked.BoundPaneIDs = ids
+		}
 	}
 
 	byMsg := map[string][]domain.ToolCall{}
@@ -71,12 +84,37 @@ func (r *Runtime) Fork(ctx context.Context, p ports.ForkParams) (domain.Thread, 
 	}
 
 	selected := sliceMessagesAtStep(msgs, p.Step)
-	for _, m := range selected {
+	preCheckpointTainted := false
+	if p.Step == 0 {
+		lastCheckpoint := -1
+		for i, m := range selected {
+			if m.Role == domain.RoleSystemNote && strings.TrimSpace(m.Content) != "" {
+				lastCheckpoint = i
+			}
+		}
+		if lastCheckpoint >= 0 {
+			for _, m := range selected[:lastCheckpoint] {
+				if m.Tainted {
+					preCheckpointTainted = true
+				}
+				for _, c := range byMsg[m.ID] {
+					if c.Tainted {
+						preCheckpointTainted = true
+					}
+				}
+			}
+			selected = selected[lastCheckpoint:]
+		}
+	}
+	for i, m := range selected {
 		newMsgID := r.cfg.NewID(prefixMessage)
 		cpMsg := m
 		cpMsg.ID = newMsgID
 		cpMsg.ThreadID = forked.ID
 		cpMsg.ClientMsgID = ""
+		if i == 0 && preCheckpointTainted {
+			cpMsg.Tainted = true
+		}
 		if err := r.cfg.Store.AppendMessage(ctx, cpMsg); err != nil {
 			return domain.Thread{}, err
 		}
