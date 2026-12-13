@@ -23,6 +23,9 @@
 | `alt+t` | Global / Agent | Open Trace Inspector |
 | `alt+u` | Global / Agent | Open Token Usage & Cost overlay |
 | `alt+i` / `/about` | Global / Agent | Open About Umbral overlay (version, license, contact) |
+| `/index` | Agent composer | Open Local Semantic Code Index overlay (Build / Rebuild / Hybrid Search / Clear) |
+| `/settings` | Agent composer | Open interactive categorized Settings overlay (`config.toml` & `models.toml`, live vs. restart) |
+| `/onboarding` | Agent composer | Open 5-step Guided Onboarding Setup Wizard (`--no-onboarding` suppresses auto-open) |
 | `/skill <name>` | Agent composer | Direct the turn to load and follow a skill |
 | `ctrl+y` / `ctrl+r` / `ctrl+l` / `ctrl+x` | Approval | Approve once / thread / always / deny |
 | `ctrl+q` | Global | Quit TUI (daemon and PTY sessions keep running) |
@@ -43,6 +46,7 @@
 | `/context` or **Context** button | Open visual Context Usage modal (proportional dot grid, categories, auto-compact, loaded files, subagent worktree jump, 1-click Compact) |
 | `/agents` / `/hooks` / `/agent <name>` / `@agent:<name>` | Manage agent profiles, trust-pin/dry-run hooks, switch thread profile, or delegate to a named subagent |
 | `/index` | Open Local Semantic Code Index modal (Build / Rebuild / Hybrid Search / Clear) |
+| `/settings` / `/onboarding` | Open full-schema categorized Settings tab or 5-step Onboarding Setup Wizard modal |
 | `+ Add Context` button | Attach Files, Folders (Repositories), Images, `@ Mentions`, `/ Actions` (including `/skill`) |
 | Click `[RO]` / `[RW]` on folder chip | Toggle 1-by-1 write approval for that attached repository |
 | Right-hand tabs | `Threads`, `Worktrees`, `Files`, `MCP`, `Skills`, `Agents`, `Hooks`, `Providers`, `Usage`, `Traces & Evals`, `Blocks`, `Settings` |

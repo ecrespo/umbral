@@ -777,6 +777,37 @@ their own and attach every pane from a fresh snapshot (T-F2-42, §5.3h).
 - **Rationale:** Delivers fast conceptual + symbol code retrieval across all 6 OS×Arch targets without introducing CGo tree-sitter/sqlite-vec cross-compilation hazards or external vector database daemons.
 - **Consequence:** Zero new CGo; all 22 release packages stay untouched; `.go-arch-lint.yml` gains `semindex-*` rules and `internal/tools/ports` stays decoupled via a narrow `SemanticSearcher` interface wired in `cmd/umbrald/semindex.go`.
 
+#### DD-041 · Guided First-Run Onboarding & Full-Schema Settings UI (`2026-12-settings-and-onboarding`)
+- **Decision:** Add lossless, comment- and `[sandbox]`/`[acp]`-preserving atomic patchers `SaveSettingsPatch` (`internal/config/settings_write.go`) and schema-validated secret-rejecting `SaveModelsPatch` (`internal/config/models_write.go`), plus the shared `[onboarding]` section (`completed`, `version`, `completed_at`) in `config.toml`. Expose structured JSON-RPC API v1.82 §5.64 (`config.settings.get`, `config.settings.update` `userOnly`, `config.onboarding.complete` `userOnly`, and bus notification `config.updated`) wired in `cmd/umbrald/settings.go` with loopback-only Ollama discovery (`127.0.0.1:11434/api/tags`), OS Keyring-only API key storage via `AuthService.SetKey` (Art. 4 — zero plaintext secrets in TOML), automatic `configver` local Git snapshots before/after mutations (`REQ-CFG-001`), live reload for live-capable keys/models, and transparent `restart_required` disclosure for startup-only keys. Deliver consistent full-schema Settings and skippable 5-step Onboarding Wizards across `umbral-desktop` (Fyne categorized Settings accordion + Onboarding modal), `umbral-code` (`/settings` + `/onboarding` overlays with `--no-onboarding` / `UMBRAL_NO_ONBOARDING` suppression), and `umb` CLI (`umb config show|set`, `umb onboarding status|skip`) (`REQ-CFG-004` … `007`, `REQ-ONB-001` … `003`).
+- **Rationale:** Eliminates routine manual TOML editing for first-run setup and day-to-day tuning while preserving human-readable config files, local Git rollback, Art. 4 zero-secrets guarantees, and Art. 5 `userOnly` boundaries.
+- **Consequence:** Both Desktop and Umbral Code share one `[onboarding]` flag so completing or skipping setup in either client never re-prompts in the other; headless/CI/smoke runs are cleanly suppressed via `--no-onboarding`, `UMBRAL_NO_ONBOARDING`, and `UMBRAL_DESKTOP_SMOKE`.
+
+```mermaid
+flowchart LR
+  subgraph Clients["Thin Clients"]
+    DSK["umbral-desktop (Settings + 5-Step Onboarding)"]
+    TUI["umbral-code (/settings + /onboarding)"]
+    CLI["umb config show|set & umb onboarding"]
+  end
+  subgraph Daemon["umbrald (JSON-RPC v1.82 §5.64)"]
+    API["config.settings.* & config.onboarding.complete (userOnly)"]
+    AUTH["security.AuthService (OS Keyring & OAuth)"]
+    VER["configver (Local-Only Git Snapshot)"]
+    CFG["internal/config (Lossless Patchers + Schema Validator)"]
+    REL["Live Reload + restart_required"]
+  end
+  FILES[("config.toml + models.toml (0600, zero secrets)")]
+
+  DSK --> API
+  TUI --> API
+  CLI --> API
+  API --> AUTH
+  API --> VER
+  API --> CFG
+  CFG --> FILES
+  API --> REL
+```
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -2924,3 +2955,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.138 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-context-usage-inspector` (`T-TUX-13`): adds DD-037 — read-only `thread.context` API (v1.79 §5.60) and visual Context Usage grid & category/file breakdown in `umb thread context`, `umbral-code` (`/context`, `Alt+C`), and `umbral-desktop` (`/context`, `Context` button, Command Palette) (`REQ-CTX-008`) |
 | 1.139 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-multi-agent-hooks-worktrees` (`T-AGH-01` … `T-AGH-14`): adds DD-038 (hexagonal `internal/agentdefs` + embedded `assets/agents` + heterogeneous multi-provider orchestrator/subagent routing), DD-039 (hexagonal `internal/hooks` + SHA-256 trust pinning + `HookMiddleware` subordinate to `PolicyDecision` + subagent worktree isolation & `.worktreeinclude`), and §5.2 dependency boundaries |
 | 1.140 | 2026-12-12 | E. Crespo (assisted draft) | Approved delta `2026-12-semantic-index` (`T-IDX-01` … `T-IDX-09`, closes `Q-F2-07`): adds DD-040 (100% pure-Go hexagonal `internal/semindex`, migration `0021`, `llmgw.Router.Embed` local-first, FTS5 + unit `float32` cosine RRF, confined `semantic_search` tool, API v1.81 §5.63, CLI/Code/Desktop UI) and §5.2 `semindex` dependency boundaries |
+| 1.141 | 2026-12-12 | E. Crespo (assisted draft) | Approved delta `2026-12-settings-and-onboarding` (`T-CFG-04` … `T-CFG-12`): adds DD-041 (lossless comment-preserving `SaveSettingsPatch` & schema-validated secret-rejecting `SaveModelsPatch`, `[onboarding]` state, API v1.82 §5.64 `userOnly` RPCs + `config.updated`, loopback Ollama probe, OS Keyring-only keys, auto-snapshots, live vs. restart disclosure, full Settings UI & 5-step Onboarding Wizard in Desktop, Umbral Code, and `umb` CLI) |

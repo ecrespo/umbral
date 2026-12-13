@@ -15,16 +15,20 @@ import (
 // settings inside the Settings tab with live apply and `config.toml` persistence
 // (REQ-DSK-006, REQ-DSK-007).
 type SettingsView struct {
-	mu           sync.Mutex
-	prefs        desktop.Prefs
-	bridge       BridgeClient
-	tr           *Translator
-	th           *UmbralTheme
-	status       *StatusBar
-	onApplyTheme func()
-	onLangChange func()
-	savePrefs    func(desktop.Prefs) error
-	suppressCB   bool
+	mu              sync.Mutex
+	prefs           desktop.Prefs
+	bridge          BridgeClient
+	tr              *Translator
+	th              *UmbralTheme
+	status          *StatusBar
+	onApplyTheme    func()
+	onLangChange    func()
+	onRunOnboarding func()
+	savePrefs       func(desktop.Prefs) error
+	suppressCB      bool
+	fullConfig      desktop.FullConfigView
+	lastRestart     []string
+	cats            *settingsCategoryForms
 
 	sectionHead  *widget.Label
 	themeLabel   *widget.Label
@@ -138,7 +142,12 @@ func NewSettingsView(
 
 	accentRow := container.NewBorder(nil, nil, nil, container.NewHBox(v.applyBtn, v.resetBtn), v.accentEntry)
 	historyActions := container.NewHBox(v.snapshotBtn, v.refreshBtn)
+	catAcc := v.buildCategoryAccordion()
+	topTools := container.NewHBox(v.cats.runOnboardingBtn, v.cats.reloadAllBtn)
 	form := container.NewVBox(
+		topTools,
+		v.cats.configDirLbl,
+		widget.NewSeparator(),
 		v.sectionHead,
 		widget.NewSeparator(),
 		v.themeLabel,
@@ -148,6 +157,8 @@ func NewSettingsView(
 		widget.NewSeparator(),
 		v.langLabel,
 		v.langSel,
+		widget.NewSeparator(),
+		catAcc,
 		widget.NewSeparator(),
 		v.historyHead,
 		historyActions,
@@ -368,6 +379,7 @@ func (v *SettingsView) ApplyLabels(tr *Translator) {
 	v.historyHead.SetText(tr.T("settings.history"))
 	v.snapshotBtn.SetText(tr.T("settings.snapshot"))
 	v.refreshBtn.SetText(tr.T("usage.refresh"))
+	v.applyCategoryLabels(tr)
 }
 
 func (v *SettingsView) setFeedback(msg string) {

@@ -72,6 +72,9 @@ type fakeBridge struct {
 	resizes           []string
 	indexRoots        []desktop.IndexRootStatusView
 	lastIndexQuery    string
+	fullConfig        desktop.FullConfigView
+	settingsUpdates   int
+	onboardingCommits []desktop.OnboardingCompleteParams
 }
 
 func newFakeBridge() *fakeBridge {
@@ -493,6 +496,148 @@ func (f *fakeBridge) IndexClear(_ string) (bool, error) {
 	had := len(f.indexRoots) > 0
 	f.indexRoots = nil
 	return had, nil
+}
+
+func (f *fakeBridge) SettingsGet() (desktop.FullConfigView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fullConfig.Settings.DesktopTheme == "" {
+		f.fullConfig = desktop.FullConfigView{
+			Settings: desktop.FullSettingsView{
+				DesktopTheme:                 "Umbral Dark",
+				DesktopLanguage:              "en",
+				MaxConcurrentTurns:           3,
+				DefaultBudgetTokens:          400000,
+				IndexEnabled:                 true,
+				IndexMaxFileBytes:            1 << 20,
+				IndexMaxChunksPerRoot:        50000,
+				IndexChunkLines:              80,
+				IndexChunkOverlapLines:       12,
+				ActiveAIPerMinute:            4,
+				MaxMessageBytes:              4 << 20,
+				NotificationsEnabled:         true,
+				RetentionRawOutputDays:       30,
+				RetentionPlainOutputDays:     180,
+				RetentionClosedStructureDays: 30,
+				RetentionAuditDays:           365,
+				StallLocalS:                  120,
+				StallRemoteS:                 30,
+				WorktreeCommitTimeoutS:       60,
+				HarnessProfile:               "default",
+				HarnessDoomLoopThreshold:     3,
+				HarnessDoomLoopWindow:        8,
+				HarnessToolRepairConsecutive: 2,
+				HarnessToolRepairPerTurn:     6,
+				HarnessReadOnlyParallelLimit: 4,
+				HarnessOffloadThresholdBytes: 16384,
+				HarnessVerifyTimeoutS:        60,
+				HarnessMaxVerifyRetries:      2,
+			},
+			Models: desktop.ModelsConfigView{
+				Policy:           "local-first",
+				BreakerFailures:  3,
+				BreakerCooldownS: 60,
+				Classes:          map[string][]string{},
+			},
+			Onboarding: desktop.OnboardingStatusView{
+				Completed:       false,
+				NeedsOnboarding: true,
+				OllamaDetected:  true,
+				OllamaModels:    []string{"qwen2.5-coder:14b", "nomic-embed-text"},
+			},
+			ConfigDir: "/tmp/umbral-config",
+		}
+	}
+	return f.fullConfig, nil
+}
+
+func (f *fakeBridge) SettingsUpdate(sp *desktop.SettingsPatchParams, mp *desktop.ModelsPatchParams, _ string) (desktop.SettingsUpdateView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settingsUpdates++
+	var live, restart []string
+	if sp != nil {
+		if sp.MaxMessageBytes != nil {
+			f.fullConfig.Settings.MaxMessageBytes = *sp.MaxMessageBytes
+			live = append(live, "api.max_message_bytes")
+		}
+		if sp.MaxConcurrentTurns != nil {
+			f.fullConfig.Settings.MaxConcurrentTurns = *sp.MaxConcurrentTurns
+			restart = append(restart, "agents.max_concurrent_turns")
+		}
+		if sp.DefaultBudgetTokens != nil {
+			f.fullConfig.Settings.DefaultBudgetTokens = *sp.DefaultBudgetTokens
+			restart = append(restart, "agents.default_budget_tokens")
+		}
+		if sp.IndexEnabled != nil {
+			f.fullConfig.Settings.IndexEnabled = *sp.IndexEnabled
+			restart = append(restart, "index.enabled")
+		}
+		if sp.IndexAllowRemoteEmbeddings != nil {
+			f.fullConfig.Settings.IndexAllowRemoteEmbeddings = *sp.IndexAllowRemoteEmbeddings
+			restart = append(restart, "index.allow_remote_embeddings")
+		}
+		if sp.ActiveAIEnabled != nil {
+			f.fullConfig.Settings.ActiveAIEnabled = *sp.ActiveAIEnabled
+			restart = append(restart, "active_ai.enabled")
+		}
+		if sp.NotificationsEnabled != nil {
+			f.fullConfig.Settings.NotificationsEnabled = *sp.NotificationsEnabled
+			restart = append(restart, "notifications.enabled")
+		}
+	}
+	if mp != nil {
+		if mp.Policy != nil {
+			f.fullConfig.Models.Policy = *mp.Policy
+		}
+		if mp.Offline != nil {
+			f.fullConfig.Models.Offline = *mp.Offline
+		}
+		if mp.MaxCostUSDPerThread != nil {
+			f.fullConfig.Models.MaxCostUSDPerThread = *mp.MaxCostUSDPerThread
+		}
+		if len(mp.Classes) > 0 {
+			if f.fullConfig.Models.Classes == nil {
+				f.fullConfig.Models.Classes = map[string][]string{}
+			}
+			for k, v := range mp.Classes {
+				f.fullConfig.Models.Classes[k] = v
+			}
+		}
+		live = append(live, "models.toml")
+	}
+	return desktop.SettingsUpdateView{
+		Settings:        f.fullConfig.Settings,
+		Models:          f.fullConfig.Models,
+		AppliedLive:     live,
+		RestartRequired: restart,
+		SnapshotRev:     "snap001",
+	}, nil
+}
+
+func (f *fakeBridge) OnboardingComplete(req desktop.OnboardingCompleteParams) (desktop.OnboardingCompleteView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onboardingCommits = append(f.onboardingCommits, req)
+	f.fullConfig.Onboarding.Completed = true
+	f.fullConfig.Onboarding.NeedsOnboarding = false
+	f.fullConfig.Settings.OnboardingCompleted = true
+	if req.Language != "" {
+		f.fullConfig.Settings.DesktopLanguage = req.Language
+	}
+	if req.Theme != "" {
+		f.fullConfig.Settings.DesktopTheme = req.Theme
+	}
+	if req.Offline != nil {
+		f.fullConfig.Models.Offline = *req.Offline
+	}
+	return desktop.OnboardingCompleteView{
+		Onboarding:      f.fullConfig.Onboarding,
+		Settings:        f.fullConfig.Settings,
+		Models:          f.fullConfig.Models,
+		RestartRequired: []string{},
+		SnapshotRev:     "onb001",
+	}, nil
 }
 
 func (f *fakeBridge) Skills() ([]desktop.SkillView, error) {

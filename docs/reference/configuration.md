@@ -5,7 +5,7 @@ Umbral uses two TOML files in your config directory (`~/.config/umbral/` on Linu
 - **`config.toml`** — Daemon behavior, retention windows, timeouts, sandbox, ACP agents, and security toggles.
 - **`models.toml`** — Model providers, task classes, routing policy, offline mode, circuit breaker, and per-thread spend caps.
 
-**Strict validation:** `umbrald` validates both files at startup (and via `umbrald --check`). Unknown keys, out-of-range values, invalid URLs, or plaintext secrets stop `umbrald` with exit code `78` (`EX_CONFIG`) rather than silently falling back to defaults.
+**Strict validation & zero-TOML editing:** `umbrald` validates both files at startup (and via `umbrald --check`). Unknown keys, out-of-range values, invalid URLs, or plaintext secrets stop `umbrald` with exit code `78` (`EX_CONFIG`) rather than silently falling back to defaults. You can inspect and edit all settings without touching TOML manually via **`/settings`** or **`/onboarding`** (in `umbral-desktop` and `umbral-code`), or via `umb config show` / `umb config set KEY VALUE` — every update preserves comments and `[sandbox]`/`[acp]` blocks, creates an automatic local Git snapshot, and reports whether each key applied live (`[desktop].*`, `[onboarding].*`, `[api] max_message_bytes`, and all `models.toml` changes) or requires restarting `umbrald`.
 
 ---
 
@@ -31,7 +31,8 @@ Umbral uses two TOML files in your config directory (`~/.config/umbral/` on Linu
 | `[worktrees]` | `commit_timeout` | int | `60` | `5` – `3600` seconds for `git commit` during `worktree.merge`. |
 | `[agents]` | `max_concurrent_turns` | int | `3` | `1` – `64` parallel agent turns across threads (and parallel subagent fan-out). |
 | `[agents]` | `compact_threshold_tokens` | int | `0` (server default) | Optional token threshold overriding when auto-compaction triggers (shown in `/context`). |
-| `[desktop]` | `theme` / `accent` / `language` / `sidebar_collapsed` | table | `"umbral-dark"` / `""` / `"en"` / `false` | Persisted Fyne Desktop appearance, locale (`en`/`es`), and sidebar state. |
+| `[desktop]` | `theme` / `accent` / `language` / `sidebar_collapsed` | table | `"umbral-dark"` / `""` / `"en"` / `false` | Persisted Fyne Desktop appearance, locale (`en`/`es`), and sidebar state (applies live). |
+| `[onboarding]` | `completed` / `version` / `completed_at` | table | `false` / `0` / `""` | Shared first-run Onboarding Wizard state across `umbral-desktop` and `umbral-code` (`DD-041`, `REQ-ONB-002`). |
 | `[active_ai]` | `enabled` | bool | `false` | Opt in to local-only `fast` model hints on failed commands. |
 | `[active_ai]` | `per_minute` | int | `4` | `1` – `60` hints per sliding minute. |
 | `[remote]` | `ssh` | string | `"ssh"` | SSH binary used for `umb remote` tunnels. |

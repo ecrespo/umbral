@@ -253,12 +253,16 @@ func cmdModelRoute(ctx context.Context, args []string, stdout, stderr *printer) 
 
 // cmdConfig dispatches `umb config reload|log|diff|snapshot|rollback` (REQ-CLI-010, REQ-CFG-002).
 func cmdConfig(ctx context.Context, args []string, stdout, stderr *printer) int {
-	const usageText = "umb config: reload | log [--limit N] | diff [--from H] [--to H] | snapshot [--message MSG] | rollback <hash>"
+	const usageText = "umb config: show | set KEY VALUE | reload | log [--limit N] | diff [--from H] [--to H] | snapshot [--message MSG] | rollback <hash>"
 	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
 	}
 	switch args[0] {
+	case pluginShow:
+		return cmdConfigShow(ctx, args[1:], stdout, stderr)
+	case "set":
+		return cmdConfigSet(ctx, args[1:], stdout, stderr)
 	case "reload":
 		return cmdConfigReload(ctx, args[1:], stdout, stderr)
 	case "log", "history":

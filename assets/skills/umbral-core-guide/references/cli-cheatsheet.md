@@ -27,7 +27,7 @@ Pass `--json` to any supported subcommand for stable machine-readable output.
 | `index` | Local hybrid semantic code index (FTS5 + local embeddings RRF) | `umb index build`, `umb index status`, `umb index search "<query>"`, `umb index clear` |
 | `mcp` / `acp` | MCP client/server & ACP external agents | `umb mcp trust <name>`, `umb mcp serve`, `umb acp serve` |
 | `plugin` | Declarative & pure-Go WASM plugins | `umb plugin list`, `umb plugin install <path>` |
-| `config` | Live reload & strictly local Git history | `umb config reload`, `umb config log`, `umb config rollback <rev>` |
+| `config` / `onboarding` | View/update settings, live reload, onboarding status & local Git history | `umb config show`, `umb config set router.offline true`, `umb onboarding status`, `umb config log`, `umb config rollback <rev>` |
 | `trace` / `eval` | Local trajectory inspection & agentevals grading | `umb trace list`, `umb trace export <id>`, `umb eval run <dataset>` |
 | `trigger` / `bg` | Opt-in event triggers & background worktree jobs | `umb trigger list`, `umb bg submit ...`, `umb bg list` |
 | `remote` | Federated remote daemons over SSH | `umb remote add prod ssh://user@host`, `umb remote list` |
