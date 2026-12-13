@@ -39,7 +39,7 @@
 - **Depends on:** T-RCM-03
 - **Done:** `TestMultimodalMediaForwardingAndUnsupportedModelDisclosure_REQ_LLM_012` passes under `-race`.
 
-### [ ] T-RCM-05 · Cross-platform no-CGo `VoiceRecorder`, inline `AudioPlayer` & `VideoPoster` helpers for Desktop
+### [x] 2026-12-13 T-RCM-05 · Cross-platform no-CGo `VoiceRecorder`, inline `AudioPlayer` & `VideoPoster` helpers for Desktop
 - **What:** Implement mockable, process-hygiene-safe controllers in `cmd/umbral-desktop/fyneapp/{media_audio.go,media_video.go}`: WAV 16 kHz mono recorder (`pw-record`/`arecord`/`ffmpeg` -> `$XDG_CACHE_HOME/umbral/recordings/`, `0600`), single-active inline audio player (`pw-play`/`paplay`/`aplay`/`afplay`/`ffplay -nodisp`) with pure-Go WAV duration + `ffprobe` fallback, and cached `ffmpeg` video poster extractor (`-protocol_whitelist file,pipe`) + `ffplay`/OS player launcher.
 - **REQ:** REQ-DSK-023
 - **Files:** `cmd/umbral-desktop/fyneapp/{media_audio.go,media_video.go,media_av_test.go}`
