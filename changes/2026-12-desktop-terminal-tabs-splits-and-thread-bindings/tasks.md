@@ -64,7 +64,7 @@
 
 ## Phase 3 — Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UX, E2E Tests, Docs & Spec Fold
 
-### [ ] T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
+### [x] 2026-12-13 T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
 - **What:** Upgrade `ThreadsView` with: (a) **Pinned** top section (outside date grouping) + chronological execution-date groups (`Today`, `Yesterday`, `Previous 7 Days`, `Previous 30 Days`, `Older`, EN/ES); (b) prominent dynamic thread title alongside compact thread ID; (c) `⋮` (three vertical dots) menu button on every thread row with **Pin / Unpin**, **Rename**, and **Delete** (with confirmation); (d) `Workspace | Current Tab | Focused Terminal` filter + auto-bind on `New thread` + interactive **Bound Terminals** chip bar (`[w3:p1 ★ ×] [w3:p2 ×] [+ Link Terminal]`) + 1-click pane jump across tabs + pane-header `Link` toggle + `/terminals` slash command + live `thread.panes_changed`/`thread.deleted` updates; (e) **Live Agent Terminal** split viewer attached to `Thread.AgentSessionID` showing `run_command` execution live inside a `libghostty-vt` terminal with `Take Over` / `Hand Back` controls (`REQ-FTU-002`).
 - **REQ:** REQ-DSK-020, REQ-DSK-021
 - **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,thread_panes.go,thread_panes_test.go,workspace.go,app.go,i18n.go}`

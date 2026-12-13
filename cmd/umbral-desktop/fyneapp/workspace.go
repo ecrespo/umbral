@@ -20,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
+	deskports "github.com/ecrespo/umbral/internal/desktop/ports"
 )
 
 const (
@@ -152,6 +153,8 @@ type WorkspaceView struct {
 	isThreadRunning    func(threadID string) bool
 	onOpenURL          func(rawURL string)
 	sshHostProvider    func() string
+	paneLinkProvider   func(paneID string) (active, linked bool, toggle func())
+	extraFrameHandler  func(sessionID string, frame deskports.Frame) bool
 	trackedSplits      []trackedSplit
 	paneFocusBars      map[string]*canvas.Rectangle
 	resizeDebounce     time.Duration
@@ -267,6 +270,60 @@ func (v *WorkspaceView) SetSSHHostProvider(fn func() string) {
 	v.mu.Lock()
 	v.sshHostProvider = fn
 	v.mu.Unlock()
+}
+
+// SetPaneLinkProvider wires a 1-click thread-pane link toggle button on each terminal pane header (REQ-DSK-020).
+func (v *WorkspaceView) SetPaneLinkProvider(fn func(paneID string) (active, linked bool, toggle func())) {
+	v.mu.Lock()
+	v.paneLinkProvider = fn
+	v.mu.Unlock()
+}
+
+// SetExtraFrameHandler routes VT frames for sessions not owned by a workspace pane (e.g. a thread's
+// live Agent Terminal split viewer, DD-042).
+func (v *WorkspaceView) SetExtraFrameHandler(fn func(sessionID string, frame deskports.Frame) bool) {
+	v.mu.Lock()
+	v.extraFrameHandler = fn
+	v.mu.Unlock()
+}
+
+// RefreshPaneHeaders re-renders the active tab's pane layout (e.g. when thread pane link state changes).
+func (v *WorkspaceView) RefreshPaneHeaders() {
+	v.rebuildPanes(false)
+}
+
+// WorkspacePaneOptions lists all open panes across all tabs of the active workspace (REQ-DSK-020).
+func (v *WorkspaceView) WorkspacePaneOptions() []PaneOption {
+	v.mu.RLock()
+	snap := v.snap
+	wsID := v.focusedWorkspaceID
+	v.mu.RUnlock()
+
+	tabsByID := make(map[string]TabInfo, len(snap.Tabs))
+	for _, t := range snap.Tabs {
+		if t.ClosedAt == nil && (wsID == "" || t.WorkspaceID == wsID) {
+			tabsByID[t.ID] = t
+		}
+	}
+	var out []PaneOption
+	for _, p := range snap.Panes {
+		tab, ok := tabsByID[p.TabID]
+		if !ok {
+			continue
+		}
+		tLbl := SanitizeLine(tab.Label, 24)
+		if tLbl == "" {
+			tLbl = tab.ID
+		}
+		out = append(out, PaneOption{
+			PaneID:   p.ID,
+			TabID:    p.TabID,
+			TabLabel: tLbl,
+			Label:    p.Label,
+			CWD:      p.CWD,
+		})
+	}
+	return out
 }
 
 // HandlePortBadgeClick opens http://127.0.0.1:<port> for local panes, or establishes a
@@ -780,17 +837,28 @@ func (v *WorkspaceView) HandleEvent(ev Event) {
 }
 
 func (v *WorkspaceView) handleFrameEvent(data any) {
+	var sid string
+	var frame deskports.Frame
 	switch f := data.(type) {
 	case desktop.Frame:
-		if term := v.Terminal(f.SessionID); term != nil {
-			term.SetFrame(f.Frame)
-		}
+		sid, frame = f.SessionID, f.Frame
 	case *desktop.Frame:
-		if f != nil {
-			if term := v.Terminal(f.SessionID); term != nil {
-				term.SetFrame(f.Frame)
-			}
+		if f == nil {
+			return
 		}
+		sid, frame = f.SessionID, f.Frame
+	default:
+		return
+	}
+	if term := v.Terminal(sid); term != nil {
+		term.SetFrame(frame)
+		return
+	}
+	v.mu.RLock()
+	extra := v.extraFrameHandler
+	v.mu.RUnlock()
+	if extra != nil {
+		extra(sid, frame)
 	}
 }
 
@@ -1274,6 +1342,22 @@ func (v *WorkspaceView) buildLayoutNode(
 		}
 		if extra := len(p.ListeningPorts) - shown; extra > 0 {
 			controls = append(controls, widget.NewLabel(fmt.Sprintf("+%d", extra)))
+		}
+	}
+	v.mu.RLock()
+	linkProv := v.paneLinkProvider
+	v.mu.RUnlock()
+	if linkProv != nil {
+		if active, linked, toggle := linkProv(paneID); active && toggle != nil {
+			linkLbl := "🔗"
+			if linked {
+				linkLbl = "🔗✓"
+			}
+			linkBtn := widget.NewButton(linkLbl, toggle)
+			if linked {
+				linkBtn.Importance = widget.HighImportance
+			}
+			controls = append(controls, linkBtn)
 		}
 	}
 	splitRight := widget.NewButton("⇥ "+v.tr("term.split_h"), func() { v.splitPane(paneID, dirRight) })
