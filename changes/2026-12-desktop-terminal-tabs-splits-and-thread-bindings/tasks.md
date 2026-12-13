@@ -39,7 +39,7 @@
 
 ## Phase 2 — Umbral Desktop Terminal Tab Bar & Enhanced Horizontal/Vertical Splits
 
-### [ ] T-MTB-05 · Typed Desktop Bridge methods for tabs, `pane.resize`, `thread.panes.*`, pin/rename & `thread.delete`
+### [x] 2026-12-13 T-MTB-05 · Typed Desktop Bridge methods for tabs, `pane.resize`, `thread.panes.*`, pin/rename & `thread.delete`
 - **What:** Add `ResizePane`, `CreateTab`, `RenameTab`, `CloseTab`, `ThreadPanesList`, `ThreadPanesAttach`, `ThreadPanesDetach`, `ThreadsFiltered`, `CreateThreadWithPanes`, `RenameThread`, `SetThreadPinned`, and `DeleteThread` to `internal/desktop/` and `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`.
 - **REQ:** REQ-WS-012, REQ-ORC-006, REQ-ORC-007
 - **Files:** `internal/desktop/panes.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
