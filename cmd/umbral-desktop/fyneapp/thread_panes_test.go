@@ -161,6 +161,34 @@ func TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020(t *testing.T
 	if got := tv.ActiveModel(); got != "gemini/gemini-3.5-flash" {
 		t.Fatalf("SelectProvider(gemini) ActiveModel = %q, want gemini/gemini-3.5-flash", got)
 	}
+
+	// 5. Creating a new thread automatically binds the focused main terminal pane (w1:p1) in the
+	// background so the agent always has read_pane / <bound_terminals> context without UI clutter.
+	var createdPaneIDs []string
+	fb.handlers["thread.create"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var req struct {
+			PaneIDs []string `json:"pane_ids"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		createdPaneIDs = append([]string(nil), req.PaneIDs...)
+		return json.RawMessage(`{"id":"thr_auto_bind"}`), nil
+	}
+	fb.handlers["thread.get"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var req struct {
+			ThreadID string `json:"thread_id"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.ThreadID == "thr_auto_bind" {
+			return json.RawMessage(`{"id":"thr_auto_bind","title":"New","mode":"normal","state":"idle","attention_state":"idle","cwd":"/work","bound_pane_ids":["w1:p1"],"messages":[]}`), nil
+		}
+		return json.RawMessage(`{"id":"thr_a","title":"Debug API","mode":"normal","state":"idle","attention_state":"idle","cwd":"/work","agent_session_id":"ses_agent_a","messages":[]}`), nil
+	}
+	if err := tv.CreateThread("", "normal"); err != nil {
+		t.Fatalf("CreateThread(auto-bind): %v", err)
+	}
+	if len(createdPaneIDs) != 1 || createdPaneIDs[0] != "w1:p1" {
+		t.Fatalf("CreateThread auto-bound pane_ids = %v, want [w1:p1]", createdPaneIDs)
+	}
 }
 
 func TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021(t *testing.T) {

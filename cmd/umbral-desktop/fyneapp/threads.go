@@ -294,7 +294,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		bridge:              bridge,
 		status:              status,
 		scopeFilter:         scopeWorkspace,
-		autoBindFocusedPane: false,
+		autoBindFocusedPane: true,
 		content:             content,
 		scroll:              scroll,
 		detailTop:           detailTop,
