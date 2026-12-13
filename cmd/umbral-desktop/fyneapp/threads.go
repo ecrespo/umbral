@@ -129,6 +129,7 @@ type ThreadsView struct {
 	activeThreadID       string
 	activeDetail         ThreadDetail
 	activePlan           []desktop.PlanStep
+	planExpanded         bool
 	messages             []ThreadMessage
 	confinement          string
 	compacting           bool
@@ -2298,6 +2299,17 @@ func (v *ThreadsView) OtherPendingApprovals() []string {
 	return out
 }
 
+// TogglePlanExpanded expands or collapses the structured Plan checklist above the chat.
+func (v *ThreadsView) TogglePlanExpanded() {
+	v.mu.Lock()
+	v.planExpanded = !v.planExpanded
+	hasActive := v.activeThreadID != ""
+	v.mu.Unlock()
+	if hasActive {
+		v.renderDetail()
+	}
+}
+
 // ToggleOtherApprovalsExpanded expands or collapses the multi-thread approval banner above chat.
 func (v *ThreadsView) ToggleOtherApprovalsExpanded() {
 	v.mu.Lock()
@@ -2673,6 +2685,7 @@ func (v *ThreadsView) renderDetail() {
 	v.mu.RLock()
 	d := v.activeDetail
 	plan := append([]desktop.PlanStep(nil), v.activePlan...)
+	planExpanded := v.planExpanded
 	notice := v.confinement
 	msgs := make([]ThreadMessage, len(v.messages))
 	copy(msgs, v.messages)
@@ -2767,27 +2780,46 @@ func (v *ThreadsView) renderDetail() {
 		}
 	}
 
-	// Live structured plan checklist strip (REQ-HRN-006).
+	// Live structured plan checklist strip (REQ-HRN-006), collapsible so multi-step plans never
+	// squeeze the chat transcript off-screen.
 	if len(plan) > 0 {
 		doneCount := 0
+		activeStep := ""
 		for _, st := range plan {
 			if st.Status == planStatusDone {
 				doneCount++
+			} else if activeStep == "" && st.Status == "in_progress" {
+				activeStep = SanitizeLine(st.Title, 64)
 			}
 		}
-		topObjs = append(topObjs, widget.NewLabelWithStyle(
-			fmt.Sprintf("Plan (%d/%d)", doneCount, len(plan)),
-			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
-		))
-		for _, st := range plan {
-			icon := planStepIcon(st.Status)
-			line := fmt.Sprintf("%s %s", icon, SanitizeLine(st.Title, 100))
-			if st.Notes != "" {
-				line += " — " + SanitizeLine(st.Notes, 80)
+		summary := fmt.Sprintf("Plan (%d/%d)", doneCount, len(plan))
+		if !planExpanded && activeStep != "" {
+			summary += " · [~] " + activeStep
+		}
+		hdrLbl := widget.NewLabelWithStyle(summary, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		hdrLbl.Truncation = fyne.TextTruncateEllipsis
+		toggleLabel := "▾ Show"
+		if planExpanded {
+			toggleLabel = "▴ Hide"
+		}
+		toggleBtn := widget.NewButton(toggleLabel, func() {
+			v.TogglePlanExpanded()
+		})
+		toggleBtn.Importance = widget.LowImportance
+		topObjs = append(topObjs, container.NewBorder(nil, nil, nil, toggleBtn, hdrLbl))
+		if planExpanded {
+			planBox := container.NewVBox()
+			for _, st := range plan {
+				icon := planStepIcon(st.Status)
+				line := fmt.Sprintf("%s %s", icon, SanitizeLine(st.Title, 100))
+				if st.Notes != "" {
+					line += " — " + SanitizeLine(st.Notes, 80)
+				}
+				pl := widget.NewLabel(line)
+				pl.Wrapping = fyne.TextWrapWord
+				planBox.Add(pl)
 			}
-			pl := widget.NewLabel(line)
-			pl.Wrapping = fyne.TextWrapWord
-			topObjs = append(topObjs, pl)
+			topObjs = append(topObjs, newBoundedVScroll(planBox, 160))
 		}
 	}
 

@@ -290,3 +290,87 @@ func TestQueueAndSteerFollowUpPromptWhileTurnRunning_REQ_DSK_009(t *testing.T) {
 		t.Fatalf("expected queue cleared after dispatch, got %v", tv.QueuedPrompts())
 	}
 }
+
+func TestCollapsiblePlanKeepsChatVisible_REQ_HRN_006(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_plan",
+					"title":"big plan",
+					"mode":"auto-edit",
+					"state":"idle",
+					"attention_state":"idle",
+					"cwd":"/tmp",
+					"budget_tokens":400000,
+					"tokens_used":1000,
+					"plan":[
+						{"id":"1","title":"Step one","status":"done"},
+						{"id":"2","title":"Step two active","status":"in_progress"},
+						{"id":"3","title":"Step three hidden","status":"pending"},
+						{"id":"4","title":"Step four hidden","status":"pending"}
+					],
+					"messages":[{"id":"m1","role":"assistant","content":"ready"}]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_plan"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// Collapsed by default: shows compact Plan (1/4) summary + "▾ Show" button, hiding pending steps.
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var showBtn *widget.Button
+	sawSummary, sawHiddenStep := false, false
+	for _, p := range placed {
+		switch obj := p.obj.(type) {
+		case *widget.Button:
+			if obj.Text == "▾ Show" {
+				showBtn = obj
+			}
+		case *widget.Label:
+			if strings.Contains(obj.Text, "Plan (1/4)") && strings.Contains(obj.Text, "Step two active") {
+				sawSummary = true
+			}
+			if strings.Contains(obj.Text, "Step four hidden") {
+				sawHiddenStep = true
+			}
+		}
+	}
+	if showBtn == nil || !sawSummary || sawHiddenStep {
+		t.Fatalf("collapsed state: showBtn=%v sawSummary=%v sawHiddenStep=%v", showBtn != nil, sawSummary, sawHiddenStep)
+	}
+
+	// Expanding shows all steps and switches toggle button to "▴ Hide".
+	test.Tap(showBtn)
+	placed = nil
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var hideBtn *widget.Button
+	sawHiddenStep = false
+	for _, p := range placed {
+		switch obj := p.obj.(type) {
+		case *widget.Button:
+			if obj.Text == "▴ Hide" {
+				hideBtn = obj
+			}
+		case *widget.Label:
+			if strings.Contains(obj.Text, "Step four hidden") {
+				sawHiddenStep = true
+			}
+		}
+	}
+	if hideBtn == nil || !sawHiddenStep {
+		t.Fatalf("expanded state: hideBtn=%v sawHiddenStep=%v", hideBtn != nil, sawHiddenStep)
+	}
+}
