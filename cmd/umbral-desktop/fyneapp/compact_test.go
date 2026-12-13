@@ -227,39 +227,39 @@ func TestLiveTokenCounterProactive60PercentBannerAndToolPreview_REQ_CTX_004(t *t
 		t.Fatalf("expected completed tool row to keep command preview, got %q", last)
 	}
 
-	// 2. Below 60% (100k / 400k = 25%): live header updates, no proactive banner yet.
-	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":100000}`))
+	// 2. Below 70% (200k / 400k = 50%): live header updates, no proactive banner yet.
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":200000}`))
 	var placed []placedObject
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
 	sawLiveHeader, sawWarnBanner := false, false
 	for _, p := range placed {
 		if lbl, ok := p.obj.(*widget.Label); ok {
-			if strings.Contains(lbl.Text, "100k / 400k tok (25%)") {
+			if strings.Contains(lbl.Text, "200k / 400k tok (50%)") {
 				sawLiveHeader = true
 			}
-			if strings.Contains(lbl.Text, "Context at") {
+			if strings.Contains(lbl.Text, "Budget at") {
 				sawWarnBanner = true
 			}
 		}
 	}
 	if !sawLiveHeader || sawWarnBanner {
-		t.Fatalf("at 25%%: sawLiveHeader=%v sawWarnBanner=%v, want true/false", sawLiveHeader, sawWarnBanner)
+		t.Fatalf("at 50%%: sawLiveHeader=%v sawWarnBanner=%v, want true/false", sawLiveHeader, sawWarnBanner)
 	}
 
-	// 3. Crossing 60% while running (248k / 400k = 62%): live header shows 62%, Fork is offered
+	// 3. Crossing 70% while running (288k / 400k = 72%): live header shows 72%, Fork is offered
 	// immediately, and Compact clearly indicates `(when idle)` while disabled.
-	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":248000}`))
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"running","budget_tokens":400000,"tokens_used":288000}`))
 	placed = nil
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
-	sawLive62, sawWarn62, sawCompactIdleHint, sawFork := false, false, false, false
+	sawLive72, sawWarn72, sawCompactIdleHint, sawFork := false, false, false, false
 	for _, p := range placed {
 		switch obj := p.obj.(type) {
 		case *widget.Label:
-			if strings.Contains(obj.Text, "248k / 400k tok (62%)") {
-				sawLive62 = true
+			if strings.Contains(obj.Text, "288k / 400k tok (72%)") {
+				sawLive72 = true
 			}
-			if strings.Contains(obj.Text, "Context at 62%") {
-				sawWarn62 = true
+			if strings.Contains(obj.Text, "Budget at 72%") {
+				sawWarn72 = true
 			}
 		case *widget.Button:
 			if obj.Text == "Compact (when idle)" && obj.Disabled() {
@@ -270,13 +270,13 @@ func TestLiveTokenCounterProactive60PercentBannerAndToolPreview_REQ_CTX_004(t *t
 			}
 		}
 	}
-	if !sawLive62 || !sawWarn62 || !sawCompactIdleHint || !sawFork {
-		t.Fatalf("at 62%% running: sawLive62=%v sawWarn62=%v sawCompactIdleHint=%v sawFork=%v, want all true",
-			sawLive62, sawWarn62, sawCompactIdleHint, sawFork)
+	if !sawLive72 || !sawWarn72 || !sawCompactIdleHint || !sawFork {
+		t.Fatalf("at 72%% running: sawLive72=%v sawWarn72=%v sawCompactIdleHint=%v sawFork=%v, want all true",
+			sawLive72, sawWarn72, sawCompactIdleHint, sawFork)
 	}
 
 	// 4. Once the turn becomes idle, the Compact button enables cleanly.
-	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"idle","budget_tokens":400000,"tokens_used":248000}`))
+	tv.HandleThreadUpdated(json.RawMessage(`{"id":"thr_live","state":"idle","budget_tokens":400000,"tokens_used":288000}`))
 	placed = nil
 	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
 	sawEnabledCompact := false

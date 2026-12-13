@@ -232,4 +232,30 @@ func TestDynamicCompactionTightensUnderBudgetPressureAndProviderTokens_REQ_CTX_0
 	if floor := minViableSoftWindow(heavyReq); floor < 16_000 {
 		t.Fatalf("minViableSoftWindow(heavyReq) = %d, want >= 16000 so fixed+pin+summary fit", floor)
 	}
+
+	// Verify 70% budget checkpoint triggers automatically even when history size (~4k tokens) is
+	// well below the static compaction window.
+	r70 := newRig(t, answer("checkpoint at 70%"), answer("continued on slim context"))
+	r70.rt.cfg.HarnessProfile = harnessdomain.DefaultProfile()
+	r70.models.window = 1_048_576
+	th70 := r70.thread(t, domain.CreateParams{BudgetTokens: 400_000})
+	r70.store.mu.Lock()
+	s70 := r70.store.threads[th70.ID]
+	s70.TokensUsed = 285_000 // 71% of 400k
+	r70.store.threads[th70.ID] = s70
+	r70.store.mu.Unlock()
+	for range 4 {
+		r70.store.messages = append(r70.store.messages,
+			domain.Message{ID: newID("msg"), ThreadID: th70.ID, TurnID: "trn_70", Role: domain.RoleUser, Content: strings.Repeat("q", 400)},
+			domain.Message{ID: newID("msg"), ThreadID: th70.ID, TurnID: "trn_70", Role: domain.RoleAssistant, Content: strings.Repeat("a", 400)},
+		)
+	}
+	_, end70 := r70.send(t, th70.ID, "finish moving pdfs", "")
+	if end70.StopReason != domain.StopEndTurn {
+		t.Fatalf("70%% checkpoint stop = %s, want end_turn", end70.StopReason)
+	}
+	reqs70 := r70.models.requests()
+	if len(reqs70) != 2 || !strings.Contains(reqs70[1].Request.Messages[0].Text, "checkpoint at 70%") {
+		t.Fatalf("expected 70%% checkpoint compaction + slim main call, got %d calls", len(reqs70))
+	}
 }

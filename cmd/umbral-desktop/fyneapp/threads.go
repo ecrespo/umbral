@@ -33,7 +33,7 @@ const (
 	modeAutoEdit            = "auto-edit"
 	modeFullAuto            = "full-auto"
 	roleStatus              = "status"
-	proactiveContextWarnPct = int64(60)
+	proactiveContextWarnPct = int64(70)
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -2258,9 +2258,9 @@ func (v *ThreadsView) renderDetail() {
 			v.renderDetail()
 		})
 		dismissBtn.Importance = widget.LowImportance
-		warnText := fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — compact or fork to continue", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+		warnText := fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — compact future context or fork for fresh budget", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
 		if turnRunning {
-			warnText = fmt.Sprintf("⚠ Context at %d%% (%s / %s tok) — fork now (fresh budget) or Cancel/wait to compact", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
+			warnText = fmt.Sprintf("⚠ Budget at %d%% (%s / %s tok) — auto-compacting at 70%% · fork now for fresh budget", pct, formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens))
 		}
 		warnLbl := widget.NewLabelWithStyle(warnText, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		warnLbl.Wrapping = fyne.TextWrapWord
