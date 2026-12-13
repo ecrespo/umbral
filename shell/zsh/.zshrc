@@ -56,7 +56,7 @@ if [[ -n "${UMBRAL_AGENT_SESSION-}" ]]; then
 	typeset -g __umbral_agent_session=1
 	unsetopt PROMPT_SP
 	setopt INTERACTIVE_COMMENTS
-	export PAGER=cat GIT_PAGER=cat GH_PAGER=cat MANPAGER=cat SYSTEMD_PAGER=cat AWS_PAGER="" GIT_TERMINAL_PROMPT=0 LESS="-FRX"
+	export PAGER=cat GIT_PAGER=cat GH_PAGER=cat GH_PROMPT_DISABLED=1 MANPAGER=cat SYSTEMD_PAGER=cat AWS_PAGER="" GIT_TERMINAL_PROMPT=0 PIP_NO_INPUT=1 LESS="-FRX"
 fi
 
 # __umbral_esc writes an OSC sequence terminated by BEL.

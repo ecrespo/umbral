@@ -20,10 +20,12 @@ func TestAgentSessionDisablesInteractivePagers_REQ_AGT_001(t *testing.T) {
 		"PAGER=cat",
 		"GIT_PAGER=cat",
 		"GH_PAGER=cat",
+		"GH_PROMPT_DISABLED=1",
 		"MANPAGER=cat",
 		"SYSTEMD_PAGER=cat",
 		"AWS_PAGER=",
 		"GIT_TERMINAL_PROMPT=0",
+		"PIP_NO_INPUT=1",
 		"LESS=-FRX",
 	} {
 		if !slices.Contains(agentEnv, want) {

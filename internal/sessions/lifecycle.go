@@ -215,10 +215,12 @@ func (s *Service) umbralEnv(id string, pane domain.PaneLocation, agent bool) []s
 			"PAGER=cat",
 			"GIT_PAGER=cat",
 			"GH_PAGER=cat",
+			"GH_PROMPT_DISABLED=1",
 			"MANPAGER=cat",
 			"SYSTEMD_PAGER=cat",
 			"AWS_PAGER=",
 			"GIT_TERMINAL_PROMPT=0",
+			"PIP_NO_INPUT=1",
 			"LESS=-FRX",
 		)
 	}

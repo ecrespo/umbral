@@ -28,10 +28,12 @@ if set -q UMBRAL_AGENT_SESSION
     set -gx PAGER cat
     set -gx GIT_PAGER cat
     set -gx GH_PAGER cat
+    set -gx GH_PROMPT_DISABLED 1
     set -gx MANPAGER cat
     set -gx SYSTEMD_PAGER cat
     set -gx AWS_PAGER ""
     set -gx GIT_TERMINAL_PROMPT 0
+    set -gx PIP_NO_INPUT 1
     set -gx LESS "-FRX"
 end
 
