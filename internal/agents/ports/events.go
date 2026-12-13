@@ -15,6 +15,9 @@ const (
 	KindAttentionChanged   bus.Kind = "thread.attention_changed"
 	KindThreadStalled      bus.Kind = "thread.stalled"
 	KindThreadPlanUpdated  bus.Kind = "thread.plan_updated"
+	KindThreadUpdated      bus.Kind = "thread.updated"
+	KindThreadDeleted      bus.Kind = "thread.deleted"
+	KindThreadPanesChanged bus.Kind = "thread.panes_changed"
 )
 
 // ThreadAttentionChanged is a thread's attention state after a change (REQ-AGT-016),
@@ -100,3 +103,28 @@ type ContextCompacted struct {
 
 // EventKind implements bus.Event.
 func (ContextCompacted) EventKind() bus.Kind { return KindContextCompacted }
+
+// ThreadUpdated announces metadata changes on a thread (auto-title, rename, pin, mode, model; REQ-ORC-007).
+type ThreadUpdated struct {
+	Thread domain.Thread
+}
+
+// EventKind implements bus.Event.
+func (ThreadUpdated) EventKind() bus.Kind { return KindThreadUpdated }
+
+// ThreadDeleted announces that a thread has been deleted (REQ-ORC-007).
+type ThreadDeleted struct {
+	ThreadID string
+}
+
+// EventKind implements bus.Event.
+func (ThreadDeleted) EventKind() bus.Kind { return KindThreadDeleted }
+
+// ThreadPanesChanged announces an updated 1:N binding set between a thread and terminal panes (REQ-ORC-006).
+type ThreadPanesChanged struct {
+	ThreadID string
+	PaneIDs  []string
+}
+
+// EventKind implements bus.Event.
+func (ThreadPanesChanged) EventKind() bus.Kind { return KindThreadPanesChanged }

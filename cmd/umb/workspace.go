@@ -36,12 +36,14 @@ const (
 	subRename = "rename"
 	subClose  = "close"
 	subSplit  = "split"
+	subResize = "resize"
 	subGet    = "get"
 	subExport = "export"
 	subApply  = "apply"
 
 	keyLabel = "label"
 	keyTitle = "title"
+	keyRatio = "ratio"
 )
 
 // treeCommand is one subcommand of a family: the positional arguments it takes, and how its
@@ -133,7 +135,7 @@ func treeFamilies() map[string]map[string]treeCommand {
 				about: "split a pane; a command after -- runs instead of a shell", takesCommand: true,
 				flags: func(fs *flag.FlagSet) func() (map[string]any, error) {
 					direction := fs.String("direction", "right", "right or down")
-					ratio := fs.Float64("ratio", 0, "the first child's share, 0.1-0.9 (default 0.5)")
+					ratio := fs.Float64(keyRatio, 0, "the first child's share, 0.1-0.9 (default 0.5)")
 					cwd := fs.String("cwd", "", "the new pane's directory (default: the split pane's)")
 					noFocus := fs.Bool("no-focus", false, "do not focus the new pane")
 					return func() (map[string]any, error) {
@@ -141,8 +143,8 @@ func treeFamilies() map[string]map[string]treeCommand {
 						// Sent whenever it was given, zero included: a ratio outside
 						// 0.1-0.9 is the daemon's to reject, not the CLI's to swallow.
 						fs.Visit(func(f *flag.Flag) {
-							if f.Name == "ratio" {
-								p["ratio"] = *ratio
+							if f.Name == keyRatio {
+								p[keyRatio] = *ratio
 							}
 						})
 						if *cwd != "" {
@@ -161,7 +163,28 @@ func treeFamilies() map[string]map[string]treeCommand {
 			subGet:    {args: []string{famPane}, about: "one pane", params: id("pane_id"), human: printTree},
 			subFocus:  {args: []string{famPane}, about: "focus a pane", params: id("pane_id"), human: printTree},
 			subRename: {args: []string{famPane, keyLabel}, about: "relabel a pane", params: rename("pane_id"), human: printTree},
-			subClose:  {args: []string{famPane}, about: "close a pane and end its session", params: id("pane_id"), human: printClosed},
+			subResize: {
+				args:  []string{famPane},
+				about: "adjust a split pane's share, 0.1-0.9 (REQ-WS-012)",
+				flags: func(fs *flag.FlagSet) func() (map[string]any, error) {
+					ratio := fs.Float64(keyRatio, 0, "the pane's share in its enclosing split, 0.1-0.9 (required)")
+					return func() (map[string]any, error) {
+						seen := false
+						fs.Visit(func(f *flag.Flag) {
+							if f.Name == keyRatio {
+								seen = true
+							}
+						})
+						if !seen {
+							return nil, fmt.Errorf("--ratio is required (0.1-0.9)")
+						}
+						return map[string]any{keyRatio: *ratio}, nil
+					}
+				},
+				params: id("pane_id"),
+				human:  printResized,
+			},
+			subClose: {args: []string{famPane}, about: "close a pane and end its session", params: id("pane_id"), human: printClosed},
 		},
 		famLayout: {
 			subExport: {
@@ -451,6 +474,15 @@ func printClosed(out, _ *printer, result map[string]any) {
 		return
 	}
 	out.println("not closed")
+}
+
+func printResized(out, _ *printer, result map[string]any) {
+	tabID := str(result["tab_id"])
+	if tabID != "" {
+		out.printf("resized %s\n", printable(tabID))
+		return
+	}
+	out.println("resized")
 }
 
 func str(v any) string {

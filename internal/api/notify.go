@@ -73,6 +73,9 @@ var dispatchedKinds = []bus.Kind{
 	agentsports.KindAttentionChanged,
 	agentsports.KindThreadStalled,
 	agentsports.KindThreadPlanUpdated,
+	agentsports.KindThreadUpdated,
+	agentsports.KindThreadDeleted,
+	agentsports.KindThreadPanesChanged,
 	ctxports.KindSkillChanged,
 	plgports.KindPluginChanged,
 	recports.KindRecordingStateChanged,
@@ -235,6 +238,12 @@ func toNotification(event bus.Event) (string, any) {
 		return "thread.stalled", threadStalledPayload{ThreadID: e.ThreadID, TurnID: e.TurnID, IdleMS: e.IdleMS, LastEvent: e.LastEvent}
 	case agentsports.ThreadPlanUpdated:
 		return "thread.plan_updated", threadPlanResult{ThreadID: e.ThreadID, Steps: e.Steps}
+	case agentsports.ThreadUpdated:
+		return "thread.updated", toWireThread(e.Thread)
+	case agentsports.ThreadDeleted:
+		return "thread.deleted", threadDeletedPayload{ThreadID: e.ThreadID}
+	case agentsports.ThreadPanesChanged:
+		return "thread.panes_changed", threadPanesChangedPayload{ThreadID: e.ThreadID, PaneIDs: e.PaneIDs}
 	case agentsports.ContextCompacted:
 		return "context.compacted", contextCompactedPayload{ThreadID: e.ThreadID, BeforeTokens: e.BeforeTokens, AfterTokens: e.AfterTokens}
 	case mcpports.ServerState:

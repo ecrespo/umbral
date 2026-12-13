@@ -663,7 +663,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		targetExec:     sshService,
 		semIndex:       toolSemanticSearchAdapter{svc: semIndexSvc},
 		logger:         logger, db: db, bus: eventBus, gateway: models, egress: egress,
-		terminal: sessionService, keys: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
+		terminal: sessionService, keys: sessionService, sessions: sessionService, blocks: blockReader, metrics: metrics, tracer: agentTracer{t: telemetry, traces: traceService, logger: logger},
 		maxCost: providers.MaxCostMicroUSD, redact: redact, policy: activeRules.Policy, skills: skillStore,
 		stallLocal:             time.Duration(settings.Stall.LocalS) * time.Second,
 		stallRemote:            time.Duration(settings.Stall.RemoteS) * time.Second,
@@ -776,6 +776,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	// The daemon's own lifetime from here: a handoff ends it without a signal.
 	ctx, stopDaemon := context.WithCancel(ctx)
 	defer stopDaemon()
+	// Keep `thread_panes` 1:N bindings synchronized when a pane moves (REQ-WS-007) or closes (DD-042, REQ-ORC-006).
+	paneBindSub := eventBus.Subscribe(wsports.KindPaneMoved, wsports.KindPaneClosed)
+	defer paneBindSub.Close()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-paneBindSub.C():
+				if !ok {
+					return
+				}
+				switch e := ev.(type) {
+				case wsports.PaneMoved:
+					runtime.RebindMovedPane(ctx, e.PreviousPaneID, e.Pane.ID)
+				case wsports.PaneEvent:
+					if e.Kind == wsports.KindPaneClosed {
+						runtime.PurgeClosedPane(ctx, e.Pane.ID)
+					}
+				}
+			}
+		}
+	}()
 	// Loop 3 opt-in local triggers (T-TRG-03): disabled by default, scoped to ctx.
 	triggerService, _, _, err := newTriggersService(ctx, db, eventBus, runtime, models.router, providers.Offline)
 	if err != nil {

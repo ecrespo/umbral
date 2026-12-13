@@ -508,6 +508,31 @@ func handlePaneSplit(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	return paneSplitResult{Pane: toWirePane(pane), Layout: toWireLayout(layout)}, nil
 }
 
+type paneResizeParams struct {
+	PaneID string  `json:"pane_id"`
+	Ratio  float64 `json:"ratio"`
+}
+
+type paneResizeResult struct {
+	Layout Layout `json:"layout"`
+}
+
+func handlePaneResize(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	tree, err := c.tree()
+	if err != nil {
+		return nil, err
+	}
+	var params paneResizeParams
+	if err := decode(raw, &params, "pane.resize"); err != nil {
+		return nil, err
+	}
+	layout, err := tree.ResizePane(ctx, params.PaneID, params.Ratio)
+	if err != nil {
+		return nil, err
+	}
+	return paneResizeResult{Layout: toWireLayout(layout)}, nil
+}
+
 // paneParams is `pane.get`, `pane.focus` and `pane.close`.
 type paneParams struct {
 	PaneID string `json:"pane_id"`

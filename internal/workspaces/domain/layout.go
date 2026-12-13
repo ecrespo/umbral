@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 )
@@ -180,6 +181,57 @@ func (n *Node) Rename(paneID, label string) (*Node, error) {
 			return nil, err
 		}
 		replaced, err := n.Second.Rename(paneID, label)
+		if err != nil {
+			return nil, err
+		}
+		out := *n
+		out.Second = replaced
+		return &out, nil
+	}
+	return nil, fmt.Errorf("workspaces: layout node of unknown type %q", n.Type)
+}
+
+// ResizeAt updates the ratio of the nearest enclosing split containing paneID in a copy of
+// the tree (DD-042, REQ-WS-012). Returns ErrValidation when ratio is outside [0.1, 0.9] or
+// when paneID is the tab's sole root pane (no enclosing split).
+func (n *Node) ResizeAt(paneID string, ratio float64) (*Node, error) {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0.1 || ratio > 0.9 {
+		return nil, fmt.Errorf("%w: ratio %v must be within [0.1, 0.9]", ErrValidation, ratio)
+	}
+	if n == nil {
+		return nil, ErrPaneNotInLayout
+	}
+	if n.Type == NodePane {
+		if n.PaneID == paneID {
+			return nil, fmt.Errorf("%w: pane %q has no enclosing split", ErrValidation, paneID)
+		}
+		return nil, ErrPaneNotInLayout
+	}
+	return n.resizeSplit(paneID, ratio)
+}
+
+func (n *Node) resizeSplit(paneID string, ratio float64) (*Node, error) {
+	if n == nil {
+		return nil, ErrPaneNotInLayout
+	}
+	switch n.Type {
+	case NodePane:
+		return nil, ErrPaneNotInLayout
+	case NodeSplit:
+		if (n.First != nil && n.First.Type == NodePane && n.First.PaneID == paneID) ||
+			(n.Second != nil && n.Second.Type == NodePane && n.Second.PaneID == paneID) {
+			out := *n
+			out.Ratio = ratio
+			return &out, nil
+		}
+		if replaced, err := n.First.resizeSplit(paneID, ratio); err == nil {
+			out := *n
+			out.First = replaced
+			return &out, nil
+		} else if !errors.Is(err, ErrPaneNotInLayout) {
+			return nil, err
+		}
+		replaced, err := n.Second.resizeSplit(paneID, ratio)
 		if err != nil {
 			return nil, err
 		}

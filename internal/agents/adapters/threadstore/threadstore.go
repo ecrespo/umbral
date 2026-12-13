@@ -34,7 +34,7 @@ func New(st *store.Store) (*Store, error) {
 const threadColumns = `id, title, mode, COALESCE(model, ''), model_class, cwd, state, attention_state,
 	ephemeral, max_steps, budget_tokens, tokens_used, cost_micro_usd, created_at, updated_at,
 	COALESCE(workspace_id, ''), COALESCE(worktree_id, ''), queued, full_auto, COALESCE(agent, ''), egress_visibility, network_profile,
-	COALESCE(parent_thread_id, ''), plan_json, harness_profile, execution_target, agent_profile, isolation`
+	COALESCE(parent_thread_id, ''), plan_json, harness_profile, execution_target, agent_profile, isolation, pinned`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -44,7 +44,7 @@ func scanThread(row scanner) (domain.Thread, error) {
 	err := row.Scan(&t.ID, &t.Title, &mode, &t.Model, &t.ModelClass, &t.Cwd, &state, &t.AttentionState,
 		&t.Ephemeral, &t.MaxSteps, &t.BudgetTokens, &t.TokensUsed, &t.CostMicroUSD, &t.CreatedAt, &t.UpdatedAt,
 		&t.WorkspaceID, &t.WorktreeID, &t.Queued, &t.FullAuto, &t.Agent, &t.EgressVisibility, &t.NetworkProfile,
-		&t.ParentThreadID, &planRaw, &t.HarnessProfile, &t.ExecutionTarget, &t.AgentProfile, &t.Isolation)
+		&t.ParentThreadID, &planRaw, &t.HarnessProfile, &t.ExecutionTarget, &t.AgentProfile, &t.Isolation, &t.Pinned)
 	t.Mode, t.State = secdomain.Mode(mode), domain.State(state)
 	if planRaw != "" {
 		_ = json.Unmarshal([]byte(planRaw), &t.Plan)
@@ -209,13 +209,16 @@ func (s *Store) Thread(ctx context.Context, id string) (domain.Thread, error) {
 	if err != nil {
 		return domain.Thread{}, fmt.Errorf("threadstore: read thread: %w", err)
 	}
+	if panes, perr := s.boundPaneIDsFor(ctx, []string{t.ID}); perr == nil {
+		t.BoundPaneIDs = panes[t.ID]
+	}
 	return t, nil
 }
 
-// Threads lists the threads that are not ephemeral, most recently updated first.
+// Threads lists the threads that are not ephemeral, pinned first then most recently updated first.
 func (s *Store) Threads(ctx context.Context) ([]domain.Thread, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+threadColumns+` FROM threads
-		WHERE ephemeral = 0 ORDER BY updated_at DESC, id DESC`)
+		WHERE ephemeral = 0 ORDER BY pinned DESC, updated_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("threadstore: list threads: %w", err)
 	}
@@ -228,7 +231,11 @@ func (s *Store) Threads(ctx context.Context) ([]domain.Thread, error) {
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.hydrateBoundPaneIDs(ctx, out)
+	return out, nil
 }
 
 // UpdateThread changes a thread's mode, model or title. A mode change while a turn runs is
@@ -254,6 +261,13 @@ func (s *Store) UpdateThread(ctx context.Context, id string, p domain.UpdatePara
 	}
 	if p.AgentProfile != nil {
 		sets, args = append(sets, "agent_profile = ?"), append(args, strings.TrimSpace(*p.AgentProfile))
+	}
+	if p.Pinned != nil {
+		pinInt := 0
+		if *p.Pinned {
+			pinInt = 1
+		}
+		sets, args = append(sets, "pinned = ?"), append(args, pinInt)
 	}
 	where := "id = ?"
 	if p.Mode != nil {

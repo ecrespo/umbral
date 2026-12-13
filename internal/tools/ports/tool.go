@@ -228,3 +228,31 @@ type SemanticSearchResult struct {
 type SemanticSearcher interface {
 	Search(ctx context.Context, opts SemanticSearchOptions) (SemanticSearchResult, error)
 }
+
+// PaneBlockSummary is one recent command block from a bound user terminal pane (REQ-AGT-019).
+type PaneBlockSummary struct {
+	ID       string
+	Command  string
+	ExitCode *int
+	Plain    string
+}
+
+// BoundPaneSnapshot is the read-only screen and recent-block snapshot of a bound user terminal
+// pane returned to the `read_pane` tool (DD-042, REQ-AGT-019).
+type BoundPaneSnapshot struct {
+	PaneID       string
+	TabID        string
+	Title        string
+	Cwd          string
+	Role         string
+	SessionID    string
+	ScreenText   string
+	RecentBlocks []PaneBlockSummary
+}
+
+// PaneReader reads the live screen text and recent command blocks of a user terminal pane
+// explicitly bound to threadID in `thread_panes` (DD-042, REQ-AGT-019). Any pane not bound to
+// threadID MUST be refused with domain.ErrNotAuthorized.
+type PaneReader interface {
+	ReadBoundPane(ctx context.Context, threadID, paneID string, maxBlocks int) (BoundPaneSnapshot, error)
+}

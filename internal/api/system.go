@@ -267,6 +267,7 @@ func workspaceMethods() map[string]method {
 		"tab.close":  {handle: handleTabClose, kinds: treeClients, params: tabParams{}, result: closedResult{}},
 
 		"pane.split":  {handle: handlePaneSplit, userOnly: true, kinds: treeClients, params: splitParams{}, result: paneSplitResult{}},
+		"pane.resize": {handle: handlePaneResize, kinds: treeClients, params: paneResizeParams{}, result: paneResizeResult{}},
 		"pane.list":   {handle: handlePaneList, kinds: treeClients, params: tabParams{}, result: paneListResult{}},
 		"pane.get":    {handle: handlePaneGet, kinds: treeClients, params: paneParams{}, result: paneResult{}},
 		"pane.focus":  {handle: handlePaneFocus, kinds: treeClients, params: paneParams{}, result: paneResult{}},

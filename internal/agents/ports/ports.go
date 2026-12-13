@@ -108,6 +108,29 @@ type ChildThreadStore interface {
 	ChildThreads(ctx context.Context, parentThreadID string) ([]domain.Thread, error)
 }
 
+// ThreadPaneStore is optionally implemented by Store to manage 1:N `thread_panes` bindings,
+// dynamic auto-titling, chronological/filtered listing, and safe thread deletion (DD-042,
+// REQ-ORC-006, REQ-ORC-007).
+type ThreadPaneStore interface {
+	ListBoundPanes(ctx context.Context, threadID string) ([]domain.BoundPane, error)
+	AttachPanes(ctx context.Context, threadID string, paneIDs []string, primaryPaneID string, now int64) ([]domain.BoundPane, error)
+	DetachPanes(ctx context.Context, threadID string, paneIDs []string) ([]domain.BoundPane, error)
+	RebindPane(ctx context.Context, oldPaneID, newPaneID string) ([]string, error)
+	ThreadsFiltered(ctx context.Context, workspaceID, tabID, paneID string) ([]domain.Thread, error)
+	DeleteThreadCascade(ctx context.Context, id string) error
+	SetTitleIfEmpty(ctx context.Context, threadID, title string, now int64) (bool, error)
+}
+
+// ThreadPaneOps is optionally implemented by Threads (`*agents.Runtime`) to serve API v1.83
+// §5.65 (`thread.panes.*`, `thread.delete`) and filtered `thread.list` (REQ-ORC-006, REQ-ORC-007).
+type ThreadPaneOps interface {
+	ListBoundPanes(ctx context.Context, threadID string) ([]domain.BoundPane, error)
+	AttachPanes(ctx context.Context, threadID string, paneIDs []string, primaryPaneID string) ([]domain.BoundPane, error)
+	DetachPanes(ctx context.Context, threadID string, paneIDs []string) ([]domain.BoundPane, error)
+	ListThreadsFiltered(ctx context.Context, workspaceID, tabID, paneID string) ([]domain.Thread, error)
+	DeleteThread(ctx context.Context, threadID string) (bool, error)
+}
+
 // ErrWorktreeRefused wraps a refusal of Worktrees.Create the user can act on — the directory
 // is not in a repository, the repository is bare, git is too old (REQ-WT-008) — as opposed to a
 // failure of git or of the store.

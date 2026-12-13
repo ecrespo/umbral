@@ -48,6 +48,9 @@ type Workspaces interface {
 	// SplitPane creates a pane beside an existing one, attaches a terminal to it, and
 	// returns the pane with the tab's new layout (REQ-WS-003).
 	SplitPane(ctx context.Context, params domain.SplitParams) (domain.Pane, domain.Layout, error)
+	// ResizePane updates the split ratio of the enclosing split containing paneID and
+	// persists the resulting tab layout (DD-042, REQ-WS-012).
+	ResizePane(ctx context.Context, paneID string, ratio float64) (domain.Layout, error)
 	// ListPanes reports a tab's panes in layout order.
 	ListPanes(ctx context.Context, tabID string) ([]domain.Pane, error)
 	// GetPane reports one pane. A previous identifier resolves through its alias
@@ -226,6 +229,8 @@ type Tree interface {
 	GetPane(ctx context.Context, id string) (domain.Pane, error)
 	// SetPaneLabel renames a pane and updates the label the layout carries.
 	SetPaneLabel(ctx context.Context, id, label string) (domain.Pane, error)
+	// ResizePane updates the enclosing split ratio of paneID in tabs.layout_json atomically (REQ-WS-012).
+	ResizePane(ctx context.Context, paneID string, ratio float64) (domain.Layout, error)
 	// MovePane renames a pane into its destination, records the old identifier as an
 	// alias and rewrites both tabs' layouts, all in one transaction.
 	MovePane(ctx context.Context, params domain.MoveParams) (Moved, error)
