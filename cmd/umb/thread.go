@@ -13,7 +13,7 @@ import (
 	"github.com/ecrespo/umbral/internal/client"
 )
 
-// The subcommands of `umb thread` (REQ-CLI-009, delta `2026-10-cli-thread-wait`).
+// The subcommands of `umb thread` (REQ-CLI-009, REQ-CLI-013).
 const (
 	threadCreate  = "create"
 	threadSend    = "send"
@@ -23,11 +23,26 @@ const (
 	threadFork    = "fork"
 	threadCompact = "compact"
 	threadContext = "context"
+	threadPanes   = "panes"
+	threadDelete  = "delete"
 )
 
-const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] | " +
+const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] [--pane P]... | " +
 	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
-	"get THREAD | cancel THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT] | context THREAD"
+	"get THREAD | cancel THREAD | delete THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT] | " +
+	"context THREAD | panes list THREAD | panes attach THREAD PANE... [--primary PANE] | panes detach THREAD PANE..."
+
+type repeatedStringFlag []string
+
+func (r *repeatedStringFlag) String() string { return strings.Join(*r, ",") }
+func (r *repeatedStringFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			*r = append(*r, s)
+		}
+	}
+	return nil
+}
 
 // defaultThreadWait is how long `send --wait` and `wait` wait when --timeout is not given. API
 // §8 allows 1 s to 1 h; a turn of a local model on a real task takes minutes.
@@ -43,10 +58,15 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		return exitFailure
 	}
 	sub := args[0]
+	if sub == threadPanes {
+		return cmdThreadPanes(ctx, args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("umb thread "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr.w)
 	var f commonFlags
 	f.register(fs)
+	var paneIDs repeatedStringFlag
+	fs.Var(&paneIDs, "pane", "create: bind a user terminal pane id to the thread (repeatable, REQ-ORC-006)")
 	mode := fs.String("mode", "", "create: the thread's mode, as the daemon names it (API §4)")
 	title := fs.String("title", "", "create: the thread's title")
 	model := fs.String("model", "", "create: the model, provider/name")
@@ -91,6 +111,9 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		}
 		if *worktree {
 			params["worktree"] = true
+		}
+		if len(paneIDs) > 0 {
+			params["pane_ids"] = []string(paneIDs)
 		}
 	case threadSend:
 		if len(pos) < 2 {
@@ -148,6 +171,12 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 			return exitFailure
 		}
 		method, params["thread_id"] = "thread.context", pos[0]
+	case threadDelete:
+		if len(pos) != 1 {
+			stderr.println("umb thread delete: expected one THREAD, e.g. umb thread delete thr_01K5…")
+			return exitFailure
+		}
+		method, params["thread_id"] = "thread.delete", pos[0]
 	default:
 		stderr.println(threadUsage)
 		return exitFailure
@@ -229,8 +258,106 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 		}
 	case threadContext:
 		printThreadContext(stdout, result)
+	case threadDelete:
+		stdout.printf("deleted %s\n", printable(pos[0]))
 	}
 	return exitOK
+}
+
+// cmdThreadPanes implements `umb thread panes list|attach|detach` (REQ-CLI-013, REQ-ORC-006).
+func cmdThreadPanes(ctx context.Context, args []string, stdout, stderr *printer) int {
+	const usage = "umb thread panes: list THREAD | attach THREAD PANE... [--primary PANE] | detach THREAD PANE..."
+	if len(args) == 0 {
+		stderr.println(usage)
+		return exitFailure
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("umb thread panes "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr.w)
+	var f commonFlags
+	f.register(fs)
+	primary := fs.String("primary", "", "attach: designate this pane id as primary")
+	pos, rest, err := parseInterleaved(fs, args[1:])
+	if err != nil {
+		return exitFailure
+	}
+	pos = append(pos, rest...)
+
+	var method string
+	params := map[string]any{}
+	switch action {
+	case subList:
+		if len(pos) != 1 {
+			stderr.println("umb thread panes list: expected one THREAD")
+			return exitFailure
+		}
+		method = "thread.panes.list"
+		params["thread_id"] = pos[0]
+	case "attach":
+		if len(pos) < 2 {
+			stderr.println("umb thread panes attach: expected THREAD PANE...")
+			return exitFailure
+		}
+		method = "thread.panes.attach"
+		params["thread_id"] = pos[0]
+		params["pane_ids"] = pos[1:]
+		if strings.TrimSpace(*primary) != "" {
+			params["primary_pane_id"] = strings.TrimSpace(*primary)
+		}
+	case "detach":
+		if len(pos) < 2 {
+			stderr.println("umb thread panes detach: expected THREAD PANE...")
+			return exitFailure
+		}
+		method = "thread.panes.detach"
+		params["thread_id"] = pos[0]
+		params["pane_ids"] = pos[1:]
+	default:
+		stderr.println(usage)
+		return exitFailure
+	}
+
+	c, code := connect(ctx, f.options(), stderr)
+	if code != exitOK {
+		return code
+	}
+	defer func() { _ = c.Close() }()
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	var result map[string]any
+	if err := c.Call(callCtx, method, params, &result); err != nil {
+		return callFailed(stderr, "umb thread panes "+action+": ", err)
+	}
+	if f.asJSON {
+		return printJSON(stdout, stderr, result)
+	}
+	printBoundPanes(stdout, result)
+	return exitOK
+}
+
+func printBoundPanes(out *printer, result map[string]any) {
+	panes, _ := result["panes"].([]any)
+	if len(panes) == 0 {
+		out.println("(no bound panes)")
+		return
+	}
+	for _, raw := range panes {
+		p, _ := raw.(map[string]any)
+		paneID := printable(str(p["pane_id"]))
+		role := printable(str(p["role"]))
+		tabID := printable(str(p["tab_id"]))
+		label := printable(str(p["label"]))
+		cwd := printable(str(p["cwd"]))
+		line := fmt.Sprintf("%-10s %-8s %s", paneID, role, tabID)
+		if label != "" {
+			line += "  " + label
+		}
+		if cwd != "" {
+			line += "  " + cwd
+		}
+		out.println(line)
+	}
 }
 
 // threadGetPage is the largest page API §5.23 serves.

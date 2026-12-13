@@ -28,8 +28,8 @@
 - **Depends on:** T-MTB-02
 - **Done:** `TestReadPaneToolConfinedToBoundPanesRedactedAndTainted_REQ_AGT_019` passes under `-race`.
 
-### [ ] T-MTB-04 · CLI parity: `umb pane resize`, `umb thread panes` & `umb thread delete`
-- **What:** Add `umb pane resize <pane_id> --ratio <0.1-0.9>`, `umb thread create --pane <id>...`, `umb thread list --pane <id> | --tab <id>`, `umb thread panes list|attach|detach <thread_id> [pane_id...]`, and `umb thread delete <thread_id>` with `--json` and `REQ-SEC-035` sanitized output.
+### [x] 2026-12-13 T-MTB-04 · CLI parity: `umb pane resize`, `umb thread panes` & `umb thread delete`
+- **What:** Add `umb pane resize <pane_id> --ratio <0.1-0.9>`, `umb thread create --pane <id>...`, `umb thread panes list|attach|detach <thread_id> [pane_id...]`, and `umb thread delete <thread_id>` with `--json` and `REQ-SEC-035` sanitized output (`thread.list` stays `interactiveClients`-only per `REQ-AGT-001`).
 - **REQ:** REQ-CLI-013
 - **Files:** `cmd/umb/{workspace.go,thread.go,thread_panes_test.go,main.go}`
 - **Depends on:** T-MTB-02
