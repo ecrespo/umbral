@@ -1222,6 +1222,24 @@ CREATE TRIGGER index_chunks_au AFTER UPDATE ON index_chunks BEGIN
 END;
 ```
 
+### 2.25 `thread_panes` and `threads.pinned` (Migration `0022_thread_panes.sql`, DD-042)
+
+Supports 1:N bindings between agent threads and user terminal panes (`primary` / `attached`, cascading delete on pane or thread close, updated atomically on `pane.move`) plus persistent thread pinning for Desktop/TUI chronological thread lists (`REQ-ORC-006`, `REQ-ORC-007`).
+
+```sql
+ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1));
+
+CREATE TABLE thread_panes (
+  thread_id  TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  pane_id    TEXT NOT NULL REFERENCES panes(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL DEFAULT 'attached' CHECK (role IN ('primary', 'attached')),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (thread_id, pane_id)
+);
+
+CREATE INDEX idx_thread_panes_pane ON thread_panes(pane_id, thread_id);
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1318,6 +1336,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0019_ssh_targets.sql` | Stage 4d | `ssh_hosts`, `threads.execution_target`, `sessions.execution_target` (§2.22): direct SSH hosts and execution targets |
 | `0020_agents_and_hooks.sql` | DD-038/039 | `agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation` (§2.23): declarative multi-agent profiles and trust-pinned lifecycle hooks |
 | `0021_semantic_index.sql` | DD-040 | `index_roots`, `index_chunks`, `index_chunks_fts` (§2.24): pure-Go local-first hybrid semantic code index |
+| `0022_thread_panes.sql` | DD-042 | `threads.pinned` and `thread_panes` (§2.25): 1:N thread ↔ terminal pane bindings and persistent thread pinning |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -1419,3 +1438,4 @@ earlier drafts named.
 | 1.33 | 2026-12-05 | SDD package `2026-12-f3-platform` (Phase F3a): migration `0016_background_jobs.sql` (§2.19, §5) for persistent worktree-isolated background agent jobs |
 | 1.34 | 2026-12-11 | Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-02`): migration `0020_agents_and_hooks.sql` (§2.23, §5) for `agent_profiles`, `hooks`, `hook_trust`, and `threads.agent_profile`/`isolation` |
 | 1.35 | 2026-12-12 | Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-01`): migration `0021_semantic_index.sql` (§2.24, §5) for `index_roots`, `index_chunks`, and `index_chunks_fts` |
+| 1.36 | 2026-12-13 | Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (`DD-042`, `T-MTB-02`): migration `0022_thread_panes.sql` (§2.25, §5) for `threads.pinned` and `thread_panes` |

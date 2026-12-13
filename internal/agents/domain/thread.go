@@ -156,6 +156,84 @@ type Thread struct {
 	AgentProfile string
 	// Isolation records whether this thread uses "inherit" or "worktree" isolation (DD-039, REQ-WT-009).
 	Isolation string
+	// Pinned keeps this thread pinned at the top of thread lists outside date grouping (DD-042, REQ-ORC-007).
+	Pinned bool
+	// BoundPaneIDs lists user terminal panes linked to this thread in `thread_panes` (DD-042, REQ-ORC-006).
+	BoundPaneIDs []string
+}
+
+// BoundPane describes one user terminal pane linked to an agent thread (DD-042, REQ-ORC-006).
+type BoundPane struct {
+	PaneID         string
+	TabID          string
+	SessionID      string
+	Label          string
+	CWD            string
+	Role           string // "primary" or "attached"
+	AttentionState string
+	CreatedAt      int64
+}
+
+// Pane binding roles stored in `thread_panes.role`.
+const (
+	PaneRolePrimary  = "primary"
+	PaneRoleAttached = "attached"
+)
+
+// DeriveAutoTitle computes a clean single-line dynamic title (<= 64 runes) from a thread's
+// initial prompt text when the user did not supply a manual title (DD-042, REQ-ORC-007).
+func DeriveAutoTitle(prompt string) string {
+	const maxRunes = 64
+	// Pick the first non-empty line, stripping markdown heading/list/quote markers.
+	var picked string
+	for _, raw := range strings.Split(prompt, "\n") {
+		line := strings.TrimSpace(raw)
+		line = strings.TrimLeft(line, "#>-*• ")
+		line = strings.TrimSpace(line)
+		if line != "" {
+			picked = line
+			break
+		}
+	}
+	if picked == "" {
+		return ""
+	}
+	// Strip control chars and collapse whitespace.
+	var b strings.Builder
+	b.Grow(len(picked))
+	prevSpace := false
+	for _, r := range picked {
+		if r < 0x20 || r == 0x7f {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		if r == ' ' || r == '\t' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		prevSpace = false
+		b.WriteRune(r)
+	}
+	clean := strings.TrimSpace(b.String())
+	runes := []rune(clean)
+	if len(runes) <= maxRunes {
+		return clean
+	}
+	cut := runes[:maxRunes-1]
+	// Prefer breaking at the last space after the halfway mark so words stay intact.
+	for i := len(cut) - 1; i > maxRunes/2; i-- {
+		if cut[i] == ' ' {
+			cut = cut[:i]
+			break
+		}
+	}
+	return strings.TrimSpace(string(cut)) + "…"
 }
 
 const executionTargetLocal = "local"
@@ -222,6 +300,9 @@ type CreateParams struct {
 	AgentProfile string
 	// Isolation selects "inherit" (default) or "worktree" (DD-039, REQ-WT-009).
 	Isolation string
+	// PaneIDs optionally binds one or more user terminal panes to this thread on creation
+	// (DD-042, REQ-ORC-006). The first pane gets role "primary"; remaining panes get "attached".
+	PaneIDs []string
 }
 
 func validExecutionTarget(raw string) (string, error) {
@@ -333,6 +414,7 @@ type UpdateParams struct {
 	Title        *string
 	BudgetTokens *int64
 	AgentProfile *string
+	Pinned       *bool
 }
 
 // Validate checks the fields present.

@@ -14,7 +14,7 @@
 - **Depends on:** Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` approval
 - **Done:** `TestPaneResizePersistsRatioAndRejectsOutOfRange_REQ_WS_012` passes under `-race`.
 
-### [ ] T-MTB-02 · Migration `0022_thread_panes.sql`, 1:N `thread_panes`, `pinned`, dynamic auto-title & `thread.delete` (API v1.83 §5.65)
+### [x] 2026-12-13 T-MTB-02 · Migration `0022_thread_panes.sql`, 1:N `thread_panes`, `pinned`, dynamic auto-title & `thread.delete` (API v1.83 §5.65)
 - **What:** Add `0022_thread_panes.sql` (`threads.pinned` + `thread_panes`), implement 1:N `thread_panes` CRUD (`primary`/`attached`), `thread.create` `pane_ids`, `thread.list` `pane_id`/`tab_id` filters + `pinned`/`bound_pane_ids`, `thread.update` (`title`, `pinned`), dynamic auto-titling on first `thread.send`, `thread.delete` (`userOnly`, `CONFLICT` when `running`), `pane.move` rebind hook (`REQ-WS-007`), `ON DELETE CASCADE`, `thread.panes_changed` & `thread.deleted` events, and `thread.panes.list|attach|detach` (`userOnly` on `attach`/`detach`).
 - **REQ:** REQ-ORC-006, REQ-ORC-007
 - **Files:** `internal/store/migrations/0022_thread_panes.sql`, `specs/data-model/umbral-schema.md`, `internal/agents/{domain/thread.go,ports/store.go,adapters/threadstore/,service.go}`, `internal/api/{threads.go,notify.go,schema.go,agentpeer_wire_test.go}`, `cmd/umbrald/`
@@ -46,8 +46,8 @@
 - **Depends on:** T-MTB-02
 - **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
 
-### [ ] T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar & Tab Shortcuts
-- **What:** Implement `cmd/umbral-desktop/fyneapp/tabbar.go` rendered above `panesHost` (always visible when sidebar is collapsed): live attention/progress badges, active highlight, `+` New Tab button, inline Rename & Close (with `REQ-DSK-014` safe-close), and shortcuts (`Ctrl+Shift+T`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1..9`, `Ctrl+Shift+W`).
+### [ ] T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
+- **What:** Implement `cmd/umbral-desktop/fyneapp/tabbar.go` rendered above `panesHost` (always visible when sidebar is collapsed): live attention/progress badges, active highlight, `+` New Tab button, inline Rename & Close (with `REQ-DSK-014` safe-close), and shortcuts (`Ctrl+Shift+T`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1..9`, `Ctrl+Shift+W`). Redesign the left `Workspaces` rail into compact workspace rows with readable name/CWD, tab count, active highlight, `⋮` Rename/Close menu, and clean `+ New Workspace` button (removing redundant inline tabs & fixed `cwd` field).
 - **REQ:** REQ-DSK-018
 - **Files:** `cmd/umbral-desktop/fyneapp/{tabbar.go,tabbar_test.go,workspace.go,app.go,i18n.go}`
 - **Depends on:** T-MTB-05
@@ -64,8 +64,8 @@
 
 ## Phase 3 — Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UX, E2E Tests, Docs & Spec Fold
 
-### [ ] T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
-- **What:** Upgrade `ThreadsView` with: (a) **Pinned** top section (outside date grouping) + chronological execution-date groups (`Today`, `Yesterday`, `Previous 7 Days`, `Previous 30 Days`, `Older`, EN/ES); (b) prominent dynamic thread title alongside compact thread ID; (c) `⋮` (three vertical dots) menu button on every thread row with **Pin / Unpin**, **Rename**, and **Delete** (with confirmation); (d) `Workspace | Current Tab | Focused Terminal` filter + auto-bind on `New thread` + interactive **Bound Terminals** chip bar (`[w3:p1 ★ ×] [w3:p2 ×] [+ Link Terminal]`) + 1-click pane jump across tabs + pane-header `Link` toggle + `/terminals` slash command + live `thread.panes_changed`/`thread.deleted` updates.
+### [ ] T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
+- **What:** Upgrade `ThreadsView` with: (a) **Pinned** top section (outside date grouping) + chronological execution-date groups (`Today`, `Yesterday`, `Previous 7 Days`, `Previous 30 Days`, `Older`, EN/ES); (b) prominent dynamic thread title alongside compact thread ID; (c) `⋮` (three vertical dots) menu button on every thread row with **Pin / Unpin**, **Rename**, and **Delete** (with confirmation); (d) `Workspace | Current Tab | Focused Terminal` filter + auto-bind on `New thread` + interactive **Bound Terminals** chip bar (`[w3:p1 ★ ×] [w3:p2 ×] [+ Link Terminal]`) + 1-click pane jump across tabs + pane-header `Link` toggle + `/terminals` slash command + live `thread.panes_changed`/`thread.deleted` updates; (e) **Live Agent Terminal** split viewer attached to `Thread.AgentSessionID` showing `run_command` execution live inside a `libghostty-vt` terminal with `Take Over` / `Hand Back` controls (`REQ-FTU-002`).
 - **REQ:** REQ-DSK-020, REQ-DSK-021
 - **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,thread_panes.go,thread_panes_test.go,workspace.go,app.go,i18n.go}`
 - **Depends on:** T-MTB-05, T-MTB-06
