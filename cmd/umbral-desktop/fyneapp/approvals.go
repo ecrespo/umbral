@@ -3,11 +3,14 @@ package fyneapp
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/internal/desktop"
 )
 
 type approvalItem struct {
@@ -124,11 +127,20 @@ func (v *ApprovalsView) Refresh() error {
 		}
 
 		aprID := it.ID
-		actions := container.NewHBox(
+		actionBtns := []fyne.CanvasObject{
 			widget.NewButton("Approve once", func() { _ = v.ApproveOnce(aprID) }),
 			widget.NewButton("Approve for thread", func() { _ = v.ApproveForThread(aprID) }),
-			widget.NewButton("Deny", func() { _ = v.Deny(aprID) }),
-		)
+		}
+		if it.Risk == "Exec" && it.Reason != "destructive" && !strings.HasPrefix(it.Reason, "[SSH:") {
+			if prefix := desktop.SafeExecApprovalPrefix(it.Summary); prefix != "" {
+				p := prefix
+				actionBtns = append(actionBtns, widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
+					_ = v.ApproveForThreadPrefix(aprID, p)
+				}))
+			}
+		}
+		actionBtns = append(actionBtns, widget.NewButton("Deny", func() { _ = v.Deny(aprID) }))
+		actions := container.NewHBox(actionBtns...)
 		objs = append(objs, actions, widget.NewSeparator())
 	}
 
@@ -180,7 +192,7 @@ func (v *ApprovalsView) ApproveOnce(approvalID string) error {
 			hunks = chosen
 		}
 	}
-	return v.respond(approvalID, "approve", "once", hunks)
+	return v.respond(approvalID, "approve", "once", hunks, "")
 }
 
 // ApproveForThread responds with decision="approve", scope="thread". Remembered rules approve
@@ -199,7 +211,13 @@ func (v *ApprovalsView) ApproveForThread(approvalID string) error {
 		}
 		return err
 	}
-	return v.respond(approvalID, "approve", "thread", nil)
+	return v.respond(approvalID, "approve", "thread", nil, "")
+}
+
+// ApproveForThreadPrefix responds with decision="approve", scope="thread", and a validated
+// `<binary> *` prefix pattern for non-delete Exec commands (API §5.25).
+func (v *ApprovalsView) ApproveForThreadPrefix(approvalID, pattern string) error {
+	return v.respond(approvalID, "approve", "thread", nil, pattern)
 }
 
 // Deny responds with decision="deny", scope="once".
@@ -210,10 +228,10 @@ func (v *ApprovalsView) Deny(approvalID string) error {
 	if card == nil {
 		return fmt.Errorf("unknown approval %q", approvalID)
 	}
-	return v.respond(approvalID, "deny", "once", nil)
+	return v.respond(approvalID, "deny", "once", nil, "")
 }
 
-func (v *ApprovalsView) respond(approvalID, decision, scope string, hunks []string) error {
+func (v *ApprovalsView) respond(approvalID, decision, scope string, hunks []string, pattern string) error {
 	if v.bridge == nil {
 		return nil
 	}
@@ -224,6 +242,9 @@ func (v *ApprovalsView) respond(approvalID, decision, scope string, hunks []stri
 	}
 	if len(hunks) > 0 {
 		params["hunks"] = hunks
+	}
+	if p := strings.TrimSpace(pattern); p != "" {
+		params["pattern"] = p
 	}
 	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
 		if v.status != nil {

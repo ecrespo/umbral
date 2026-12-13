@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -380,5 +381,65 @@ func TestAnApprovalAcceptsSomeHunks_REQ_DSK_002(t *testing.T) {
 	}
 	if err := acceptable(hosted, nil); err != nil {
 		t.Errorf("a hosted agent's write approved whole: %v", err)
+	}
+}
+
+// TestThreadPrefixApprovalAllowsSafeCommandsButStillAsksOnDelete_REQ_AGT_004 verifies that
+// approving a safe command with `scope="thread", pattern="python3 *"` auto-approves subsequent
+// non-delete `python3` commands, rejects unsafe patterns (`*`, `mv *`), and STILL pauses for
+// explicit user approval whenever a `python3` command attempts to delete files.
+func TestThreadPrefixApprovalAllowsSafeCommandsButStillAsksOnDelete_REQ_AGT_004(t *testing.T) {
+	posixLines(t)
+	r := newRig(t,
+		callTool("run", `{"path":"python3 -c \"import os; print(1)\""}`),
+		callTool("run", `{"path":"python3 -c \"import shutil; shutil.move('a','b')\""}`),
+		callTool("run", `{"path":"python3 -c \"import os; os.remove('old.pdf')\""}`),
+		answer("done"),
+	)
+	th := r.thread(t, domain.CreateParams{})
+	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "organize"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First python3 command asks; rejecting unsafe patterns leaves the approval pending.
+	a1 := r.requested(t)
+	for _, bad := range []domain.Response{
+		{ApprovalID: a1.ID, Approve: true, Scope: domain.ScopeThread, Pattern: "*"},
+		{ApprovalID: a1.ID, Approve: true, Scope: domain.ScopeThread, Pattern: "mv *"},
+		{ApprovalID: a1.ID, Approve: true, Scope: domain.ScopeOnce, Pattern: "python3 *"},
+	} {
+		if _, err := r.rt.Respond(t.Context(), bad); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("Respond(%+v) = %v, want ErrValidation", bad, err)
+		}
+	}
+
+	// 2. Approve with `pattern: "python3 *"` -> persists thread rule; step 2 runs automatically;
+	// step 3 (os.remove) MUST pause and ask the user again!
+	if _, err := r.rt.Respond(t.Context(), domain.Response{
+		ApprovalID: a1.ID, Approve: true, Scope: domain.ScopeThread, Pattern: "python3 *",
+	}); err != nil {
+		t.Fatalf("Respond(python3 *): %v", err)
+	}
+	aDelete := r.requested(t)
+	if !strings.Contains(aDelete.Summary, "os.remove") {
+		t.Fatalf("expected delete command to ask for approval, got %q", aDelete.Summary)
+	}
+	// Attempting to prefix-approve a delete command is rejected with ErrValidation.
+	if _, err := r.rt.Respond(t.Context(), domain.Response{
+		ApprovalID: aDelete.ID, Approve: true, Scope: domain.ScopeThread, Pattern: "python3 *",
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("prefix-approving delete command = %v, want ErrValidation", err)
+	}
+	// Approve the single delete call once -> turn completes cleanly.
+	if _, err := r.rt.Respond(t.Context(), domain.Response{
+		ApprovalID: aDelete.ID, Approve: true, Scope: domain.ScopeOnce,
+	}); err != nil {
+		t.Fatalf("Respond(delete once): %v", err)
+	}
+	if end := r.finished(t); end.StopReason != domain.StopEndTurn {
+		t.Fatalf("stop = %s, want end_turn", end.StopReason)
+	}
+	if n := r.tools.tools["run"].ran.Load(); n != 3 {
+		t.Fatalf("ran %d times, want 3 (2nd auto-approved, 3rd asked because delete)", n)
 	}
 }

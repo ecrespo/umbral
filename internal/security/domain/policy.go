@@ -351,10 +351,20 @@ func matchAllow(rules []Rule, action Action) (*Rule, bool) {
 		return nil, false
 	}
 	var first *Rule
+	hasDelete := action.Risk == RiskExec && ContainsDeleteOperation(action.Target)
 	for _, part := range parts {
 		found := false
 		for i, r := range rules {
-			if r.Decision == VerdictAllow && ruleApplies(r, action) && matchTarget(pattern(r), part, action.Risk) {
+			if r.Decision != VerdictAllow || !ruleApplies(r, action) {
+				continue
+			}
+			pat := pattern(r)
+			// Thread-scoped wildcard allow rules (e.g. `python3 *`) must never auto-approve
+			// commands that delete files or directories; those always require explicit approval.
+			if hasDelete && r.ThreadID != "" && strings.ContainsAny(pat, "*?") {
+				continue
+			}
+			if matchTarget(pat, part, action.Risk) {
 				if first == nil {
 					first = &rules[i]
 				}

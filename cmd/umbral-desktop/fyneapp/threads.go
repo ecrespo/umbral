@@ -31,6 +31,7 @@ const (
 	defaultMode             = "normal"
 	modeAsk                 = "ask"
 	modeAutoEdit            = "auto-edit"
+	modeFullAuto            = "full-auto"
 	roleStatus              = "status"
 	proactiveContextWarnPct = int64(60)
 )
@@ -47,6 +48,7 @@ type ThreadDetail struct {
 	Agent            string             `json:"agent"`
 	Sandbox          string             `json:"sandbox"`
 	EgressVisibility string             `json:"egress_visibility"`
+	WorktreeID       *string            `json:"worktree_id"`
 	ParentThreadID   *string            `json:"parent_thread_id"`
 	BudgetTokens     int64              `json:"budget_tokens"`
 	TokensUsed       int64              `json:"tokens_used"`
@@ -625,12 +627,13 @@ func (v *ThreadsView) ActiveCWD() string {
 	return "/"
 }
 
-// SelectMode selects the permission mode ("ask", "normal", "auto-edit") for new threads and,
-// if a thread is currently open, updates its mode via `thread.update` (DD-024).
+// SelectMode selects the permission mode ("ask", "normal", "auto-edit", or "full-auto" inside
+// an active worktree) for new threads and, if a thread is currently open, updates its mode via
+// `thread.update` (DD-024, REQ-ORC-004).
 func (v *ThreadsView) SelectMode(mode string) error {
 	mode = strings.TrimSpace(mode)
 	switch mode {
-	case modeAsk, defaultMode, modeAutoEdit:
+	case modeAsk, defaultMode, modeAutoEdit, modeFullAuto:
 	default:
 		return fmt.Errorf("unsupported thread mode %q", mode)
 	}
@@ -1700,6 +1703,12 @@ func (v *ThreadsView) ToggleOtherApprovalsExpanded() {
 // RespondApproval answers an inline chat approval via `approval.respond`, honoring per-hunk
 // selection (REQ-DSK-002), removes it from the chat, and updates the global Approvals badge.
 func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error {
+	return v.RespondApprovalWithPattern(approvalID, decision, scope, "")
+}
+
+// RespondApprovalWithPattern answers an inline chat approval via `approval.respond`, optionally
+// passing a validated `<binary> *` thread prefix pattern for non-delete Exec commands (API §5.25).
+func (v *ThreadsView) RespondApprovalWithPattern(approvalID, decision, scope, pattern string) error {
 	if v.bridge == nil || approvalID == "" {
 		return nil
 	}
@@ -1707,6 +1716,9 @@ func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error 
 		"approval_id": approvalID,
 		"decision":    decision,
 		"scope":       scope,
+	}
+	if p := strings.TrimSpace(pattern); p != "" {
+		params["pattern"] = p
 	}
 	v.mu.RLock()
 	picker := v.approvalPickers[approvalID]
@@ -2101,8 +2113,12 @@ func (v *ThreadsView) renderDetail() {
 		curMode = defaultMode
 	}
 	var modeBox fyne.CanvasObject
-	if curMode == modeAsk || curMode == defaultMode || curMode == modeAutoEdit {
-		modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
+	if curMode == modeAsk || curMode == defaultMode || curMode == modeAutoEdit || curMode == modeFullAuto {
+		modeOpts := []string{defaultMode, modeAutoEdit, modeAsk}
+		if (d.WorktreeID != nil && *d.WorktreeID != "") || curMode == modeFullAuto {
+			modeOpts = append(modeOpts, modeFullAuto)
+		}
+		modeSelect := widget.NewSelect(modeOpts, nil)
 		modeSelect.SetSelected(curMode)
 		modeSelect.OnChanged = func(chosen string) {
 			if chosen != "" && chosen != curMode {
@@ -2275,7 +2291,18 @@ func (v *ThreadsView) renderDetail() {
 		onceBtn.Importance = widget.HighImportance
 		threadBtn := widget.NewButton("Approve for thread", func() { _ = v.RespondApproval(aprID, "approve", "thread") })
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
-		actions := container.NewHBox(onceBtn, threadBtn, denyBtn)
+		actionBtns := []fyne.CanvasObject{onceBtn, threadBtn}
+		if ap.Risk == "Exec" && ap.Reason != "destructive" && !strings.HasPrefix(ap.Reason, "[SSH:") {
+			if prefix := desktop.SafeExecApprovalPrefix(ap.Summary); prefix != "" {
+				p := prefix
+				prefixBtn := widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
+					_ = v.RespondApprovalWithPattern(aprID, "approve", "thread", p)
+				})
+				actionBtns = append(actionBtns, prefixBtn)
+			}
+		}
+		actionBtns = append(actionBtns, denyBtn)
+		actions := container.NewHBox(actionBtns...)
 
 		var card fyne.CanvasObject
 		if len(preview.Objects) > 0 {
