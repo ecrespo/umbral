@@ -2,10 +2,13 @@ package fyneapp_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -175,5 +178,115 @@ func TestComposerPasteAttachesClipboardImageAndFiles_REQ_CTX_007(t *testing.T) {
 	})
 	if handled := tv.TryPasteAttachment(); handled {
 		t.Fatal("expected plain text clipboard to return handled=false")
+	}
+}
+
+func TestQueueAndSteerFollowUpPromptWhileTurnRunning_REQ_DSK_009(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	var (
+		mu          sync.Mutex
+		sentTexts   []string
+		cancelCalls int
+		turnRunning = true
+	)
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_run",
+					"title":"reflex repos",
+					"mode":"auto-edit",
+					"state":"running",
+					"attention_state":"working",
+					"cwd":"/tmp/reflex",
+					"budget_tokens":400000,
+					"tokens_used":12000,
+					"messages":[{"id":"m1","role":"user","content":"update deps"}]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+			"thread.cancel": func(json.RawMessage) (json.RawMessage, error) {
+				mu.Lock()
+				cancelCalls++
+				turnRunning = false
+				mu.Unlock()
+				return json.RawMessage(`{}`), nil
+			},
+			"thread.send": func(raw json.RawMessage) (json.RawMessage, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if turnRunning {
+					return nil, errors.New("CONFLICT: a turn is running")
+				}
+				var p struct {
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(raw, &p)
+				sentTexts = append(sentTexts, p.Text)
+				return json.RawMessage(`{"turn_id":"trn_next"}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_run"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// 1. Sending while running queues the message immediately with NO error and shows "⚡ Send now".
+	if err := tv.SendPrompt("recuerda usar uv"); err != nil {
+		t.Fatalf("SendPrompt while running should queue without error, got %v", err)
+	}
+	if queued := tv.QueuedPrompts(); len(queued) != 1 || queued[0] != "recuerda usar uv" {
+		t.Fatalf("QueuedPrompts = %v, want [recuerda usar uv]", queued)
+	}
+
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var steerBtn *widget.Button
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "⚡ Send now" {
+			steerBtn = btn
+			break
+		}
+	}
+	if steerBtn == nil {
+		t.Fatal(`expected "⚡ Send now" button in queued follow-up strip`)
+	}
+
+	// 2. Clicking "⚡ Send now" cancels the running turn and dispatches the queued message once
+	// HandleTurnFinished(cancelled) arrives.
+	test.Tap(steerBtn)
+	mu.Lock()
+	gotCancels := cancelCalls
+	mu.Unlock()
+	if gotCancels != 1 {
+		t.Fatalf("expected 1 thread.cancel call on SteerNow, got %d", gotCancels)
+	}
+
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_run","stop_reason":"cancelled"}`))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(sentTexts)
+		mu.Unlock()
+		if n > 0 && len(tv.QueuedPrompts()) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	gotSent := append([]string(nil), sentTexts...)
+	mu.Unlock()
+	if len(gotSent) != 1 || gotSent[0] != "recuerda usar uv" {
+		t.Fatalf("expected queued prompt dispatched immediately after steer cancel, got %v", gotSent)
+	}
+	if len(tv.QueuedPrompts()) != 0 {
+		t.Fatalf("expected queue cleared after dispatch, got %v", tv.QueuedPrompts())
 	}
 }

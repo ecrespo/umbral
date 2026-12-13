@@ -37,6 +37,7 @@ const (
 	roleUser                 = "user"
 	roleAssistant            = "assistant"
 	paramText                = "text"
+	paramClientMsgID         = "client_msg_id"
 	proactiveContextWarnPct  = int64(70)
 	maxAutoForkDepth         = 3
 	autoForkContinuationMsg  = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
@@ -110,6 +111,11 @@ type threadTurnFinishedPayload struct {
 	StopReason string `json:"stop_reason"`
 }
 
+type queuedPrompt struct {
+	Text        string
+	Attachments []PendingAttachment
+}
+
 // ThreadsView renders workspace-scoped threads (REQ-ORC-003), thread transcripts, prompt input,
 // cancellation, and sandbox confinement disclosure (REQ-SBX-003, REQ-SBX-006).
 type ThreadsView struct {
@@ -131,6 +137,8 @@ type ThreadsView struct {
 	autoForkFinishing    bool
 	autoForkDepth        int
 	contextWarnDismissed map[string]bool
+	queuedPrompts        map[string][]queuedPrompt
+	steerPending         map[string]bool
 	cwdProvider          func() string
 	homeDir              string
 
@@ -226,11 +234,12 @@ type ThreadsView struct {
 type promptEntry struct {
 	widget.Entry
 	onSubmit func()
+	onSteer  func()
 	onPaste  func() bool
 }
 
-func newPromptEntry(onSubmit func(), onPaste func() bool) *promptEntry {
-	e := &promptEntry{onSubmit: onSubmit, onPaste: onPaste}
+func newPromptEntry(onSubmit, onSteer func(), onPaste func() bool) *promptEntry {
+	e := &promptEntry{onSubmit: onSubmit, onSteer: onSteer, onPaste: onPaste}
 	e.MultiLine = true
 	e.Wrapping = fyne.TextWrapWord
 	e.ExtendBaseWidget(e)
@@ -247,6 +256,10 @@ func (e *promptEntry) TypedShortcut(s fyne.Shortcut) {
 		isEnter := cs.KeyName == fyne.KeyReturn || cs.KeyName == fyne.KeyEnter
 		hasMod := cs.Modifier&(fyne.KeyModifierControl|fyne.KeyModifierSuper) != 0
 		if isEnter && hasMod {
+			if cs.Modifier&fyne.KeyModifierShift != 0 && e.onSteer != nil {
+				e.onSteer()
+				return
+			}
 			if e.onSubmit != nil {
 				e.onSubmit()
 			}
@@ -337,6 +350,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 
 	v.promptEntry = newPromptEntry(func() {
 		v.submitComposer()
+	}, func() {
+		v.steerComposer()
 	}, func() bool {
 		return v.TryPasteAttachment()
 	})
@@ -562,6 +577,188 @@ func (v *ThreadsView) submitComposer() {
 	if err := v.SendPrompt(raw); err == nil {
 		v.promptEntry.SetText("")
 	}
+}
+
+func (v *ThreadsView) steerComposer() {
+	raw := v.promptEntry.Text
+	if err := v.SteerNow(raw); err == nil && strings.TrimSpace(raw) != "" {
+		v.promptEntry.SetText("")
+	}
+}
+
+// QueuedPrompts returns the follow-up prompts currently queued for the active thread.
+func (v *ThreadsView) QueuedPrompts() []string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	q := v.queuedPrompts[v.activeThreadID]
+	out := make([]string, len(q))
+	for i, item := range q {
+		out[i] = item.Text
+	}
+	return out
+}
+
+// ClearQueuedPrompts removes all queued follow-up prompts for the active thread.
+func (v *ThreadsView) ClearQueuedPrompts() {
+	v.mu.Lock()
+	tid := v.activeThreadID
+	if tid != "" {
+		delete(v.queuedPrompts, tid)
+		delete(v.steerPending, tid)
+	}
+	v.mu.Unlock()
+	if tid != "" {
+		v.renderDetail()
+	}
+}
+
+// SteerNow interrupts the currently running turn on the active thread and immediately dispatches
+// text (plus any already-queued follow-up prompts) as soon as the daemon settles to idle.
+func (v *ThreadsView) SteerNow(text string) error {
+	tid := v.ActiveThreadID()
+	if tid == "" || v.bridge == nil {
+		return nil
+	}
+	text = strings.TrimSpace(text)
+	v.mu.Lock()
+	if text != "" {
+		pending := append([]PendingAttachment(nil), v.pendingAttachments...)
+		v.pendingAttachments = nil
+		v.enqueuePromptLocked(tid, text, pending)
+		v.recordPromptLocked(text)
+		if v.drafts != nil {
+			delete(v.drafts, tid)
+		}
+	}
+	hasQueued := len(v.queuedPrompts[tid]) > 0
+	isRunning := v.activeThreadID == tid && v.activeDetail.State == stateRunning
+	if hasQueued && isRunning {
+		if v.steerPending == nil {
+			v.steerPending = make(map[string]bool)
+		}
+		v.steerPending[tid] = true
+	}
+	v.mu.Unlock()
+
+	if !hasQueued {
+		return nil
+	}
+	v.FlushDrafts()
+	v.renderContextChips()
+
+	if !isRunning {
+		v.mu.Lock()
+		joined, atts := v.popQueuedPromptsLocked(tid)
+		v.mu.Unlock()
+		if joined != "" {
+			go v.dispatchQueuedPrompt(tid, joined, atts)
+		}
+		v.renderDetail()
+		return nil
+	}
+
+	if v.status != nil {
+		v.status.SetStatus("Interrupting current turn to send your message…")
+	}
+	if err := callJSON(v.bridge, "thread.cancel", map[string]string{paramThreadID: tid}, nil); err != nil {
+		// If the turn already finished before cancel arrived, dispatch immediately.
+		v.mu.Lock()
+		joined, atts := v.popQueuedPromptsLocked(tid)
+		delete(v.steerPending, tid)
+		v.mu.Unlock()
+		if joined != "" {
+			go v.dispatchQueuedPrompt(tid, joined, atts)
+		}
+	}
+	v.renderDetail()
+	return nil
+}
+
+func (v *ThreadsView) enqueuePromptLocked(threadID, text string, atts []PendingAttachment) {
+	if v.queuedPrompts == nil {
+		v.queuedPrompts = make(map[string][]queuedPrompt)
+	}
+	v.queuedPrompts[threadID] = append(v.queuedPrompts[threadID], queuedPrompt{
+		Text:        text,
+		Attachments: atts,
+	})
+}
+
+func (v *ThreadsView) popQueuedPromptsLocked(threadID string) (string, []PendingAttachment) {
+	items := v.queuedPrompts[threadID]
+	if len(items) == 0 {
+		return "", nil
+	}
+	delete(v.queuedPrompts, threadID)
+	parts := make([]string, 0, len(items))
+	var atts []PendingAttachment
+	for _, it := range items {
+		if t := strings.TrimSpace(it.Text); t != "" {
+			parts = append(parts, t)
+		}
+		atts = append(atts, it.Attachments...)
+	}
+	return strings.Join(parts, "\n\n"), atts
+}
+
+func (v *ThreadsView) dispatchQueuedPrompt(threadID, text string, atts []PendingAttachment) {
+	if threadID == "" || strings.TrimSpace(text) == "" || v.bridge == nil {
+		return
+	}
+	params := map[string]any{
+		paramThreadID:    threadID,
+		paramText:        text,
+		paramClientMsgID: newClientMsgID(),
+	}
+	if len(atts) > 0 {
+		wireAtts := make([]map[string]any, 0, len(atts))
+		for _, a := range atts {
+			wireAtts = append(wireAtts, map[string]any{"kind": a.Kind, "ref": a.Ref})
+		}
+		params["attachments"] = wireAtts
+	}
+
+	var sendErr error
+	for attempt := range 10 {
+		sendErr = callJSON(v.bridge, "thread.send", params, nil)
+		if sendErr == nil {
+			break
+		}
+		if !strings.Contains(sendErr.Error(), "CONFLICT") && !strings.Contains(sendErr.Error(), "a turn is running") {
+			break
+		}
+		if attempt < 9 {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+	if sendErr != nil {
+		// Restore back to the queue on transient failure so the user's message is never lost.
+		v.mu.Lock()
+		v.enqueuePromptLocked(threadID, text, atts)
+		v.mu.Unlock()
+		if v.status != nil {
+			v.status.ShowError(sendErr)
+		}
+		runOnUI(v.renderDetail)
+		return
+	}
+
+	v.mu.Lock()
+	v.autoForkDepth = 0
+	if v.activeThreadID == threadID {
+		v.activeDetail.State = stateRunning
+		v.chatFollowBottom = true
+		v.messages = append(v.messages, ThreadMessage{
+			Role: roleUser,
+			Text: SanitizeMultiline(text),
+		})
+	}
+	v.mu.Unlock()
+	if v.status != nil {
+		v.status.ClearError()
+		v.status.SetStatus("Sent queued message")
+	}
+	runOnUI(v.renderDetail)
 }
 
 // Object returns the top-level Threads widget.
@@ -1402,9 +1599,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	v.mu.RUnlock()
 
 	params := map[string]any{
-		paramThreadID:   threadID,
-		paramText:       text,
-		"client_msg_id": newClientMsgID(),
+		paramThreadID:    threadID,
+		paramText:        text,
+		paramClientMsgID: newClientMsgID(),
 	}
 	if len(pending) > 0 {
 		atts := make([]map[string]any, 0, len(pending))
@@ -1414,6 +1611,27 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		params["attachments"] = atts
 	}
 	if err := callJSON(v.bridge, "thread.send", params, nil); err != nil {
+		if strings.Contains(err.Error(), "CONFLICT") || strings.Contains(err.Error(), "a turn is running") {
+			v.mu.Lock()
+			v.pendingAttachments = nil
+			v.enqueuePromptLocked(threadID, text, pending)
+			v.recordPromptLocked(text)
+			if v.drafts != nil {
+				delete(v.drafts, threadID)
+			}
+			if v.activeThreadID == threadID {
+				v.activeDetail.State = stateRunning
+			}
+			v.mu.Unlock()
+			if v.status != nil {
+				v.status.ClearError()
+				v.status.SetStatus("Queued — sends when turn ends, or click ⚡ Send now")
+			}
+			v.FlushDrafts()
+			v.renderContextChips()
+			v.renderDetail()
+			return nil
+		}
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
@@ -1583,16 +1801,28 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		!v.compacting &&
 		v.autoForkDepth < maxAutoForkDepth
 	nextDepth := v.autoForkDepth + 1
+	var (
+		queuedText string
+		queuedAtts []PendingAttachment
+	)
+	wasSteer := v.steerPending[p.ThreadID]
+	delete(v.steerPending, p.ThreadID)
 	if shouldAutoFork {
 		v.autoForking = true
+		queuedText, _ = v.popQueuedPromptsLocked(p.ThreadID)
+	} else if p.StopReason != "cancelled" || wasSteer {
+		queuedText, queuedAtts = v.popQueuedPromptsLocked(p.ThreadID)
 	}
 	v.mu.Unlock()
 	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
 	if shouldAutoFork {
+		extra := queuedText
 		go func() {
-			_, _ = v.runCompactAndFork(p.ThreadID, true, nextDepth)
+			_, _ = v.runCompactAndFork(p.ThreadID, true, nextDepth, extra)
 		}()
+	} else if queuedText != "" {
+		go v.dispatchQueuedPrompt(p.ThreadID, queuedText, queuedAtts)
 	}
 }
 
@@ -1670,7 +1900,7 @@ func (v *ThreadsView) CompactAndForkActiveThread(autoContinue bool) (string, err
 		nextDepth = v.autoForkDepth + 1
 	}
 	v.mu.Unlock()
-	return v.runCompactAndFork(tid, autoContinue, nextDepth)
+	return v.runCompactAndFork(tid, autoContinue, nextDepth, "")
 }
 
 func (v *ThreadsView) forkActiveThreadAsync() {
@@ -1690,7 +1920,7 @@ func (v *ThreadsView) forkActiveThreadAsync() {
 	}
 }
 
-func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, nextDepth int) (string, error) {
+func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, nextDepth int, extraInstruction string) (string, error) {
 	progressText := "⏳ Summarizing context & forking thread…"
 	statusText := "Summarizing context & forking thread…"
 	if autoContinue {
@@ -1803,10 +2033,14 @@ func (v *ThreadsView) runCompactAndFork(parentID string, autoContinue bool, next
 	}
 
 	// Automatically continue the task from the persisted checkpoint summary in the child thread.
+	contPrompt := autoForkContinuationMsg
+	if extra := strings.TrimSpace(extraInstruction); extra != "" {
+		contPrompt += "\n\nAdditional user instruction:\n" + extra
+	}
 	sendParams := map[string]any{
-		paramThreadID:   forkedID,
-		paramText:       autoForkContinuationMsg,
-		"client_msg_id": newClientMsgID(),
+		paramThreadID:    forkedID,
+		paramText:        contPrompt,
+		paramClientMsgID: newClientMsgID(),
 	}
 	if err := callJSON(v.bridge, "thread.send", sendParams, nil); err != nil {
 		v.mu.Lock()
@@ -2455,6 +2689,7 @@ func (v *ThreadsView) renderDetail() {
 	isAutoForking := v.autoForking
 	autoForkEnabled := v.autoForkOnBudget
 	autoForkDepth := v.autoForkDepth
+	queuedItems := append([]queuedPrompt(nil), v.queuedPrompts[d.ID]...)
 	v.mu.RUnlock()
 
 	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
@@ -2596,7 +2831,28 @@ func (v *ThreadsView) renderDetail() {
 	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery
 	// actions) in a bounded area above the fixed composer so action buttons and the bottom
 	// composer toolbar are ALWAYS visible on screen.
-	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals)+1)
+	approvalObjs := make([]fyne.CanvasObject, 0, len(approvals)+2)
+	if len(queuedItems) > 0 {
+		preview := SanitizeLine(queuedItems[len(queuedItems)-1].Text, 120)
+		label := fmt.Sprintf("⏳ Queued follow-up: %q", preview)
+		if len(queuedItems) > 1 {
+			label = fmt.Sprintf("⏳ Queued follow-ups (%d): %q", len(queuedItems), preview)
+		}
+		qLbl := widget.NewLabelWithStyle(label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		qLbl.Wrapping = fyne.TextWrapWord
+		steerBtn := widget.NewButton("⚡ Send now", func() {
+			_ = v.SteerNow("")
+		})
+		steerBtn.Importance = widget.HighImportance
+		dropBtn := widget.NewButton("×", func() {
+			v.ClearQueuedPrompts()
+		})
+		dropBtn.Importance = widget.LowImportance
+		approvalObjs = append(approvalObjs, container.NewVBox(
+			widget.NewSeparator(),
+			container.NewBorder(nil, nil, nil, container.NewHBox(steerBtn, dropBtn), qLbl),
+		))
+	}
 	makeCompactBtn := func(high bool) *widget.Button {
 		label := "Compact"
 		if isCompacting {
