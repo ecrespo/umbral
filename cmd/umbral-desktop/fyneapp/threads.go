@@ -50,6 +50,9 @@ type ThreadDetail struct {
 	BudgetTokens     int64              `json:"budget_tokens"`
 	TokensUsed       int64              `json:"tokens_used"`
 	Plan             []desktop.PlanStep `json:"plan"`
+	Pinned           bool               `json:"pinned,omitempty"`
+	BoundPaneIDs     []string           `json:"bound_pane_ids,omitempty"`
+	AgentSessionID   string             `json:"agent_session_id,omitempty"`
 }
 
 // ThreadMessage is one normalized transcript message displayed in the thread view.
@@ -165,10 +168,26 @@ type ThreadsView struct {
 	onOpenOnboarding func()
 	onJumpWorktree   func(worktreeID string)
 
+	// 1:N Thread <-> Terminal bindings, scope filter, chronological grouping & live Agent PTY (DD-042, REQ-DSK-020, REQ-DSK-021).
+	scopeFilter          string
+	autoBindFocusedPane  bool
+	boundPanes           []desktop.BoundPaneView
+	focusedTabProvider   func() string
+	focusedPaneProvider  func() string
+	listAllPanesProvider func() []PaneOption
+	onJumpPane           func(tabID, paneID string)
+	onBindingsChanged    func()
+	agentTermVisible     bool
+	agentTermDismissed   bool
+	agentTermTakenOver   bool
+	agentTermSessionID   string
+	agentTerm            *Terminal
+
 	root         *fyne.Container
 	content      *fyne.Container
 	scroll       *container.Scroll
 	detailTop    *fyne.Container
+	chatHost     *fyne.Container
 	chatBox      *fyne.Container
 	chatScroll   *container.Scroll
 	approvalBox  *fyne.Container
@@ -261,21 +280,25 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	detailTop := container.NewVBox()
 	chatBox := container.NewVBox()
 	chatScroll := container.NewVScroll(chatBox)
+	chatHost := container.NewStack(chatScroll)
 	approvalBox := container.NewVBox()
 	approvalArea := newBoundedVScroll(approvalBox, 210)
 	approvalArea.Hide()
 
 	v := &ThreadsView{
-		bridge:           bridge,
-		status:           status,
-		content:          content,
-		scroll:           scroll,
-		detailTop:        detailTop,
-		chatBox:          chatBox,
-		chatScroll:       chatScroll,
-		approvalBox:      approvalBox,
-		approvalArea:     approvalArea,
-		chatFollowBottom: true,
+		bridge:              bridge,
+		status:              status,
+		scopeFilter:         scopeWorkspace,
+		autoBindFocusedPane: true,
+		content:             content,
+		scroll:              scroll,
+		detailTop:           detailTop,
+		chatHost:            chatHost,
+		chatBox:             chatBox,
+		chatScroll:          chatScroll,
+		approvalBox:         approvalBox,
+		approvalArea:        approvalArea,
+		chatFollowBottom:    true,
 	}
 	v.chatScroll.OnScrolled = func(pos fyne.Position) {
 		v.updateScrollFollow(pos)
@@ -326,7 +349,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		bottomBar,
 	)
 	v.detailBottom = container.NewStack(composerBg, composerBody)
-	centerArea := container.NewBorder(nil, v.approvalArea, nil, nil, v.chatScroll)
+	centerArea := container.NewBorder(nil, v.approvalArea, nil, nil, v.chatHost)
 	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, centerArea)
 	v.root = container.NewStack(v.scroll)
 	return v
@@ -662,7 +685,7 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 	if strings.HasPrefix(target, "ssh:") {
 		dir = v.remoteCWDForTarget(target)
 	}
-	params := map[string]string{
+	params := map[string]any{
 		paramCWD:           dir,
 		"mode":             chosenMode,
 		"execution_target": target,
@@ -672,6 +695,15 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 	}
 	if m := v.ActiveModel(); m != "" {
 		params["model"] = m
+	}
+	v.mu.RLock()
+	autoBind := v.autoBindFocusedPane
+	paneProv := v.focusedPaneProvider
+	v.mu.RUnlock()
+	if autoBind && paneProv != nil {
+		if pid := strings.TrimSpace(paneProv()); pid != "" {
+			params["pane_ids"] = []string{pid}
+		}
 	}
 	var created struct {
 		ID string `json:"id"`
@@ -683,6 +715,9 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 		return err
 	}
 	if created.ID != "" {
+		if pids, ok := params["pane_ids"].([]string); ok && len(pids) > 0 {
+			_, _ = v.bridge.ThreadPanesAttach(created.ID, pids, pids[0])
+		}
 		return v.OpenThread(created.ID)
 	}
 	return nil
@@ -909,7 +944,32 @@ func (v *ThreadsView) Refresh(workspaceID string) error {
 		return nil
 	}
 
-	rows, err := v.bridge.Threads(workspaceID)
+	v.mu.RLock()
+	scope := v.scopeFilter
+	tabProv := v.focusedTabProvider
+	paneProv := v.focusedPaneProvider
+	v.mu.RUnlock()
+
+	var (
+		rows []desktop.ThreadRow
+		err  error
+	)
+	switch scope {
+	case scopeTab:
+		tabID := ""
+		if tabProv != nil {
+			tabID = tabProv()
+		}
+		rows, err = v.bridge.ThreadsFiltered(workspaceID, tabID, "")
+	case scopePane:
+		paneID := ""
+		if paneProv != nil {
+			paneID = paneProv()
+		}
+		rows, err = v.bridge.ThreadsFiltered(workspaceID, "", paneID)
+	default:
+		rows, err = v.bridge.Threads(workspaceID)
+	}
 	if err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
@@ -935,9 +995,9 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	cursor := ""
 	for {
 		params := map[string]any{
-			paramThreadID:      threadID,
-			"include_messages": true,
-			paramLimit:         threadPageLimit,
+			paramThreadID: threadID,
+			paramIncMsgs:  true,
+			paramLimit:    threadPageLimit,
 		}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -990,11 +1050,25 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 	v.mu.Unlock()
 
 	if prev != threadID {
+		v.detachAgentTerminal()
+		v.mu.Lock()
+		v.agentTermVisible = false
+		v.agentTermDismissed = false
+		v.mu.Unlock()
 		v.FlushDrafts()
 		v.restorePromptDraft(restoredDraft)
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: threadID}, nil)
 	}
 	v.loadApprovalsForThread(threadID)
+	v.loadBoundPanesForThread(threadID)
+	if detail.AgentSessionID != "" {
+		v.mu.RLock()
+		wantShow := v.agentTermVisible
+		v.mu.RUnlock()
+		if wantShow {
+			v.ensureAgentTerminalAttached()
+		}
+	}
 
 	v.renderDetail()
 	return nil
@@ -1003,20 +1077,28 @@ func (v *ThreadsView) OpenThread(threadID string) error {
 // LeaveThread unfocuses the currently viewed thread so its turns stop ending idle on this client.
 func (v *ThreadsView) LeaveThread() {
 	v.FlushDrafts()
+	v.detachAgentTerminal()
 	v.mu.Lock()
 	had := v.activeThreadID
 	v.activeThreadID = ""
 	v.activePlan = nil
 	v.messages = nil
 	v.pendingApprovals = nil
+	v.boundPanes = nil
+	v.agentTermVisible = false
+	v.agentTermDismissed = false
 	v.confinement = ""
 	wsID := v.workspaceID
+	cb := v.onBindingsChanged
 	v.mu.Unlock()
 
 	v.restorePromptDraft("")
 
 	if had != "" && v.bridge != nil {
 		_ = callJSON(v.bridge, "thread.focus", map[string]any{paramThreadID: nil}, nil)
+	}
+	if cb != nil {
+		cb()
 	}
 	if wsID != "" {
 		_ = v.Refresh(wsID)
@@ -1077,6 +1159,10 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		if cb != nil {
 			cb()
 		}
+		return nil
+	}
+	if text == cmdTerminals {
+		v.showLinkTerminalsDialog()
 		return nil
 	}
 	if text == cmdIndex {
@@ -1254,6 +1340,9 @@ func (v *ThreadsView) HandleToolCall(raw json.RawMessage) {
 		})
 	}
 	v.mu.Unlock()
+	if p.Tool == "run_command" {
+		v.refreshAgentSessionForActiveThread()
+	}
 	v.renderDetail()
 }
 
@@ -1771,9 +1860,15 @@ func (v *ThreadsView) renderList() {
 	if curMode == "" {
 		curMode = defaultMode
 	}
+	curScope := v.scopeFilter
+	if curScope == "" {
+		curScope = scopeWorkspace
+	}
+	autoBind := v.autoBindFocusedPane
+	tr := v.i18n
 	v.mu.RUnlock()
 
-	objs := make([]fyne.CanvasObject, 0, len(rows)*2+5)
+	objs := make([]fyne.CanvasObject, 0, len(rows)*3+8)
 	modeSelect := widget.NewSelect([]string{defaultMode, modeAutoEdit, modeAsk}, nil)
 	modeSelect.SetSelected(curMode)
 	modeSelect.OnChanged = func(chosen string) {
@@ -1791,28 +1886,83 @@ func (v *ThreadsView) renderList() {
 		objs = append(objs, picker)
 	}
 
+	// Scope filter: All Workspace | Current Tab | Focused Terminal (REQ-DSK-020).
+	scopeWSLbl := v.trThread("threads.filter_workspace")
+	scopeTabLbl := v.trThread("threads.filter_tab")
+	scopePaneLbl := v.trThread("threads.filter_pane")
+	scopeSelect := widget.NewSelect([]string{scopeWSLbl, scopeTabLbl, scopePaneLbl}, nil)
+	switch curScope {
+	case scopeTab:
+		scopeSelect.SetSelected(scopeTabLbl)
+	case scopePane:
+		scopeSelect.SetSelected(scopePaneLbl)
+	default:
+		scopeSelect.SetSelected(scopeWSLbl)
+	}
+	scopeSelect.OnChanged = func(chosen string) {
+		next := scopeWorkspace
+		switch chosen {
+		case scopeTabLbl:
+			next = scopeTab
+		case scopePaneLbl:
+			next = scopePane
+		}
+		if next != v.ScopeFilter() {
+			_ = v.SetScopeFilter(next)
+		}
+	}
+	autoBindChk := widget.NewCheck("Link terminal", nil)
+	autoBindChk.SetChecked(autoBind)
+	autoBindChk.OnChanged = func(on bool) {
+		v.mu.Lock()
+		v.autoBindFocusedPane = on
+		v.mu.Unlock()
+	}
+	objs = append(objs, container.NewBorder(nil, nil, nil, autoBindChk, scopeSelect))
+
 	if wsID == "" {
 		objs = append(objs, widget.NewLabel("No workspace is focused."))
 	} else if len(rows) == 0 {
 		objs = append(objs, widget.NewLabel("No threads in this workspace."))
 	}
 
-	for _, r := range rows {
-		title := SanitizeLine(r.Title, 80)
-		if title == "" {
-			title = r.ID
+	groups := GroupThreadsForDisplay(rows, time.Now(), tr)
+	for _, g := range groups {
+		hdr := widget.NewLabelWithStyle(g.Label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		objs = append(objs, hdr)
+		for _, r := range g.Rows {
+			row := r
+			title := SanitizeLine(row.Title, 64)
+			if title == "" {
+				title = row.ID
+			}
+			prefix := ""
+			if row.Pinned {
+				prefix += "📌 "
+			}
+			if row.ParentThreadID != "" {
+				prefix += "↳ "
+			}
+			tid := row.ID
+			btn := widget.NewButton(prefix+title, func() {
+				_ = v.OpenThread(tid)
+			})
+			btn.Alignment = widget.ButtonAlignLeading
+
+			var menuBtn *widget.Button
+			menuBtn = widget.NewButton("⋮", func() {
+				v.showThreadRowMenu(row, menuBtn)
+			})
+			menuBtn.Importance = widget.LowImportance
+
+			metaText := shortThreadID(row.ID) + " · " + FormatThreadMeta(row)
+			if len(row.BoundPaneIDs) > 0 {
+				metaText += " · 🖥 " + strings.Join(row.BoundPaneIDs, ", ")
+			}
+			meta := widget.NewLabel(metaText)
+			meta.Wrapping = fyne.TextWrapWord
+			objs = append(objs, container.NewBorder(nil, nil, nil, menuBtn, btn), meta)
 		}
-		if r.ParentThreadID != "" {
-			title = "↳ " + title
-		}
-		tid := r.ID
-		btn := widget.NewButton(title, func() {
-			_ = v.OpenThread(tid)
-		})
-		btn.Alignment = widget.ButtonAlignLeading
-		meta := widget.NewLabel(FormatThreadMeta(r))
-		meta.Wrapping = fyne.TextWrapWord
-		objs = append(objs, btn, meta)
 	}
 
 	v.content.Objects = objs
@@ -1834,28 +1984,37 @@ func (v *ThreadsView) renderDetail() {
 	approvals := append([]approvalItem(nil), v.pendingApprovals...)
 	others := append([]approvalItem(nil), v.otherApprovals...)
 	othersExpanded := v.otherApprovalsExpanded
+	boundPanes := append([]desktop.BoundPaneView(nil), v.boundPanes...)
+	agentTermVisible := v.agentTermVisible
 	pickers := make(map[string]*HunkPicker, len(v.approvalPickers))
 	for k, p := range v.approvalPickers {
 		pickers[k] = p
 	}
 	v.mu.RUnlock()
 
-	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
+	topObjs := make([]fyne.CanvasObject, 0, len(plan)+10)
 	title := SanitizeLine(d.Title, 100)
 	if title == "" {
 		title = d.ID
 	}
 	titleLbl := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	titleLbl.Truncation = fyne.TextTruncateEllipsis
+	agentTermBtn := widget.NewButton("🖥", func() {
+		v.ToggleAgentTerminal()
+	})
+	if agentTermVisible {
+		agentTermBtn.Importance = widget.HighImportance
+	}
 	contextBtn := widget.NewButton("Context", func() {
 		_, _ = v.InspectActiveThreadContext(true)
 	})
 	topObjs = append(topObjs, container.NewBorder(
 		nil, nil,
 		widget.NewButton("← threads", func() { v.LeaveThread() }),
-		contextBtn,
+		container.NewHBox(agentTermBtn, contextBtn),
 		titleLbl,
 	))
+	topObjs = append(topObjs, v.buildBoundTerminalsStrip(boundPanes))
 	if banner := v.buildOtherApprovalsStrip(others, rows, othersExpanded); banner != nil {
 		topObjs = append(topObjs, banner)
 	}
@@ -2036,6 +2195,14 @@ func (v *ThreadsView) renderDetail() {
 	v.chatBox.Objects = chatObjs
 	v.chatBox.Refresh()
 	v.chatScroll.Refresh()
+	if agentPanel := v.buildAgentTerminalPanel(); agentPanel != nil {
+		split := container.NewVSplit(v.chatScroll, agentPanel)
+		split.SetOffset(0.62)
+		v.chatHost.Objects = []fyne.CanvasObject{split}
+	} else {
+		v.chatHost.Objects = []fyne.CanvasObject{v.chatScroll}
+	}
+	v.chatHost.Refresh()
 	if len(v.root.Objects) != 1 || v.root.Objects[0] != v.detailView {
 		v.root.Objects = []fyne.CanvasObject{v.detailView}
 		v.root.Refresh()

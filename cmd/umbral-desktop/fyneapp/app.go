@@ -650,7 +650,33 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 	})
 	ws.SetOnPaneFocus(func(_, sessionID string) {
 		_ = bv.Refresh(sessionID)
+		if tv.ActiveThreadID() == "" && tv.ScopeFilter() != scopeWorkspace {
+			_ = tv.Refresh(ws.FocusedWorkspaceID())
+		}
 	})
+	tv.SetPaneProviders(
+		ws.FocusedTabID,
+		ws.FocusedPaneID,
+		ws.WorkspacePaneOptions,
+		func(tabID, paneID string) {
+			if tabID != "" {
+				ws.FocusTab(tabID)
+			}
+			if paneID != "" {
+				ws.FocusPane(paneID)
+			}
+		},
+		ws.RefreshPaneHeaders,
+	)
+	ws.SetPaneLinkProvider(func(paneID string) (bool, bool, func()) {
+		if tv.ActiveThreadID() == "" {
+			return false, false, nil
+		}
+		return true, tv.IsPaneBoundToActiveThread(paneID), func() {
+			_ = tv.TogglePaneLinkForActiveThread(paneID)
+		}
+	})
+	ws.SetExtraFrameHandler(tv.HandleFrame)
 	ws.SetOnDaemonNotification(func(method string, params []byte) {
 		switch method {
 		case "thread.delta":
@@ -670,6 +696,12 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}
+		case "thread.updated":
+			tv.HandleThreadUpdated(params)
+		case "thread.deleted":
+			tv.HandleThreadDeleted(params)
+		case "thread.panes_changed":
+			tv.HandleThreadPanesChanged(params)
 		case "approval.requested":
 			_ = av.Refresh()
 			tv.HandleApprovalRequested(params)

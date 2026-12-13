@@ -35,8 +35,13 @@
 | Control / Shortcut | Action |
 |---|---|
 | Click **Umbral logo** (top bar) | Open localized About Umbral dialog (`en`/`es`) + Copy Diagnostics |
-| `Ctrl+B` or `«` / `»` button | Collapse / expand left workspace sidebar |
-| `Ctrl+K` / `Ctrl+Shift+P` (`Cmd` on macOS) | Open fuzzy Command Palette (workspaces, tabs, panes, threads, actions) |
+| `Ctrl+B` or `«` / `»` button | Collapse / expand left workspace sidebar (horizontal terminal tab bar remains visible) |
+| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New terminal tab / safe-close active terminal tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` / `Alt+1..9` | Cycle or jump directly between open terminal tabs |
+| `Ctrl+Shift+D` / `Ctrl+Shift+E` | Split focused pane horizontally (Right) / vertically (Down) |
+| `Ctrl+Alt+←/→/↑/↓` | Move focus spatially between split panes |
+| `Ctrl+K` / `Ctrl+Shift+P` (`Cmd` on macOS) | Open fuzzy Command Palette (workspaces, tabs, panes, splits, threads, actions) |
+| `/terminals` or `+ Link Terminal` / `🔗` | Link 1..N user terminal panes to a thread (read-only `read_pane`) or toggle Live Agent Terminal split (`🖥`) |
 | `Ctrl+Shift+F` | Open terminal scrollback & block output search bar |
 | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks + 1-click **Send to Agent** (`@block:<id>`) |
 | `Ctrl+Shift+I` | Open read-only Terminal & Protocol Inspector (VT frame, OSC 7501/9;4, ports, SSH forwards) |

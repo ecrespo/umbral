@@ -64,21 +64,21 @@
 
 ## Phase 3 — Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UX, E2E Tests, Docs & Spec Fold
 
-### [ ] T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
+### [x] 2026-12-13 T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
 - **What:** Upgrade `ThreadsView` with: (a) **Pinned** top section (outside date grouping) + chronological execution-date groups (`Today`, `Yesterday`, `Previous 7 Days`, `Previous 30 Days`, `Older`, EN/ES); (b) prominent dynamic thread title alongside compact thread ID; (c) `⋮` (three vertical dots) menu button on every thread row with **Pin / Unpin**, **Rename**, and **Delete** (with confirmation); (d) `Workspace | Current Tab | Focused Terminal` filter + auto-bind on `New thread` + interactive **Bound Terminals** chip bar (`[w3:p1 ★ ×] [w3:p2 ×] [+ Link Terminal]`) + 1-click pane jump across tabs + pane-header `Link` toggle + `/terminals` slash command + live `thread.panes_changed`/`thread.deleted` updates; (e) **Live Agent Terminal** split viewer attached to `Thread.AgentSessionID` showing `run_command` execution live inside a `libghostty-vt` terminal with `Take Over` / `Hand Back` controls (`REQ-FTU-002`).
 - **REQ:** REQ-DSK-020, REQ-DSK-021
 - **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,thread_panes.go,thread_panes_test.go,workspace.go,app.go,i18n.go}`
 - **Depends on:** T-MTB-05, T-MTB-06
 - **Done:** `TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020` and `TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021` pass under `-race`.
 
-### [ ] T-MTB-09 · Real-daemon integration test for multi-tab, H/V splits, 1:N bindings & `read_pane`
+### [x] 2026-12-13 T-MTB-09 · Real-daemon integration test for multi-tab, H/V splits, 1:N bindings & `read_pane`
 - **What:** End-to-end integration test against real `umbrald` exercising multi-tab creation, H/V splits, `pane.resize` persistence across snapshot refresh, 1:N thread-to-panes binding across tabs, `read_pane` redaction/taint/refusal on unbound pane, `pane.move` binding preservation, and `pane.close` cascade cleanup.
 - **REQ:** REQ-WS-012, REQ-ORC-006, REQ-AGT-019
-- **Files:** `internal/api/thread_panes_integration_test.go`
+- **Files:** `cmd/umbrald/thread_panes_e2e_test.go`
 - **Depends on:** T-MTB-03, T-MTB-08
 - **Done:** `TestMultiTabSplitsAndThreadPaneBindingsEndToEnd_REQ_ORC_006` passes under `-race`.
 
-### [ ] T-MTB-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-042`), delta archive & CI verification
+### [x] 2026-12-13 T-MTB-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-042`), delta archive & CI verification
 - **What:** Update `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`, fold `DD-042`, PRD §6.26 (`REQ-WS-012`, `REQ-ORC-006`, `REQ-AGT-019`, `REQ-DSK-018`…`020`, `REQ-CLI-013`), Schema v1.36, and `T-MTB-01`…`10` into ratified `specs/`, archive delta under `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/`, rebuild binaries, and verify full CI green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`
