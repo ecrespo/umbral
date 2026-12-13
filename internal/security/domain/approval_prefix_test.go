@@ -69,7 +69,12 @@ func TestSafeExecApprovalPrefixAndDeleteGuard_REQ_AGT_004(t *testing.T) {
 		ThreadID: "thr_books", Tool: "run_command", Risk: RiskExec,
 		Target: `python3 -c "import shutil; shutil.move('a.pdf', 'ai/a.pdf')"`, Cwd: "/books", WriteRoot: "/books",
 	}
-	if d := Decide(safeAct, ModeNormal, []Rule{threadRule}, false); d.Verdict != VerdictAllow {
+	if shellLinesUnread {
+		// On Windows (REQ-WIN-001), shell lines are not statically parsed so Exec always asks.
+		if d := Decide(safeAct, ModeNormal, []Rule{threadRule}, false); d.Verdict != VerdictAsk {
+			t.Fatalf("windows shell safe python3 under thread rule = %+v, want ask", d)
+		}
+	} else if d := Decide(safeAct, ModeNormal, []Rule{threadRule}, false); d.Verdict != VerdictAllow {
 		t.Fatalf("safe python3 under thread rule = %+v, want allow", d)
 	}
 

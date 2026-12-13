@@ -55,7 +55,7 @@ func TestExplainReadsWhatATurnDecidesWith_REQ_SEC_009(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO policy_rules (thread_id, tool, pattern, decision, source, created_at)
-		VALUES (NULL, 'run_command', 'curl *', 'deny', 'config', 1), (?, 'run_command', 'make *', 'allow', 'user_decision', 1),
+		VALUES (NULL, 'run_command', 'curl *', 'deny', 'config', 1), (?, 'fetch_url', 'https://docs.example/*', 'allow', 'user_decision', 1),
 		       (NULL, 'read_file', ?, 'deny', 'config', 1)`, th.ID, filepath.Join(real, "pkg", "secrets", "*")); err != nil {
 		t.Fatal(err)
 	}
@@ -84,10 +84,11 @@ func TestExplainReadsWhatATurnDecidesWith_REQ_SEC_009(t *testing.T) {
 		v    secdomain.Verdict
 	}{
 		{"a write in the repository above the thread's directory", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "write_file", Risk: secdomain.RiskWriteFS, Target: "../go.mod"}, secdomain.StepMode, secdomain.VerdictAllow},
+		{"a non-destructive command under auto-edit", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "run_command", Risk: secdomain.RiskExec, Target: "make all"}, secdomain.StepMode, secdomain.VerdictAllow},
 		{"the global deny rule", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "run_command", Risk: secdomain.RiskExec, Target: "curl x"}, secdomain.StepDenyRules, secdomain.VerdictDeny},
-		{"the thread's allow rule", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "run_command", Risk: secdomain.RiskExec, Target: "make all"}, secdomain.StepAllowRules, secdomain.VerdictAllow},
+		{"the thread's allow rule", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "fetch_url", Risk: secdomain.RiskNetwork, Target: "https://docs.example/api"}, secdomain.StepAllowRules, secdomain.VerdictAllow},
 		{"a relative path, through the link, under a rule on the real path", secdomain.ExplainRequest{ThreadID: th.ID, Tool: "read_file", Risk: secdomain.RiskReadOnly, Target: "secrets/prod.env"}, secdomain.StepDenyRules, secdomain.VerdictDeny},
-		{"without the thread its rule does not apply", secdomain.ExplainRequest{Mode: secdomain.ModeNormal, Tool: "run_command", Risk: secdomain.RiskExec, Target: "make all"}, secdomain.StepModeDefault, secdomain.VerdictAsk},
+		{"without the thread its rule does not apply", secdomain.ExplainRequest{Mode: secdomain.ModeNormal, Tool: "fetch_url", Risk: secdomain.RiskNetwork, Target: "https://docs.example/api"}, secdomain.StepModeDefault, secdomain.VerdictAsk},
 	} {
 		d, err := e.Explain(ctx, tc.req)
 		if err != nil || d.Step != tc.step || d.Verdict != tc.v {

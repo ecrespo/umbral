@@ -115,6 +115,7 @@ func TestThreadForkAfterCompactionCopiesOnlyCheckpointOnwardAndPreservesTaintAnd
 		Title:           "fork: classify books",
 		Mode:            secdomain.ModeAutoEdit,
 		Model:           "gemini/gemini-3.5-flash",
+		Cwd:             "/srv/books",
 		BudgetTokens:    400_000,
 		ExecutionTarget: "ssh:devbox",
 	})
