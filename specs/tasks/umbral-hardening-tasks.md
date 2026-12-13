@@ -1752,6 +1752,67 @@ its matrix lists commands.
 - **Depends on:** T-CFG-04 … T-CFG-11
 - **Done:** Full CI green across all gates.
 
+### [x] 2026-12-13 T-MTB-01 · `pane.resize` layout ratio persistence & JSON-RPC v1.83 §5.6
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: `ResizePane` (`0.1..0.9`), `tabs.layout_json` update, `layout.updated` event, and `pane.resize` JSON-RPC v1.83 §5.6.
+- **REQ:** REQ-WS-012
+- **Files:** `internal/workspaces/{domain/layout.go,ports/ports.go,adapters/treestore/panes.go,service.go,integration/layout_test.go}`, `internal/api/{workspaces.go,system.go,workspaces_wire_test.go}`, `specs/api/umbral-daemon-api-v1.md`
+- **Done:** `TestPaneResizePersistsRatioAndRejectsOutOfRange_REQ_WS_012` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-02 · Migration `0022_thread_panes.sql`, 1:N `thread_panes`, `pinned`, dynamic auto-title & `thread.delete` (API v1.83 §5.65)
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: `0022_thread_panes.sql`, 1:N `thread_panes`, `thread.panes.list|attach|detach` (`userOnly`), `thread.delete` (`userOnly`), `pinned`, dynamic auto-title, `Thread.AgentSessionID`, `pane.move`/`pane.close` hooks, and `thread.updated`/`thread.deleted`/`thread.panes_changed`.
+- **REQ:** REQ-ORC-006, REQ-ORC-007
+- **Files:** `internal/store/migrations/0022_thread_panes.sql`, `specs/data-model/umbral-schema.md`, `internal/sessions/interact.go`, `internal/agents/{domain/thread.go,ports/,adapters/threadstore/,panes.go,runtime.go}`, `internal/api/{threads.go,notify.go,schema.go,agentpeer_wire_test.go}`, `cmd/umbrald/main.go`
+- **Done:** `TestThreadPaneBindingsMultiTerminalUserOnlyMoveAndCascade_REQ_ORC_006` and `TestThreadDynamicAutoTitlePinRenameAndDelete_REQ_ORC_007` pass under `-race`.
+
+### [x] 2026-12-13 T-MTB-03 · Confined `read_pane` built-in agent tool & bound-pane context manifest
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: `PaneReader` port, confined redacted always-tainted `read_pane` tool, and `<bound_terminals>` system prompt manifest.
+- **REQ:** REQ-AGT-019
+- **Files:** `internal/tools/ports/tool.go`, `internal/tools/adapters/builtin/{builtin.go,readpane.go,readpane_test.go}`, `internal/context/domain/{prompt.go,templates/system.tmpl}`, `internal/agents/workspace_context.go`, `cmd/umbrald/{agents.go,main.go}`
+- **Done:** `TestReadPaneToolConfinedToBoundPanesRedactedAndTainted_REQ_AGT_019` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-04 · CLI parity: `umb pane resize`, `umb thread panes` & `umb thread delete`
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: `umb pane resize`, `umb thread create --pane`, `umb thread panes list|attach|detach`, and `umb thread delete` with `--json` and `REQ-SEC-035` sanitized output.
+- **REQ:** REQ-CLI-013
+- **Files:** `cmd/umb/{workspace.go,thread.go,thread_panes_test.go}`
+- **Done:** `TestUmbPaneResizeAndThreadPanesCLI_REQ_CLI_013` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-05 · Typed Desktop Bridge methods for tabs, `pane.resize`, `thread.panes.*`, pin/rename & `thread.delete`
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: typed `internal/desktop/panes.go` bridge methods and `BridgeClient` / `fakeBridge` parity.
+- **REQ:** REQ-WS-012, REQ-ORC-006, REQ-ORC-007
+- **Files:** `internal/desktop/{panes.go,panes_test.go,threads.go}`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,workspace_test.go}`
+- **Done:** `go test -race ./internal/desktop/...` and `scripts/desktop_imports.sh` pass.
+
+### [x] 2026-12-13 T-MTB-06 · Umbral Desktop Horizontal Terminal Tab Bar, Left Workspaces Rail UX & Tab Shortcuts
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: persistent `TerminalTabBar` above `panesHost`, compact `Workspaces` rail with `⋮` menu & `+ New Workspace` dialog, and tab shortcuts.
+- **REQ:** REQ-DSK-018
+- **Files:** `cmd/umbral-desktop/fyneapp/{tabbar.go,tabbar_test.go,workspace.go,app.go,i18n.go}`
+- **Done:** `TestDesktopTerminalTabBarCreateSwitchRenameCloseAndShortcuts_REQ_DSK_018` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-07 · Umbral Desktop Enhanced Horizontal/Vertical Splits, Focus Border & Divider Persistence
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: labeled `Split H` / `Split V` buttons, accent focus strip, spatial focus shortcuts (`Ctrl+Alt+Arrows`), Command Palette actions, and debounced `pane.resize` persistence.
+- **REQ:** REQ-DSK-019
+- **Files:** `cmd/umbral-desktop/main.go`, `cmd/umbral-desktop/fyneapp/{workspace.go,splits_test.go,app.go,tabbar.go}`
+- **Done:** `TestDesktopHorizontalVerticalSplitsFocusAndRatioPersistence_REQ_DSK_019` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-08 · Umbral Desktop 1:N Thread ↔ Terminal(s) Binding UI, Live Agent Terminal Split, Chronological Thread Grouping, `⋮` Actions & Dynamic Titles
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: Pinned + chronological execution-date groups (EN/ES), dynamic title + compact ID, `⋮` Pin/Rename/Delete menu, `Workspace | Tab | Pane` filter, auto-bind on `New thread`, Bound Terminals chip bar + multi-select picker + pane-header `🔗` toggle + `/terminals`, and Live Agent Terminal split viewer (`Take Over` / `Hand Back`).
+- **REQ:** REQ-DSK-020, REQ-DSK-021
+- **Files:** `cmd/umbral-desktop/fyneapp/{thread_panes.go,thread_panes_test.go,threads.go,workspace.go,app.go,i18n.go,usage.go}`
+- **Done:** `TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020` and `TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021` pass under `-race`.
+
+### [x] 2026-12-13 T-MTB-09 · Real-daemon integration test for multi-tab, H/V splits, 1:N bindings & `read_pane`
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: real-daemon E2E test covering multi-tab creation/rename, H/V splits, `pane.resize` persistence, 1:N cross-tab thread bindings, scope filters, pin/rename/delete, and `pane.close` cascade cleanup.
+- **REQ:** REQ-WS-012, REQ-ORC-006, REQ-AGT-019
+- **Files:** `cmd/umbrald/thread_panes_e2e_test.go`
+- **Done:** `TestMultiTabSplitsAndThreadPaneBindingsEndToEnd_REQ_ORC_006` passes under `-race`.
+
+### [x] 2026-12-13 T-MTB-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-042`), delta archive & CI verification
+- **What:** Folded from `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/tasks.md`: updated `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`, folded `DD-042`, PRD §6.26 (`REQ-WS-012`, `REQ-ORC-006`, `REQ-ORC-007`, `REQ-AGT-019`, `REQ-DSK-018`…`021`, `REQ-CLI-013`), Schema v1.36, API v1.83, and `T-MTB-01`…`10` into ratified `specs/`, archived delta under `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/`, rebuilt local binaries, and verified full CI green.
+- **REQ:** Art. 1, Art. 2, Art. 9
+- **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`
+- **Depends on:** T-MTB-01 … T-MTB-09
+- **Done:** Full CI green across all gates.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1926,6 +1987,15 @@ its matrix lists commands.
 | REQ-ONB-001 | T-CFG-09, T-CFG-10 | `TestDesktopOnboardingWizardCompletionAndSkip_REQ_ONB_001`, `TestUmbralCodeOnboardingWizardCompleteAndSkip_REQ_ONB_001` |
 | REQ-ONB-002 | T-CFG-09, T-CFG-10 | `TestOnboardingCompletionPersistsAndNeverWritesSecrets_REQ_ONB_002` |
 | REQ-ONB-003 | T-CFG-09, T-CFG-10 | `TestOnboardingSkipAndHeadlessDismissal_REQ_ONB_003` |
+| REQ-WS-012 | T-MTB-01, T-MTB-05, T-MTB-09 | `TestPaneResizePersistsRatioAndRejectsOutOfRange_REQ_WS_012` |
+| REQ-ORC-006 | T-MTB-02, T-MTB-05, T-MTB-09 | `TestThreadPaneBindingsMultiTerminalUserOnlyMoveAndCascade_REQ_ORC_006`, `TestMultiTabSplitsAndThreadPaneBindingsEndToEnd_REQ_ORC_006` |
+| REQ-ORC-007 | T-MTB-02, T-MTB-05 | `TestThreadDynamicAutoTitlePinRenameAndDelete_REQ_ORC_007` |
+| REQ-AGT-019 | T-MTB-03, T-MTB-09 | `TestReadPaneToolConfinedToBoundPanesRedactedAndTainted_REQ_AGT_019` |
+| REQ-DSK-018 | T-MTB-06 | `TestDesktopTerminalTabBarCreateSwitchRenameCloseAndShortcuts_REQ_DSK_018` |
+| REQ-DSK-019 | T-MTB-07 | `TestDesktopHorizontalVerticalSplitsFocusAndRatioPersistence_REQ_DSK_019` |
+| REQ-DSK-020 | T-MTB-08 | `TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020` |
+| REQ-DSK-021 | T-MTB-08 | `TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021` |
+| REQ-CLI-013 | T-MTB-04 | `TestUmbPaneResizeAndThreadPanesCLI_REQ_CLI_013` |
 
 ## Execution log
 
@@ -2024,3 +2094,4 @@ its matrix lists commands.
 | 2026-12-11 | T-AGH-01 … T-AGH-14 | done | Delta `2026-12-multi-agent-hooks-worktrees` (PRD 0.30 §6.23, Tech 1.139 `DD-038`/`DD-039`, API v1.80 §5.61/§5.62, Migration `0020_agents_and_hooks.sql`, PRs #178–#182): implemented `GEMINI.md` + global `AGENTS.md` precedence, hexagonal `internal/agentdefs` with 5 embedded built-in profiles and `.claude`/`.gemini`/`.opencode` import, independent multi-provider/model/fallback/`local_only`/ACP routing across orchestrators, primary agents, subagents, and prompt hooks, subagent `isolation: worktree` + safe `.worktreeinclude`, hexagonal `internal/hooks` with SHA-256 trust pinning strictly subordinate to `PolicyDecision`, `umb agent`/`umb hook`, Umbral Code `/agents` (`Alt+G`)/`/hooks`, Umbral Desktop `Agents`/`Hooks` views, `/context` subagent visibility, and curated `docs/examples/umbral-multi-agent/` starter kit. |
 | 2026-12-12 | T-IDX-01 … T-IDX-09 | done | Delta `2026-12-semantic-index` (PRD 0.31 §6.24 closing `Q-F2-07`, Tech 1.140 `DD-040`, API v1.81 §5.63, Schema 1.35 Migration `0021_semantic_index.sql`, PRs #186–#188): implemented 100% pure-Go local-first hybrid semantic code index (`internal/semindex` with Go `go/ast` + structural chunking, `.gitignore`/symlink-jailed/secret-excluding walker, mandatory `security.Redactor`, SQLite FTS5 BM25 + unit `float32` cosine RRF, local-first `llmgw.Router.Embed` with `allow_remote_embeddings = false` default and graceful `lexical_only` fallback), confined `ReadOnly` `semantic_search` tool, JSON-RPC `index.*` (`userOnly` on `build`/`clear`) + `index.updated`, `umb index`, Umbral Code `/index` + `/context`, Umbral Desktop `Index` modal + `/context`, user guide `docs/user/semantic-index.md`, and archived delta. |
 | 2026-12-12 | T-CFG-04 … T-CFG-12 | done | Delta `2026-12-settings-and-onboarding` (PRD 0.32 §6.25, Tech 1.141 `DD-041`, API v1.82 §5.64, PRs #190–#192): implemented lossless comment- and ACP-preserving `SaveSettingsPatch` + schema-validated secret-rejecting `SaveModelsPatch` with shared `[onboarding]` state, `config.settings.get|update` + `config.onboarding.complete` (`userOnly`, loopback Ollama probe, OS Keyring-only API key storage, `configver` auto-snapshots, live reload, `restart_required` disclosure, `config.updated`), `umb config show|set` & `umb onboarding status|skip`, Umbral Desktop categorized full Settings UI + 5-step Onboarding Wizard modal, Umbral Code `/settings` & `/onboarding` overlays (`--no-onboarding` / `UMBRAL_NO_ONBOARDING`), updated user docs & `umbral-core-guide` skill, and archived delta. |
+| 2026-12-13 | T-MTB-01 … T-MTB-10 | done | Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (PRD 0.33 §6.26, Tech 1.142 `DD-042`, API v1.83 §5.6/§5.65, Schema 1.36 Migration `0022_thread_panes.sql`, PRs #194–#196): implemented `pane.resize` ratio persistence (`0.1..0.9`), 1:N `thread_panes` bindings (`userOnly` mutators, `pane.move`/`pane.close` maintenance), `threads.pinned`, dynamic auto-titling, `thread.delete`, `Thread.AgentSessionID` exposure, confined redacted always-tainted `read_pane` tool + `<bound_terminals>` prompt manifest, `umb pane resize` / `umb thread panes` / `umb thread delete`, Desktop persistent horizontal `TerminalTabBar` + compact `Workspaces` rail + enhanced H/V splits with accent focus and debounced divider persistence, `ThreadsView` chronological date groups with Pinned top section + `⋮` Pin/Rename/Delete menu + 1:N Bound Terminals chip bar + Live Agent Terminal split viewer (`Take Over` / `Hand Back`), real-daemon E2E test, updated docs & `umbral-core-guide`, and archived delta. |

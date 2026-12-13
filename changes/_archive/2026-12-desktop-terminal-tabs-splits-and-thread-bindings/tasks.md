@@ -78,7 +78,7 @@
 - **Depends on:** T-MTB-03, T-MTB-08
 - **Done:** `TestMultiTabSplitsAndThreadPaneBindingsEndToEnd_REQ_ORC_006` passes under `-race`.
 
-### [ ] T-MTB-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-042`), delta archive & CI verification
+### [x] 2026-12-13 T-MTB-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-042`), delta archive & CI verification
 - **What:** Update `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`, fold `DD-042`, PRD §6.26 (`REQ-WS-012`, `REQ-ORC-006`, `REQ-AGT-019`, `REQ-DSK-018`…`020`, `REQ-CLI-013`), Schema v1.36, and `T-MTB-01`…`10` into ratified `specs/`, archive delta under `changes/_archive/2026-12-desktop-terminal-tabs-splits-and-thread-bindings/`, rebuild binaries, and verify full CI green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`

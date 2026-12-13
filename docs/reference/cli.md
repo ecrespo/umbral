@@ -94,6 +94,7 @@ umb pane list TAB_ID
 umb pane get PANE_ID
 umb pane focus PANE_ID
 umb pane rename PANE_ID LABEL
+umb pane resize PANE_ID --ratio 0.1-0.9 [--json]
 umb pane close PANE_ID
 ```
 
@@ -125,14 +126,18 @@ umb layout apply WORKSPACE_ID --from FILE|- [--tab-label LABEL] [--no-focus] [--
 ### `umb thread`
 
 ```bash
-umb thread create [CWD] [--mode MODE] [--title TITLE] [--model PROVIDER/MODEL] [--agent-profile NAME] [--agent ACP_NAME] [--worktree] [--workspace WORKSPACE_ID]
+umb thread create [CWD] [--mode MODE] [--title TITLE] [--model PROVIDER/MODEL] [--agent-profile NAME] [--agent ACP_NAME] [--worktree] [--workspace WORKSPACE_ID] [--pane PANE_ID]...
 umb thread send THREAD_ID TEXT [--wait STATES] [--timeout DURATION]
 umb thread wait THREAD_ID --until STATES [--timeout DURATION]
 umb thread get THREAD_ID
 umb thread context THREAD_ID [--json]
 umb thread compact THREAD_ID [--focus TEXT] [--json]
 umb thread cancel THREAD_ID
+umb thread delete THREAD_ID [--json]
 umb thread fork THREAD_ID [--step N] [--title TITLE]
+umb thread panes list THREAD_ID [--json]
+umb thread panes attach THREAD_ID PANE_ID... [--primary PANE_ID] [--json]
+umb thread panes detach THREAD_ID PANE_ID... [--json]
 ```
 
 - `--mode` — `ask`, `normal`, `auto-edit`, or `full-auto`.

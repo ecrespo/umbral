@@ -13,11 +13,11 @@ Pass `--json` to any supported subcommand for stable machine-readable output.
 |---|---|---|
 | `status` | Daemon health, providers, sandbox, MCP | `umb status --json` |
 | `about` / `version` | App metadata & bare version | `umb about --json`, `umb version` |
-| `workspace` / `tab` / `pane` / `layout` | Workspace tree & portable layouts | `umb workspace create`, `umb pane split w1:t1`, `umb layout export w1:t1 --json` |
+| `workspace` / `tab` / `pane` / `layout` | Workspace tree, split resize & portable layouts | `umb workspace create`, `umb pane split w1:p1`, `umb pane resize w1:p1 --ratio 0.4`, `umb layout export w1:t1 --json` |
 | `workspace context` | Multi-root folders, files, images & 1-by-1 write approval | `umb workspace context add w1 --folder /repo`, `umb workspace context approve w1 <id>` |
 | `block` | Command block history & FTS5 search | `umb block last`, `umb block get <blk_id>`, `umb block search "<query>"` |
 | `ai` | One-shot read-only prompt (supports `--folder`, `--file`, `--image`) | `umb ai "summarize" --file README.md --image ui.png` |
-| `thread` / `wait` | Scriptable agent turns & trajectory fork | `umb thread create`, `umb thread send <id> "..." --wait`, `umb thread fork <id> --step 2` |
+| `thread` / `wait` | Scriptable agent turns, 1:N pane bindings, delete & fork | `umb thread create --pane w1:p1`, `umb thread panes attach <id> w1:p2`, `umb thread delete <id>`, `umb thread fork <id> --step 2` |
 | `worktree` | Git worktree isolation & review | `umb worktree list`, `umb worktree diff <wt_id>`, `umb worktree merge <wt_id>` |
 | `auth` / `provider` / `model` | Keyring/OAuth auth, provider tests & model routing | `umb auth status`, `umb auth login gemini`, `umb model list`, `umb model route` |
 | `policy` / `rules` | Explain decisions & manage signed rule bundles | `umb policy explain`, `umb rules status` |
