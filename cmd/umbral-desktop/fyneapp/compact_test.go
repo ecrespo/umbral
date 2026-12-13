@@ -3,7 +3,10 @@ package fyneapp_test
 import (
 	"encoding/json"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -102,5 +105,69 @@ func TestDesktopSlashCompactAndNotification_REQ_CTX_004(t *testing.T) {
 	msgs = tv.Messages()
 	if len(msgs) != beforeLen+1 || !strings.Contains(msgs[len(msgs)-1].Text, "55k → 3k tokens") {
 		t.Fatalf("expected auto compaction status note, got %+v", msgs)
+	}
+}
+
+func TestCompactActiveThreadMarshalsUIAndDeduplicatesConcurrentClicks_REQ_CTX_004(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	var rpcCalls atomic.Int32
+	gate := make(chan struct{})
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_bg",
+					"title":"books",
+					"mode":"normal",
+					"state":"idle",
+					"attention_state":"idle",
+					"cwd":"/tmp/books",
+					"budget_tokens":400000,
+					"tokens_used":405000,
+					"messages":[{"id":"m1","role":"user","content":"classify"}]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+		compactThreadFn: func(string, string) (desktop.CompactResultView, error) {
+			rpcCalls.Add(1)
+			<-gate
+			return desktop.CompactResultView{
+				BeforeTokens: 38000,
+				AfterTokens:  2100,
+				Compacted:    true,
+			}, nil
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_bg"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// Simulate rapid repeated clicks from background goroutines: only one RPC runs, and
+	// StatusBar + renderDetail marshal onto Fyne's UI thread without racing or freezing.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = tv.CompactActiveThread("")
+		}()
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+
+	if got := rpcCalls.Load(); got != 1 {
+		t.Fatalf("concurrent CompactActiveThread calls ran %d RPCs, want 1", got)
+	}
+	if !strings.Contains(sb.StatusText(), "Context compacted: 38k → 2k tokens") {
+		t.Fatalf("unexpected status text after background compaction: %q", sb.StatusText())
 	}
 }

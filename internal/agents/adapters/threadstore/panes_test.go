@@ -1,6 +1,7 @@
 package threadstore
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -165,13 +166,33 @@ func TestThreadDynamicAutoTitlePinRenameAndDelete_REQ_ORC_007(t *testing.T) {
 		`INSERT INTO approvals(id, thread_id, tool_call_id, tool, risk, reason, summary, state, created_at) VALUES ('apr_del_1', ?, 'tc_del_1', 'run_command', 'Exec', 'policy', 'run ls', 'approved', 212)`, t1.ID); err != nil {
 		t.Fatalf("insert approval: %v", err)
 	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO sessions(id, shell, cwd, cols, rows, state, owner_thread_id, created_at) VALUES ('ses_del_1', '/bin/sh', '/tmp', 80, 24, 'alive', ?, 213)`, t1.ID); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO blocks(id, session_id, origin, thread_id, command, cwd, state, started_at) VALUES ('blk_del_agent', 'ses_del_1', 'agent', ?, 'ls', '/tmp', 'finished', 214)`, t1.ID); err != nil {
+		t.Fatalf("insert agent block: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO blocks(id, session_id, origin, thread_id, command, cwd, state, started_at) VALUES ('blk_del_user', 'ses_del_1', 'user', ?, 'pwd', '/tmp', 'finished', 215)`, t1.ID); err != nil {
+		t.Fatalf("insert user block: %v", err)
+	}
 	if err := st.DeleteThreadCascade(ctx, t2.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("DeleteThreadCascade(running) = %v, want ErrConflict", err)
 	}
 	if err := st.DeleteThreadCascade(ctx, t1.ID); err != nil {
-		t.Fatalf("DeleteThreadCascade(idle with messages+tool_calls+approvals) = %v", err)
+		t.Fatalf("DeleteThreadCascade(idle with messages+tool_calls+approvals+blocks) = %v", err)
 	}
 	if _, err := st.Thread(ctx, t1.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("deleted thread lookup = %v, want ErrNotFound", err)
+	}
+	var agentBlocks int
+	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM blocks WHERE id = 'blk_del_agent'`).Scan(&agentBlocks); err != nil || agentBlocks != 0 {
+		t.Fatalf("agent block should be deleted with its thread, count=%d err=%v", agentBlocks, err)
+	}
+	var userBlockThread sql.NullString
+	if err := st.db.QueryRowContext(ctx, `SELECT thread_id FROM blocks WHERE id = 'blk_del_user'`).Scan(&userBlockThread); err != nil || userBlockThread.Valid {
+		t.Fatalf("user block should remain detached (thread_id NULL), got %+v err=%v", userBlockThread, err)
 	}
 }

@@ -419,6 +419,15 @@ func (s *Store) DeleteThreadCascade(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner_thread_id = NULL WHERE owner_thread_id = ?`, id); err != nil {
 		return fmt.Errorf("threadstore: detach sessions: %w", err)
 	}
+	// Agent-origin blocks carry CHECK (origin = 'user' OR thread_id IS NOT NULL) (migration 0001),
+	// so they belong to this thread and must be deleted (cascading to block_chunks and blocks_fts),
+	// while any user-origin blocks referencing the thread are safely detached.
+	if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET block_id = NULL WHERE block_id IN (SELECT id FROM blocks WHERE thread_id = ? AND origin = 'agent')`, id); err != nil {
+		return fmt.Errorf("threadstore: detach tool_call blocks: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM blocks WHERE thread_id = ? AND origin = 'agent'`, id); err != nil {
+		return fmt.Errorf("threadstore: delete agent blocks: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE blocks SET thread_id = NULL WHERE thread_id = ?`, id); err != nil {
 		return fmt.Errorf("threadstore: detach blocks: %w", err)
 	}

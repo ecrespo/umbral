@@ -335,7 +335,9 @@ func (s *Shell) buildPaletteItems() []PaletteItem {
 			ID: "action.compact", Category: catAgent, Title: "Compact Active Thread Context", Subtitle: cmdCompact, Shortcut: cmdCompact,
 			Run: func() {
 				if s.threads != nil && s.threads.ActiveThreadID() != "" {
-					_, _ = s.threads.CompactActiveThread("")
+					go func() {
+						_, _ = s.threads.CompactActiveThread("")
+					}()
 				}
 			},
 		},

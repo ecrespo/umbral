@@ -113,6 +113,7 @@ type ThreadsView struct {
 	activePlan     []desktop.PlanStep
 	messages       []ThreadMessage
 	confinement    string
+	compacting     bool
 	cwdProvider    func() string
 	homeDir        string
 
@@ -786,9 +787,9 @@ func (v *ThreadsView) RefreshModels(refresh bool) error {
 	v.mu.Unlock()
 
 	if active != "" {
-		v.renderDetail()
+		runOnUI(v.renderDetail)
 	} else {
-		v.renderList()
+		runOnUI(v.renderList)
 	}
 	return nil
 }
@@ -1460,11 +1461,22 @@ func (v *ThreadsView) ForkActiveThread() error {
 
 // CompactActiveThread invokes `thread.compact` (API §5.58) on the currently open thread,
 // optionally guided by focus, and appends a status note to the chat transcript.
+// Safe to call from a background goroutine: UI updates are marshaled via fyne.Do.
 func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultView, error) {
-	tid := v.ActiveThreadID()
-	if tid == "" || v.bridge == nil {
+	v.mu.Lock()
+	tid := v.activeThreadID
+	if tid == "" || v.bridge == nil || v.compacting {
+		v.mu.Unlock()
 		return desktop.CompactResultView{}, nil
 	}
+	v.compacting = true
+	v.mu.Unlock()
+	defer func() {
+		v.mu.Lock()
+		v.compacting = false
+		v.mu.Unlock()
+	}()
+
 	if v.status != nil {
 		v.status.SetStatus("Compacting context…")
 	}
@@ -1492,7 +1504,7 @@ func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultVi
 		v.appendCompactionNoteLocked(note)
 	}
 	v.mu.Unlock()
-	v.renderDetail()
+	runOnUI(v.renderDetail)
 	return res, nil
 }
 
