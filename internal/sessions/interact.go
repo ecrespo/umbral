@@ -410,6 +410,16 @@ func (s *Service) WaitFor(ctx context.Context, threadID, cwd string, cond domain
 	}
 }
 
+// AgentSessionID reports the live PTY session ID running a thread's `run_command` calls,
+// if one exists (DD-042, REQ-DSK-020).
+func (s *Service) AgentSessionID(threadID string) (string, bool) {
+	live := s.anyThreadPTY(threadID)
+	if live == nil {
+		return "", false
+	}
+	return live.snapshotState().ID, true
+}
+
 // TakeOver moves the thread's PTY's input to the human at once and returns its session
 // (REQ-FTU-002). The agent's next call on it is refused taken_over. holder is the connection
 // that took it, whose close hands it back (Release).

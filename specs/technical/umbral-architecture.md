@@ -808,6 +808,37 @@ flowchart LR
   API --> REL
 ```
 
+#### DD-042 · Desktop Multi-Tab Terminals, Splits, 1:N Thread-Terminal Bindings & Live Agent Terminal (`2026-12-desktop-terminal-tabs-splits-and-thread-bindings`)
+- **Decision:** Add `pane.resize` (`0.1..0.9`) layout persistence in `internal/workspaces` (`REQ-WS-012`), migration `0022_thread_panes.sql` adding `threads.pinned` and 1:N `thread_panes` (`primary`/`attached`, `ON DELETE CASCADE`), `thread.panes.list|attach|detach` (`userOnly` on mutators), `thread.delete` (`userOnly`, `CONFLICT` when running/worktree-active), dynamic auto-titling on first `thread.send`, `Thread.AgentSessionID` exposure, and `pane.move`/`pane.close` maintenance hooks (`REQ-ORC-006`, `REQ-ORC-007`). Add the confined `RiskReadOnly` built-in tool `read_pane` (`internal/tools/adapters/builtin/readpane.go`) strictly restricted to bound panes, scrubbed through `security.Redactor`, capped at 16 KiB screen / 4 KiB per block, and always `Tainted=true` (`REQ-AGT-019`, Art. 4/5). In `umbral-desktop`, render a persistent horizontal `TerminalTabBar` above the split-pane area, redesign the left `Workspaces` rail into compact workspace rows with `⋮` menus and a clean `+ New Workspace` modal, upgrade H/V splits with accent focus highlight, spatial navigation, and debounced `pane.resize` persistence (`REQ-DSK-018`, `REQ-DSK-019`), and upgrade `ThreadsView` with Pinned + chronological execution-date groups, dynamic titles + compact IDs, `⋮` Pin/Rename/Delete menu, 1:N Bound Terminals chip bar + multi-select picker, and a collapsible Live Agent Terminal split viewer (`libghostty-vt` attached to `Thread.AgentSessionID`) with `Take Over` / `Hand Back` (`REQ-DSK-020`, `REQ-DSK-021`, `REQ-FTU-002`).
+- **Rationale:** Gives Desktop users first-class multi-tab/multi-split terminal workflows and live visibility into agent command execution while strictly preserving Art. 5 isolation (agent commands NEVER inject into user interactive PTYs; kernel Landlock/`sandbox-exec` confinement and `agentPeer` boundaries stay intact on the thread's dedicated agent PTY).
+- **Consequence:** A single thread can observe 0, 1, or N user terminals across tabs/splits via read-only `read_pane`, while users watch `run_command` execute live in the thread's own confined Agent PTY with instant 1-click `Take Over` / `Hand Back`.
+
+```mermaid
+flowchart LR
+  subgraph Desktop["umbral-desktop (Fyne v2)"]
+    RAIL["Left Workspaces Rail"]
+    TABS["Horizontal TerminalTabBar"]
+    SPLITS["Recursive H/V Splits (libghostty-vt)"]
+    THRS["ThreadsView (Pinned + Date Groups + Bindings)"]
+    AGPTY["Live Agent Terminal Split (Take Over / Hand Back)"]
+  end
+  subgraph Daemon["umbrald (JSON-RPC v1.83)"]
+    WS["workspaces (pane.resize + layout.updated)"]
+    AGT["agents (thread_panes 1:N + auto-title + pin/delete)"]
+    READ["read_pane tool (bound-only, redacted, tainted)"]
+    SESS["sessions (User PTYs + Thread Agent PTY)"]
+  end
+
+  RAIL --> WS
+  TABS --> WS
+  SPLITS --> WS
+  SPLITS --> SESS
+  THRS --> AGT
+  AGPTY --> SESS
+  AGT --> READ
+  READ --> SESS
+```
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -2956,3 +2987,4 @@ Folded from `changes/_archive/2026-09-visual-identity/`.
 | 1.139 | 2026-12-11 | E. Crespo (assisted draft) | Approved delta `2026-12-multi-agent-hooks-worktrees` (`T-AGH-01` … `T-AGH-14`): adds DD-038 (hexagonal `internal/agentdefs` + embedded `assets/agents` + heterogeneous multi-provider orchestrator/subagent routing), DD-039 (hexagonal `internal/hooks` + SHA-256 trust pinning + `HookMiddleware` subordinate to `PolicyDecision` + subagent worktree isolation & `.worktreeinclude`), and §5.2 dependency boundaries |
 | 1.140 | 2026-12-12 | E. Crespo (assisted draft) | Approved delta `2026-12-semantic-index` (`T-IDX-01` … `T-IDX-09`, closes `Q-F2-07`): adds DD-040 (100% pure-Go hexagonal `internal/semindex`, migration `0021`, `llmgw.Router.Embed` local-first, FTS5 + unit `float32` cosine RRF, confined `semantic_search` tool, API v1.81 §5.63, CLI/Code/Desktop UI) and §5.2 `semindex` dependency boundaries |
 | 1.141 | 2026-12-12 | E. Crespo (assisted draft) | Approved delta `2026-12-settings-and-onboarding` (`T-CFG-04` … `T-CFG-12`): adds DD-041 (lossless comment-preserving `SaveSettingsPatch` & schema-validated secret-rejecting `SaveModelsPatch`, `[onboarding]` state, API v1.82 §5.64 `userOnly` RPCs + `config.updated`, loopback Ollama probe, OS Keyring-only keys, auto-snapshots, live vs. restart disclosure, full Settings UI & 5-step Onboarding Wizard in Desktop, Umbral Code, and `umb` CLI) |
+| 1.142 | 2026-12-13 | E. Crespo (assisted draft) | Approved delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (`T-MTB-01` … `T-MTB-10`): adds DD-042 (`pane.resize`, migration `0022_thread_panes.sql`, 1:N `thread_panes`, `pinned`, dynamic auto-title, `thread.delete`, confined `read_pane`, Desktop horizontal `TerminalTabBar`, compact Workspaces rail, H/V splits, chronological thread grouping + `⋮` actions, and Live Agent Terminal split viewer over `Thread.AgentSessionID`) |

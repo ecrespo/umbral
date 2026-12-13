@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -739,5 +740,63 @@ func TestALayoutAppliedWithoutConsentDropsItsEnv_REQ_WS_005(t *testing.T) {
 	// The caller's tree is not changed: the same tree applied with consent still has its env.
 	if leaves := exported.Root.PaneLeaves(); leaves[len(leaves)-1].Env["LAYOUT_CANARY"] != "set" {
 		t.Error("dropping the env changed the tree the caller sent")
+	}
+}
+
+func TestPaneResizePersistsRatioAndRejectsOutOfRange_REQ_WS_012(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ws := h.newWorkspace(t, "resize")
+
+	// 1. Root-only pane (no split) is refused with ErrValidation.
+	if _, err := h.ResizePane(t.Context(), ws.RootPane.ID, 0.3); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("ResizePane on sole root pane = %v, want ErrValidation", err)
+	}
+
+	// 2. Split right and verify out-of-range ratios fail with ErrValidation.
+	right, _, err := h.SplitPane(t.Context(), domain.SplitParams{
+		PaneID: ws.RootPane.ID, Direction: domain.SplitRight, Ratio: 0.5,
+	})
+	if err != nil {
+		t.Fatalf("SplitPane: %v", err)
+	}
+	for _, bad := range []float64{0.0, 0.05, 0.95, 1.0, -0.5} {
+		if _, err := h.ResizePane(t.Context(), right.ID, bad); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("ResizePane(%v) = %v, want ErrValidation", bad, err)
+		}
+	}
+
+	// 3. Valid resize persists in SQLite layout and survives re-reading Layout().
+	resized, err := h.ResizePane(t.Context(), right.ID, 0.72)
+	if err != nil {
+		t.Fatalf("ResizePane(0.72): %v", err)
+	}
+	if resized.Root == nil || resized.Root.Ratio != 0.72 {
+		t.Fatalf("returned layout ratio = %+v, want 0.72", resized.Root)
+	}
+	reloaded, err := h.Layout(t.Context(), ws.Tab.ID)
+	if err != nil {
+		t.Fatalf("Layout reload: %v", err)
+	}
+	if reloaded.Root == nil || reloaded.Root.Ratio != 0.72 {
+		t.Fatalf("persisted layout ratio = %+v, want 0.72", reloaded.Root)
+	}
+
+	// 4. Nested vertical split on right pane resizes only its own enclosing split.
+	down, _, err := h.SplitPane(t.Context(), domain.SplitParams{
+		PaneID: right.ID, Direction: domain.SplitDown, Ratio: 0.5,
+	})
+	if err != nil {
+		t.Fatalf("SplitPane down: %v", err)
+	}
+	nested, err := h.ResizePane(t.Context(), down.ID, 0.35)
+	if err != nil {
+		t.Fatalf("ResizePane nested: %v", err)
+	}
+	if nested.Root.Ratio != 0.72 {
+		t.Fatalf("outer ratio mutated to %v, want 0.72", nested.Root.Ratio)
+	}
+	if nested.Root.Second == nil || nested.Root.Second.Ratio != 0.35 {
+		t.Fatalf("inner ratio = %+v, want 0.35", nested.Root.Second)
 	}
 }

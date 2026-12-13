@@ -396,10 +396,10 @@ func (m *Manager) connect(ctx context.Context, s *server) (ports.Session, error)
 	s.srv.Trust, s.srv.TrustedDigest = srv.Trust, srv.TrustedDigest
 	m.mu.Unlock()
 	note := m.offer(s)
-	m.setState(ctx, s, domain.StateConnected, joinNotes(degraded, note))
 	if srv.Trust != domain.TrustTrusted && len(tools) > 0 {
 		m.cfg.Bus.Publish(ports.TrustRequired{Name: srv.Name, Tools: len(tools), Changed: changed})
 	}
+	m.setState(ctx, s, domain.StateConnected, joinNotes(degraded, note))
 	return session, nil
 }
 

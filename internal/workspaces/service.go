@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -660,6 +661,27 @@ func (s *Service) SplitPane(ctx context.Context, params domain.SplitParams) (dom
 		s.publish(ports.PaneEvent{Kind: ports.KindPaneFocused, Pane: pane})
 	}
 	return pane, updated, nil
+}
+
+// ResizePane updates the split ratio of the nearest enclosing split holding paneID, persists
+// the layout, and publishes `layout.updated` (DD-042, REQ-WS-012).
+func (s *Service) ResizePane(ctx context.Context, paneID string, ratio float64) (domain.Layout, error) {
+	if err := checkPaneID(paneID); err != nil {
+		return domain.Layout{}, err
+	}
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0.1 || ratio > 0.9 {
+		return domain.Layout{}, fmt.Errorf("%w: ratio %v must be within [0.1, 0.9]", domain.ErrValidation, ratio)
+	}
+	origin, err := s.tree.GetPane(ctx, paneID)
+	if err != nil {
+		return domain.Layout{}, err
+	}
+	updated, err := s.tree.ResizePane(ctx, origin.ID, ratio)
+	if err != nil {
+		return domain.Layout{}, err
+	}
+	s.publish(ports.LayoutUpdated{Layout: updated})
+	return updated, nil
 }
 
 // placeholderPaneID is the leaf the layout carries until the store allocates the real

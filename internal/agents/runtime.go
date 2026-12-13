@@ -308,6 +308,18 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 			t.NetworkProfile = stored.NetworkProfile
 		}
 	}
+	if len(p.PaneIDs) > 0 {
+		panes, err := r.AttachPanes(ctx, t.ID, p.PaneIDs, p.PaneIDs[0])
+		if err != nil {
+			_ = r.cfg.Store.DeleteThread(context.WithoutCancel(ctx), t.ID)
+			return domain.Thread{}, err
+		}
+		ids := make([]string, 0, len(panes))
+		for _, bp := range panes {
+			ids = append(ids, bp.PaneID)
+		}
+		t.BoundPaneIDs = ids
+	}
 	if r.cfg.Hooks != nil {
 		_, _ = r.cfg.Hooks.Dispatch(ctx, hooksdomain.EventSessionStart, t.Cwd, t.AgentProfile, hooksdomain.Payload{
 			ThreadID:     t.ID,
@@ -523,7 +535,12 @@ func (r *Runtime) Update(ctx context.Context, id string, p domain.UpdateParams) 
 			return domain.Thread{}, fmt.Errorf("%w: thread %s has no active worktree", domain.ErrValidation, id)
 		}
 	}
-	return r.cfg.Store.UpdateThread(ctx, id, p, r.now())
+	updated, err := r.cfg.Store.UpdateThread(ctx, id, p, r.now())
+	if err != nil {
+		return domain.Thread{}, err
+	}
+	r.publish(ports.ThreadUpdated{Thread: updated})
+	return updated, nil
 }
 
 // Send starts a turn with the user's message (API §5.20, REQ-AGT-001). It returns once the
@@ -616,6 +633,7 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 	if err != nil {
 		return ports.SendResult{}, err
 	}
+	r.maybeAutoTitle(ctx, &running, p.Text)
 	if !r.start(running, msg, images, slot) { //nolint:contextcheck // the turn outlives the request: it runs on the runtime's context
 		slot.Release()
 		return ports.SendResult{}, errors.New("agents: the runtime is closed")

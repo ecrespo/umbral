@@ -49,7 +49,7 @@ func NewUsageView(bridge BridgeClient, status *StatusBar) *UsageView {
 	}
 	v.totalsLabel.Wrapping = fyne.TextWrapWord
 
-	v.periodSel = widget.NewSelect([]string{"today", "7d", "30d", "all"}, func(p string) {
+	v.periodSel = widget.NewSelect([]string{groupKeyToday, "7d", "30d", "all"}, func(p string) {
 		if p == "" {
 			return
 		}

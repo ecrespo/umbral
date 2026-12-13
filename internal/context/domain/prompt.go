@@ -21,6 +21,16 @@ var entryEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func escapeEntry(s string) string { return entryEscaper.Replace(s) }
 
+// BoundTerminal summarizes one user terminal pane explicitly bound to a thread
+// (DD-042, REQ-ORC-006, REQ-AGT-019).
+type BoundTerminal struct {
+	PaneID string
+	TabID  string
+	Title  string
+	Cwd    string
+	Role   string
+}
+
 // SystemInput is what the system prompt is assembled from.
 type SystemInput struct {
 	Cwd  string
@@ -35,6 +45,8 @@ type SystemInput struct {
 	WorkspaceRoots []WorkspaceRoot
 	// WorkspaceFiles lists bounded files persistently attached to the workspace (REQ-CTX-006).
 	WorkspaceFiles []Attachment
+	// BoundTerminals lists user terminal panes explicitly bound to this thread (REQ-AGT-019).
+	BoundTerminals []BoundTerminal
 }
 
 // RenderSystem assembles the system prompt: the thread's cwd and mode, its rules files, the

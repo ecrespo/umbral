@@ -635,6 +635,44 @@ func (s *Store) SetPaneLabel(ctx context.Context, id, label string) (domain.Pane
 	return s.GetPane(ctx, id)
 }
 
+// ResizePane updates the ratio of the nearest enclosing split containing paneID inside a single
+// transaction and returns the persisted tab layout (DD-042, REQ-WS-012).
+func (s *Store) ResizePane(ctx context.Context, paneID string, ratio float64) (domain.Layout, error) {
+	var updated domain.Layout
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var tabID string
+		err := tx.QueryRowContext(ctx,
+			`SELECT tab_id FROM panes WHERE id = ? AND closed_at IS NULL`, paneID).Scan(&tabID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: pane %q", domain.ErrNotFound, paneID)
+		}
+		if err != nil {
+			return fmt.Errorf("treestore: resize pane: %w", err)
+		}
+		layout, err := readLayout(ctx, tx, tabID)
+		if err != nil {
+			return err
+		}
+		resized, err := layout.Root.ResizeAt(paneID, ratio)
+		if err != nil {
+			if errors.Is(err, domain.ErrPaneNotInLayout) {
+				return fmt.Errorf("%w: pane %q", domain.ErrNotFound, paneID)
+			}
+			return err
+		}
+		layout.Root = resized
+		if err := writeLayout(ctx, tx, tabID, layout); err != nil {
+			return err
+		}
+		updated = layout
+		return nil
+	})
+	if err != nil {
+		return domain.Layout{}, err
+	}
+	return updated, nil
+}
+
 // ClosePane closes one pane, takes it out of its tab's layout and reports its session.
 func (s *Store) ClosePane(ctx context.Context, id string) (string, error) {
 	var sessionID string

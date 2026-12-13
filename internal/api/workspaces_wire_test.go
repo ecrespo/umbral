@@ -106,6 +106,12 @@ func (f *fakeTree) SplitPane(_ context.Context, p wsdomain.SplitParams) (wsdomai
 	return f.pane, f.layout, f.err
 }
 
+func (f *fakeTree) ResizePane(_ context.Context, id string, ratio float64) (wsdomain.Layout, error) {
+	f.lastCall.id = id
+	f.lastCall.splitParams.Ratio = ratio
+	return f.layout, f.err
+}
+
 func (f *fakeTree) ListPanes(_ context.Context, tabID string) ([]wsdomain.Pane, error) {
 	f.lastCall.id = tabID
 	if f.err != nil {

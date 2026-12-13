@@ -62,6 +62,9 @@ type Thread struct {
 	ExecutionTarget string                  `json:"execution_target,omitempty"`
 	AgentProfile    string                  `json:"agent_profile,omitempty"`
 	Isolation       string                  `json:"isolation,omitempty"`
+	Pinned          bool                    `json:"pinned"`
+	BoundPaneIDs    []string                `json:"bound_pane_ids,omitempty"`
+	AgentSessionID  *string                 `json:"agent_session_id,omitempty"`
 }
 
 // The values of a Thread's `sandbox`.
@@ -70,8 +73,12 @@ const (
 	threadUnconfined = "unconfined"
 )
 
+type agentSessionFinder interface {
+	AgentSessionID(threadID string) (string, bool)
+}
+
 // wireThread is toWireThread with what the daemon, not the thread's row, knows: whether a
-// hosted agent launched now would be confined.
+// hosted agent launched now would be confined, and its live agent PTY session ID if any.
 func (s *Server) wireThread(t agentsdomain.Thread) Thread {
 	out := toWireThread(t)
 	// A hosted agent, and Umbral's own thread while it is in `full-auto`, whose shell is then
@@ -82,6 +89,11 @@ func (s *Server) wireThread(t agentsdomain.Thread) Thread {
 			state = threadConfined
 		}
 		out.Sandbox = &state
+	}
+	if finder, ok := s.cfg.Terminals.(agentSessionFinder); ok {
+		if sid, found := finder.AgentSessionID(t.ID); found && sid != "" {
+			out.AgentSessionID = &sid
+		}
 	}
 	return out
 }
@@ -98,6 +110,8 @@ func toWireThread(t agentsdomain.Thread) Thread {
 		ExecutionTarget: t.EffectiveExecutionTarget(),
 		AgentProfile:    t.AgentProfile,
 		Isolation:       t.Isolation,
+		Pinned:          t.Pinned,
+		BoundPaneIDs:    t.BoundPaneIDs,
 	}
 }
 
@@ -221,17 +235,21 @@ func threadMethods() map[string]method {
 		"thread.send":   {handle: handleThreadSend, params: sendParams{}, result: sendResult{}},
 		"thread.cancel": {handle: handleThreadCancel, params: cancelThreadParams{}, result: cancelResult{}},
 		"thread.get":    {handle: handleThreadGet, kinds: treeClients, params: getThreadParams{}, result: threadResult{}},
-		"thread.list":   {handle: handleThreadList, kinds: interactiveClients, params: emptyResult{}, result: threadListResult{}},
+		"thread.list":   {handle: handleThreadList, kinds: interactiveClients, params: listThreadsParams{}, result: threadListResult{}},
 		"thread.update": {handle: handleThreadUpdate, userOnly: true, kinds: interactiveClients, params: updateThreadParams{}, result: Thread{}},
 		"thread.focus":  {handle: handleThreadFocus, kinds: interactiveClients, params: focusThreadParams{}, result: emptyResult{}},
+		"thread.delete": {handle: handleThreadDelete, userOnly: true, kinds: treeClients, params: threadIDParams{}, result: threadDeleteResult{}},
 		// The take-over chord's two halves (REQ-FTU-002): refused to an agent's terminal, which
 		// must not hand itself its terminal back.
-		"thread.take_over": {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
-		"thread.hand_back": {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
-		"thread.plan.get":  {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
-		"thread.fork":      {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
-		"thread.compact":   {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
-		"thread.context":   {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
+		"thread.take_over":    {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
+		"thread.hand_back":    {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
+		"thread.plan.get":     {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
+		"thread.fork":         {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
+		"thread.compact":      {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
+		"thread.context":      {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
+		"thread.panes.list":   {handle: handleThreadPanesList, kinds: treeClients, params: threadIDParams{}, result: threadPanesResult{}},
+		"thread.panes.attach": {handle: handleThreadPanesAttach, userOnly: true, kinds: treeClients, params: threadPanesAttachParams{}, result: threadPanesResult{}},
+		"thread.panes.detach": {handle: handleThreadPanesDetach, userOnly: true, kinds: treeClients, params: threadPanesDetachParams{}, result: threadPanesResult{}},
 	}
 }
 
@@ -553,6 +571,8 @@ type createThreadParams struct {
 	AgentProfile string `json:"agent_profile" api:"optional"`
 	// Isolation selects "inherit" or "worktree" (DD-039, REQ-WT-009).
 	Isolation string `json:"isolation" api:"optional"`
+	// PaneIDs optionally links one or more user terminal panes to this thread on creation (DD-042, REQ-ORC-006).
+	PaneIDs []string `json:"pane_ids" api:"optional"`
 }
 
 func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -580,6 +600,7 @@ func handleThreadCreate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		Ephemeral: p.Ephemeral, MaxSteps: p.MaxSteps, BudgetTokens: p.BudgetTokens,
 		Workspace: p.Workspace, Worktree: p.Worktree, Agent: p.Agent,
 		ExecutionTarget: p.ExecutionTarget, AgentProfile: p.AgentProfile, Isolation: p.Isolation,
+		PaneIDs: p.PaneIDs,
 	})
 	if err != nil {
 		return nil, err
@@ -1038,16 +1059,33 @@ func handleThreadGet(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 	return out, nil
 }
 
+type listThreadsParams struct {
+	WorkspaceID string `json:"workspace_id" api:"optional"`
+	TabID       string `json:"tab_id" api:"optional"`
+	PaneID      string `json:"pane_id" api:"optional"`
+}
+
 type threadListResult struct {
 	Items []Thread `json:"items"`
 }
 
-func handleThreadList(ctx context.Context, c *conn, _ json.RawMessage) (any, error) {
+func handleThreadList(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
 	svc, err := threads(c)
 	if err != nil {
 		return nil, err
 	}
-	list, err := svc.List(ctx)
+	var p listThreadsParams
+	if len(raw) > 0 && string(raw) != jsonNull {
+		if err := decode(raw, &p, "thread.list"); err != nil {
+			return nil, err
+		}
+	}
+	var list []agentsdomain.Thread
+	if ops, ok := svc.(agentsports.ThreadPaneOps); ok && (p.WorkspaceID != "" || p.TabID != "" || p.PaneID != "") {
+		list, err = ops.ListThreadsFiltered(ctx, p.WorkspaceID, p.TabID, p.PaneID)
+	} else {
+		list, err = svc.List(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1065,6 +1103,7 @@ type updateThreadParams struct {
 	Title        *string `json:"title" api:"optional"`
 	BudgetTokens *int64  `json:"budget_tokens" api:"optional"`
 	AgentProfile *string `json:"agent_profile" api:"optional"`
+	Pinned       *bool   `json:"pinned" api:"optional"`
 }
 
 func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
@@ -1079,7 +1118,10 @@ func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 	if p.ThreadID == "" {
 		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
 	}
-	up := agentsdomain.UpdateParams{Model: p.Model, Title: p.Title, BudgetTokens: p.BudgetTokens, AgentProfile: p.AgentProfile}
+	up := agentsdomain.UpdateParams{
+		Model: p.Model, Title: p.Title, BudgetTokens: p.BudgetTokens,
+		AgentProfile: p.AgentProfile, Pinned: p.Pinned,
+	}
 	if p.Mode != nil {
 		mode := secdomain.Mode(*p.Mode)
 		up.Mode = &mode
@@ -1089,6 +1131,154 @@ func handleThreadUpdate(ctx context.Context, c *conn, raw json.RawMessage) (any,
 		return nil, err
 	}
 	return c.server.wireThread(t), nil
+}
+
+// --- thread.panes.* & thread.delete (API v1.83 §5.65, DD-042, REQ-ORC-006, REQ-ORC-007) ---
+
+// BoundPaneWire is API §5.65's wire representation of one user terminal pane linked to a thread.
+type BoundPaneWire struct {
+	PaneID         string `json:"pane_id"`
+	TabID          string `json:"tab_id"`
+	SessionID      string `json:"session_id,omitempty"`
+	Label          string `json:"label"`
+	CWD            string `json:"cwd"`
+	Role           string `json:"role"`
+	AttentionState string `json:"attention_state,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
+}
+
+type threadPanesResult struct {
+	ThreadID string          `json:"thread_id"`
+	Panes    []BoundPaneWire `json:"panes"`
+}
+
+type threadPanesAttachParams struct {
+	ThreadID      string   `json:"thread_id"`
+	PaneIDs       []string `json:"pane_ids"`
+	PrimaryPaneID string   `json:"primary_pane_id" api:"optional"`
+}
+
+type threadPanesDetachParams struct {
+	ThreadID string   `json:"thread_id"`
+	PaneIDs  []string `json:"pane_ids"`
+}
+
+type threadDeleteResult struct {
+	Deleted bool `json:"deleted"`
+}
+
+type threadDeletedPayload struct {
+	ThreadID string `json:"thread_id"`
+}
+
+type threadPanesChangedPayload struct {
+	ThreadID string   `json:"thread_id"`
+	PaneIDs  []string `json:"pane_ids"`
+}
+
+func toWireBoundPanes(in []agentsdomain.BoundPane) []BoundPaneWire {
+	out := make([]BoundPaneWire, 0, len(in))
+	for _, bp := range in {
+		out = append(out, BoundPaneWire{
+			PaneID:         bp.PaneID,
+			TabID:          bp.TabID,
+			SessionID:      bp.SessionID,
+			Label:          bp.Label,
+			CWD:            bp.CWD,
+			Role:           bp.Role,
+			AttentionState: bp.AttentionState,
+			CreatedAt:      bp.CreatedAt,
+		})
+	}
+	return out
+}
+
+func threadPaneOps(c *conn) (agentsports.ThreadPaneOps, error) {
+	svc, err := threads(c)
+	if err != nil {
+		return nil, err
+	}
+	ops, ok := svc.(agentsports.ThreadPaneOps)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread pane bindings are not wired in", ErrNotImplemented)
+	}
+	return ops, nil
+}
+
+func handleThreadPanesList(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	ops, err := threadPaneOps(c)
+	if err != nil {
+		return nil, err
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.panes.list"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	panes, err := ops.ListBoundPanes(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	return threadPanesResult{ThreadID: p.ThreadID, Panes: toWireBoundPanes(panes)}, nil
+}
+
+func handleThreadPanesAttach(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	ops, err := threadPaneOps(c)
+	if err != nil {
+		return nil, err
+	}
+	var p threadPanesAttachParams
+	if err := decode(raw, &p, "thread.panes.attach"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	panes, err := ops.AttachPanes(ctx, p.ThreadID, p.PaneIDs, p.PrimaryPaneID)
+	if err != nil {
+		return nil, err
+	}
+	return threadPanesResult{ThreadID: p.ThreadID, Panes: toWireBoundPanes(panes)}, nil
+}
+
+func handleThreadPanesDetach(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	ops, err := threadPaneOps(c)
+	if err != nil {
+		return nil, err
+	}
+	var p threadPanesDetachParams
+	if err := decode(raw, &p, "thread.panes.detach"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	panes, err := ops.DetachPanes(ctx, p.ThreadID, p.PaneIDs)
+	if err != nil {
+		return nil, err
+	}
+	return threadPanesResult{ThreadID: p.ThreadID, Panes: toWireBoundPanes(panes)}, nil
+}
+
+func handleThreadDelete(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	ops, err := threadPaneOps(c)
+	if err != nil {
+		return nil, err
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.delete"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	deleted, err := ops.DeleteThread(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	return threadDeleteResult{Deleted: deleted}, nil
 }
 
 // focusThreadParams is the schema's view of thread.focus: a pointer for its null, and

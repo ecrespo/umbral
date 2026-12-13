@@ -26,6 +26,11 @@ type ThreadRow struct {
 	Queued          bool       `json:"queued"`
 	Pending         int        `json:"pending_approvals"`
 	ExecutionTarget string     `json:"execution_target,omitempty"`
+	Pinned          bool       `json:"pinned,omitempty"`
+	BoundPaneIDs    []string   `json:"bound_pane_ids,omitempty"`
+	AgentSessionID  string     `json:"agent_session_id,omitempty"`
+	CreatedAt       int64      `json:"created_at,omitempty"`
+	UpdatedAt       int64      `json:"updated_at,omitempty"`
 }
 
 // snapshotThread is the part of a `session.snapshot` thread the view reads (API §4 `Thread`).
@@ -42,6 +47,11 @@ type snapshotThread struct {
 	Plan            []PlanStep `json:"plan"`
 	Queued          bool       `json:"queued"`
 	ExecutionTarget string     `json:"execution_target"`
+	Pinned          bool       `json:"pinned"`
+	BoundPaneIDs    []string   `json:"bound_pane_ids"`
+	AgentSessionID  *string    `json:"agent_session_id"`
+	CreatedAt       int64      `json:"created_at"`
+	UpdatedAt       int64      `json:"updated_at"`
 }
 
 // pendingApproval is the part of an `approval.list` item the view counts.
@@ -66,7 +76,9 @@ func threadRows(threads []snapshotThread, approvals []pendingApproval, workspace
 			ID: t.ID, Title: t.Title, State: t.State, Attention: t.Attention, Mode: t.Mode,
 			Agent: deref(t.Agent), WorktreeID: deref(t.WorktreeID), ParentThreadID: deref(t.ParentThreadID),
 			Plan: append([]PlanStep(nil), t.Plan...), Queued: t.Queued, Pending: pending[t.ID],
-			ExecutionTarget: t.ExecutionTarget,
+			ExecutionTarget: t.ExecutionTarget, Pinned: t.Pinned,
+			BoundPaneIDs:   append([]string(nil), t.BoundPaneIDs...),
+			AgentSessionID: deref(t.AgentSessionID), CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		})
 	}
 	return rows

@@ -99,12 +99,13 @@ umbral-desktop [--no-onboarding]
 
 1. **Top status bar:** Umbral logo (click for localized About dialog + Copy Diagnostics), sidebar collapse toggle (`«`/`»`), live status/error banner, **`● REC`** & **Recordings** manager, and version readout.
 2. **Left rail (`Workspaces | Activity` toggle):**
-   - **Workspaces mode:** browse, create, rename, focus, and switch workspaces, tabs, and split panes.
+   - **Workspaces mode (`REQ-DSK-018`):** compact workspace list showing readable folder/label, tab count, active highlight, attention badge, `⋮` actions menu (**New Tab**, **Rename Workspace…**, **Close Workspace**), and **`+ New Workspace`** modal.
    - **Activity mode (`REQ-DSK-015`):** urgency-sorted triage ranking all active threads and panes **`blocked → working → done`** with 1-click focus that preserves unsent chat drafts.
-3. **Center pane area:**
-   - Native `libghostty-vt` terminals with split panes, scrollback search bar (`Ctrl+Shift+F`), OSC 133 jump-to-prompt (`Ctrl+Shift+↑`/`↓`) with 1-click **Send to Agent**, and active listening TCP port badges (click to open a localhost-only SSH forward).
+3. **Center pane area (`REQ-DSK-018`, `REQ-DSK-019`):**
+   - Persistent horizontal **Terminal Tab Bar** above the panes (stays visible even when the left sidebar is collapsed) with live attention/progress badges, `+ Tab`, inline Rename (`✎`), safe-close (`×`), and quick `Split H` / `Split V` buttons.
+   - Native `libghostty-vt` terminals with recursive horizontal/vertical splits, distinct focused-pane accent highlight, debounced split-divider ratio persistence (`pane.resize`), pane-header `🔗` thread-link toggle, scrollback search bar (`Ctrl+Shift+F`), OSC 133 jump-to-prompt (`Ctrl+Shift+↑`/`↓`) with 1-click **Send to Agent**, and active listening TCP port badges.
 4. **Right sidebar tabs:**
-   - **Threads:** workspace-scoped threads with inline approval cards (hunk-selectable diffs), live `Threads (⚠ N)` badge for approvals on any thread, Provider/Model/Mode selectors, **`Context`** button (visual dot-grid `/context` modal with subagent worktree jump links), **`+ Add Context`** (Files, Folders with 1-by-1 `[RO]`/`[RW]` chips, Images, `@ Mentions`, `/ Actions`), **`This Computer` / `SSH Host`** target selector, persisted per-thread unsent drafts, and `/agents`, `/hooks`, `/agent <name>`, `@agent:<name>`, `/context`, `/compact` slash commands.
+   - **Threads (`REQ-DSK-020`, `REQ-DSK-021`):** grouped with **Pinned** at top (outside date grouping) followed by execution-date sections (`Today`, `Yesterday`, `Previous 7 Days`, `Previous 30 Days`, `Older`, EN/ES), dynamic auto-title from the first user prompt alongside compact thread ID, `⋮` menu (**Pin/Unpin**, **Rename**, **Delete**), scope filter (`All Workspace | Current Tab | Focused Terminal`), 1:N **Bound Terminals** chip bar (`[w1:p1 ★ ×] [+ Link Terminal]`, 1-click jump across tabs, `/terminals`), **Live Agent Terminal** split viewer (`🖥` button showing `run_command` execution in real time with `Take Over` / `Hand Back`), inline approval cards (hunk-selectable diffs), live `Threads (⚠ N)` badge, Provider/Model/Mode selectors, **`Context`** button, **`+ Add Context`**, **`This Computer` / `SSH Host`**, and persisted per-thread unsent drafts.
    - **Worktrees:** per-file, per-hunk diff viewer with checkboxes (`Reject unchecked`), red landing warnings when a diff touches `core.hooksPath` or `core.fsmonitor`, and confirmed **Merge** (squash commit) or **Discard**.
    - **Files:** browse the active worktree/workspace tree (changed files highlighted) and edit text files up to 1 MiB with optimistic SHA-256 locking.
    - **MCP:** displays a badge count for held servers; click **Show tools** to inspect sanitized tool names, schemas, and `sha256:` digest before clicking **Trust these tools**.
@@ -121,8 +122,13 @@ umbral-desktop [--no-onboarding]
 
 | Control / Shortcut | Action |
 |---|---|
-| `Ctrl+B` (`Cmd+B` on macOS) | Collapse / expand left workspace rail |
-| `Ctrl+K` or `Ctrl+Shift+P` | Open fuzzy **Command Palette** (workspaces, tabs, panes, threads, `/agents`, `/hooks`, `/index`, `/settings`, `/onboarding`, `/context`, `/compact`) |
+| `Ctrl+B` (`Cmd+B` on macOS) | Collapse / expand left workspace rail (horizontal terminal tab bar stays visible) |
+| `Ctrl+Shift+T` / `Ctrl+Shift+W` | Create a new terminal tab / safe-close the active terminal tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycle next / previous terminal tab in the active workspace |
+| `Alt+1` … `Alt+9` | Jump directly to terminal tab 1…9 |
+| `Ctrl+Shift+D` / `Ctrl+Shift+E` | Split focused pane horizontally (Right) / vertically (Down) |
+| `Ctrl+Alt+←/→/↑/↓` | Move focus spatially between split panes |
+| `Ctrl+K` or `Ctrl+Shift+P` | Open fuzzy **Command Palette** (workspaces, tabs, panes, splits, threads, `/agents`, `/hooks`, `/index`, `/settings`, `/onboarding`, `/context`, `/compact`) |
 | `Ctrl+Shift+F` | Open terminal scrollback & command block search bar |
 | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Jump between OSC 133 command blocks |
 | `Ctrl+Shift+I` | Open read-only **Terminal & Protocol Inspector** (VT frame, OSC 7501/9;4, ports, SSH forwards) |
