@@ -529,9 +529,9 @@ func (v *ThreadsView) renderContextChips() {
 		chips := make([]fyne.CanvasObject, 0, len(wsItems)+len(pending))
 		for _, it := range wsItems {
 			id := it.ID
-			label := SanitizeLine(it.Label, 28)
+			label := SanitizeLine(it.Label, 22)
 			if label == "" {
-				label = SanitizeLine(filepath.Base(it.Path), 28)
+				label = SanitizeLine(filepath.Base(it.Path), 22)
 			}
 			switch it.Kind {
 			case ctxKindFolder:
@@ -571,7 +571,7 @@ func (v *ThreadsView) renderContextChips() {
 			case ctxKindDir:
 				icon = "📁 "
 			}
-			rmBtn := widget.NewButton(icon+SanitizeLine(att.Label, 28)+" ×", func() {
+			rmBtn := widget.NewButton(icon+SanitizeLine(att.Label, 22)+" ×", func() {
 				v.RemovePendingAttachment(i)
 			})
 			rmBtn.Importance = widget.LowImportance

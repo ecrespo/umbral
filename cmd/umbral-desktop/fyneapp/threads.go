@@ -317,6 +317,72 @@ func newBoundedVScroll(content fyne.CanvasObject, maxHeight float32) *fyne.Conta
 	return container.New(boundedScrollLayout{content: content, maxHeight: maxHeight}, sc)
 }
 
+// flowWrapLayout arranges variable-width chips left-to-right and wraps cleanly onto additional
+// rows using each chip's natural MinSize so labels never collide or bleed across neighbors.
+type flowWrapLayout struct {
+	pad       float32
+	lastWidth float32
+}
+
+func (l *flowWrapLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if size.Width > 0 {
+		l.lastWidth = size.Width
+	}
+	var x, y, rowH float32
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		m := o.MinSize()
+		w := m.Width
+		if size.Width > 0 && w > size.Width {
+			w = size.Width
+		}
+		if x > 0 && size.Width > 0 && x+w > size.Width {
+			x = 0
+			y += rowH + l.pad
+			rowH = 0
+		}
+		o.Move(fyne.NewPos(x, y))
+		o.Resize(fyne.NewSize(w, m.Height))
+		x += w + l.pad
+		if m.Height > rowH {
+			rowH = m.Height
+		}
+	}
+}
+
+func (l *flowWrapLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	width := l.lastWidth
+	var x, y, rowH, maxW float32
+	for _, o := range objects {
+		if !o.Visible() {
+			continue
+		}
+		m := o.MinSize()
+		w := m.Width
+		if width > 0 && w > width {
+			w = width
+		}
+		if x > 0 && width > 0 && x+w > width {
+			x = 0
+			y += rowH + l.pad
+			rowH = 0
+		}
+		if x+w > maxW {
+			maxW = x + w
+		}
+		x += w + l.pad
+		if m.Height > rowH {
+			rowH = m.Height
+		}
+	}
+	if maxW > 200 {
+		maxW = 200
+	}
+	return fyne.NewSize(maxW, y+rowH)
+}
+
 // NewThreadsView constructs the Threads side-panel view over bridge.
 func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	content := container.NewVBox(widget.NewLabel("No workspace is focused."))
@@ -361,7 +427,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.promptEntry.OnChanged = func(text string) {
 		v.onPromptChanged(text)
 	}
-	v.chipsBox = container.NewGridWrap(fyne.NewSize(170, 32))
+	v.chipsBox = container.New(&flowWrapLayout{pad: 4})
 	v.chipsBox.Hide()
 	v.executionTarget = executionTargetLocal
 	v.targetBtn = widget.NewButton("This Computer ▾", func() {

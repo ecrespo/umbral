@@ -201,7 +201,8 @@ func savePastedImage(mime string, data []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("paste-%d%s", time.Now().UnixNano(), ext))
+	now := time.Now()
+	path := filepath.Join(dir, fmt.Sprintf("paste-%s-%03d%s", now.Format("150405"), now.Nanosecond()/1_000_000, ext))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", err
 	}
