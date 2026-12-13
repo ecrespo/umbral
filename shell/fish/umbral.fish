@@ -22,6 +22,19 @@ set -g __umbral_active 1
 
 set -g __umbral_hostname (hostname 2>/dev/null; or echo localhost)
 
+# Disable interactive pagers in agent-owned shells after config.fish so commands such as
+# `git branch -a` or `git log` never hang inside `less`.
+if set -q UMBRAL_AGENT_SESSION
+    set -gx PAGER cat
+    set -gx GIT_PAGER cat
+    set -gx GH_PAGER cat
+    set -gx MANPAGER cat
+    set -gx SYSTEMD_PAGER cat
+    set -gx AWS_PAGER ""
+    set -gx GIT_TERMINAL_PROMPT 0
+    set -gx LESS "-FRX"
+end
+
 function __umbral_esc --description 'Write an OSC sequence terminated by BEL'
     printf '\033]%s\007' $argv[1]
 end

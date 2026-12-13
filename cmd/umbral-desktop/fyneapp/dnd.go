@@ -28,7 +28,7 @@ func ClassifyDroppedPath(localPath string) string {
 		return ctxKindFolder
 	}
 	switch strings.ToLower(filepath.Ext(localPath)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg":
+	case extPNG, extJPG, ".jpeg", extGIF, extWebP, ".bmp", ".svg":
 		return ctxKindImage
 	default:
 		return ctxKindFile

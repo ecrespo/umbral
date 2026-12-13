@@ -82,6 +82,7 @@ type SubagentRequest struct {
 	Agent          string
 	Title          string
 	Prompt         string
+	Cwd            string
 	Mode           string
 	Model          string
 	ModelClass     string

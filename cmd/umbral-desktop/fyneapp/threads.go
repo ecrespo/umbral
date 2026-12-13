@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ const (
 	modeFullAuto             = "full-auto"
 	roleStatus               = "status"
 	roleUser                 = "user"
+	roleAssistant            = "assistant"
 	paramText                = "text"
 	proactiveContextWarnPct  = int64(70)
 	maxAutoForkDepth         = 3
@@ -165,6 +167,7 @@ type ThreadsView struct {
 	i18n               *Translator
 	workspaceContext   []desktop.WorkspaceContextItemView
 	pendingAttachments []PendingAttachment
+	clipboardReader    func() (ClipboardAttachment, bool)
 	chipsBox           *fyne.Container
 	addContextBtn      *widget.Button
 	// Execution target selector (`This Computer` vs `SSH Host`, DD-032, REQ-DSK-011).
@@ -218,14 +221,16 @@ type ThreadsView struct {
 }
 
 // promptEntry is a multi-line chat entry that submits on Ctrl+Enter (or Cmd+Enter on macOS)
-// while keeping plain Enter for newlines.
+// and intercepts Ctrl+V / Cmd+V when the clipboard holds an image or file URI list while
+// keeping plain Enter for newlines and normal text paste untouched.
 type promptEntry struct {
 	widget.Entry
 	onSubmit func()
+	onPaste  func() bool
 }
 
-func newPromptEntry(onSubmit func()) *promptEntry {
-	e := &promptEntry{onSubmit: onSubmit}
+func newPromptEntry(onSubmit func(), onPaste func() bool) *promptEntry {
+	e := &promptEntry{onSubmit: onSubmit, onPaste: onPaste}
 	e.MultiLine = true
 	e.Wrapping = fyne.TextWrapWord
 	e.ExtendBaseWidget(e)
@@ -233,6 +238,11 @@ func newPromptEntry(onSubmit func()) *promptEntry {
 }
 
 func (e *promptEntry) TypedShortcut(s fyne.Shortcut) {
+	if _, ok := s.(*fyne.ShortcutPaste); ok {
+		if e.onPaste != nil && e.onPaste() {
+			return
+		}
+	}
 	if cs, ok := s.(*fynedesktop.CustomShortcut); ok {
 		isEnter := cs.KeyName == fyne.KeyReturn || cs.KeyName == fyne.KeyEnter
 		hasMod := cs.Modifier&(fyne.KeyModifierControl|fyne.KeyModifierSuper) != 0
@@ -327,6 +337,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 
 	v.promptEntry = newPromptEntry(func() {
 		v.submitComposer()
+	}, func() bool {
+		return v.TryPasteAttachment()
 	})
 	v.promptEntry.SetPlaceHolder("Message the agent (Ctrl+Enter to send)")
 	v.promptEntry.SetMinRowsVisible(2)
@@ -374,6 +386,88 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.detailView = container.NewBorder(v.detailTop, v.detailBottom, nil, nil, centerArea)
 	v.root = container.NewStack(v.scroll)
 	return v
+}
+
+// SetClipboardAttachmentReader overrides the OS clipboard attachment reader (used by tests).
+func (v *ThreadsView) SetClipboardAttachmentReader(fn func() (ClipboardAttachment, bool)) {
+	v.mu.Lock()
+	v.clipboardReader = fn
+	v.mu.Unlock()
+}
+
+// TryPasteAttachment inspects the OS clipboard for an image or file/folder URI list and attaches
+// it as a pending context chip, returning true if handled so normal text paste is skipped
+// (REQ-CTX-007, REQ-DSK-009).
+func (v *ThreadsView) TryPasteAttachment() bool {
+	v.mu.RLock()
+	reader := v.clipboardReader
+	v.mu.RUnlock()
+	if reader == nil {
+		reader = readSystemClipboardAttachment
+	}
+	att, ok := reader()
+	if !ok {
+		return false
+	}
+	attached := 0
+	for _, p := range att.Paths {
+		kind, valid := classifyPathAttachmentKind(p)
+		if !valid {
+			continue
+		}
+		if err := v.AddPendingAttachment(kind, p); err == nil {
+			attached++
+		}
+	}
+	if attached > 0 {
+		if v.status != nil {
+			if attached == 1 {
+				v.status.SetStatus("Attached from clipboard: " + SanitizeLine(filepath.Base(att.Paths[0]), 60))
+			} else {
+				v.status.SetStatus(fmt.Sprintf("Attached %d items from clipboard", attached))
+			}
+		}
+		return true
+	}
+	if len(att.ImageBytes) > 0 {
+		saved, err := savePastedImage(att.ImageMIME, att.ImageBytes)
+		if err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return true
+		}
+		if err := v.AddPendingAttachment(ctxKindImage, saved); err == nil {
+			if v.status != nil {
+				v.status.SetStatus("Image pasted & attached")
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (v *ThreadsView) copyChatText(text string) {
+	if text == "" {
+		return
+	}
+	if app := fyne.CurrentApp(); app != nil && app.Clipboard() != nil {
+		app.Clipboard().SetContent(text)
+	}
+	if v.status != nil {
+		v.status.SetStatus("Copied to clipboard")
+	}
+}
+
+func chatRoleTitle(role string) string {
+	switch role {
+	case roleUser:
+		return "You"
+	case roleAssistant:
+		return "Assistant"
+	default:
+		return role
+	}
 }
 
 // SetOnApprovalChange registers a callback invoked after an inline approval is answered.
@@ -1383,10 +1477,10 @@ func (v *ThreadsView) HandleDelta(raw json.RawMessage) {
 		return
 	}
 	clean := SanitizeMultiline(p.Text)
-	if n := len(v.messages); n > 0 && v.messages[n-1].Role == "assistant" {
+	if n := len(v.messages); n > 0 && v.messages[n-1].Role == roleAssistant {
 		v.messages[n-1].Text += clean
 	} else {
-		v.messages = append(v.messages, ThreadMessage{Role: "assistant", Text: clean})
+		v.messages = append(v.messages, ThreadMessage{Role: roleAssistant, Text: clean})
 	}
 	v.mu.Unlock()
 	v.renderDetail()
@@ -2469,16 +2563,34 @@ func (v *ThreadsView) renderDetail() {
 	}
 	topObjs = append(topObjs, widget.NewSeparator())
 
-	chatObjs := make([]fyne.CanvasObject, 0, len(msgs))
-	for _, m := range msgs {
-		var line *widget.Label
+	chatObjs := make([]fyne.CanvasObject, 0, len(msgs)*2)
+	for i, m := range msgs {
+		rawText := m.Text
+		copyBtn := widget.NewButton("Copy", func() {
+			v.copyChatText(rawText)
+		})
+		copyBtn.Importance = widget.LowImportance
+
 		if m.Role == "tool" || m.Role == roleStatus {
-			line = widget.NewLabelWithStyle(m.Text, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
-		} else {
-			line = widget.NewLabel(fmt.Sprintf("%s: %s", m.Role, m.Text))
+			line := widget.NewLabelWithStyle(m.Text, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+			line.Wrapping = fyne.TextWrapWord
+			if strings.Contains(m.Text, "\n") {
+				hdr := container.NewBorder(nil, nil, nil, copyBtn, widget.NewLabelWithStyle("System", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+				chatObjs = append(chatObjs, container.NewVBox(hdr, line))
+			} else {
+				chatObjs = append(chatObjs, container.NewBorder(nil, nil, nil, copyBtn, line))
+			}
+			continue
 		}
-		line.Wrapping = fyne.TextWrapWord
-		chatObjs = append(chatObjs, line)
+
+		if i > 0 {
+			chatObjs = append(chatObjs, widget.NewSeparator())
+		}
+		roleLbl := widget.NewLabelWithStyle(chatRoleTitle(m.Role), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		body := widget.NewLabel(m.Text)
+		body.Wrapping = fyne.TextWrapWord
+		hdr := container.NewBorder(nil, nil, roleLbl, copyBtn, nil)
+		chatObjs = append(chatObjs, container.NewVBox(hdr, body))
 	}
 
 	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery

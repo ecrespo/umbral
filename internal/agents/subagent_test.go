@@ -461,3 +461,54 @@ func TestNamedSubagentDelegationToolScopingAndNarrowCeiling_REQ_AGP_004(t *testi
 		t.Fatalf("coder fanout model = %v (ok=%v)", m, ok)
 	}
 }
+
+func TestSubagentCwdScopedToParentOrAttachedWorkspaceRoots_REQ_HRN_007(t *testing.T) {
+	t.Parallel()
+	parentDir := t.TempDir()
+	attachedRepo := t.TempDir()
+	outsideDir := t.TempDir()
+
+	r := newRigWith(t, func(cfg *Config) {
+		cfg.WorkspaceContext = fakeWorkspaceContextReader{
+			items: []ports.WorkspaceContextItem{
+				{ID: "wc_1", Kind: "folder", Path: attachedRepo, WriteApproved: true},
+			},
+		}
+	}, answer("repo updated"))
+
+	parent := r.thread(t, domain.CreateParams{
+		Cwd:          parentDir,
+		Workspace:    "w1",
+		Mode:         secdomain.ModeAutoEdit,
+		BudgetTokens: 10000,
+	})
+
+	// Delegating into an attached workspace root succeeds and runs with that exact Cwd.
+	res, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Title:          "update attached repo",
+		Prompt:         "check deps",
+		Cwd:            attachedRepo,
+		BudgetTokens:   2000,
+	})
+	if err != nil {
+		t.Fatalf("DelegateSubagent with attached workspace root failed: %v", err)
+	}
+	child, err := r.store.Thread(t.Context(), res.ChildThreadID)
+	if err != nil {
+		t.Fatalf("load child thread: %v", err)
+	}
+	if child.Cwd != attachedRepo {
+		t.Fatalf("child.Cwd = %q, want %q", child.Cwd, attachedRepo)
+	}
+
+	// Delegating to an unattached directory outside parent.Cwd MUST fail validation.
+	if _, err := r.rt.DelegateSubagent(t.Context(), toolsports.SubagentRequest{
+		ParentThreadID: parent.ID,
+		Prompt:         "escape",
+		Cwd:            outsideDir,
+		BudgetTokens:   2000,
+	}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("expected ErrValidation for unattached cwd, got %v", err)
+	}
+}

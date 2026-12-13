@@ -413,7 +413,7 @@ func (v *ThreadsView) openFilePicker(kind string) {
 		_ = v.AddPendingAttachment(kind, filePath)
 	}, win)
 	if kind == ctxKindImage {
-		d.SetFilter(storage.NewExtensionFileFilter([]string{".png", ".jpg", ".jpeg", ".webp", ".gif"}))
+		d.SetFilter(storage.NewExtensionFileFilter([]string{extPNG, extJPG, ".jpeg", extWebP, extGIF}))
 	}
 	d.Show()
 }

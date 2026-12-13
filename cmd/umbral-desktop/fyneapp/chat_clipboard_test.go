@@ -1,0 +1,179 @@
+package fyneapp_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/ecrespo/umbral/cmd/umbral-desktop/fyneapp"
+)
+
+func TestChatMessagesExposeCopyButtonsAndCopyCleanText_REQ_DSK_009(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	w := test.NewWindow(nil)
+	defer w.Close()
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_copy",
+					"title":"reflex repos",
+					"mode":"auto-edit",
+					"state":"idle",
+					"attention_state":"idle",
+					"cwd":"/tmp/reflex",
+					"budget_tokens":400000,
+					"tokens_used":1200,
+					"messages":[
+						{"id":"m1","role":"user","content":"Update reflex-hairline and reflex-assistant-ui"},
+						{"id":"m2","role":"assistant","content":"Updated both repos cleanly."}
+					]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	tv.SetWindow(w)
+	if err := tv.OpenThread("thr_copy"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	tv.HandleToolCall(json.RawMessage(`{"id":"tc_1","thread_id":"thr_copy","tool":"run_command","status":"ok","args":{"command":"git status"},"result_summary":"exit 0"}`))
+
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var copyBtns []*widget.Button
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Copy" {
+			copyBtns = append(copyBtns, btn)
+		}
+	}
+	if len(copyBtns) < 3 {
+		t.Fatalf("expected Copy button on every chat section (user, assistant, tool), got %d", len(copyBtns))
+	}
+
+	// Tap Copy on user prompt: clipboard receives clean prompt text without "user: " prefix.
+	test.Tap(copyBtns[0])
+	if got := a.Clipboard().Content(); got != "Update reflex-hairline and reflex-assistant-ui" {
+		t.Fatalf("copied user prompt = %q, want clean prompt text", got)
+	}
+	if !strings.Contains(sb.StatusText(), "Copied") {
+		t.Fatalf("expected status feedback after copy, got %q", sb.StatusText())
+	}
+
+	// Tap Copy on assistant reply.
+	test.Tap(copyBtns[1])
+	if got := a.Clipboard().Content(); got != "Updated both repos cleanly." {
+		t.Fatalf("copied assistant reply = %q", got)
+	}
+
+	// Tap Copy on tool call row.
+	test.Tap(copyBtns[2])
+	if got := a.Clipboard().Content(); !strings.Contains(got, "git status") {
+		t.Fatalf("copied tool row = %q, want command preview", got)
+	}
+}
+
+func TestComposerPasteAttachesClipboardImageAndFiles_REQ_CTX_007(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_paste",
+					"title":"paste test",
+					"mode":"normal",
+					"state":"idle",
+					"attention_state":"idle",
+					"cwd":"/tmp",
+					"budget_tokens":400000,
+					"tokens_used":0,
+					"messages":[]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_paste"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// 1. Pasting raw PNG bytes from clipboard saves a temp image and attaches an "image" chip.
+	fakePNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	tv.SetClipboardAttachmentReader(func() (fyneapp.ClipboardAttachment, bool) {
+		return fyneapp.ClipboardAttachment{
+			ImageMIME:  "image/png",
+			ImageBytes: fakePNG,
+		}, true
+	})
+	if handled := tv.TryPasteAttachment(); !handled {
+		t.Fatal("expected TryPasteAttachment to handle clipboard PNG image")
+	}
+	pending := tv.PendingAttachments()
+	if len(pending) != 1 || pending[0].Kind != "image" || !strings.HasSuffix(pending[0].Ref, ".png") {
+		t.Fatalf("expected 1 pasted image attachment, got %+v", pending)
+	}
+	if data, err := os.ReadFile(pending[0].Ref); err != nil || len(data) != len(fakePNG) {
+		t.Fatalf("pasted image file missing or corrupt: len=%d err=%v", len(data), err)
+	}
+	t.Cleanup(func() { _ = os.Remove(pending[0].Ref) })
+
+	// 2. Pasting file paths (image, regular file, and directory) attaches each with the right kind.
+	tmp := t.TempDir()
+	imgPath := filepath.Join(tmp, "ui.jpg")
+	docPath := filepath.Join(tmp, "README.md")
+	dirPath := filepath.Join(tmp, "subrepo")
+	if err := os.WriteFile(imgPath, []byte("jpg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docPath, []byte("# hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dirPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	tv.ClearPendingAttachments()
+	tv.SetClipboardAttachmentReader(func() (fyneapp.ClipboardAttachment, bool) {
+		return fyneapp.ClipboardAttachment{
+			Paths: []string{imgPath, docPath, dirPath},
+		}, true
+	})
+	if handled := tv.TryPasteAttachment(); !handled {
+		t.Fatal("expected TryPasteAttachment to handle clipboard file paths")
+	}
+	pending = tv.PendingAttachments()
+	if len(pending) != 3 ||
+		pending[0].Kind != "image" || pending[0].Ref != imgPath ||
+		pending[1].Kind != "file" || pending[1].Ref != docPath ||
+		pending[2].Kind != "dir" || pending[2].Ref != dirPath {
+		t.Fatalf("unexpected pasted path attachments: %+v", pending)
+	}
+
+	// 3. Plain text clipboard returns handled=false so normal text paste proceeds untouched.
+	tv.SetClipboardAttachmentReader(func() (fyneapp.ClipboardAttachment, bool) {
+		return fyneapp.ClipboardAttachment{}, false
+	})
+	if handled := tv.TryPasteAttachment(); handled {
+		t.Fatal("expected plain text clipboard to return handled=false")
+	}
+}
