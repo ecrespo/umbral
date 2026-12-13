@@ -25,7 +25,7 @@
 
 ## Phase 2 — Multimodal Audio & Video End-to-End + Voice Notes & Playback
 
-### [ ] T-RCM-03 · Validated `audio` & `video` attachments in context domain, local reader & JSON-RPC v1.84
+### [x] 2026-12-13 T-RCM-03 · Validated `audio` & `video` attachments in context domain, local reader & JSON-RPC v1.84
 - **What:** Add `KindAudio` & `KindVideo` magic-byte sniffers (`SniffAudioMIME`, `SniffVideoMIME`) and bounds (`20 MiB`/2 audio, `32 MiB`/1 video, `40 MiB` combined) in `internal/context`, wire local file reading in `internal/context/adapters/local`, accept `audio`/`video` in `internal/api/threads.go` (`sendAttachments`, `REQ-SEC-031` confinement) & `schema.go`, and document in `specs/api/umbral-daemon-api-v1.md` v1.84.
 - **REQ:** REQ-CTX-010
 - **Files:** `internal/context/{domain/attachment.go,domain/media_attachment_test.go,adapters/local/local.go}`, `internal/api/{threads.go,schema.go,threads_wire_test.go}`, `specs/api/umbral-daemon-api-v1.md`

@@ -147,8 +147,8 @@ func readHead(path string) ([]byte, int64, error) {
 	return head, max(info.Size(), int64(len(head))), nil
 }
 
-func readImageFile(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // user-requested image attachment
+func readBoundedMediaFile(path string, maxBytes int64, label string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // user-requested media attachment
 	if err != nil {
 		return nil, err
 	}
@@ -160,15 +160,15 @@ func readImageFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	if info.Size() > domain.MaxImageBytes {
-		return nil, fmt.Errorf("%s exceeds %d MiB image limit", path, domain.MaxImageBytes>>20)
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d MiB %s limit", path, maxBytes>>20, label)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, domain.MaxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > domain.MaxImageBytes {
-		return nil, fmt.Errorf("%s exceeds %d MiB image limit", path, domain.MaxImageBytes>>20)
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds %d MiB %s limit", path, maxBytes>>20, label)
 	}
 	return data, nil
 }
@@ -199,13 +199,33 @@ func (l *Local) Attach(ctx context.Context, cwd string, ref domain.Ref) (domain.
 		text := []byte(blockText(b))
 		return domain.NewAttachment(ref.Kind, ref.Ref, text, int64(len(text))), nil
 	case domain.KindImage:
-		data, err := readImageFile(resolve(cwd, ref.Ref))
+		data, err := readBoundedMediaFile(resolve(cwd, ref.Ref), domain.MaxImageBytes, "image")
 		if err != nil {
 			return domain.Attachment{}, fmt.Errorf("%w: image %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
 		}
 		att, err := domain.NewImageAttachment(ref.Ref, data)
 		if err != nil {
 			return domain.Attachment{}, fmt.Errorf("%w: image %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		return att, nil
+	case domain.KindAudio:
+		data, err := readBoundedMediaFile(resolve(cwd, ref.Ref), domain.MaxAudioBytes, "audio")
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: audio %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		att, err := domain.NewAudioAttachment(ref.Ref, data)
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: audio %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		return att, nil
+	case domain.KindVideo:
+		data, err := readBoundedMediaFile(resolve(cwd, ref.Ref), domain.MaxVideoBytes, "video")
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: video %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
+		}
+		att, err := domain.NewVideoAttachment(ref.Ref, data)
+		if err != nil {
+			return domain.Attachment{}, fmt.Errorf("%w: video %s: %w", domain.ErrUnknownAttachment, ref.Ref, err)
 		}
 		return att, nil
 	default:

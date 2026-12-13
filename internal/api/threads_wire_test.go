@@ -830,3 +830,65 @@ func TestThreadContextRPCWire_REQ_CTX_008(t *testing.T) {
 		t.Fatalf("empty thread_id = %+v, want VALIDATION_ERROR", resp.Error)
 	}
 }
+
+func TestThreadSendAudioAndVideoWireValidation_REQ_CTX_010(t *testing.T) {
+	t.Parallel()
+	svc, c, _ := threadRig(t)
+
+	wav := make([]byte, 44)
+	copy(wav[0:4], "RIFF")
+	copy(wav[8:12], "WAVE")
+	copy(wav[12:16], "fmt ")
+
+	mp4 := make([]byte, 24)
+	mp4[3] = 20
+	copy(mp4[4:8], "ftyp")
+	copy(mp4[8:12], "isom")
+
+	// Valid inline audio + video attachments pass sniffing and decode cleanly.
+	resp := c.call(10, "thread.send", map[string]any{
+		"thread_id": "thr_1",
+		"text":      "Analyze this voice note and demo video",
+		"attachments": []map[string]any{
+			{"kind": "audio", "ref": "voice.wav", "data_b64": base64.StdEncoding.EncodeToString(wav)},
+			{"kind": "video", "ref": "demo.mp4", "data_b64": base64.StdEncoding.EncodeToString(mp4)},
+		},
+	})
+	if resp.Error != nil {
+		t.Fatalf("valid audio+video thread.send failed: %+v", resp.Error)
+	}
+	if len(svc.sent) != 1 || len(svc.sent[0].Attachments) != 2 {
+		t.Fatalf("recorded attachments = %+v", svc.sent)
+	}
+	if got := svc.sent[0].Attachments[0]; got.Kind != "audio" || got.MimeType != "audio/wav" || len(got.Data) != len(wav) {
+		t.Fatalf("audio ref = %+v", got)
+	}
+	if got := svc.sent[0].Attachments[1]; got.Kind != "video" || got.MimeType != "video/mp4" || len(got.Data) != len(mp4) {
+		t.Fatalf("video ref = %+v", got)
+	}
+
+	// Spoofed audio payload must be rejected with VALIDATION_ERROR.
+	resp = c.call(11, "thread.send", map[string]any{
+		"thread_id": "thr_1",
+		"text":      "Spoofed audio",
+		"attachments": []map[string]any{
+			{"kind": "audio", "ref": "fake.wav", "data_b64": base64.StdEncoding.EncodeToString([]byte("plain text"))},
+		},
+	})
+	if resp.Error == nil || resp.Error.Code != codeValidationError {
+		t.Fatalf("spoofed audio = %+v, want VALIDATION_ERROR", resp.Error)
+	}
+
+	// Exceeding MaxTurnVideo (1) must be rejected with VALIDATION_ERROR.
+	resp = c.call(12, "thread.send", map[string]any{
+		"thread_id": "thr_1",
+		"text":      "Too many videos",
+		"attachments": []map[string]any{
+			{"kind": "video", "ref": "a.mp4"},
+			{"kind": "video", "ref": "b.mp4"},
+		},
+	})
+	if resp.Error == nil || resp.Error.Code != codeValidationError {
+		t.Fatalf("too many videos = %+v, want VALIDATION_ERROR", resp.Error)
+	}
+}
