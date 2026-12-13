@@ -66,18 +66,28 @@ type ThreadDetail struct {
 	AgentSessionID   string             `json:"agent_session_id,omitempty"`
 }
 
+// MessageAttachment holds normalized attachment metadata carried on a chat message
+// (API §4 MessageAttachment, DD-043).
+type MessageAttachment struct {
+	Kind  string `json:"kind"`
+	Ref   string `json:"ref"`
+	Bytes int64  `json:"bytes"`
+}
+
 // ThreadMessage is one normalized transcript message displayed in the thread view.
 type ThreadMessage struct {
 	ID          string
 	Role        string
 	Text        string
 	ToolPreview string
+	Attachments []MessageAttachment
 }
 
 type rawThreadMessage struct {
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-	Text    string          `json:"text"`
+	Role        string              `json:"role"`
+	Content     json.RawMessage     `json:"content"`
+	Text        string              `json:"text"`
+	Attachments []MessageAttachment `json:"attachments"`
 }
 
 type threadGetResponse struct {
@@ -816,8 +826,9 @@ func (v *ThreadsView) dispatchQueuedPrompt(threadID, text string, atts []Pending
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: roleUser,
-			Text: SanitizeMultiline(text),
+			Role:        roleUser,
+			Text:        SanitizeMultiline(text),
+			Attachments: pendingToMessageAttachments(atts),
 		})
 	}
 	v.mu.Unlock()
@@ -1419,9 +1430,13 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 		for _, m := range resp.Messages {
 			role := SanitizeLine(m.Role, 24)
 			text := SanitizeMultiline(extractMessageText(m))
+			atts := append([]MessageAttachment(nil), m.Attachments...)
+			if role == roleUser && len(atts) > 0 {
+				text = StripInlineMediaAttachmentTags(text, atts)
+			}
 			// Skip empty assistant turns (tool-call-only placeholders) so the chat never fills
-			// with blank "assistant:" rows.
-			if strings.TrimSpace(text) == "" {
+			// with blank "assistant:" rows, while preserving media-only user turns.
+			if strings.TrimSpace(text) == "" && len(atts) == 0 {
 				continue
 			}
 			if role == "system_note" {
@@ -1439,8 +1454,9 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 				continue
 			}
 			msgs = append(msgs, ThreadMessage{
-				Role: role,
-				Text: text,
+				Role:        role,
+				Text:        text,
+				Attachments: atts,
 			})
 		}
 		if resp.NextCursor == nil || *resp.NextCursor == "" {
@@ -1546,8 +1562,14 @@ func (v *ThreadsView) LeaveThread() {
 // SendPrompt submits text to the currently opened thread with a fresh ULID client_msg_id.
 func (v *ThreadsView) SendPrompt(text string) error {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	v.mu.RLock()
+	hasPendingAtts := len(v.pendingAttachments) > 0
+	v.mu.RUnlock()
+	if text == "" && !hasPendingAtts {
 		return errors.New("prompt cannot be empty")
+	}
+	if text == "" && hasPendingAtts {
+		text = "See attached media."
 	}
 	threadID := v.ActiveThreadID()
 	if threadID == "" {
@@ -1718,8 +1740,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: roleUser,
-			Text: SanitizeMultiline(text),
+			Role:        roleUser,
+			Text:        SanitizeMultiline(text),
+			Attachments: pendingToMessageAttachments(pending),
 		})
 	}
 	v.mu.Unlock()
@@ -2920,10 +2943,17 @@ func (v *ThreadsView) renderDetail() {
 			chatObjs = append(chatObjs, widget.NewSeparator())
 		}
 		roleLbl := widget.NewLabelWithStyle(chatRoleTitle(m.Role), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-		body := widget.NewLabel(m.Text)
-		body.Wrapping = fyne.TextWrapWord
 		hdr := container.NewBorder(nil, nil, roleLbl, copyBtn, nil)
-		chatObjs = append(chatObjs, container.NewVBox(hdr, body))
+		rowItems := []fyne.CanvasObject{hdr}
+		if strings.TrimSpace(m.Text) != "" {
+			body := widget.NewLabel(m.Text)
+			body.Wrapping = fyne.TextWrapWord
+			rowItems = append(rowItems, body)
+		}
+		if mediaRow := v.renderMessageAttachments(m.Attachments); mediaRow != nil {
+			rowItems = append(rowItems, mediaRow)
+		}
+		chatObjs = append(chatObjs, container.NewVBox(rowItems...))
 	}
 
 	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery
@@ -3320,6 +3350,50 @@ func BuildConfinementNotice(d ThreadDetail) string {
 		return "full-auto: this thread's commands run without asking, and its shell runs unconfined: a command can write outside the worktree."
 	}
 	return ""
+}
+
+func pendingToMessageAttachments(pending []PendingAttachment) []MessageAttachment {
+	if len(pending) == 0 {
+		return nil
+	}
+	out := make([]MessageAttachment, 0, len(pending))
+	for _, a := range pending {
+		var sz int64
+		if info, err := os.Stat(a.Ref); err == nil && !info.IsDir() {
+			sz = info.Size()
+		}
+		out = append(out, MessageAttachment{
+			Kind:  a.Kind,
+			Ref:   a.Ref,
+			Bytes: sz,
+		})
+	}
+	return out
+}
+
+func (v *ThreadsView) renderMessageAttachments(atts []MessageAttachment) fyne.CanvasObject {
+	if len(atts) == 0 {
+		return nil
+	}
+	v.mu.RLock()
+	win := v.win
+	v.mu.RUnlock()
+
+	items := make([]fyne.CanvasObject, 0, len(atts))
+	for _, att := range atts {
+		if att.Kind != ctxKindImage {
+			continue
+		}
+		ref := att.Ref
+		label := SanitizeLine(filepath.Base(ref), 32)
+		items = append(items, BuildChatImageThumbnail(ref, label, func() {
+			ShowImageLightbox(win, ref, label, v.status)
+		}))
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return container.New(&flowWrapLayout{pad: 8}, items...)
 }
 
 func extractMessageText(m rawThreadMessage) string {
