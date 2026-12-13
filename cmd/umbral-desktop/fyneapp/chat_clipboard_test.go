@@ -3,6 +3,9 @@ package fyneapp_test
 import (
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
@@ -372,5 +376,81 @@ func TestCollapsiblePlanKeepsChatVisible_REQ_HRN_006(t *testing.T) {
 	}
 	if hideBtn == nil || !sawHiddenStep {
 		t.Fatalf("expanded state: hideBtn=%v sawHiddenStep=%v", hideBtn != nil, sawHiddenStep)
+	}
+}
+
+func TestImageChipsRenderCanvasThumbnailWithRemoveButton_REQ_CTX_007(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+
+	br := &fakeBridge{
+		handlers: map[string]func(json.RawMessage) (json.RawMessage, error){
+			"thread.get": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{
+					"id":"thr_thumb",
+					"title":"thumb test",
+					"mode":"normal",
+					"state":"idle",
+					"attention_state":"idle",
+					"cwd":"/tmp",
+					"budget_tokens":400000,
+					"tokens_used":0,
+					"messages":[]
+				}`), nil
+			},
+			"thread.focus": func(json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			},
+		},
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	if err := tv.OpenThread("thr_thumb"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	imgPath := filepath.Join(t.TempDir(), "paste-170400-001.png")
+	f, err := os.Create(imgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	if err := tv.AddPendingAttachment("image", imgPath); err != nil {
+		t.Fatalf("AddPendingAttachment: %v", err)
+	}
+
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var foundThumb *canvas.Image
+	var removeBtn *widget.Button
+	for _, p := range placed {
+		switch obj := p.obj.(type) {
+		case *canvas.Image:
+			if obj.File == imgPath {
+				foundThumb = obj
+			}
+		case *widget.Button:
+			if strings.Contains(obj.Text, "paste-170400-001.png") {
+				t.Fatalf("expected thumbnail chip instead of filename button, got %q", obj.Text)
+			}
+			if obj.Text == "×" {
+				removeBtn = obj
+			}
+		}
+	}
+	if foundThumb == nil || removeBtn == nil {
+		t.Fatalf("expected canvas.Image thumbnail (%v) and × remove button (%v)", foundThumb != nil, removeBtn != nil)
+	}
+	test.Tap(removeBtn)
+	if got := tv.PendingAttachments(); len(got) != 0 {
+		t.Fatalf("expected image chip removed after tapping ×, got %+v", got)
 	}
 }
