@@ -71,7 +71,7 @@
 - **Depends on:** T-RCM-06, T-RCM-07
 - **Done:** `TestDesktopArtifactCardsOpenAndSaveAs_REQ_DSK_024` and `TestUmbThreadArtifactsAndMediaCLI_REQ_CLI_014` pass under `-race`.
 
-### [ ] T-RCM-09 · Real-daemon E2E test for multimodal audio/video & downloadable thread artifacts
+### [x] 2026-12-13 T-RCM-09 · Real-daemon E2E test for multimodal audio/video & downloadable thread artifacts
 - **What:** End-to-end test against real `umbrald` verifying audio/video attachment validation + multimodal forwarding, unsupported-model disclosure, `publish_artifact` confinement (`../` & `~/.ssh` refused), immutable copy survival after source removal, `thread.artifacts.list`/`thread.get`/`thread.artifact_created`, and cascade cleanup of SQLite rows + artifact files on `thread.delete`.
 - **REQ:** REQ-CTX-010, REQ-LLM-012, REQ-AGT-020
 - **Files:** `cmd/umbrald/rich_media_artifacts_e2e_test.go`
