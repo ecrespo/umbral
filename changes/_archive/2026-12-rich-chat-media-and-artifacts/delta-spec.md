@@ -4,7 +4,7 @@
 |---|---|
 | **Delta ID** | `2026-12-rich-chat-media-and-artifacts` |
 | **Design Decision** | `DD-043` — Rich Chat Rendering (Markdown + Inline Image Thumbnails), Audio/Video Media & Voice Notes, and Downloadable Thread Artifacts |
-| **Status** | `APPROVED` 2026-12-13 by the Tech Lead — implementing Phases 1–3 |
+| **Status** | `CLOSED` 2026-12-13 — Phases 1–3 implemented and folded into `specs/` |
 | **Date** | 2026-12-13 |
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Target Specs** | `specs/prd/umbral-f2.md` (§6.27), `specs/technical/umbral-architecture.md` (`DD-043`), `specs/api/umbral-daemon-api-v1.md` (v1.84 §2, §4, §5.20, §5.23, §5.66, §6), `specs/data-model/umbral-schema.md` (v1.37, Migration `0023_thread_artifacts.sql`), `specs/tasks/umbral-hardening-tasks.md` (`T-RCM-01` … `T-RCM-10`) |

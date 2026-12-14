@@ -1,7 +1,7 @@
 # Tasks — `2026-12-rich-chat-media-and-artifacts`
 
 > **Delta:** `changes/2026-12-rich-chat-media-and-artifacts/delta-spec.md` (`DD-043`)
-> **Status:** Approved 2026-12-13 — implementing Phases 1–3
+> **Status:** Closed 2026-12-13 — folded into ratified `specs/` and archived
 
 ---
 
@@ -78,7 +78,7 @@
 - **Depends on:** T-RCM-07, T-RCM-08
 - **Done:** `TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020` passes under `-race`.
 
-### [ ] T-RCM-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-043`), delta archive & CI verification
+### [x] 2026-12-13 T-RCM-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-043`), delta archive & CI verification
 - **What:** Update `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`; fold `DD-043`, PRD §6.27 (`REQ-DSK-022`…`024`, `REQ-CTX-010`, `REQ-LLM-012`, `REQ-AGT-020`, `REQ-CLI-014`), Schema v1.37, API v1.84, and `T-RCM-01`…`10` into ratified `specs/`; archive delta to `changes/_archive/2026-12-rich-chat-media-and-artifacts/`; rebuild local binaries and verify all CI gates 25/25 green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,24 +10,70 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ecrespo/umbral/internal/agents/adapters/threadstore"
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
-	"github.com/ecrespo/umbral/internal/store"
 )
+
+type artifactMemStore struct {
+	*memStore
+	artifacts map[string][]domain.Artifact
+}
+
+func newArtifactMemStore() *artifactMemStore {
+	return &artifactMemStore{
+		memStore:  newMemStore(),
+		artifacts: make(map[string][]domain.Artifact),
+	}
+}
+
+func (s *artifactMemStore) InsertArtifact(_ context.Context, a domain.Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.artifacts[a.ThreadID] = append(s.artifacts[a.ThreadID], a)
+	return nil
+}
+
+func (s *artifactMemStore) ListArtifacts(_ context.Context, threadID string) ([]domain.Artifact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.Artifact(nil), s.artifacts[threadID]...), nil
+}
+
+func (s *artifactMemStore) ListBoundPanes(context.Context, string) ([]domain.BoundPane, error) {
+	return nil, nil
+}
+
+func (s *artifactMemStore) AttachPanes(context.Context, string, []string, string, int64) ([]domain.BoundPane, error) {
+	return nil, nil
+}
+
+func (s *artifactMemStore) DetachPanes(context.Context, string, []string) ([]domain.BoundPane, error) {
+	return nil, nil
+}
+
+func (s *artifactMemStore) RebindPane(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *artifactMemStore) ThreadsFiltered(context.Context, string, string, string) ([]domain.Thread, error) {
+	return nil, nil
+}
+
+func (s *artifactMemStore) SetTitleIfEmpty(context.Context, string, string, int64) (bool, error) {
+	return false, nil
+}
+
+func (s *artifactMemStore) DeleteThreadCascade(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.threads, id)
+	delete(s.artifacts, id)
+	return nil
+}
 
 func TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020(t *testing.T) {
 	ctx := t.Context()
 	tmp := t.TempDir()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(tmp, "umbral.db")})
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ts, err := threadstore.New(db)
-	if err != nil {
-		t.Fatalf("threadstore.New: %v", err)
-	}
 
 	workDir := filepath.Join(tmp, "work")
 	outsideDir := filepath.Join(tmp, "outside")
@@ -53,9 +100,9 @@ func TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020(t *testing.
 		t.Fatal(err)
 	}
 
+	ms := newArtifactMemStore()
 	r := newRigWith(t, func(cfg *Config) {
-		cfg.Store = ts
-		cfg.NewID = store.NewID
+		cfg.Store = ms
 		cfg.ArtifactsDir = artBase
 	}, answer("ok"))
 

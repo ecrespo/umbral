@@ -1813,6 +1813,76 @@ its matrix lists commands.
 - **Depends on:** T-MTB-01 … T-MTB-09
 - **Done:** Full CI green across all gates.
 
+### [x] 2026-12-13 T-RCM-01 · Chat history inline image thumbnails, modal lightbox & Save As
+- **What:** Folded from `changes/_archive/2026-12-rich-chat-media-and-artifacts/tasks.md`: mapped `attachments` from `thread.get` and optimistic/queued sends onto `ThreadMessage`, stripped redundant `<attachment kind="image">` XML tags, rendered clickable `96×72` `canvas.Image` thumbnails beneath user messages (with missing-file chip fallback), and added modal preview lightbox with **Save as…**.
+- **REQ:** REQ-DSK-022
+- **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,media_lightbox.go,chat_rich_media_test.go}`
+- **Depends on:** Delta `2026-12-rich-chat-media-and-artifacts` approval
+- **Done:** `TestDesktopChatHistoryImageThumbnailsAndLightbox_REQ_DSK_022` passes under `-race`.
+
+### [x] 2026-12-13 T-RCM-02 · Markdown rendering for assistant & system chat messages (raw Markdown Copy preserved)
+- **What:** Rendered `assistant` and `system_note` rows in `ThreadsView` via `widget.NewRichTextFromMarkdown` (`TextWrapWord`), keeping **Copy** bound to the exact unmodified raw Markdown source.
+- **REQ:** REQ-DSK-022
+- **Files:** `cmd/umbral-desktop/fyneapp/{threads.go,chat_rich_media_test.go}`
+- **Depends on:** T-RCM-01
+- **Done:** `TestDesktopChatMarkdownRenderPreservesRawCopy_REQ_DSK_022` passes under `-race`.
+
+### [x] 2026-12-13 T-RCM-03 · Validated `audio` & `video` attachments in context domain, local reader & JSON-RPC v1.84
+- **What:** Added `KindAudio`/`KindVideo` magic-byte sniffers (`SniffAudioMIME`, `SniffVideoMIME`) and bounds (`20 MiB`/2 audio, `32 MiB`/1 video, `40 MiB` combined) in `internal/context`, local regular-file readers, and `thread.send` wire validation with `REQ-SEC-031` confinement.
+- **REQ:** REQ-CTX-010
+- **Files:** `internal/context/{domain/attachment.go,domain/media_attachment_test.go,adapters/local/local.go}`, `internal/api/{threads.go,threads_wire_test.go}`
+- **Depends on:** Delta approval
+- **Done:** `TestAudioAndVideoAttachmentSniffingBoundsAndWire_REQ_CTX_010` and `TestThreadSendAudioAndVideoWireValidation_REQ_CTX_010` pass under `-race`.
+
+### [x] 2026-12-13 T-RCM-04 · Multimodal `MediaPart` gateway forwarding (`fantasy.FilePart`) & provider capability disclosure
+- **What:** Added `MediaPart` & `Message.Media` to `internal/llmgw/domain`, forwarded via `fantasy.FilePart` in `fantasyconv`, wired `turnMedia` in `internal/agents`, and added fail-fast `ProviderSupportsMedia` capability disclosure for unsupported providers/models.
+- **REQ:** REQ-LLM-012
+- **Files:** `internal/llmgw/{domain/stream.go,adapters/fantasyconv/fantasyconv.go,adapters/fantasyconv/fantasyconv_media_test.go}`, `internal/agents/{runtime.go,turn.go,subagent.go,workspace_context.go,media_turn_test.go}`
+- **Depends on:** T-RCM-03
+- **Done:** `TestMultimodalMediaForwardingToFantasyFileParts_REQ_LLM_012` and `TestMultimodalMediaForwardingAndUnsupportedModelDisclosure_REQ_LLM_012` pass under `-race`.
+
+### [x] 2026-12-13 T-RCM-05 · Cross-platform no-CGo `VoiceRecorder`, inline `AudioPlayer` & `VideoPoster` helpers for Desktop
+- **What:** Added runtime-detected zero-CGo `VoiceRecorder` (16 kHz mono WAV), single-active `AudioPlayer` with pure-Go WAV duration parser, cached `ffmpeg` poster extractor (`-protocol_whitelist file,pipe`), and `ffplay`/OS player launcher.
+- **REQ:** REQ-DSK-023
+- **Files:** `cmd/umbral-desktop/fyneapp/{media_audio.go,media_video.go,media_av_test.go}`
+- **Depends on:** T-RCM-02
+- **Done:** `TestDesktopVoiceRecorderAudioPlayerAndVideoPoster_REQ_DSK_023` passes under `-race`.
+
+### [x] 2026-12-13 T-RCM-06 · Desktop composer `🎙` voice recording, audio/video attach & inline chat media cards
+- **What:** Wired Audio/Video pickers (`+ Add Context`, Drag & Drop, clipboard URI), composer `🎙` voice recorder (live timer, Stop, Cancel), inline audio playback cards, video poster cards with **Play** & **Save as…**, and shutdown cleanup (`StopMedia`).
+- **REQ:** REQ-DSK-023
+- **Files:** `cmd/umbral-desktop/{main.go,fyneapp/{context_composer.go,dnd.go,clipboard_paste.go,i18n.go,media_lightbox.go,threads.go,media_av_test.go,ux_test.go}}`
+- **Depends on:** T-RCM-04, T-RCM-05
+- **Done:** `TestDesktopChatVoiceNoteAudioPlaybackAndVideoPosterCard_REQ_DSK_023` passes under `-race`.
+
+### [x] 2026-12-13 T-RCM-07 · Migration `0023_thread_artifacts.sql`, `publish_artifact` built-in tool, API v1.84 §5.66 & prompt guidance
+- **What:** Added migration `0023_thread_artifacts.sql` (Schema v1.37), `domain.Artifact`, `threadstore` CRUD, confined `publish_artifact` tool (`internal/tools/adapters/builtin/artifact.go`), immutable `0600` storage + SHA-256 + cascade delete, `thread.artifacts.list`/`thread.get` `artifacts`/`thread.artifact_created` (API v1.84 §5.66), and `system.tmpl` deliverable guidance.
+- **REQ:** REQ-AGT-020
+- **Files:** `internal/store/migrations/0023_thread_artifacts.sql`, `specs/{data-model/umbral-schema.md,api/umbral-daemon-api-v1.md}`, `internal/agents/`, `internal/tools/`, `internal/context/domain/templates/system.tmpl`, `internal/api/`, `cmd/umbrald/agents.go`
+- **Depends on:** T-RCM-03
+- **Done:** `TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020` and `TestPublishArtifactBuiltInTool_REQ_AGT_020` pass under `-race`.
+
+### [x] 2026-12-13 T-RCM-08 · Desktop Artifact cards & collapsible `Artifacts (N)` tray + CLI `umb thread artifacts` parity
+- **What:** Added `Bridge.ThreadArtifactsList`, Desktop inline artifact cards + collapsible `Artifacts (N)` tray with confined **Open** & **Download / Save as…** and live `thread.artifact_created` updates, plus `umb thread artifacts list|export` and `--audio`/`--video` CLI flags.
+- **REQ:** REQ-DSK-024, REQ-CLI-014
+- **Files:** `internal/desktop/artifacts.go`, `cmd/umbral-desktop/fyneapp/{artifacts.go,artifacts_test.go,threads.go,app.go,bridge_iface.go,workspace_test.go}`, `cmd/umb/{ai.go,thread.go,artifacts_test.go}`
+- **Depends on:** T-RCM-06, T-RCM-07
+- **Done:** `TestDesktopArtifactCardsOpenAndSaveAs_REQ_DSK_024` and `TestUmbThreadArtifactsAndMediaCLI_REQ_CLI_014` pass under `-race`.
+
+### [x] 2026-12-13 T-RCM-09 · Real-daemon E2E test for multimodal audio/video & downloadable thread artifacts
+- **What:** Real-daemon JSON-RPC E2E test covering multimodal audio/video forwarding on Gemini, fail-fast refusal on Anthropic, `publish_artifact` traversal rejection + immutable copy survival, `thread.artifacts.list`/`thread.get`/`thread.artifact_created`, and cascade cleanup on `thread.delete`.
+- **REQ:** REQ-CTX-010, REQ-LLM-012, REQ-AGT-020
+- **Files:** `cmd/umbrald/rich_media_artifacts_e2e_test.go`
+- **Depends on:** T-RCM-07, T-RCM-08
+- **Done:** `TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020` passes under `-race`.
+
+### [x] 2026-12-13 T-RCM-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-043`), delta archive & CI verification
+- **What:** Folded `DD-043`, PRD §6.27 (`REQ-DSK-022`…`024`, `REQ-CTX-010`, `REQ-LLM-012`, `REQ-AGT-020`, `REQ-CLI-014`), Schema v1.37, API v1.84, and `T-RCM-01`…`10` into ratified `specs/`, updated `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`, archived delta under `changes/_archive/2026-12-rich-chat-media-and-artifacts/`, rebuilt local binaries, and verified full CI green.
+- **REQ:** Art. 1, Art. 2, Art. 9
+- **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`
+- **Depends on:** T-RCM-01 … T-RCM-09
+- **Done:** Full CI green across all gates.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -1996,6 +2066,13 @@ its matrix lists commands.
 | REQ-DSK-020 | T-MTB-08 | `TestDesktopThreadMultiTerminalBindingFilterAndJump_REQ_DSK_020` |
 | REQ-DSK-021 | T-MTB-08 | `TestDesktopThreadDateGroupingPinRenameDeleteAndDynamicTitle_REQ_DSK_021` |
 | REQ-CLI-013 | T-MTB-04 | `TestUmbPaneResizeAndThreadPanesCLI_REQ_CLI_013` |
+| REQ-DSK-022 | T-RCM-01, T-RCM-02 | `TestDesktopChatHistoryImageThumbnailsAndLightbox_REQ_DSK_022`, `TestDesktopChatMarkdownRenderPreservesRawCopy_REQ_DSK_022` |
+| REQ-CTX-010 | T-RCM-03, T-RCM-09 | `TestAudioAndVideoAttachmentSniffingBoundsAndWire_REQ_CTX_010`, `TestThreadSendAudioAndVideoWireValidation_REQ_CTX_010` |
+| REQ-LLM-012 | T-RCM-04, T-RCM-09 | `TestMultimodalMediaForwardingToFantasyFileParts_REQ_LLM_012`, `TestMultimodalMediaForwardingAndUnsupportedModelDisclosure_REQ_LLM_012` |
+| REQ-DSK-023 | T-RCM-05, T-RCM-06 | `TestDesktopVoiceRecorderAudioPlayerAndVideoPoster_REQ_DSK_023`, `TestDesktopChatVoiceNoteAudioPlaybackAndVideoPosterCard_REQ_DSK_023` |
+| REQ-AGT-020 | T-RCM-07, T-RCM-09 | `TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020`, `TestPublishArtifactBuiltInTool_REQ_AGT_020`, `TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020` |
+| REQ-DSK-024 | T-RCM-08 | `TestDesktopArtifactCardsOpenAndSaveAs_REQ_DSK_024` |
+| REQ-CLI-014 | T-RCM-08 | `TestUmbThreadArtifactsAndMediaCLI_REQ_CLI_014` |
 
 ## Execution log
 
@@ -2095,3 +2172,4 @@ its matrix lists commands.
 | 2026-12-12 | T-IDX-01 … T-IDX-09 | done | Delta `2026-12-semantic-index` (PRD 0.31 §6.24 closing `Q-F2-07`, Tech 1.140 `DD-040`, API v1.81 §5.63, Schema 1.35 Migration `0021_semantic_index.sql`, PRs #186–#188): implemented 100% pure-Go local-first hybrid semantic code index (`internal/semindex` with Go `go/ast` + structural chunking, `.gitignore`/symlink-jailed/secret-excluding walker, mandatory `security.Redactor`, SQLite FTS5 BM25 + unit `float32` cosine RRF, local-first `llmgw.Router.Embed` with `allow_remote_embeddings = false` default and graceful `lexical_only` fallback), confined `ReadOnly` `semantic_search` tool, JSON-RPC `index.*` (`userOnly` on `build`/`clear`) + `index.updated`, `umb index`, Umbral Code `/index` + `/context`, Umbral Desktop `Index` modal + `/context`, user guide `docs/user/semantic-index.md`, and archived delta. |
 | 2026-12-12 | T-CFG-04 … T-CFG-12 | done | Delta `2026-12-settings-and-onboarding` (PRD 0.32 §6.25, Tech 1.141 `DD-041`, API v1.82 §5.64, PRs #190–#192): implemented lossless comment- and ACP-preserving `SaveSettingsPatch` + schema-validated secret-rejecting `SaveModelsPatch` with shared `[onboarding]` state, `config.settings.get|update` + `config.onboarding.complete` (`userOnly`, loopback Ollama probe, OS Keyring-only API key storage, `configver` auto-snapshots, live reload, `restart_required` disclosure, `config.updated`), `umb config show|set` & `umb onboarding status|skip`, Umbral Desktop categorized full Settings UI + 5-step Onboarding Wizard modal, Umbral Code `/settings` & `/onboarding` overlays (`--no-onboarding` / `UMBRAL_NO_ONBOARDING`), updated user docs & `umbral-core-guide` skill, and archived delta. |
 | 2026-12-13 | T-MTB-01 … T-MTB-10 | done | Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (PRD 0.33 §6.26, Tech 1.142 `DD-042`, API v1.83 §5.6/§5.65, Schema 1.36 Migration `0022_thread_panes.sql`, PRs #194–#196): implemented `pane.resize` ratio persistence (`0.1..0.9`), 1:N `thread_panes` bindings (`userOnly` mutators, `pane.move`/`pane.close` maintenance), `threads.pinned`, dynamic auto-titling, `thread.delete`, `Thread.AgentSessionID` exposure, confined redacted always-tainted `read_pane` tool + `<bound_terminals>` prompt manifest, `umb pane resize` / `umb thread panes` / `umb thread delete`, Desktop persistent horizontal `TerminalTabBar` + compact `Workspaces` rail + enhanced H/V splits with accent focus and debounced divider persistence, `ThreadsView` chronological date groups with Pinned top section + `⋮` Pin/Rename/Delete menu + 1:N Bound Terminals chip bar + Live Agent Terminal split viewer (`Take Over` / `Hand Back`), real-daemon E2E test, updated docs & `umbral-core-guide`, and archived delta. |
+| 2026-12-13 | T-RCM-01 … T-RCM-10 | done | Delta `2026-12-rich-chat-media-and-artifacts` (PRD 0.34 §6.27, Tech 1.143 `DD-043`, API v1.84 §5.66, Schema 1.37 Migration `0023_thread_artifacts.sql`, PRs #202–#204): implemented Desktop Markdown chat rendering with raw Markdown Copy, inline chat image thumbnails (`96×72`) + modal lightbox + Save as…, magic-byte-validated `audio`/`video` attachments (`REQ-CTX-010`), `MediaPart` → `fantasy.FilePart` gateway forwarding with fail-fast unsupported-model disclosure (`REQ-LLM-012`), zero-CGo OS-native `VoiceRecorder` (`🎙` 16 kHz WAV), single-active inline `AudioPlayer`, cached `ffmpeg` video poster cards (`▶ Play` via `ffplay`/OS player), persistent `thread_artifacts` + confined `publish_artifact` tool (`REQ-AGT-020`), Desktop inline artifact cards + collapsible `Artifacts (N)` tray (`REQ-DSK-024`), `umb thread artifacts list|export` + `--audio`/`--video` CLI parity (`REQ-CLI-014`), real-daemon E2E test, updated docs & `umbral-core-guide`, and archived delta. |
