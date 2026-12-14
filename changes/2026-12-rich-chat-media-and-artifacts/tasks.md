@@ -64,7 +64,7 @@
 - **Depends on:** T-RCM-03
 - **Done:** `TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020` passes under `-race`; `task schema` green.
 
-### [ ] T-RCM-08 · Desktop Artifact cards & collapsible `Artifacts (N)` tray + CLI `umb thread artifacts` parity
+### [x] 2026-12-13 T-RCM-08 · Desktop Artifact cards & collapsible `Artifacts (N)` tray + CLI `umb thread artifacts` parity
 - **What:** Add `ThreadArtifactsList` to `internal/desktop/` & `fyneapp.BridgeClient`; render inline artifact cards and collapsible `Artifacts (N)` tray in `ThreadsView` with **Open** (confined to `$XDG_DATA_HOME/umbral/artifacts/`), **Download / Save as…** (`dialog.NewFileSave`), inline media preview/playback when artifact is image/audio/video, and live `thread.artifact_created` refresh; add `umb thread artifacts list|export` and `--audio`/`--video` on `umb ai`/`umb thread send`.
 - **REQ:** REQ-DSK-024, REQ-CLI-014
 - **Files:** `internal/desktop/artifacts.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,artifacts.go,artifacts_test.go,threads.go,i18n.go}`, `cmd/umb/{thread.go,ai.go,artifacts_test.go}`

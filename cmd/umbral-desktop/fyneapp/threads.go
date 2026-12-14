@@ -43,6 +43,8 @@ const (
 	maxAutoForkDepth         = 3
 	autoForkContinuationMsg  = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
 	autoForkContinuationNote = "✦ Auto-continuing from compacted summary…"
+	labelToggleShow          = "▾ Show"
+	labelToggleHide          = "▴ Hide"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -93,8 +95,9 @@ type rawThreadMessage struct {
 
 type threadGetResponse struct {
 	ThreadDetail
-	Messages   []rawThreadMessage `json:"messages"`
-	NextCursor *string            `json:"next_cursor"`
+	Messages   []rawThreadMessage           `json:"messages"`
+	NextCursor *string                      `json:"next_cursor"`
+	Artifacts  []desktop.ThreadArtifactView `json:"artifacts,omitempty"`
 }
 
 type threadDeltaPayload struct {
@@ -141,6 +144,9 @@ type ThreadsView struct {
 	activeDetail         ThreadDetail
 	activePlan           []desktop.PlanStep
 	planExpanded         bool
+	activeArtifacts      []desktop.ThreadArtifactView
+	artifactsExpanded    bool
+	artifactsRoot        string
 	messages             []ThreadMessage
 	confinement          string
 	compacting           bool
@@ -1427,6 +1433,7 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	}
 	var detail ThreadDetail
 	msgs := make([]ThreadMessage, 0)
+	var artifacts []desktop.ThreadArtifactView
 	cursor := ""
 	for {
 		params := map[string]any{
@@ -1445,6 +1452,9 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 			return err
 		}
 		detail = resp.ThreadDetail
+		if len(resp.Artifacts) > 0 {
+			artifacts = resp.Artifacts
+		}
 		for _, m := range resp.Messages {
 			role := SanitizeLine(m.Role, 24)
 			text := SanitizeMultiline(extractMessageText(m))
@@ -1491,6 +1501,7 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	v.activeDetail = detail
 	v.chatFollowBottom = true
 	v.activePlan = append([]desktop.PlanStep(nil), detail.Plan...)
+	v.activeArtifacts = append([]desktop.ThreadArtifactView(nil), artifacts...)
 	v.messages = msgs
 	v.confinement = notice
 	if detail.Model != "" {
@@ -2793,6 +2804,11 @@ func (v *ThreadsView) renderDetail() {
 	d := v.activeDetail
 	plan := append([]desktop.PlanStep(nil), v.activePlan...)
 	planExpanded := v.planExpanded
+	artifacts := append([]desktop.ThreadArtifactView(nil), v.activeArtifacts...)
+	artifactsExpanded := v.artifactsExpanded
+	artifactsRoot := v.artifactsRoot
+	win := v.win
+	player := v.audioPlayer
 	notice := v.confinement
 	msgs := make([]ThreadMessage, len(v.messages))
 	copy(msgs, v.messages)
@@ -2905,9 +2921,9 @@ func (v *ThreadsView) renderDetail() {
 		}
 		hdrLbl := widget.NewLabelWithStyle(summary, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		hdrLbl.Truncation = fyne.TextTruncateEllipsis
-		toggleLabel := "▾ Show"
+		toggleLabel := labelToggleShow
 		if planExpanded {
-			toggleLabel = "▴ Hide"
+			toggleLabel = labelToggleHide
 		}
 		toggleBtn := widget.NewButton(toggleLabel, func() {
 			v.TogglePlanExpanded()
@@ -2927,6 +2943,28 @@ func (v *ThreadsView) renderDetail() {
 				planBox.Add(pl)
 			}
 			topObjs = append(topObjs, newBoundedVScroll(planBox, 160))
+		}
+	}
+
+	// Collapsible published deliverables tray (DD-043, REQ-DSK-024).
+	if len(artifacts) > 0 {
+		artHdr := widget.NewLabelWithStyle(fmt.Sprintf("Artifacts (%d)", len(artifacts)), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		artToggleLabel := labelToggleShow
+		if artifactsExpanded {
+			artToggleLabel = labelToggleHide
+		}
+		artToggleBtn := widget.NewButton(artToggleLabel, func() {
+			v.ToggleArtifactsExpanded()
+		})
+		artToggleBtn.Importance = widget.LowImportance
+		topObjs = append(topObjs, container.NewBorder(nil, nil, nil, artToggleBtn, artHdr))
+		if artifactsExpanded {
+			artTray := container.NewVBox()
+			for _, art := range artifacts {
+				artTray.Add(BuildArtifactCard(art, win, player, v.status, artifactsRoot))
+				artTray.Add(widget.NewSeparator())
+			}
+			topObjs = append(topObjs, newBoundedVScroll(artTray, 180))
 		}
 	}
 
@@ -2978,6 +3016,12 @@ func (v *ThreadsView) renderDetail() {
 			rowItems = append(rowItems, mediaRow)
 		}
 		chatObjs = append(chatObjs, container.NewVBox(rowItems...))
+	}
+	for _, art := range artifacts {
+		chatObjs = append(chatObjs,
+			widget.NewSeparator(),
+			BuildArtifactCard(art, win, player, v.status, artifactsRoot),
+		)
 	}
 
 	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery

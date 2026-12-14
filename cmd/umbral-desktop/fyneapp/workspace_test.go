@@ -696,6 +696,20 @@ func (f *fakeBridge) ThreadPanesList(threadID string) ([]desktop.BoundPaneView, 
 	return append([]desktop.BoundPaneView(nil), f.boundPanes[threadID]...), nil
 }
 
+func (f *fakeBridge) ThreadArtifactsList(threadID string) ([]desktop.ThreadArtifactView, error) {
+	raw, err := f.Call("thread.artifacts.list", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Artifacts []desktop.ThreadArtifactView `json:"artifacts"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Artifacts, nil
+}
+
 func (f *fakeBridge) ThreadPanesAttach(threadID string, paneIDs []string, primaryPaneID string) ([]desktop.BoundPaneView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

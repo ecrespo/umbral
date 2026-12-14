@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,24 +14,25 @@ import (
 	"github.com/ecrespo/umbral/internal/client"
 )
 
-// The subcommands of `umb thread` (REQ-CLI-009, REQ-CLI-013).
+// The subcommands of `umb thread` (REQ-CLI-009, REQ-CLI-013, REQ-CLI-014).
 const (
-	threadCreate  = "create"
-	threadSend    = "send"
-	threadWait    = "wait"
-	threadGet     = "get"
-	threadCancel  = "cancel"
-	threadFork    = "fork"
-	threadCompact = "compact"
-	threadContext = "context"
-	threadPanes   = "panes"
-	threadDelete  = "delete"
+	threadCreate    = "create"
+	threadSend      = "send"
+	threadWait      = "wait"
+	threadGet       = "get"
+	threadCancel    = "cancel"
+	threadFork      = "fork"
+	threadCompact   = "compact"
+	threadContext   = "context"
+	threadPanes     = "panes"
+	threadArtifacts = "artifacts"
+	threadDelete    = "delete"
 )
 
 const threadUsage = "umb thread: create [CWD] [--mode M] [--title T] [--model M] [--agent A] [--worktree] [--workspace W] [--pane P]... | " +
-	"send THREAD TEXT… [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
+	"send THREAD TEXT… [--audio PATH]... [--video PATH]... [--wait STATES] [--timeout D] | wait THREAD --until STATES [--timeout D] | " +
 	"get THREAD | cancel THREAD | delete THREAD | fork THREAD [--step N] [--title T] | compact THREAD [--focus TEXT] | " +
-	"context THREAD | panes list THREAD | panes attach THREAD PANE... [--primary PANE] | panes detach THREAD PANE..."
+	"context THREAD | panes list|attach|detach ... | artifacts list THREAD | artifacts export THREAD ARTIFACT --out PATH"
 
 type repeatedStringFlag []string
 
@@ -61,12 +63,17 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 	if sub == threadPanes {
 		return cmdThreadPanes(ctx, args[1:], stdout, stderr)
 	}
+	if sub == threadArtifacts {
+		return cmdThreadArtifacts(ctx, args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("umb thread "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr.w)
 	var f commonFlags
 	f.register(fs)
-	var paneIDs repeatedStringFlag
+	var paneIDs, sendAudios, sendVideos repeatedStringFlag
 	fs.Var(&paneIDs, "pane", "create: bind a user terminal pane id to the thread (repeatable, REQ-ORC-006)")
+	fs.Var(&sendAudios, "audio", "send: attach an audio file for multimodal models (repeatable, REQ-CLI-014)")
+	fs.Var(&sendVideos, "video", "send: attach a video file for multimodal models (repeatable, REQ-CLI-014)")
 	mode := fs.String("mode", "", "create: the thread's mode, as the daemon names it (API §4)")
 	title := fs.String("title", "", "create: the thread's title")
 	model := fs.String("model", "", "create: the model, provider/name")
@@ -121,6 +128,26 @@ func cmdThread(ctx context.Context, args []string, stdout, stderr *printer) int 
 			return exitFailure
 		}
 		method, params["thread_id"], params["text"] = "thread.send", pos[0], strings.Join(pos[1:], " ")
+		if len(sendAudios) > 0 || len(sendVideos) > 0 {
+			var atts []any
+			for _, p := range sendAudios {
+				abs, aerr := filepath.Abs(p)
+				if aerr != nil {
+					stderr.printf("umb thread send: resolve audio %q: %v\n", p, aerr)
+					return exitFailure
+				}
+				atts = append(atts, map[string]any{keyKind: "audio", keyRef: abs})
+			}
+			for _, p := range sendVideos {
+				abs, aerr := filepath.Abs(p)
+				if aerr != nil {
+					stderr.printf("umb thread send: resolve video %q: %v\n", p, aerr)
+					return exitFailure
+				}
+				atts = append(atts, map[string]any{keyKind: "video", keyRef: abs})
+			}
+			params["attachments"] = atts
+		}
 		if *wait != "" {
 			params["wait"] = map[string]any{"until": splitStates(*wait), "timeout_ms": timeout.Milliseconds()}
 			callFor = *timeout + callTimeout
@@ -455,4 +482,135 @@ func printThreadContext(out *printer, result map[string]any) {
 			out.printf("  └ %s: %.0f tokens\n", printable(p), tok)
 		}
 	}
+}
+
+const (
+	threadArtifactsUsage = "umb thread artifacts: list THREAD [--json] | export THREAD ARTIFACT_ID --out PATH [--json]"
+	keyRef               = "ref"
+)
+
+func cmdThreadArtifacts(ctx context.Context, args []string, stdout, stderr *printer) int {
+	if len(args) == 0 {
+		stderr.println(threadArtifactsUsage)
+		return exitFailure
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("umb thread artifacts "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr.w)
+	var f commonFlags
+	f.register(fs)
+	outPath := fs.String("out", "", "export: destination file path")
+	pos, rest, err := parseInterleaved(fs, args[1:])
+	if err != nil {
+		return exitFailure
+	}
+	pos = append(pos, rest...)
+
+	switch action {
+	case pluginList:
+		if len(pos) != 1 {
+			stderr.println(threadArtifactsUsage)
+			return exitFailure
+		}
+		c, code := connect(ctx, f.options(), stderr)
+		if code != exitOK {
+			return code
+		}
+		defer func() { _ = c.Close() }()
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		var res map[string]any
+		if err := c.Call(callCtx, "thread.artifacts.list", map[string]any{paramThreadID: pos[0]}, &res); err != nil {
+			return callFailed(stderr, "", err)
+		}
+		if f.asJSON {
+			return printJSON(stdout, stderr, res)
+		}
+		arts, _ := res["artifacts"].([]any)
+		for _, raw := range arts {
+			m, _ := raw.(map[string]any)
+			id, _ := m["id"].(string)
+			kind, _ := m[keyKind].(string)
+			title, _ := m[keyTitle].(string)
+			fname, _ := m["filename"].(string)
+			bytesVal, _ := m["bytes"].(float64)
+			stdout.printf("%s\t%s\t%s\t%s\t%.0fB\n", printable(id), printable(kind), printable(title), printable(fname), bytesVal)
+		}
+		return exitOK
+	case subExport:
+		if len(pos) != 2 || strings.TrimSpace(*outPath) == "" {
+			stderr.println(threadArtifactsUsage)
+			return exitFailure
+		}
+		c, code := connect(ctx, f.options(), stderr)
+		if code != exitOK {
+			return code
+		}
+		defer func() { _ = c.Close() }()
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		var res struct {
+			Artifacts []struct {
+				ID          string `json:"id"`
+				StoragePath string `json:"storage_path"`
+				Filename    string `json:"filename"`
+				Bytes       int64  `json:"bytes"`
+			} `json:"artifacts"`
+		}
+		if err := c.Call(callCtx, "thread.artifacts.list", map[string]any{paramThreadID: pos[0]}, &res); err != nil {
+			return callFailed(stderr, "", err)
+		}
+		var storagePath string
+		for _, a := range res.Artifacts {
+			if a.ID == pos[1] {
+				storagePath = a.StoragePath
+				break
+			}
+		}
+		if storagePath == "" {
+			stderr.printf("umb thread artifacts export: artifact %q not found on thread %q\n", printable(pos[1]), printable(pos[0]))
+			return exitFailure
+		}
+		written, err := exportArtifactFile(storagePath, *outPath)
+		if err != nil {
+			stderr.printf("umb thread artifacts export: %v\n", err)
+			return exitFailure
+		}
+		if f.asJSON {
+			return printJSON(stdout, stderr, map[string]any{"artifact_id": pos[1], "out": *outPath, "bytes": written})
+		}
+		stdout.printf("%s (%d bytes)\n", printable(*outPath), written)
+		return exitOK
+	default:
+		stderr.println(threadArtifactsUsage)
+		return exitFailure
+	}
+}
+
+func exportArtifactFile(src, dst string) (int64, error) {
+	info, err := os.Stat(src)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("artifact %q is not a regular file", src)
+	}
+	in, err := os.Open(src) //nolint:gosec // user-requested export of daemon-stored artifact
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = in.Close() }()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil { //nolint:gosec // user-specified --out destination directory
+		return 0, err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // user-specified export destination
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return 0, copyErr
+	}
+	return n, closeErr
 }
