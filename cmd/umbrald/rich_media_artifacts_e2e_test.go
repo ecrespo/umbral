@@ -115,10 +115,7 @@ func TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020(t *testing.T) {
 	rtRef.Store(rt)
 	defer rt.Close()
 
-	sockDir := filepath.Join(tmp, "run")
-	if err := os.MkdirAll(sockDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	sockDir := socketDir(t)
 	sockPath := filepath.Join(sockDir, "umbral.sock")
 	tokenPath := filepath.Join(sockDir, "token")
 	srv, err := api.Listen(ctx, api.Config{
