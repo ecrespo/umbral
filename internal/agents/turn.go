@@ -88,6 +88,7 @@ type turnRun struct {
 	compactedAt70       bool
 	lastCompactStep     int
 	turnImages          []llm.ImagePart
+	turnMedia           []llm.MediaPart
 	vision              bool
 	lastAnswer          string
 	htc                 *harnessdomain.TurnContext
@@ -99,16 +100,16 @@ type turnRun struct {
 // answers without asking for one or a limit stops it (REQ-AGT-008).
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
-func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64) {
-	stop, ended, _, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
+func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _, _ := r.runTurnDetailed(ctx, thread, msg, images, media, slot)
 	return stop, ended
 }
 
-func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
-	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images}
+	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images, turnMedia: media}
 	stop := t.run(ctx)
 
 	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
@@ -346,6 +347,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		return storageErr(err)
 	}
 	t.attachTurnImages(ctx)
+	t.attachTurnMedia()
 	in := ctxdomain.SystemInput{Cwd: t.cwd, Mode: string(t.mode)}
 	if cfg.Context != nil {
 		if in.Rules, err = cfg.Context.Rules(ctx, t.cwd); err != nil {

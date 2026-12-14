@@ -25,28 +25,28 @@
 
 ## Phase 2 — Multimodal Audio & Video End-to-End + Voice Notes & Playback
 
-### [ ] T-RCM-03 · Validated `audio` & `video` attachments in context domain, local reader & JSON-RPC v1.84
+### [x] 2026-12-13 T-RCM-03 · Validated `audio` & `video` attachments in context domain, local reader & JSON-RPC v1.84
 - **What:** Add `KindAudio` & `KindVideo` magic-byte sniffers (`SniffAudioMIME`, `SniffVideoMIME`) and bounds (`20 MiB`/2 audio, `32 MiB`/1 video, `40 MiB` combined) in `internal/context`, wire local file reading in `internal/context/adapters/local`, accept `audio`/`video` in `internal/api/threads.go` (`sendAttachments`, `REQ-SEC-031` confinement) & `schema.go`, and document in `specs/api/umbral-daemon-api-v1.md` v1.84.
 - **REQ:** REQ-CTX-010
 - **Files:** `internal/context/{domain/attachment.go,domain/media_attachment_test.go,adapters/local/local.go}`, `internal/api/{threads.go,schema.go,threads_wire_test.go}`, `specs/api/umbral-daemon-api-v1.md`
 - **Depends on:** Delta approval
 - **Done:** `TestAudioAndVideoAttachmentSniffingBoundsAndWire_REQ_CTX_010` passes under `-race`; `task schema` green.
 
-### [ ] T-RCM-04 · Multimodal `MediaPart` gateway forwarding (`fantasy.FilePart`) & provider capability disclosure
+### [x] 2026-12-13 T-RCM-04 · Multimodal `MediaPart` gateway forwarding (`fantasy.FilePart`) & provider capability disclosure
 - **What:** Add `MediaPart` & `Message.Media` to `internal/llmgw/domain`, forward via `fantasy.FilePart` in `internal/llmgw/adapters/fantasyconv`, declare `AudioInput`/`VideoInput` model capabilities, wire `internal/agents/{runtime.go,turn.go}` to attach audio/video media to turns, and fail fast with clear `unsupported_media` guidance listing compatible configured models when the active provider/model lacks support.
 - **REQ:** REQ-LLM-012
 - **Files:** `internal/llmgw/{domain/stream.go,adapters/fantasyconv/fantasyconv.go,adapters/fantasyconv/fantasyconv_media_test.go}`, `internal/agents/{runtime.go,turn.go,media_turn_test.go}`
 - **Depends on:** T-RCM-03
 - **Done:** `TestMultimodalMediaForwardingAndUnsupportedModelDisclosure_REQ_LLM_012` passes under `-race`.
 
-### [ ] T-RCM-05 · Cross-platform no-CGo `VoiceRecorder`, inline `AudioPlayer` & `VideoPoster` helpers for Desktop
+### [x] 2026-12-13 T-RCM-05 · Cross-platform no-CGo `VoiceRecorder`, inline `AudioPlayer` & `VideoPoster` helpers for Desktop
 - **What:** Implement mockable, process-hygiene-safe controllers in `cmd/umbral-desktop/fyneapp/{media_audio.go,media_video.go}`: WAV 16 kHz mono recorder (`pw-record`/`arecord`/`ffmpeg` -> `$XDG_CACHE_HOME/umbral/recordings/`, `0600`), single-active inline audio player (`pw-play`/`paplay`/`aplay`/`afplay`/`ffplay -nodisp`) with pure-Go WAV duration + `ffprobe` fallback, and cached `ffmpeg` video poster extractor (`-protocol_whitelist file,pipe`) + `ffplay`/OS player launcher.
 - **REQ:** REQ-DSK-023
 - **Files:** `cmd/umbral-desktop/fyneapp/{media_audio.go,media_video.go,media_av_test.go}`
 - **Depends on:** T-RCM-02
 - **Done:** `TestDesktopVoiceRecorderAudioPlayerAndVideoPoster_REQ_DSK_023` passes under `-race` with zero leaked subprocesses.
 
-### [ ] T-RCM-06 · Desktop composer `🎙` voice recording, audio/video attach & inline chat media cards
+### [x] 2026-12-13 T-RCM-06 · Desktop composer `🎙` voice recording, audio/video attach & inline chat media cards
 - **What:** Wire **Attach Audio** / **Attach Video** (`+ Add Context`, Drag & Drop, clipboard file URI), composer **🎙 Record** (`● Recording 00:08`, **Stop**, **Cancel**), inline audio cards (`▶/⏹`, duration, progress, **Save as…**), and video poster cards (`160×96` poster, duration badge, **▶ Play**, **Save as…**) into `context_composer.go`, `threads.go`, `app.go` (close cleanup), and `i18n.go`.
 - **REQ:** REQ-DSK-023
 - **Files:** `cmd/umbral-desktop/fyneapp/{context_composer.go,threads.go,app.go,i18n.go,media_av_test.go}`

@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// Attachment bounds (REQ-CTX-005, REQ-CTX-007).
+// Attachment bounds (REQ-CTX-005, REQ-CTX-007, REQ-CTX-010).
 const (
 	// MaxAttachmentBytes is REQ-CTX-005's limit: past it a text attachment is truncated.
 	MaxAttachmentBytes = 256 << 10
@@ -19,10 +19,24 @@ const (
 	MaxTurnImages = 4
 	// MaxTurnImageTotalBytes is REQ-CTX-007's cumulative decoded image size limit per turn (16 MiB).
 	MaxTurnImageTotalBytes = 16 << 20
+	// MaxAudioBytes is REQ-CTX-010's single-audio size bound (20 MiB).
+	MaxAudioBytes = 20 << 20
+	// MaxTurnAudio is REQ-CTX-010's audio count limit per turn.
+	MaxTurnAudio = 2
+	// MaxVideoBytes is REQ-CTX-010's single-video size bound (32 MiB).
+	MaxVideoBytes = 32 << 20
+	// MaxTurnVideo is REQ-CTX-010's video count limit per turn.
+	MaxTurnVideo = 1
+	// MaxTurnMediaTotalBytes is REQ-CTX-010's combined binary media payload limit per turn (40 MiB).
+	MaxTurnMediaTotalBytes = 40 << 20
 )
 
-// ErrUnsupportedImage reports an image attachment whose MIME magic bytes or size violate REQ-CTX-007.
-var ErrUnsupportedImage = errors.New("unsupported image attachment")
+// Media attachment validation errors (REQ-CTX-007, REQ-CTX-010).
+var (
+	ErrUnsupportedImage = errors.New("unsupported image attachment")
+	ErrUnsupportedAudio = errors.New("unsupported audio attachment")
+	ErrUnsupportedVideo = errors.New("unsupported video attachment")
+)
 
 // Kind is what an attachment refers to (API §4 Message, `attachments[].kind`).
 type Kind string
@@ -34,6 +48,8 @@ const (
 	KindBlock Kind = "block"
 	KindStdin Kind = "stdin"
 	KindImage Kind = "image"
+	KindAudio Kind = "audio"
+	KindVideo Kind = "video"
 )
 
 // Ref is an attachment as a message names it: a path for a file or a directory, relative to
@@ -58,9 +74,11 @@ type Attachment struct {
 	// Unread is set when the client stopped reading before the end, as `umb ai` does past
 	// 1 MiB of stdin: more followed, and no one counted it.
 	Unread bool
-	// MimeType and ImageData are populated for KindImage attachments (REQ-CTX-007).
+	// MimeType and ImageData/MediaData are populated for KindImage, KindAudio, and KindVideo
+	// attachments (REQ-CTX-007, REQ-CTX-010).
 	MimeType  string
 	ImageData []byte
+	MediaData []byte
 }
 
 // SniffImageMIME validates raw image bytes via magic-byte inspection, accepting only
@@ -105,6 +123,104 @@ func NewImageAttachment(ref string, data []byte) (Attachment, error) {
 		Ref:       ref,
 		MimeType:  mime,
 		ImageData: cp,
+		MediaData: cp,
+		Bytes:     int64(len(cp)),
+	}, nil
+}
+
+// SniffAudioMIME validates raw audio bytes via magic-byte inspection, accepting WAV, MP3,
+// OGG, FLAC, M4A/MP4 audio, and WebM audio within MaxAudioBytes (REQ-CTX-010).
+func SniffAudioMIME(data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("%w: empty audio data", ErrUnsupportedAudio)
+	}
+	if len(data) > MaxAudioBytes {
+		return "", fmt.Errorf("%w: audio exceeds %d MiB limit", ErrUnsupportedAudio, MaxAudioBytes>>20)
+	}
+	switch {
+	case len(data) >= 12 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE")):
+		return "audio/wav", nil
+	case len(data) >= 4 && bytes.Equal(data[0:4], []byte("OggS")):
+		return "audio/ogg", nil
+	case len(data) >= 4 && bytes.Equal(data[0:4], []byte("fLaC")):
+		return "audio/flac", nil
+	case len(data) >= 3 && bytes.Equal(data[0:3], []byte("ID3")):
+		return "audio/mpeg", nil
+	case len(data) >= 2 && data[0] == 0xFF && (data[1]&0xE0) == 0xE0:
+		return "audio/mpeg", nil
+	case len(data) >= 4 && bytes.Equal(data[0:4], []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return "audio/webm", nil
+	case len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")):
+		brand := string(data[8:12])
+		switch brand {
+		case "M4A ", "M4B ", "mp42", "isom", "dash", "mp41":
+			return "audio/mp4", nil
+		}
+	}
+	return "", fmt.Errorf("%w: unsupported audio format (allowed: wav, mp3, ogg, flac, m4a, webm)", ErrUnsupportedAudio)
+}
+
+// NewAudioAttachment validates data via SniffAudioMIME and builds a KindAudio Attachment (REQ-CTX-010).
+func NewAudioAttachment(ref string, data []byte) (Attachment, error) {
+	mime, err := SniffAudioMIME(data)
+	if err != nil {
+		return Attachment{}, err
+	}
+	if ref == "" {
+		ref = "audio"
+	}
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	return Attachment{
+		Kind:      KindAudio,
+		Ref:       ref,
+		MimeType:  mime,
+		MediaData: cp,
+		Bytes:     int64(len(cp)),
+	}, nil
+}
+
+// SniffVideoMIME validates raw video bytes via magic-byte inspection, accepting MP4, WebM,
+// and QuickTime MOV within MaxVideoBytes (REQ-CTX-010).
+func SniffVideoMIME(data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("%w: empty video data", ErrUnsupportedVideo)
+	}
+	if len(data) > MaxVideoBytes {
+		return "", fmt.Errorf("%w: video exceeds %d MiB limit", ErrUnsupportedVideo, MaxVideoBytes>>20)
+	}
+	switch {
+	case len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")):
+		brand := string(data[8:12])
+		if brand == "qt  " {
+			return "video/quicktime", nil
+		}
+		switch brand {
+		case "isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "dash", "msnv":
+			return "video/mp4", nil
+		}
+	case len(data) >= 4 && bytes.Equal(data[0:4], []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return "video/webm", nil
+	}
+	return "", fmt.Errorf("%w: unsupported video format (allowed: mp4, webm, mov)", ErrUnsupportedVideo)
+}
+
+// NewVideoAttachment validates data via SniffVideoMIME and builds a KindVideo Attachment (REQ-CTX-010).
+func NewVideoAttachment(ref string, data []byte) (Attachment, error) {
+	mime, err := SniffVideoMIME(data)
+	if err != nil {
+		return Attachment{}, err
+	}
+	if ref == "" {
+		ref = "video"
+	}
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	return Attachment{
+		Kind:      KindVideo,
+		Ref:       ref,
+		MimeType:  mime,
+		MediaData: cp,
 		Bytes:     int64(len(cp)),
 	}, nil
 }
@@ -154,9 +270,16 @@ func cut(b []byte, limit int) []byte {
 // Render is the attachment as the user message carries it.
 func (a Attachment) Render() string {
 	var s strings.Builder
-	if a.Kind == KindImage {
+	if a.Kind == KindImage || a.Kind == KindAudio || a.Kind == KindVideo {
 		fmt.Fprintf(&s, "<attachment kind=%q ref=%q bytes=\"%d\" mime_type=%q>\n", a.Kind, a.Ref, a.Bytes, a.MimeType)
-		s.WriteString("[image attached for multimodal vision model]\n")
+		switch a.Kind {
+		case KindImage:
+			s.WriteString("[image attached for multimodal vision model]\n")
+		case KindAudio:
+			s.WriteString("[audio attached for multimodal model]\n")
+		case KindVideo:
+			s.WriteString("[video attached for multimodal model]\n")
+		}
 		s.WriteString("</attachment>")
 		return s.String()
 	}

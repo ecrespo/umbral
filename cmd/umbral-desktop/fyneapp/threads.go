@@ -190,6 +190,10 @@ type ThreadsView struct {
 	clipboardReader    func() (ClipboardAttachment, bool)
 	chipsBox           *fyne.Container
 	addContextBtn      *widget.Button
+	voiceRec           *VoiceRecorder
+	audioPlayer        *AudioPlayer
+	voiceBtn           *widget.Button
+	voiceCancelBtn     *widget.Button
 	// Execution target selector (`This Computer` vs `SSH Host`, DD-032, REQ-DSK-011).
 	executionTarget string
 	sshHosts        []desktop.SSHHostView
@@ -421,6 +425,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		approvalBox:         approvalBox,
 		approvalArea:        approvalArea,
 		chatFollowBottom:    true,
+		voiceRec:            NewVoiceRecorder(),
+		audioPlayer:         NewAudioPlayer(),
 	}
 	v.chatScroll.OnScrolled = func(pos fyne.Position) {
 		v.updateScrollFollow(pos)
@@ -447,6 +453,15 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.addContextBtn = widget.NewButton("+ Add Context", func() {
 		v.showAddContextMenu()
 	})
+	v.voiceBtn = widget.NewButton("🎙", func() {
+		_ = v.ToggleVoiceRecording()
+	})
+	v.voiceBtn.Importance = widget.LowImportance
+	v.voiceCancelBtn = widget.NewButton("✕", func() {
+		v.CancelVoiceRecording()
+	})
+	v.voiceCancelBtn.Importance = widget.LowImportance
+	v.voiceCancelBtn.Hide()
 	prevBtn := widget.NewButton("↑ Prev", func() {
 		v.promptEntry.SetText(v.HistoryPrev(v.promptEntry.Text))
 	})
@@ -463,7 +478,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	promptRow := container.NewBorder(nil, nil, nil, container.NewVBox(sendBtn, cancelBtn), v.promptEntry)
 	bottomBar := container.NewBorder(
 		nil, nil,
-		container.NewHBox(v.targetBtn, v.addContextBtn),
+		container.NewHBox(v.targetBtn, v.addContextBtn, v.voiceBtn, v.voiceCancelBtn),
 		container.NewHBox(prevBtn, nextBtn),
 		nil,
 	)
@@ -3386,23 +3401,170 @@ func (v *ThreadsView) renderMessageAttachments(atts []MessageAttachment) fyne.Ca
 	}
 	v.mu.RLock()
 	win := v.win
+	player := v.audioPlayer
 	v.mu.RUnlock()
 
 	items := make([]fyne.CanvasObject, 0, len(atts))
 	for _, att := range atts {
-		if att.Kind != ctxKindImage {
-			continue
-		}
 		ref := att.Ref
 		label := SanitizeLine(filepath.Base(ref), 32)
-		items = append(items, BuildChatImageThumbnail(ref, label, func() {
-			ShowImageLightbox(win, ref, label, v.status)
-		}))
+		switch att.Kind {
+		case ctxKindImage:
+			items = append(items, BuildChatImageThumbnail(ref, label, func() {
+				ShowImageLightbox(win, ref, label, v.status)
+			}))
+		case ctxKindAudio:
+			items = append(items, BuildChatAudioCard(ref, label, player, win, v.status))
+		case ctxKindVideo:
+			items = append(items, BuildChatVideoCard(ref, label, win, v.status))
+		}
 	}
 	if len(items) == 0 {
 		return nil
 	}
 	return container.New(&flowWrapLayout{pad: 8}, items...)
+}
+
+// SetMediaControllers injects custom VoiceRecorder and AudioPlayer controllers for testing.
+func (v *ThreadsView) SetMediaControllers(rec *VoiceRecorder, player *AudioPlayer) {
+	v.mu.Lock()
+	if rec != nil {
+		v.voiceRec = rec
+	}
+	if player != nil {
+		v.audioPlayer = player
+	}
+	v.mu.Unlock()
+}
+
+// StopMedia terminates any active audio playback or voice recording subprocess cleanly.
+func (v *ThreadsView) StopMedia() {
+	v.mu.RLock()
+	rec := v.voiceRec
+	player := v.audioPlayer
+	v.mu.RUnlock()
+	if rec != nil {
+		rec.Cancel()
+	}
+	if player != nil {
+		player.Stop()
+	}
+	v.resetVoiceButtons()
+}
+
+// ToggleVoiceRecording starts recording a WAV voice note if idle, or stops recording and
+// attaches the WAV clip to pendingAttachments when active (DD-043, REQ-DSK-023).
+func (v *ThreadsView) ToggleVoiceRecording() error {
+	v.mu.RLock()
+	rec := v.voiceRec
+	btn := v.voiceBtn
+	cancelBtn := v.voiceCancelBtn
+	v.mu.RUnlock()
+	if rec == nil {
+		return errors.New("voice recorder is unavailable")
+	}
+	if rec.IsRecording() {
+		path, err := rec.Stop()
+		v.resetVoiceButtons()
+		if err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		if err := v.AddPendingAttachment(ctxKindAudio, path); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		if v.status != nil {
+			v.status.SetStatus("Voice note attached")
+		}
+		return nil
+	}
+	if _, err := rec.Start(func(elapsed time.Duration) {
+		if btn == nil {
+			return
+		}
+		fyne.Do(func() {
+			btn.SetText("⏹ " + FormatMediaDuration(elapsed))
+		})
+	}); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	fyne.Do(func() {
+		if btn != nil {
+			btn.SetText("⏹ 00:00")
+			btn.Importance = widget.DangerImportance
+			btn.Refresh()
+		}
+		if cancelBtn != nil {
+			cancelBtn.Show()
+		}
+	})
+	if v.status != nil {
+		v.status.SetStatus("Recording voice note…")
+	}
+	return nil
+}
+
+// CancelVoiceRecording aborts an in-progress voice recording and discards its file.
+func (v *ThreadsView) CancelVoiceRecording() {
+	v.mu.RLock()
+	rec := v.voiceRec
+	v.mu.RUnlock()
+	if rec != nil {
+		rec.Cancel()
+	}
+	v.resetVoiceButtons()
+	if v.status != nil {
+		v.status.SetStatus("Voice recording cancelled")
+	}
+}
+
+func (v *ThreadsView) resetVoiceButtons() {
+	v.mu.RLock()
+	btn := v.voiceBtn
+	cancelBtn := v.voiceCancelBtn
+	v.mu.RUnlock()
+	fyne.Do(func() {
+		if btn != nil {
+			btn.SetText("🎙")
+			btn.Importance = widget.LowImportance
+			btn.Refresh()
+		}
+		if cancelBtn != nil {
+			cancelBtn.Hide()
+		}
+	})
+}
+
+func (v *ThreadsView) toggleInlineAudioPreview(path string, btn *widget.Button, baseLabel string) {
+	v.mu.RLock()
+	player := v.audioPlayer
+	v.mu.RUnlock()
+	if player == nil {
+		return
+	}
+	if player.IsPlaying(path) {
+		player.Stop()
+		return
+	}
+	if err := player.Play(path, func(playing bool, elapsed time.Duration) {
+		fyne.Do(func() {
+			if playing {
+				btn.SetText("⏹ " + FormatMediaDuration(elapsed) + " " + baseLabel)
+			} else {
+				btn.SetText("▶ " + baseLabel)
+			}
+		})
+	}); err != nil && v.status != nil {
+		v.status.ShowError(err)
+	}
 }
 
 func extractMessageText(m rawThreadMessage) string {

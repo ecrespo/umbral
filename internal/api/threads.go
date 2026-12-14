@@ -686,10 +686,13 @@ type sendAttachment struct {
 	Truncated bool    `json:"truncated" api:"optional"`
 }
 
-// kindStdin and kindImage are the attachment kinds that may carry inline data_b64.
+// kindStdin, kindImage, kindAudio, and kindVideo are the attachment kinds that may carry
+// inline data_b64.
 const (
 	kindStdin = "stdin"
 	kindImage = "image"
+	kindAudio = "audio"
+	kindVideo = "video"
 
 	issueUnsupported = "unsupported"
 	issueTooLarge    = "too_large"
@@ -808,52 +811,91 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 	refs := make([]agentsports.AttachmentRef, 0, len(in))
 	stdin := false
 	imageCount := 0
+	audioCount := 0
+	videoCount := 0
 	var imageTotalBytes int64
+	var mediaTotalBytes int64
 	for i, a := range in {
 		field := fmt.Sprintf("attachments[%d]", i)
-		if a.Kind == kindImage {
-			imageCount++
-			if imageCount > ctxdomain.MaxTurnImages {
-				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d images", ctxdomain.MaxTurnImages),
+		if a.Kind == kindImage || a.Kind == kindAudio || a.Kind == kindVideo {
+			var (
+				maxCount int
+				maxBytes int64
+				sniff    func([]byte) (string, error)
+				issueTag string
+				curCount int
+			)
+			switch a.Kind {
+			case kindImage:
+				imageCount++
+				curCount = imageCount
+				maxCount = ctxdomain.MaxTurnImages
+				maxBytes = ctxdomain.MaxImageBytes
+				sniff = ctxdomain.SniffImageMIME
+				issueTag = "unsupported_image"
+			case kindAudio:
+				audioCount++
+				curCount = audioCount
+				maxCount = ctxdomain.MaxTurnAudio
+				maxBytes = ctxdomain.MaxAudioBytes
+				sniff = ctxdomain.SniffAudioMIME
+				issueTag = "unsupported_audio"
+			case kindVideo:
+				videoCount++
+				curCount = videoCount
+				maxCount = ctxdomain.MaxTurnVideo
+				maxBytes = ctxdomain.MaxVideoBytes
+				sniff = ctxdomain.SniffVideoMIME
+				issueTag = "unsupported_video"
+			}
+			if curCount > maxCount {
+				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d %s items", maxCount, a.Kind),
 					ErrorField{Field: field, Issue: "too_many"})
 			}
 			if a.Truncated {
-				return nil, ValidationError("an image attachment cannot be truncated", ErrorField{Field: field, Issue: issueUnsupported})
+				return nil, ValidationError(fmt.Sprintf("a %s attachment cannot be truncated", a.Kind), ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			if a.DataB64 != nil {
-				if base64.StdEncoding.DecodedLen(len(*a.DataB64)) > ctxdomain.MaxImageBytes+2 {
-					return nil, ValidationError(fmt.Sprintf("image is over %d bytes", ctxdomain.MaxImageBytes),
+				if int64(base64.StdEncoding.DecodedLen(len(*a.DataB64))) > maxBytes+2 {
+					return nil, ValidationError(fmt.Sprintf("%s is over %d bytes", a.Kind, maxBytes),
 						ErrorField{Field: field, Issue: issueTooLarge})
 				}
 				data, err := base64.StdEncoding.DecodeString(*a.DataB64)
 				if err != nil {
 					return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
 				}
-				mime, err := ctxdomain.SniffImageMIME(data)
+				mime, err := sniff(data)
 				if err != nil {
-					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: "unsupported_image"})
+					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: issueTag})
 				}
-				imageTotalBytes += int64(len(data))
-				if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
-					return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+				if a.Kind == kindImage {
+					imageTotalBytes += int64(len(data))
+					if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
+						return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+							ErrorField{Field: field, Issue: issueTooLarge})
+					}
+				}
+				mediaTotalBytes += int64(len(data))
+				if mediaTotalBytes > ctxdomain.MaxTurnMediaTotalBytes {
+					return nil, ValidationError(fmt.Sprintf("total media attachments exceed %d bytes", ctxdomain.MaxTurnMediaTotalBytes),
 						ErrorField{Field: field, Issue: issueTooLarge})
 				}
 				refLabel := a.Ref
 				if refLabel == "" {
-					refLabel = "image"
+					refLabel = a.Kind
 				}
-				refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: refLabel, Data: data, MimeType: mime})
+				refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: refLabel, Data: data, MimeType: mime})
 				continue
 			}
 			if a.Ref == "" {
-				return nil, ValidationError("an image attachment needs ref or data_b64", ErrorField{Field: field, Issue: issueUnsupported})
+				return nil, ValidationError(fmt.Sprintf("a %s attachment needs ref or data_b64", a.Kind), ErrorField{Field: field, Issue: issueUnsupported})
 			}
-			refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: a.Ref})
+			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
 			continue
 		}
 		if a.Kind != kindStdin {
 			if a.DataB64 != nil || a.Truncated || a.Ref == "" {
-				return nil, ValidationError("only stdin and image attachments carry data; any other needs a ref",
+				return nil, ValidationError("only stdin and media attachments carry data; any other needs a ref",
 					ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
@@ -884,13 +926,17 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 	return refs, nil
 }
 
-// validateAgentAttachments enforces REQ-SEC-031: file and directory attachments submitted by
-// an agent-terminal peer must resolve inside the thread's CWD and must never target Umbral
-// state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
+func isFileBackedMedia(r agentsports.AttachmentRef) bool {
+	return (r.Kind == kindImage || r.Kind == kindAudio || r.Kind == kindVideo) && len(r.Data) == 0
+}
+
+// validateAgentAttachments enforces REQ-SEC-031: file, directory, and file-backed media
+// attachments submitted by an agent-terminal peer must resolve inside the thread's CWD and
+// must never target Umbral state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
 func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, threadID string, refs []agentsports.AttachmentRef) error {
 	needsFS := false
 	for _, r := range refs {
-		if r.Kind == "file" || r.Kind == "dir" || (r.Kind == kindImage && len(r.Data) == 0) {
+		if r.Kind == "file" || r.Kind == "dir" || isFileBackedMedia(r) {
 			needsFS = true
 			break
 		}
@@ -908,7 +954,7 @@ func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, thre
 	realCWD := resolveAboveSymlinks(th.Cwd)
 	protected := agentProtectedAttachmentDirs()
 	for _, r := range refs {
-		if r.Kind != "file" && r.Kind != "dir" && (r.Kind != kindImage || len(r.Data) > 0) {
+		if r.Kind != "file" && r.Kind != "dir" && !isFileBackedMedia(r) {
 			continue
 		}
 		if strings.ContainsRune(r.Ref, '\x00') {

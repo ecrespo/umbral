@@ -21,6 +21,8 @@ const (
 	extJPG               = ".jpg"
 	extWebP              = ".webp"
 	extGIF               = ".gif"
+	extWAV               = ".wav"
+	extWebM              = ".webm"
 )
 
 // ClipboardAttachment represents non-text media or file entries found on the OS clipboard.
@@ -218,6 +220,10 @@ func classifyPathAttachmentKind(path string) (string, bool) {
 		return ctxKindDir, true
 	case ctxKindImage:
 		return ctxKindImage, true
+	case ctxKindAudio:
+		return ctxKindAudio, true
+	case ctxKindVideo:
+		return ctxKindVideo, true
 	default:
 		return ctxKindFile, true
 	}

@@ -22,6 +22,8 @@ const (
 	ctxKindFolder = "folder"
 	ctxKindFile   = "file"
 	ctxKindImage  = "image"
+	ctxKindAudio  = "audio"
+	ctxKindVideo  = "video"
 	ctxKindDir    = "dir"
 )
 
@@ -80,13 +82,15 @@ func (v *ThreadsView) ApplyLabels(tr *Translator) {
 	v.refreshTargetButton()
 }
 
-// AddContextMenuLabels returns the localized Antigravity-style `+ Add Context` menu options
-// (Files, Folder, Images, @ Mentions, / Actions) for rendering and UI verification.
+// AddContextMenuLabels returns the localized `+ Add Context` menu options
+// (Files, Folder, Images, Audio, Video, @ Mentions, / Actions) for rendering and UI verification.
 func (v *ThreadsView) AddContextMenuLabels() []string {
 	return []string{
 		v.tr("context.files", "Files"),
 		v.tr("context.folder", "Folder (Repository)"),
 		v.tr("context.images", "Images"),
+		v.tr("context.audio", "Audio"),
+		v.tr("context.video", "Video"),
 		v.tr("context.mentions", "@ Mentions"),
 		v.tr("context.actions", "/ Actions"),
 	}
@@ -298,7 +302,7 @@ func (v *ThreadsView) AddPendingAttachment(kind, path string) error {
 		return errors.New("attachment path cannot be empty")
 	}
 	switch kind {
-	case ctxKindFile, ctxKindImage, ctxKindDir:
+	case ctxKindFile, ctxKindImage, ctxKindAudio, ctxKindVideo, ctxKindDir:
 	default:
 		return fmt.Errorf("unsupported attachment kind %q", kind)
 	}
@@ -350,8 +354,10 @@ func (v *ThreadsView) showAddContextMenu() {
 		fyne.NewMenuItem(labels[0], func() { v.openFilePicker(ctxKindFile) }),
 		fyne.NewMenuItem(labels[1], func() { v.openFolderPicker() }),
 		fyne.NewMenuItem(labels[2], func() { v.openFilePicker(ctxKindImage) }),
-		fyne.NewMenuItem(labels[3], func() { v.showMentionsPicker() }),
-		fyne.NewMenuItem(labels[4], func() { v.showActionsMenu() }),
+		fyne.NewMenuItem(labels[3], func() { v.openFilePicker(ctxKindAudio) }),
+		fyne.NewMenuItem(labels[4], func() { v.openFilePicker(ctxKindVideo) }),
+		fyne.NewMenuItem(labels[5], func() { v.showMentionsPicker() }),
+		fyne.NewMenuItem(labels[6], func() { v.showActionsMenu() }),
 	)
 	pos := fyne.NewPos(16, 16)
 	if btn != nil {
@@ -414,8 +420,13 @@ func (v *ThreadsView) openFilePicker(kind string) {
 		_ = rc.Close()
 		_ = v.AddPendingAttachment(kind, filePath)
 	}, win)
-	if kind == ctxKindImage {
+	switch kind {
+	case ctxKindImage:
 		d.SetFilter(storage.NewExtensionFileFilter([]string{extPNG, extJPG, ".jpeg", extWebP, extGIF}))
+	case ctxKindAudio:
+		d.SetFilter(storage.NewExtensionFileFilter([]string{extWAV, ".mp3", ".ogg", ".flac", ".m4a", extWebM}))
+	case ctxKindVideo:
+		d.SetFilter(storage.NewExtensionFileFilter([]string{".mp4", extWebM, ".mov"}))
 	}
 	d.Show()
 }
@@ -565,10 +576,35 @@ func (v *ThreadsView) renderContextChips() {
 		}
 		for idx, att := range pending {
 			i := idx
-			if att.Kind == ctxKindImage {
+			switch att.Kind {
+			case ctxKindImage:
 				chips = append(chips, newImageChipThumbnail(att.Ref, SanitizeLine(att.Label, 22), func() {
 					v.RemovePendingAttachment(i)
 				}))
+				continue
+			case ctxKindAudio:
+				audioPath := att.Ref
+				durStr := ""
+				if d := ProbeMediaDuration(audioPath); d > 0 {
+					durStr = " (" + FormatMediaDuration(d) + ")"
+				}
+				playBtn := widget.NewButton("▶ 🎵 "+SanitizeLine(att.Label, 18)+durStr, nil)
+				playBtn.Importance = widget.LowImportance
+				playBtn.OnTapped = func() {
+					v.toggleInlineAudioPreview(audioPath, playBtn, "🎵 "+SanitizeLine(att.Label, 18)+durStr)
+				}
+				rmBtn := widget.NewButton("×", func() {
+					v.RemovePendingAttachment(i)
+				})
+				rmBtn.Importance = widget.LowImportance
+				chips = append(chips, container.NewHBox(playBtn, rmBtn))
+				continue
+			case ctxKindVideo:
+				rmBtn := widget.NewButton("🎬 "+SanitizeLine(att.Label, 22)+" ×", func() {
+					v.RemovePendingAttachment(i)
+				})
+				rmBtn.Importance = widget.LowImportance
+				chips = append(chips, rmBtn)
 				continue
 			}
 			icon := "📎 "
