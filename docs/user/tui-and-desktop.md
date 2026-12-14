@@ -139,3 +139,12 @@ umbral-desktop [--no-onboarding]
 
 - `internal/desktop.Bridge` exposes only an explicit allowlist of protocol methods; every mutating or trust-pinning action requires explicit user interaction.
 - All untrusted daemon and PTY metadata is sanitized (`SanitizeLine` / `SanitizeMultiline`, stripping ANSI control and Unicode bidi runes) and rendered as native Fyne widgets with zero HTML/JavaScript execution surface.
+
+### Rich Chat, Multimodal Audio/Video, Voice Notes & Downloadable Artifacts (`DD-043`)
+- **Formatted Markdown & Clean Copy:** Assistant and compacted-summary responses render as formatted Markdown (headings, bold/italic, lists, inline and fenced code blocks, quotes, clickable links) while every row's **Copy** button copies the exact unmodified raw Markdown source.
+- **Inline Image Thumbnails & Lightbox:** User messages carrying image attachments display clickable `96×72` thumbnails directly inside the chat history (both immediately on send and after reload). Clicking a thumbnail opens a modal preview lightbox with a native **Save as…** button.
+- **Audio, Video & Voice Notes (`🎙`):**
+  - Attach `audio` (`wav`, `mp3`, `ogg`, `flac`, `m4a`, `webm`; `<= 20 MiB`, max 2/turn) and `video` (`mp4`, `webm`, `mov`; `<= 32 MiB`, max 1/turn) via `+ Add Context`, Drag & Drop, or clipboard paste. Supported multimodal providers (Gemini for audio & video; OpenAI/OpenRouter for WAV/MP3) receive the binary media directly; unsupported models fail fast with clear model guidance.
+  - Click **🎙** in the composer toolbar to record a 16 kHz mono WAV voice note using OS-native tools (`pw-record`/`arecord`/`ffmpeg` on Linux, `ffmpeg` on macOS/Windows), with live elapsed timer, **Stop**, and **Cancel**.
+  - Audio clips play inline in the chat (`▶ Play / ⏹ Stop`, elapsed timer, **Save as…**). Video clips display a cached `ffmpeg` poster thumbnail with duration badge, **▶ Play** (`ffplay` / native OS media player), and **Save as…**.
+- **Downloadable Thread Artifacts (`publish_artifact`):** When the agent generates a deliverable (HTML/Reveal/PPTX/PDF presentation, Markdown/PDF report, SVG/PNG diagram, CSV/XLSX spreadsheet, or generated media) and calls `publish_artifact`, the daemon stores an immutable copy under `$XDG_DATA_HOME/umbral/artifacts/<thread_id>/`. `umbral-desktop` renders an inline artifact card in the chat and a collapsible **Artifacts (N)** tray with **Open** and **Download / Save as…** buttons.

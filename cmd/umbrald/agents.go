@@ -111,6 +111,7 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		Sandbox:       d.sandbox,
 		TargetExec:    d.targetExec,
 		SemanticIndex: d.semIndex,
+		Artifacts:     runtimeArtifactPublisher{rt: &rtRef},
 	}
 	if d.sessions != nil {
 		builtins.Panes = runtimeBoundPaneReader{rt: &rtRef, sessions: d.sessions, blocks: d.blocks}
@@ -213,6 +214,37 @@ func (s runtimeSubagentRunner) DelegateSubagent(ctx context.Context, req toolspo
 		return toolsports.SubagentResult{}, errors.New("agents runtime not initialized")
 	}
 	return rt.DelegateSubagent(ctx, req)
+}
+
+type runtimeArtifactPublisher struct {
+	rt *atomic.Pointer[agents.Runtime]
+}
+
+func (p runtimeArtifactPublisher) PublishArtifact(ctx context.Context, req toolsports.PublishArtifactRequest) (toolsports.PublishedArtifact, error) {
+	rt := p.rt.Load()
+	if rt == nil {
+		return toolsports.PublishedArtifact{}, errors.New("agents runtime not initialized")
+	}
+	art, err := rt.PublishArtifact(ctx, agentsports.PublishArtifactParams{
+		ThreadID: req.ThreadID,
+		Path:     req.Path,
+		Title:    req.Title,
+		Kind:     req.Kind,
+	})
+	if err != nil {
+		return toolsports.PublishedArtifact{}, err
+	}
+	return toolsports.PublishedArtifact{
+		ID:          art.ID,
+		ThreadID:    art.ThreadID,
+		Title:       art.Title,
+		Kind:        string(art.Kind),
+		MimeType:    art.MimeType,
+		Filename:    art.Filename,
+		StoragePath: art.StoragePath,
+		Bytes:       art.Bytes,
+		SHA256:      art.SHA256,
+	}, nil
 }
 
 type runtimeBoundPaneReader struct {

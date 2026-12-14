@@ -17,7 +17,7 @@ Pass `--json` to any supported subcommand for stable machine-readable output.
 | `workspace context` | Multi-root folders, files, images & 1-by-1 write approval | `umb workspace context add w1 --folder /repo`, `umb workspace context approve w1 <id>` |
 | `block` | Command block history & FTS5 search | `umb block last`, `umb block get <blk_id>`, `umb block search "<query>"` |
 | `ai` | One-shot read-only prompt (supports `--folder`, `--file`, `--image`) | `umb ai "summarize" --file README.md --image ui.png` |
-| `thread` / `wait` | Scriptable agent turns, 1:N pane bindings, delete & fork | `umb thread create --pane w1:p1`, `umb thread panes attach <id> w1:p2`, `umb thread delete <id>`, `umb thread fork <id> --step 2` |
+| `thread` / `wait` | Scriptable agent turns, 1:N pane bindings, artifacts, delete & fork | `umb thread create --pane w1:p1`, `umb thread panes attach <id> w1:p2`, `umb thread artifacts list <id>`, `umb thread artifacts export <id> <art_id> --out deck.html`, `umb thread delete <id>`, `umb thread fork <id> --step 2` |
 | `worktree` | Git worktree isolation & review | `umb worktree list`, `umb worktree diff <wt_id>`, `umb worktree merge <wt_id>` |
 | `auth` / `provider` / `model` | Keyring/OAuth auth, provider tests & model routing | `umb auth status`, `umb auth login gemini`, `umb model list`, `umb model route` |
 | `policy` / `rules` | Explain decisions & manage signed rule bundles | `umb policy explain`, `umb rules status` |

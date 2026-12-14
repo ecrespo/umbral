@@ -706,6 +706,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			tv.HandleThreadDeleted(params)
 		case "thread.panes_changed":
 			tv.HandleThreadPanesChanged(params)
+		case "thread.artifact_created":
+			tv.HandleArtifactCreated(params)
 		case "approval.requested":
 			_ = av.Refresh()
 			tv.HandleApprovalRequested(params)

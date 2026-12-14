@@ -2025,6 +2025,13 @@ Manages 1:N bindings between agent threads and user terminal panes (`thread_pane
 - `thread.create` (§5.19) accepts optional `pane_ids?: [string]`; `thread.list` (§5.21) accepts optional `{workspace_id?, tab_id?, pane_id?}`; `thread.update` (§5.22) accepts optional `pinned?: bool`; `Thread` (§4) carries `pinned`, `bound_pane_ids?`, and `agent_session_id?` (the thread's live agent PTY session ID for live read-only viewing or `thread.take_over`).
 - **Errors:** `NOT_FOUND`, `VALIDATION_ERROR` (unknown/closed/cross-workspace pane), `CONFLICT` (running thread or active worktree on delete), `PERMISSION_DENIED` (`userOnly` from agent terminal).
 
+### 5.66 `thread.artifacts.list` — REQ-AGT-020, REQ-CLI-014
+Lists persistent downloadable deliverables published on a thread via `publish_artifact` (`thread_artifacts`, migration `0023_thread_artifacts.sql`, DD-043). Callable by `cli`, `tui`, and `desktop` (§2).
+- `thread.artifacts.list` params: `{thread_id}`. **Result:** `{thread_id, artifacts: [ThreadArtifact]}` where each `ThreadArtifact` carries `{id, thread_id, message_id?, title, kind, mime_type, filename, storage_path, source_path?, bytes, sha256, created_at}` ordered oldest first.
+- `thread.get` (§5.23) also includes `artifacts?: [ThreadArtifact]` when the thread has published deliverables.
+- `thread.send` (§5.20) additionally accepts validated `kind: "audio"` (`<= 20 MiB`, max 2/turn) and `kind: "video"` (`<= 32 MiB`, max 1/turn, `<= 40 MiB` combined media) attachments by `ref` or `data_b64` (`REQ-CTX-010`, `REQ-LLM-012`), failing fast with `VALIDATION_ERROR` when the active provider/model lacks audio or video support.
+- **Errors:** `NOT_FOUND`, `VALIDATION_ERROR`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2073,6 +2080,7 @@ Manages 1:N bindings between agent threads and user terminal panes (`thread_pane
 | `thread.updated` | `Thread` — emitted when a thread's title (including dynamic auto-title on first `thread.send`), pin flag, mode, model, or profile changes (§5.22, §5.65) | REQ-ORC-007 |
 | `thread.deleted` | `{thread_id}` — emitted after `thread.delete` removes a thread (§5.65) | REQ-ORC-007 |
 | `thread.panes_changed` | `{thread_id, pane_ids}` — emitted whenever a thread's 1:N `thread_panes` binding set changes (attach, detach, pane move, or pane close, §5.65) | REQ-ORC-006 |
+| `thread.artifact_created` | `{thread_id, artifact: ThreadArtifact}` — emitted whenever an agent thread publishes a downloadable deliverable via `publish_artifact` (§5.66) | REQ-AGT-020 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same
@@ -2307,3 +2315,4 @@ printf '%s\n' \
 | 1.81 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-05`): new §5.63 `index.status`, `index.build` (`userOnly`), `index.search`, `index.clear` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `index.updated` (`REQ-IDX-005`) |
 | 1.82 | 2026-12-12 | Additive within `protocol_version = 1`. Delta `2026-12-settings-and-onboarding` (`DD-041`, `T-CFG-05`): new §5.64 `config.settings.get`, `config.settings.update` (`userOnly`), `config.onboarding.complete` (`userOnly`), §2 `cli` allowlist & `userOnly` rules, and §6 `config.updated` (`REQ-CFG-005`, `REQ-ONB-001`) |
 | 1.83 | 2026-12-13 | Additive within `protocol_version = 1`. Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (`DD-042`, `T-MTB-01` … `T-MTB-02`): §5.6 adds `pane.resize` (`REQ-WS-012`); §4 `Thread` gains `pinned`, `bound_pane_ids`, and `agent_session_id`; §5.19 `thread.create` accepts `pane_ids`; §5.21 `thread.list` accepts optional `workspace_id`/`tab_id`/`pane_id` filters; §5.22 `thread.update` accepts `pinned`; new §5.65 adds `thread.panes.list`, `thread.panes.attach` (`userOnly`), `thread.panes.detach` (`userOnly`), and `thread.delete` (`userOnly`), plus §6 notifications `thread.updated`, `thread.deleted`, and `thread.panes_changed` (`REQ-ORC-006`, `REQ-ORC-007`) |
+| 1.84 | 2026-12-13 | Additive within `protocol_version = 1`. Delta `2026-12-rich-chat-media-and-artifacts` (`DD-043`, `T-RCM-03`, `T-RCM-07`): §5.20 `thread.send` accepts magic-byte-validated `audio` (`<= 20 MiB`, max 2) and `video` (`<= 32 MiB`, max 1, `<= 40 MiB` combined) attachments (`REQ-CTX-010`, `REQ-LLM-012`); §5.23 `thread.get` carries `artifacts?: [ThreadArtifact]`; new §5.66 adds `thread.artifacts.list` (`cli`/`tui`/`desktop`); §6 adds `thread.artifact_created` (`REQ-AGT-020`, `REQ-DSK-024`, `REQ-CLI-014`) |

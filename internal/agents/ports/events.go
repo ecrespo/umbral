@@ -7,17 +7,18 @@ import (
 
 // Event kinds published by the agents module; the names are API §6's notification methods.
 const (
-	KindThreadDelta        bus.Kind = "thread.delta"
-	KindThreadToolCall     bus.Kind = "thread.tool_call"
-	KindThreadTurnFinished bus.Kind = "thread.turn_finished"
-	KindContextCompacted   bus.Kind = "context.compacted"
-	KindApprovalRequested  bus.Kind = "approval.requested"
-	KindAttentionChanged   bus.Kind = "thread.attention_changed"
-	KindThreadStalled      bus.Kind = "thread.stalled"
-	KindThreadPlanUpdated  bus.Kind = "thread.plan_updated"
-	KindThreadUpdated      bus.Kind = "thread.updated"
-	KindThreadDeleted      bus.Kind = "thread.deleted"
-	KindThreadPanesChanged bus.Kind = "thread.panes_changed"
+	KindThreadDelta           bus.Kind = "thread.delta"
+	KindThreadToolCall        bus.Kind = "thread.tool_call"
+	KindThreadTurnFinished    bus.Kind = "thread.turn_finished"
+	KindContextCompacted      bus.Kind = "context.compacted"
+	KindApprovalRequested     bus.Kind = "approval.requested"
+	KindAttentionChanged      bus.Kind = "thread.attention_changed"
+	KindThreadStalled         bus.Kind = "thread.stalled"
+	KindThreadPlanUpdated     bus.Kind = "thread.plan_updated"
+	KindThreadUpdated         bus.Kind = "thread.updated"
+	KindThreadDeleted         bus.Kind = "thread.deleted"
+	KindThreadPanesChanged    bus.Kind = "thread.panes_changed"
+	KindThreadArtifactCreated bus.Kind = "thread.artifact_created"
 )
 
 // ThreadAttentionChanged is a thread's attention state after a change (REQ-AGT-016),
@@ -128,3 +129,12 @@ type ThreadPanesChanged struct {
 
 // EventKind implements bus.Event.
 func (ThreadPanesChanged) EventKind() bus.Kind { return KindThreadPanesChanged }
+
+// ThreadArtifactCreated announces a newly published downloadable deliverable on a thread (DD-043, REQ-AGT-020).
+type ThreadArtifactCreated struct {
+	ThreadID string
+	Artifact domain.Artifact
+}
+
+// EventKind implements bus.Event.
+func (ThreadArtifactCreated) EventKind() bus.Kind { return KindThreadArtifactCreated }

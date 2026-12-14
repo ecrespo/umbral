@@ -241,15 +241,16 @@ func threadMethods() map[string]method {
 		"thread.delete": {handle: handleThreadDelete, userOnly: true, kinds: treeClients, params: threadIDParams{}, result: threadDeleteResult{}},
 		// The take-over chord's two halves (REQ-FTU-002): refused to an agent's terminal, which
 		// must not hand itself its terminal back.
-		"thread.take_over":    {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
-		"thread.hand_back":    {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
-		"thread.plan.get":     {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
-		"thread.fork":         {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
-		"thread.compact":      {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
-		"thread.context":      {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
-		"thread.panes.list":   {handle: handleThreadPanesList, kinds: treeClients, params: threadIDParams{}, result: threadPanesResult{}},
-		"thread.panes.attach": {handle: handleThreadPanesAttach, userOnly: true, kinds: treeClients, params: threadPanesAttachParams{}, result: threadPanesResult{}},
-		"thread.panes.detach": {handle: handleThreadPanesDetach, userOnly: true, kinds: treeClients, params: threadPanesDetachParams{}, result: threadPanesResult{}},
+		"thread.take_over":      {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
+		"thread.hand_back":      {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
+		"thread.plan.get":       {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
+		"thread.fork":           {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
+		"thread.compact":        {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
+		"thread.context":        {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
+		"thread.panes.list":     {handle: handleThreadPanesList, kinds: treeClients, params: threadIDParams{}, result: threadPanesResult{}},
+		"thread.panes.attach":   {handle: handleThreadPanesAttach, userOnly: true, kinds: treeClients, params: threadPanesAttachParams{}, result: threadPanesResult{}},
+		"thread.panes.detach":   {handle: handleThreadPanesDetach, userOnly: true, kinds: treeClients, params: threadPanesDetachParams{}, result: threadPanesResult{}},
+		"thread.artifacts.list": {handle: handleThreadArtifactsList, kinds: treeClients, params: threadIDParams{}, result: threadArtifactsResult{}},
 	}
 }
 
@@ -1035,12 +1036,64 @@ type getThreadParams struct {
 	Cursor          string `json:"cursor" api:"optional"`
 }
 
+// ThreadArtifact is API §4 / §5.66's downloadable deliverable produced by a thread (DD-043).
+type ThreadArtifact struct {
+	ID          string `json:"id"`
+	ThreadID    string `json:"thread_id"`
+	MessageID   string `json:"message_id,omitempty"`
+	Title       string `json:"title"`
+	Kind        string `json:"kind"`
+	MimeType    string `json:"mime_type"`
+	Filename    string `json:"filename"`
+	StoragePath string `json:"storage_path"`
+	SourcePath  string `json:"source_path,omitempty"`
+	Bytes       int64  `json:"bytes"`
+	SHA256      string `json:"sha256"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+type threadArtifactsResult struct {
+	ThreadID  string           `json:"thread_id"`
+	Artifacts []ThreadArtifact `json:"artifacts"`
+}
+
+type threadArtifactCreatedPayload struct {
+	ThreadID string         `json:"thread_id"`
+	Artifact ThreadArtifact `json:"artifact"`
+}
+
+func toWireArtifact(a agentsdomain.Artifact) ThreadArtifact {
+	return ThreadArtifact{
+		ID:          a.ID,
+		ThreadID:    a.ThreadID,
+		MessageID:   a.MessageID,
+		Title:       a.Title,
+		Kind:        string(a.Kind),
+		MimeType:    a.MimeType,
+		Filename:    a.Filename,
+		StoragePath: a.StoragePath,
+		SourcePath:  a.SourcePath,
+		Bytes:       a.Bytes,
+		SHA256:      a.SHA256,
+		CreatedAt:   a.CreatedAt,
+	}
+}
+
+func toWireArtifacts(in []agentsdomain.Artifact) []ThreadArtifact {
+	out := make([]ThreadArtifact, 0, len(in))
+	for _, a := range in {
+		out = append(out, toWireArtifact(a))
+	}
+	return out
+}
+
 // threadResult is thread.get's answer: the Thread and, when asked for, a page of its
-// messages, oldest first (API §5.23).
+// messages, oldest first (API §5.23), plus any published deliverables (API §5.66).
 type threadResult struct {
 	Thread
-	Messages   *[]Message `json:"messages,omitempty"`
-	NextCursor *string    `json:"next_cursor,omitempty"`
+	Messages   *[]Message       `json:"messages,omitempty"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+	Artifacts  []ThreadArtifact `json:"artifacts,omitempty"`
 }
 
 const (
@@ -1068,6 +1121,11 @@ func handleThreadGet(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	out := threadResult{Thread: c.server.wireThread(t)}
+	if ops, ok := svc.(agentsports.ArtifactOps); ok {
+		if arts, aerr := ops.ListArtifacts(ctx, p.ThreadID); aerr == nil && len(arts) > 0 {
+			out.Artifacts = toWireArtifacts(arts)
+		}
+	}
 	if !p.IncludeMessages {
 		return out, nil
 	}
@@ -1270,6 +1328,29 @@ func handleThreadPanesList(ctx context.Context, c *conn, raw json.RawMessage) (a
 	return threadPanesResult{ThreadID: p.ThreadID, Panes: toWireBoundPanes(panes)}, nil
 }
 
+func handleThreadArtifactsList(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := threads(c)
+	if err != nil {
+		return nil, err
+	}
+	ops, ok := svc.(agentsports.ArtifactOps)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread artifacts are not wired in", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.artifacts.list"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	arts, err := ops.ListArtifacts(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	return threadArtifactsResult{ThreadID: p.ThreadID, Artifacts: toWireArtifacts(arts)}, nil
+}
+
 func handleThreadPanesAttach(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
 	ops, err := threadPaneOps(c)
 	if err != nil {
@@ -1403,6 +1484,8 @@ func agentsDomainError(err error) (int, string, bool) {
 		return codeNotFound, domainNotFound, true
 	case errors.Is(err, agentsdomain.ErrValidation), errors.Is(err, agentsports.ErrAgentRefused):
 		return codeValidationError, domainValidationError, true
+	case errors.Is(err, agentsdomain.ErrPermissionDenied):
+		return codePermissionDenied, domainPermissionDenied, true
 	case errors.Is(err, agentsdomain.ErrConflict):
 		return codeConflict, domainConflict, true
 	case errors.Is(err, agentsdomain.ErrBudgetExceeded):

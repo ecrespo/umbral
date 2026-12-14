@@ -1,7 +1,7 @@
 # Tasks — `2026-12-rich-chat-media-and-artifacts`
 
 > **Delta:** `changes/2026-12-rich-chat-media-and-artifacts/delta-spec.md` (`DD-043`)
-> **Status:** Approved 2026-12-13 — implementing Phases 1–3
+> **Status:** Closed 2026-12-13 — folded into ratified `specs/` and archived
 
 ---
 
@@ -57,28 +57,28 @@
 
 ## Phase 3 — Persistent Downloadable Thread Artifacts, CLI Parity, Docs & Spec Fold
 
-### [ ] T-RCM-07 · Migration `0023_thread_artifacts.sql`, `publish_artifact` built-in tool, API v1.84 §5.66 & prompt guidance
+### [x] 2026-12-13 T-RCM-07 · Migration `0023_thread_artifacts.sql`, `publish_artifact` built-in tool, API v1.84 §5.66 & prompt guidance
 - **What:** Add `0023_thread_artifacts.sql` (`thread_artifacts`) & schema v1.37; implement `domain.Artifact`, `threadstore` CRUD, `Service.PublishArtifact`/`ListArtifacts`, `$XDG_DATA_HOME/umbral/artifacts/<thread_id>/` immutable `0600` storage + cascade delete cleanup; implement confined `publish_artifact` tool (`internal/tools/adapters/builtin/artifact.go`); wire `thread.artifacts.list`, `thread.get` `artifacts`, and `thread.artifact_created` in `internal/api/` + `cmd/umbrald/`; update `internal/context/domain/templates/system.tmpl` with deliverable/presentation publishing guidance.
 - **REQ:** REQ-AGT-020
 - **Files:** `internal/store/migrations/0023_thread_artifacts.sql`, `specs/data-model/umbral-schema.md`, `internal/agents/{domain/artifact.go,ports/store.go,adapters/threadstore/,service.go}`, `internal/tools/{ports/,adapters/builtin/artifact.go,adapters/builtin/artifact_test.go,adapters/builtin/builtin.go}`, `internal/context/domain/templates/system.tmpl`, `internal/api/{threads.go,notify.go,schema.go}`, `cmd/umbrald/`
 - **Depends on:** T-RCM-03
 - **Done:** `TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020` passes under `-race`; `task schema` green.
 
-### [ ] T-RCM-08 · Desktop Artifact cards & collapsible `Artifacts (N)` tray + CLI `umb thread artifacts` parity
+### [x] 2026-12-13 T-RCM-08 · Desktop Artifact cards & collapsible `Artifacts (N)` tray + CLI `umb thread artifacts` parity
 - **What:** Add `ThreadArtifactsList` to `internal/desktop/` & `fyneapp.BridgeClient`; render inline artifact cards and collapsible `Artifacts (N)` tray in `ThreadsView` with **Open** (confined to `$XDG_DATA_HOME/umbral/artifacts/`), **Download / Save as…** (`dialog.NewFileSave`), inline media preview/playback when artifact is image/audio/video, and live `thread.artifact_created` refresh; add `umb thread artifacts list|export` and `--audio`/`--video` on `umb ai`/`umb thread send`.
 - **REQ:** REQ-DSK-024, REQ-CLI-014
 - **Files:** `internal/desktop/artifacts.go`, `cmd/umbral-desktop/fyneapp/{bridge_iface.go,artifacts.go,artifacts_test.go,threads.go,i18n.go}`, `cmd/umb/{thread.go,ai.go,artifacts_test.go}`
 - **Depends on:** T-RCM-06, T-RCM-07
 - **Done:** `TestDesktopArtifactCardsOpenAndSaveAs_REQ_DSK_024` and `TestUmbThreadArtifactsAndMediaCLI_REQ_CLI_014` pass under `-race`.
 
-### [ ] T-RCM-09 · Real-daemon E2E test for multimodal audio/video & downloadable thread artifacts
+### [x] 2026-12-13 T-RCM-09 · Real-daemon E2E test for multimodal audio/video & downloadable thread artifacts
 - **What:** End-to-end test against real `umbrald` verifying audio/video attachment validation + multimodal forwarding, unsupported-model disclosure, `publish_artifact` confinement (`../` & `~/.ssh` refused), immutable copy survival after source removal, `thread.artifacts.list`/`thread.get`/`thread.artifact_created`, and cascade cleanup of SQLite rows + artifact files on `thread.delete`.
 - **REQ:** REQ-CTX-010, REQ-LLM-012, REQ-AGT-020
 - **Files:** `cmd/umbrald/rich_media_artifacts_e2e_test.go`
 - **Depends on:** T-RCM-07, T-RCM-08
 - **Done:** `TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020` passes under `-race`.
 
-### [ ] T-RCM-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-043`), delta archive & CI verification
+### [x] 2026-12-13 T-RCM-10 · User docs, `umbral-core-guide` skill, spec fold (`DD-043`), delta archive & CI verification
 - **What:** Update `docs/user/tui-and-desktop.md`, `docs/reference/cli.md`, and `assets/skills/umbral-core-guide/`; fold `DD-043`, PRD §6.27 (`REQ-DSK-022`…`024`, `REQ-CTX-010`, `REQ-LLM-012`, `REQ-AGT-020`, `REQ-CLI-014`), Schema v1.37, API v1.84, and `T-RCM-01`…`10` into ratified `specs/`; archive delta to `changes/_archive/2026-12-rich-chat-media-and-artifacts/`; rebuild local binaries and verify all CI gates 25/25 green.
 - **REQ:** Art. 1, Art. 2, Art. 9
 - **Files:** `docs/**`, `assets/skills/umbral-core-guide/*`, `specs/**`

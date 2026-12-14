@@ -131,6 +131,30 @@ type ThreadPaneOps interface {
 	DeleteThread(ctx context.Context, threadID string) (bool, error)
 }
 
+// PublishArtifactParams carries inputs for publishing a downloadable deliverable on a thread
+// (DD-043, REQ-AGT-020).
+type PublishArtifactParams struct {
+	ThreadID  string
+	MessageID string
+	Path      string
+	Title     string
+	Kind      string
+}
+
+// ArtifactStore is optionally implemented by Store to persist and query `thread_artifacts`
+// (migration 0023, DD-043, REQ-AGT-020).
+type ArtifactStore interface {
+	InsertArtifact(ctx context.Context, a domain.Artifact) error
+	ListArtifacts(ctx context.Context, threadID string) ([]domain.Artifact, error)
+}
+
+// ArtifactOps is optionally implemented by Threads (`*agents.Runtime`) to serve API v1.84
+// §5.66 (`thread.artifacts.list`, `thread.get` `artifacts`) and the `publish_artifact` tool.
+type ArtifactOps interface {
+	PublishArtifact(ctx context.Context, p PublishArtifactParams) (domain.Artifact, error)
+	ListArtifacts(ctx context.Context, threadID string) ([]domain.Artifact, error)
+}
+
 // ErrWorktreeRefused wraps a refusal of Worktrees.Create the user can act on — the directory
 // is not in a repository, the repository is bare, git is too old (REQ-WT-008) — as opposed to a
 // failure of git or of the store.
