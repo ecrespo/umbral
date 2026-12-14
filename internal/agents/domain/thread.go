@@ -430,8 +430,9 @@ func (p UpdateParams) Validate() error {
 
 // Errors the module returns; internal/api maps them to the wire.
 var (
-	ErrNotFound   = errors.New("not found")
-	ErrValidation = errors.New("invalid parameters")
+	ErrNotFound         = errors.New("not found")
+	ErrValidation       = errors.New("invalid parameters")
+	ErrPermissionDenied = errors.New("permission denied")
 	// ErrTurnRunning is a worktree change asked of a thread whose turn is running: its turn
 	// keeps the directory and write root it started with (delta `2026-10-worktree-engine`,
 	// decision 19). It is a conflict.

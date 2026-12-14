@@ -257,3 +257,30 @@ type BoundPaneSnapshot struct {
 type PaneReader interface {
 	ReadBoundPane(ctx context.Context, threadID, paneID string, maxBlocks int) (BoundPaneSnapshot, error)
 }
+
+// PublishArtifactRequest carries inputs from the `publish_artifact` built-in tool (DD-043, REQ-AGT-020).
+type PublishArtifactRequest struct {
+	ThreadID string
+	Path     string
+	Title    string
+	Kind     string
+}
+
+// PublishedArtifact summarizes one immutable deliverable recorded in `thread_artifacts` (DD-043).
+type PublishedArtifact struct {
+	ID          string
+	ThreadID    string
+	Title       string
+	Kind        string
+	MimeType    string
+	Filename    string
+	StoragePath string
+	Bytes       int64
+	SHA256      string
+}
+
+// ArtifactPublisher persists a workspace deliverable into `$XDG_DATA_HOME/umbral/artifacts/<thread_id>/`
+// and emits `thread.artifact_created` (DD-043, REQ-AGT-020).
+type ArtifactPublisher interface {
+	PublishArtifact(ctx context.Context, req PublishArtifactRequest) (PublishedArtifact, error)
+}

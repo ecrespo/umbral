@@ -2025,6 +2025,13 @@ Manages 1:N bindings between agent threads and user terminal panes (`thread_pane
 - `thread.create` (§5.19) accepts optional `pane_ids?: [string]`; `thread.list` (§5.21) accepts optional `{workspace_id?, tab_id?, pane_id?}`; `thread.update` (§5.22) accepts optional `pinned?: bool`; `Thread` (§4) carries `pinned`, `bound_pane_ids?`, and `agent_session_id?` (the thread's live agent PTY session ID for live read-only viewing or `thread.take_over`).
 - **Errors:** `NOT_FOUND`, `VALIDATION_ERROR` (unknown/closed/cross-workspace pane), `CONFLICT` (running thread or active worktree on delete), `PERMISSION_DENIED` (`userOnly` from agent terminal).
 
+### 5.66 `thread.artifacts.list` — REQ-AGT-020, REQ-CLI-014
+Lists persistent downloadable deliverables published on a thread via `publish_artifact` (`thread_artifacts`, migration `0023_thread_artifacts.sql`, DD-043). Callable by `cli`, `tui`, and `desktop` (§2).
+- `thread.artifacts.list` params: `{thread_id}`. **Result:** `{thread_id, artifacts: [ThreadArtifact]}` where each `ThreadArtifact` carries `{id, thread_id, message_id?, title, kind, mime_type, filename, storage_path, source_path?, bytes, sha256, created_at}` ordered oldest first.
+- `thread.get` (§5.23) also includes `artifacts?: [ThreadArtifact]` when the thread has published deliverables.
+- `thread.send` (§5.20) additionally accepts validated `kind: "audio"` (`<= 20 MiB`, max 2/turn) and `kind: "video"` (`<= 32 MiB`, max 1/turn, `<= 40 MiB` combined media) attachments by `ref` or `data_b64` (`REQ-CTX-010`, `REQ-LLM-012`), failing fast with `VALIDATION_ERROR` when the active provider/model lacks audio or video support.
+- **Errors:** `NOT_FOUND`, `VALIDATION_ERROR`.
+
 ## 6. Notifications (daemon → client)
 
 | Method | Payload | REQ |
@@ -2073,6 +2080,7 @@ Manages 1:N bindings between agent threads and user terminal panes (`thread_pane
 | `thread.updated` | `Thread` — emitted when a thread's title (including dynamic auto-title on first `thread.send`), pin flag, mode, model, or profile changes (§5.22, §5.65) | REQ-ORC-007 |
 | `thread.deleted` | `{thread_id}` — emitted after `thread.delete` removes a thread (§5.65) | REQ-ORC-007 |
 | `thread.panes_changed` | `{thread_id, pane_ids}` — emitted whenever a thread's 1:N `thread_panes` binding set changes (attach, detach, pane move, or pane close, §5.65) | REQ-ORC-006 |
+| `thread.artifact_created` | `{thread_id, artifact: ThreadArtifact}` — emitted whenever an agent thread publishes a downloadable deliverable via `publish_artifact` (§5.66) | REQ-AGT-020 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same

@@ -57,7 +57,7 @@
 
 ## Phase 3 — Persistent Downloadable Thread Artifacts, CLI Parity, Docs & Spec Fold
 
-### [ ] T-RCM-07 · Migration `0023_thread_artifacts.sql`, `publish_artifact` built-in tool, API v1.84 §5.66 & prompt guidance
+### [x] 2026-12-13 T-RCM-07 · Migration `0023_thread_artifacts.sql`, `publish_artifact` built-in tool, API v1.84 §5.66 & prompt guidance
 - **What:** Add `0023_thread_artifacts.sql` (`thread_artifacts`) & schema v1.37; implement `domain.Artifact`, `threadstore` CRUD, `Service.PublishArtifact`/`ListArtifacts`, `$XDG_DATA_HOME/umbral/artifacts/<thread_id>/` immutable `0600` storage + cascade delete cleanup; implement confined `publish_artifact` tool (`internal/tools/adapters/builtin/artifact.go`); wire `thread.artifacts.list`, `thread.get` `artifacts`, and `thread.artifact_created` in `internal/api/` + `cmd/umbrald/`; update `internal/context/domain/templates/system.tmpl` with deliverable/presentation publishing guidance.
 - **REQ:** REQ-AGT-020
 - **Files:** `internal/store/migrations/0023_thread_artifacts.sql`, `specs/data-model/umbral-schema.md`, `internal/agents/{domain/artifact.go,ports/store.go,adapters/threadstore/,service.go}`, `internal/tools/{ports/,adapters/builtin/artifact.go,adapters/builtin/artifact_test.go,adapters/builtin/builtin.go}`, `internal/context/domain/templates/system.tmpl`, `internal/api/{threads.go,notify.go,schema.go}`, `cmd/umbrald/`

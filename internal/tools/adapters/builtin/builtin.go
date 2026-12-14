@@ -44,6 +44,9 @@ type Config struct {
 	// Panes reads live screen text and recent blocks of user terminal panes explicitly bound
 	// to the thread (`read_pane`, DD-042, REQ-AGT-019).
 	Panes ports.PaneReader
+	// Artifacts publishes downloadable deliverables from workspace files into thread_artifacts
+	// (`publish_artifact`, DD-043, REQ-AGT-020).
+	Artifacts ports.ArtifactPublisher
 }
 
 // All returns every built-in tool.
@@ -81,6 +84,9 @@ func All(cfg Config) []ports.Tool {
 	}
 	if cfg.Panes != nil {
 		tools = append(tools, readPaneTool{panes: cfg.Panes, redact: cfg.Fetch.Redact})
+	}
+	if cfg.Artifacts != nil {
+		tools = append(tools, publishArtifactTool{pub: cfg.Artifacts})
 	}
 	return tools
 }

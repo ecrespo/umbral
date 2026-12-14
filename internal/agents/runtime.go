@@ -89,6 +89,9 @@ type Config struct {
 	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
 	// window in tokens (REQ-CTX-004). Zero uses the budget-aware automatic threshold.
 	CompactThresholdTokens int64
+	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
+	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
+	ArtifactsDir string
 	// Harness is the optional composable Loop 1/2 middleware pipeline (REQ-HRN-001…005).
 	Harness        harnessports.Runner
 	HarnessProfile harnessdomain.Profile

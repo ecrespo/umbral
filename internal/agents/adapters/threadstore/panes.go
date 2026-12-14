@@ -416,6 +416,9 @@ func (s *Store) DeleteThreadCascade(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM thread_panes WHERE thread_id = ?`, id); err != nil {
 		return fmt.Errorf("threadstore: delete thread_panes: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM thread_artifacts WHERE thread_id = ?`, id); err != nil {
+		return fmt.Errorf("threadstore: delete thread_artifacts: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner_thread_id = NULL WHERE owner_thread_id = ?`, id); err != nil {
 		return fmt.Errorf("threadstore: detach sessions: %w", err)
 	}
