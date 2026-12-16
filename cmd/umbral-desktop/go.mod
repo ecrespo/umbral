@@ -3,7 +3,7 @@ module github.com/ecrespo/umbral/cmd/umbral-desktop
 go 1.27.4
 
 require (
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/ecrespo/umbral v0.0.0
 )
 
