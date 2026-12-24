@@ -15,12 +15,21 @@
 
 # Restore the user's ZDOTDIR before sourcing anything, so their configuration sees the
 # value it expects rather than Umbral's temporary directory.
+__umbral_bootstrap_zdotdir="${ZDOTDIR-}"
 if [[ -n "${UMBRAL_ZDOTDIR-}" ]]; then
 	ZDOTDIR="${UMBRAL_ZDOTDIR}"
 else
 	unset ZDOTDIR
 fi
 unset UMBRAL_ZDOTDIR
+
+# macOS /etc/zshrc runs before this file and initializes HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
+# while ZDOTDIR still points at Umbral's temporary bootstrap directory. Restore HISTFILE to the
+# user's real ZDOTDIR/HOME before sourcing their .zshrc so command history loads and persists.
+if [[ -n "${__umbral_bootstrap_zdotdir}" && "${HISTFILE-}" == "${__umbral_bootstrap_zdotdir}/"* ]]; then
+	HISTFILE="${ZDOTDIR:-$HOME}/${HISTFILE#"${__umbral_bootstrap_zdotdir}/"}"
+fi
+unset __umbral_bootstrap_zdotdir
 
 # zsh already read .zshenv from the original ZDOTDIR before this file, so only .zshrc has
 # to be loaded here.

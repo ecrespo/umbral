@@ -25,7 +25,6 @@ const (
 	onbDefaultOllamaURL   = "http://127.0.0.1:11434"
 	onbDefaultEmbedModel  = "ollama/nomic-embed-text"
 	onbPolicyLocalFirst   = "local-first"
-	onbPolicyLocalOnly    = "local-only"
 	onbDefaultBudget      = int64(200000)
 	onbDefaultMaxTurns    = 4
 	onbDefaultDesktopDark = "Umbral Dark"
@@ -144,8 +143,8 @@ func (v *onboardingOverlayView) seedFromConfig(cfg ports.FullConfigView) {
 	if embeds := cfg.Models.Classes["embed"]; len(embeds) > 0 {
 		v.embedModel = embeds[0]
 	}
-	if defaults := cfg.Models.Classes["default"]; len(defaults) > 0 {
-		v.defaultModel = defaults[0]
+	if code := cfg.Models.Classes["code"]; len(code) > 0 {
+		v.defaultModel = code[0]
 	}
 	if len(cfg.Models.Providers) > 0 {
 		p := cfg.Models.Providers[0]
@@ -157,7 +156,20 @@ func (v *onboardingOverlayView) seedFromConfig(cfg ports.FullConfigView) {
 		v.providerType = onbProviderOllama
 		v.baseURL = onbDefaultOllamaURL
 		if v.defaultModel == "" {
-			v.defaultModel = onbProviderOllama + "/" + cfg.Onboarding.OllamaModels[0]
+			chatModel := cfg.Onboarding.OllamaModels[0]
+			for _, m := range cfg.Onboarding.OllamaModels {
+				if !strings.Contains(strings.ToLower(m), "embed") {
+					chatModel = m
+					break
+				}
+			}
+			v.defaultModel = onbProviderOllama + "/" + chatModel
+		}
+		for _, m := range cfg.Onboarding.OllamaModels {
+			if strings.Contains(strings.ToLower(m), "embed") {
+				v.embedModel = onbProviderOllama + "/" + m
+				break
+			}
 		}
 	}
 }
@@ -329,7 +341,13 @@ func (v *onboardingOverlayView) buildRequest() (ports.OnboardingCompleteRequest,
 	}
 	classes := map[string][]string{}
 	if v.defaultModel != "" {
-		classes["default"] = []string{v.defaultModel}
+		classes["code"] = []string{v.defaultModel}
+		if len(v.cfg.Models.Classes["fast"]) == 0 {
+			classes["fast"] = []string{v.defaultModel}
+		}
+		if len(v.cfg.Models.Classes["plan"]) == 0 {
+			classes["plan"] = []string{v.defaultModel}
+		}
 	}
 	if v.embedModel != "" {
 		classes["embed"] = []string{v.embedModel}
@@ -495,9 +513,7 @@ func (v *onboardingOverlayView) cycleOrToggleField(delta int) {
 			v.theme = cycleSlice(onbThemes, v.theme, delta)
 		case 2:
 			v.offline = !v.offline
-			if v.offline {
-				v.routerPolicy = onbPolicyLocalOnly
-			} else if v.routerPolicy == onbPolicyLocalOnly {
+			if v.routerPolicy == "" {
 				v.routerPolicy = onbPolicyLocalFirst
 			}
 		}
@@ -508,8 +524,12 @@ func (v *onboardingOverlayView) cycleOrToggleField(delta int) {
 			if v.providerID == "" || v.providerID == prev {
 				v.providerID = v.providerType
 			}
-			if v.providerType == onbProviderOllama && v.baseURL == "" {
-				v.baseURL = onbDefaultOllamaURL
+			if v.providerType == onbProviderOllama {
+				if v.baseURL == "" {
+					v.baseURL = onbDefaultOllamaURL
+				}
+			} else if v.baseURL == onbDefaultOllamaURL {
+				v.baseURL = ""
 			}
 		}
 	case onbStepIndex:

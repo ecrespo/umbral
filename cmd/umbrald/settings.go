@@ -131,6 +131,9 @@ func (s *daemonSettingsService) Update(ctx context.Context, req api.SettingsUpda
 func (s *daemonSettingsService) CompleteOnboarding(ctx context.Context, req api.OnboardingCompleteParams) (api.OnboardingCompleteResult, error) {
 	// 1. Store any supplied API key strictly in the OS keyring — NEVER write plaintext secrets (Art. 4).
 	if req.Provider != nil && strings.TrimSpace(req.APIKey) != "" {
+		if req.Provider.OAuth != nil {
+			return api.OnboardingCompleteResult{}, api.ValidationError("cannot specify both api_key and provider.oauth")
+		}
 		if s.auth == nil {
 			return api.OnboardingCompleteResult{}, api.ValidationError("keyring auth service is unavailable")
 		}

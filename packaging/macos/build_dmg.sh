@@ -79,10 +79,18 @@ install -m 0644 "$icns_src" "$app/Contents/Resources/icons.icns"
 install -m 0644 "$launchd_plist" "$app/Contents/Resources/launchd/io.github.ecrespo.umbral.umbrald.plist"
 install -m 0644 "LICENSE" "$app/Contents/Resources/LICENSE"
 
-# REQ-PKG-007: include Assets.car and CFBundleIconName only when the compiled asset catalog exists.
+# REQ-PKG-007: include Assets.car and CFBundleIconName when the compiled asset catalog exists
+# in the kit, verifying Assets.car against CHECKSUMS.sha256 byte for byte before bundling.
 assets_car_src="assets/branding/umbral-icons/macos/Assets.car"
 has_assets_car=0
 if [[ -f "$assets_car_src" ]]; then
+  expected_car_sha="$(awk '$2 == "./macos/Assets.car" || $2 == "macos/Assets.car" {print $1; exit}' "$sums_file")"
+  [[ -n "$expected_car_sha" ]] || { echo "macos-dmg: macos/Assets.car not listed in $sums_file" >&2; exit 1; }
+  actual_car_sha="$(sha256_of "$assets_car_src")"
+  if [[ "$actual_car_sha" != "$expected_car_sha" ]]; then
+    echo "macos-dmg: $assets_car_src hash $actual_car_sha != $expected_car_sha (REQ-PKG-006/007)" >&2
+    exit 1
+  fi
   install -m 0644 "$assets_car_src" "$app/Contents/Resources/Assets.car"
   has_assets_car=1
 fi

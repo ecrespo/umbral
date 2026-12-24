@@ -74,6 +74,7 @@ type fakeBridge struct {
 	lastIndexQuery    string
 	fullConfig        desktop.FullConfigView
 	settingsUpdates   int
+	lastModelsPatch   *desktop.ModelsPatchParams
 	onboardingCommits []desktop.OnboardingCompleteParams
 	paneResizes       []string
 	boundPanes        map[string][]desktop.BoundPaneView
@@ -595,6 +596,8 @@ func (f *fakeBridge) SettingsUpdate(sp *desktop.SettingsPatchParams, mp *desktop
 		}
 	}
 	if mp != nil {
+		cp := *mp
+		f.lastModelsPatch = &cp
 		if mp.Policy != nil {
 			f.fullConfig.Models.Policy = *mp.Policy
 		}

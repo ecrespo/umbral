@@ -266,7 +266,7 @@ func formatTabTitle(tab TabInfo, panes []PaneInfo, idx int) string {
 	var attention string
 	var progress string
 	for _, p := range panes {
-		if p.AttentionState == "blocked" {
+		if p.AttentionState == activityBlocked {
 			attention = "⚠"
 			break
 		}

@@ -723,6 +723,7 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 
 	v.rebuildTree()
 	v.rebuildPanes(false)
+	v.focusActiveTerminal()
 	if tabsCB != nil {
 		tabsCB()
 	}
@@ -733,6 +734,26 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 	}
 	if wsCB != nil && curWS != "" && curWS != prevWS {
 		wsCB(curWS)
+	}
+}
+
+func (v *WorkspaceView) focusActiveTerminal() {
+	v.mu.RLock()
+	win := v.window
+	var term *Terminal
+	if v.agentViewActive && v.agentViewTerm != nil {
+		term = v.agentViewTerm
+	} else {
+		for _, p := range v.snap.Panes {
+			if p.ID == v.focusedPaneID {
+				term = v.terminals[p.SessionID]
+				break
+			}
+		}
+	}
+	v.mu.RUnlock()
+	if win != nil && term != nil && win.Canvas() != nil && win.Canvas().Focused() != term {
+		win.Canvas().Focus(term)
 	}
 }
 
@@ -762,6 +783,7 @@ func (v *WorkspaceView) FocusPane(paneID string) {
 		}
 		rect.Refresh()
 	}
+	v.focusActiveTerminal()
 
 	if v.bridge != nil {
 		_ = callJSON(v.bridge, "pane.focus", map[string]string{paramPaneID: paneID}, nil)

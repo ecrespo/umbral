@@ -85,3 +85,31 @@ func TestAFrameIsTheVisibleScreenAsText_REQ_DSK_001(t *testing.T) {
 		t.Errorf("after a resize: %d cols %d rows", f.Cols, len(f.Rows))
 	}
 }
+
+// TestFrameTracksDECCKMApplicationCursorMode_REQ_DSK_004 verifies that Frame reports
+// libghostty's DECCKM (DEC mode 1) state so desktop terminal widgets emit ESC O A/B/C/D
+// when zsh/vim/less enable smkx and ESC [ A/B/C/D when normal cursor mode is restored.
+func TestFrameTracksDECCKMApplicationCursorMode_REQ_DSK_004(t *testing.T) {
+	t.Parallel()
+	s, err := New(sessdomain.Size{Cols: 40, Rows: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if f, err := s.Frame(); err != nil || f.AppCursorKeys {
+		t.Fatalf("initial AppCursorKeys = %v (err %v), want false", f.AppCursorKeys, err)
+	}
+	if _, err := s.Write([]byte("\x1b[?1h")); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := s.Frame(); err != nil || !f.AppCursorKeys {
+		t.Fatalf("after DECCKM set: AppCursorKeys = %v (err %v), want true", f.AppCursorKeys, err)
+	}
+	if _, err := s.Write([]byte("\x1b[?1l")); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := s.Frame(); err != nil || f.AppCursorKeys {
+		t.Fatalf("after DECCKM reset: AppCursorKeys = %v (err %v), want false", f.AppCursorKeys, err)
+	}
+}

@@ -272,3 +272,99 @@ func TestTerminalWidgetEncodesKeysAndResize_REQ_DSK_004(t *testing.T) {
 		t.Fatalf("second grid %+v should be larger than first %+v", resizes[1], resizes[0])
 	}
 }
+
+func TestTerminalAcceptsTabClearAndHistoryArrows_REQ_DSK_004(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	var inputs []string
+	var forwardedShortcuts []string
+	term := fyneapp.NewTerminal(fyneapp.TerminalConfig{
+		SessionID: "ses_term_keys",
+		OnInput: func(_, data string) {
+			inputs = append(inputs, data)
+		},
+		OnShortcut: func(s fyne.Shortcut) {
+			forwardedShortcuts = append(forwardedShortcuts, s.ShortcutName())
+		},
+	})
+	w := a.NewWindow("test")
+	w.SetContent(term)
+	w.Canvas().Focus(term)
+
+	// 1. Tab must be captured by Terminal (fyne.Tabbable) instead of moving focus away.
+	tabbable, ok := any(term).(fyne.Tabbable)
+	if !ok || !tabbable.AcceptsTab() {
+		t.Fatalf("Terminal must implement fyne.Tabbable and return AcceptsTab() == true")
+	}
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyTab})
+	// Shift+Tab sends reverse-tab (kcbt).
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeyShiftLeft})
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyTab})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeyShiftLeft})
+
+	// 2. Ctrl+L (KeyDown followed by GLFW TypedShortcut) sends \x0c exactly once.
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
+	term.KeyDown(&fyne.KeyEvent{Name: fyne.KeyL})
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyL, Modifier: fyne.KeyModifierControl})
+	term.KeyUp(&fyne.KeyEvent{Name: fyne.KeyL})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
+
+	// 3. Ctrl+L via TypedShortcut alone (e.g. key repeat or Ctrl pressed before focus) still sends \x0c.
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyL, Modifier: fyne.KeyModifierControl})
+
+	// 4. Cmd+L (macOS Super+L) sends \x0c exactly once (both KeyDown+TypedShortcut and TypedShortcut alone).
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeySuperLeft})
+	term.KeyDown(&fyne.KeyEvent{Name: fyne.KeyL})
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyL, Modifier: fyne.KeyModifierSuper})
+	term.KeyUp(&fyne.KeyEvent{Name: fyne.KeyL})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeySuperLeft})
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyL, Modifier: fyne.KeyModifierSuper})
+
+	// 5. Up/Down arrows emit normal CSI sequences when AppCursorKeys is false.
+	term.SetFrame(deskports.Frame{Cols: 80, AppCursorKeys: false})
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp})
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
+
+	// 6. Up/Down arrows emit SS3 application cursor sequences when DECCKM (AppCursorKeys) is active.
+	term.SetFrame(deskports.Frame{Cols: 80, AppCursorKeys: true})
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp})
+	term.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
+
+	// 7. App-level canvas shortcuts (Cmd+K, Ctrl+Shift+D) must forward to canvas without leaking PTY bytes.
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeySuperLeft})
+	term.KeyDown(&fyne.KeyEvent{Name: fyne.KeyK})
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierSuper})
+	term.KeyUp(&fyne.KeyEvent{Name: fyne.KeyK})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeySuperLeft})
+
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
+	term.KeyDown(&fyne.KeyEvent{Name: desktop.KeyShiftLeft})
+	term.KeyDown(&fyne.KeyEvent{Name: fyne.KeyD})
+	term.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyD, Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift})
+	term.KeyUp(&fyne.KeyEvent{Name: fyne.KeyD})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeyShiftLeft})
+	term.KeyUp(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
+
+	wantInputs := []string{
+		"\t", "\x1b[Z",
+		"\x0c", "\x0c",
+		"\x0c", "\x0c",
+		"\x1b[A", "\x1b[B",
+		"\x1bOA", "\x1bOB",
+	}
+	if len(inputs) != len(wantInputs) {
+		t.Fatalf("inputs = %q (len %d), want %q (len %d)", inputs, len(inputs), wantInputs, len(wantInputs))
+	}
+	for i := range wantInputs {
+		if inputs[i] != wantInputs[i] {
+			t.Fatalf("inputs[%d] = %q, want %q (all=%q)", i, inputs[i], wantInputs[i], inputs)
+		}
+	}
+	if len(forwardedShortcuts) != 2 ||
+		forwardedShortcuts[0] != (&desktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierSuper}).ShortcutName() ||
+		forwardedShortcuts[1] != (&desktop.CustomShortcut{KeyName: fyne.KeyD, Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift}).ShortcutName() {
+		t.Fatalf("forwardedShortcuts = %v, want [Super+K Control+Shift+D]", forwardedShortcuts)
+	}
+}

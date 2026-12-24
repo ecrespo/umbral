@@ -209,3 +209,87 @@ func TestFyneProvidersViewAPIKeyOAuthAndTest_REQ_DSK_005(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestFyneProvidersViewAddCloudProviderWithKeyring_REQ_DSK_005(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+
+	var (
+		mu        sync.Mutex
+		savedKeys = map[string]string{}
+	)
+	b := newFakeBridge()
+	b.authSetKeyFn = func(id, secret string) error {
+		mu.Lock()
+		savedKeys[id] = secret
+		mu.Unlock()
+		return nil
+	}
+	b.authStatusFn = func() ([]desktop.ProviderAuthView, error) {
+		mu.Lock()
+		_, hasGrok := savedKeys["xai"]
+		mu.Unlock()
+		return []desktop.ProviderAuthView{
+			{ProviderID: "xai", Type: "xai", Kind: "keyring", Authenticated: hasGrok},
+		}, nil
+	}
+
+	pv := fyneapp.NewProvidersView(b, fyneapp.NewStatusBar("test"))
+	defer pv.Close()
+
+	const grokFixture = "example-keyring-placeholder"
+	if err := pv.AddProvider("xai", "xai", "", grokFixture, "xai/grok-4"); err != nil {
+		t.Fatalf("AddProvider(xai): %v", err)
+	}
+	if b.lastModelsPatch == nil || b.lastModelsPatch.UpsertProvider == nil {
+		t.Fatalf("expected SettingsUpdate with UpsertProvider, got %+v", b.lastModelsPatch)
+	}
+	up := b.lastModelsPatch.UpsertProvider
+	if up.ID != "xai" || up.Type != "xai" || up.APIKeyRef != "keyring:umbral/xai" {
+		t.Fatalf("UpsertProvider = %+v, want keyring:umbral/xai reference (never plaintext)", up)
+	}
+	if strings.Contains(up.APIKeyRef, grokFixture) {
+		t.Fatal("plaintext credential leaked into UpsertProvider.APIKeyRef")
+	}
+	if got := b.lastModelsPatch.Classes["code"]; len(got) != 1 || got[0] != "xai/grok-4" {
+		t.Fatalf("Classes[code] = %v, want [xai/grok-4]", got)
+	}
+	mu.Lock()
+	gotKey := savedKeys["xai"]
+	mu.Unlock()
+	if gotKey != grokFixture {
+		t.Fatalf("saved keyring value mismatch")
+	}
+	if list := pv.Providers(); len(list) != 1 || !list[0].Authenticated {
+		t.Fatalf("refreshed providers = %+v, want authenticated xai", list)
+	}
+
+	// OpenRouter OAuth 2.0 PKCE via AddProviderOAuth configures [providers.oauth] and launches browser login.
+	var opened []string
+	pv.SetOpenURL(func(u *url.URL) error {
+		opened = append(opened, u.String())
+		return nil
+	})
+	b.authStartFn = func(id string) (desktop.OAuthFlowView, error) {
+		return desktop.OAuthFlowView{
+			FlowID:     "oaf_pv_" + id,
+			ProviderID: id,
+			Flow:       "pkce",
+			State:      "completed",
+			AuthURL:    "https://openrouter.ai/auth",
+		}, nil
+	}
+	flow, err := pv.AddProviderOAuth("openrouter", "openrouter", "", "openrouter", "", "openrouter/anthropic/claude-sonnet-4.5")
+	if err != nil || flow.FlowID != "oaf_pv_openrouter" {
+		t.Fatalf("AddProviderOAuth(openrouter) = %+v, err=%v", flow, err)
+	}
+	if b.lastModelsPatch == nil || b.lastModelsPatch.UpsertProvider == nil || b.lastModelsPatch.UpsertProvider.OAuth == nil {
+		t.Fatalf("expected OAuth patch in SettingsUpdate, got %+v", b.lastModelsPatch)
+	}
+	if b.lastModelsPatch.UpsertProvider.OAuth.Preset != "openrouter" || b.lastModelsPatch.UpsertProvider.APIKeyRef != "" {
+		t.Fatalf("unexpected OAuth UpsertProvider: %+v", b.lastModelsPatch.UpsertProvider)
+	}
+	if len(opened) != 1 || opened[0] != "https://openrouter.ai/auth" {
+		t.Fatalf("opened URLs = %v, want [https://openrouter.ai/auth]", opened)
+	}
+}

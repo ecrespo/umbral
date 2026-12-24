@@ -265,3 +265,181 @@ func TestDesktopInlineHunkApprovalAndOtherThreadStrip_REQ_DSK_002(t *testing.T) 
 		t.Fatalf("expected 2 'Open →' buttons after expanding strip, got %d", openBtns)
 	}
 }
+
+func TestExpiredAndSteeredApprovalsNeverStickInChat_REQ_AGT_004(t *testing.T) {
+	a := test.NewTempApp(t)
+
+	var (
+		cancelledCount int
+		deniedIDs      []string
+		daemonPending  = []map[string]any{}
+	)
+	br := newFakeBridge()
+	br.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_main","title":"Books","mode":"normal","state":"running","cwd":"/tmp","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["thread.cancel"] = func(json.RawMessage) (json.RawMessage, error) {
+		cancelledCount++
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		raw, _ := json.Marshal(map[string]any{"items": daemonPending})
+		return raw, nil
+	}
+	br.handlers["approval.respond"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			ID       string `json:"approval_id"`
+			Decision string `json:"decision"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if p.ID == "apr_expired" {
+			return nil, errors.New("CONFLICT: a turn is running: approval apr_expired is already expired")
+		}
+		if p.Decision == "deny" {
+			deniedIDs = append(deniedIDs, p.ID)
+		}
+		return json.RawMessage(`{}`), nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	shell.MountWorkspace(w, br, t.TempDir())
+	tv := shell.ThreadsView()
+	if err := tv.OpenThread("thr_main"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// 1. Clicking Approve or Deny on an already-expired approval reconciles and clears the card + badge.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_expired","thread_id":"thr_main","tool":"run_command","risk":"Exec","reason":"policy","summary":"python3 -c 'print(1)'"}`))
+	if !strings.Contains(strings.Join(shell.TabTitles(), ","), "Threads (⚠ 1)") {
+		t.Fatalf("expected Threads (⚠ 1), got %v", shell.TabTitles())
+	}
+	if err := tv.RespondApproval("apr_expired", "approve", "once"); err != nil {
+		t.Fatalf("RespondApproval on expired approval should reconcile cleanly, got error: %v", err)
+	}
+	if strings.Contains(strings.Join(shell.TabTitles(), ","), "⚠") {
+		t.Fatalf("expected badge cleared after expired approval reconciled, got %v", shell.TabTitles())
+	}
+
+	// 2. thread.attention_changed (working) clears stale approvals on the active thread.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_attn","thread_id":"thr_main","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	tv.HandleAttentionChanged(json.RawMessage(`{"thread_id":"thr_main","attention_state":"working"}`))
+	if strings.Contains(strings.Join(shell.TabTitles(), ","), "⚠") {
+		t.Fatalf("expected attention_changed(working) to clear stale approval, got %v", shell.TabTitles())
+	}
+
+	// 3. thread.turn_finished on a background subagent clears its other-thread approval & badge.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_sub","thread_id":"thr_subagent","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if got := tv.OtherPendingApprovals(); len(got) != 1 || got[0] != "thr_subagent" {
+		t.Fatalf("OtherPendingApprovals = %v, want [thr_subagent]", got)
+	}
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_subagent","stop_reason":"end_turn"}`))
+	if got := tv.OtherPendingApprovals(); len(got) != 0 {
+		t.Fatalf("expected subagent turn_finished to clear other-thread approval, got %v", got)
+	}
+
+	// 4. Steering (`SteerNow`) while an approval is pending cancels the paused turn and clears the card.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_steer","thread_id":"thr_main","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if err := tv.SteerNow("please skip that and move on"); err != nil {
+		t.Fatalf("SteerNow while approval pending: %v", err)
+	}
+	if cancelledCount == 0 {
+		t.Fatal("expected SteerNow while approval pending to cancel active turn")
+	}
+	if strings.Contains(strings.Join(shell.TabTitles(), ","), "⚠") {
+		t.Fatalf("expected SteerNow to clear pending approval card, got %v", shell.TabTitles())
+	}
+
+	// 4b. Sending a new prompt directly (`SendPrompt`) when the daemon accepts it clears any stale card.
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_stale_send","thread_id":"thr_main","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if err := tv.SendPrompt("fresh message"); err != nil {
+		t.Fatalf("SendPrompt: %v", err)
+	}
+	if strings.Contains(strings.Join(shell.TabTitles(), ","), "⚠") {
+		t.Fatalf("expected SendPrompt success to clear stale approval card, got %v", shell.TabTitles())
+	}
+
+	// 5. DismissApproval (× button): clears expired card silently; denies still-pending card safely (Art. 5).
+	daemonPending = nil
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_gone","thread_id":"thr_main","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if err := tv.DismissApproval("apr_gone"); err != nil {
+		t.Fatalf("DismissApproval(expired): %v", err)
+	}
+	if len(deniedIDs) != 0 {
+		t.Fatalf("expected no deny RPC for already-gone approval, got %v", deniedIDs)
+	}
+	daemonPending = []map[string]any{{"id": "apr_live", "thread_id": "thr_main", "tool": "run_command", "risk": "Exec", "summary": "ls"}}
+	tv.HandleApprovalRequested(json.RawMessage(`{"id":"apr_live","thread_id":"thr_main","tool":"run_command","risk":"Exec","summary":"ls"}`))
+	if err := tv.DismissApproval("apr_live"); err != nil {
+		t.Fatalf("DismissApproval(live): %v", err)
+	}
+	if len(deniedIDs) != 1 || deniedIDs[0] != "apr_live" {
+		t.Fatalf("expected DismissApproval on live approval to safely deny it, got %v", deniedIDs)
+	}
+}
+
+func TestMaxStepsShowsContinueCardAndUpdatesStatusBar_REQ_AGT_008(t *testing.T) {
+	a := test.NewTempApp(t)
+
+	var sentPrompts []string
+	br := newFakeBridge()
+	br.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_ms","title":"Books","mode":"auto-edit","state":"running","cwd":"/tmp","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+	br.handlers["thread.send"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		sentPrompts = append(sentPrompts, p.Text)
+		return json.RawMessage(`{"turn_id":"trn_2"}`), nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	shell.MountWorkspace(w, br, t.TempDir())
+	tv := shell.ThreadsView()
+	if err := tv.OpenThread("thr_ms"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+
+	// Simulate a stale status message left from auto-fork, then end the turn with max_steps.
+	shell.StatusBar().SetStatus("Auto-forked (1/3) — continuing with fresh budget")
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_ms","stop_reason":"max_steps"}`))
+
+	if got := shell.StatusBar().StatusText(); !strings.Contains(got, "step limit") {
+		t.Fatalf("status bar stayed stale (%q), want step limit notice", got)
+	}
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	foundContinue := false
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Continue" {
+			foundContinue = true
+			break
+		}
+	}
+	if !foundContinue {
+		t.Fatal("expected inline 'Continue' button after max_steps turn end")
+	}
+
+	if err := tv.ContinueAfterMaxSteps(); err != nil {
+		t.Fatalf("ContinueAfterMaxSteps: %v", err)
+	}
+	if len(sentPrompts) != 1 || !strings.Contains(sentPrompts[0], "Continue seamlessly") {
+		t.Fatalf("ContinueAfterMaxSteps sent %v", sentPrompts)
+	}
+
+	// Normal end_turn updates status bar to "Turn completed".
+	tv.HandleTurnFinished(json.RawMessage(`{"thread_id":"thr_ms","stop_reason":"end_turn"}`))
+	if got := shell.StatusBar().StatusText(); !strings.Contains(got, "Turn completed") {
+		t.Fatalf("status bar after end_turn = %q, want 'Turn completed'", got)
+	}
+}
