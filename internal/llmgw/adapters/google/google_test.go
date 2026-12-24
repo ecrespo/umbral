@@ -158,8 +158,8 @@ func TestGoogleGeminiEchoesThoughtSignatureOnToolCalls_REQ_LLM_010(t *testing.T)
 			gotCall = ev.ToolCall
 		}
 	}
-	if gotCall.Name != "list_dir" || gotCall.ThoughtSignature != realSig {
-		t.Fatalf("got tool call = %+v, want ThoughtSignature=%q", gotCall, realSig)
+	if gotCall.Name != "list_dir" || gotCall.ThoughtSignature != realSigB64 {
+		t.Fatalf("got tool call = %+v, want ThoughtSignature=%q", gotCall, realSigB64)
 	}
 
 	// Step 2: echo captured thought_signature on the follow-up request.

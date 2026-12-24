@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
@@ -588,12 +589,13 @@ func (v *ThreadsView) renderContextChips() {
 				if d := ProbeMediaDuration(audioPath); d > 0 {
 					durStr = " (" + FormatMediaDuration(d) + ")"
 				}
-				playBtn := widget.NewButton("▶ 🎵 "+SanitizeLine(att.Label, 18)+durStr, nil)
-				playBtn.Importance = widget.LowImportance
+				baseLbl := SanitizeLine(att.Label, 18) + durStr
+				playBtn := widget.NewButtonWithIcon(baseLbl, theme.MediaPlayIcon(), nil)
+				playBtn.Importance = widget.MediumImportance
 				playBtn.OnTapped = func() {
-					v.toggleInlineAudioPreview(audioPath, playBtn, "🎵 "+SanitizeLine(att.Label, 18)+durStr)
+					v.toggleInlineAudioPreview(audioPath, playBtn, baseLbl)
 				}
-				rmBtn := widget.NewButton("×", func() {
+				rmBtn := widget.NewButtonWithIcon("", theme.CancelIcon(), func() {
 					v.RemovePendingAttachment(i)
 				})
 				rmBtn.Importance = widget.LowImportance

@@ -486,7 +486,7 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@"$GOVULNCHECK_VERSION"
           govulncheck ./...
       - name: golangci-lint the client's module (with gosec)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           install-mode: goinstall
@@ -542,7 +542,7 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: golangci-lint (with gosec)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Built with the job's Go: a prebuilt binary from an older Go cannot read Go 1.27.2's
           # export data ("export data version 5 is greater than maximum supported version 4").

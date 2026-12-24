@@ -3,7 +3,7 @@ module github.com/ecrespo/umbral/cmd/umbral-desktop
 go 1.27.4
 
 require (
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/ecrespo/umbral v0.0.0
 )
 
@@ -44,9 +44,9 @@ require (
 	github.com/yuin/goldmark v1.8.2 // indirect
 	go.mitchellh.com/libghostty v0.0.0-20260908040635-9f448dfe8052 // indirect
 	golang.org/x/image v0.45.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	mvdan.cc/sh/v3 v3.15.0 // indirect
 )
