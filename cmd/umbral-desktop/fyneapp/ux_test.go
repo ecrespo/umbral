@@ -271,6 +271,7 @@ func TestDesktopLeftSidebarCollapseToggleAndPersistence_REQ_DSK_008(t *testing.T
 // with explicit 1-by-1 write approval, toggling [RO]/[RW], removing chips, queueing file
 // and image message attachments, and submitting them cleanly on thread.send.
 func TestDesktopAddContextMenuFoldersFilesImages_REQ_DSK_009(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	app := test.NewApp()
 	defer app.Quit()
 

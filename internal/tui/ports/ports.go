@@ -1016,13 +1016,27 @@ type SettingsPatch struct {
 	RemoteUmb                    *string `json:"remote_umb,omitempty"`
 }
 
+// OAuthPatch configures a provider's `[providers.oauth]` block (delta `2026-12-provider-patch-oauth`).
+type OAuthPatch struct {
+	Preset          string   `json:"preset"`
+	Flow            string   `json:"flow,omitempty"`
+	ClientID        string   `json:"client_id,omitempty"`
+	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
+	AuthURL         string   `json:"auth_url,omitempty"`
+	TokenURL        string   `json:"token_url,omitempty"`
+	DeviceURL       string   `json:"device_url,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	KeyringPath     string   `json:"keyring_path,omitempty"`
+}
+
 // ProviderPatch configures one provider entry in `models.toml` (references only, no plaintext secrets).
 type ProviderPatch struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	BaseURL     string `json:"base_url,omitempty"`
-	APIKeyRef   string `json:"api_key_ref,omitempty"`
-	MaxParallel int    `json:"max_parallel,omitempty"`
+	ID          string      `json:"id"`
+	Type        string      `json:"type"`
+	BaseURL     string      `json:"base_url,omitempty"`
+	APIKeyRef   string      `json:"api_key_ref,omitempty"`
+	OAuth       *OAuthPatch `json:"oauth,omitempty"`
+	MaxParallel int         `json:"max_parallel,omitempty"`
 }
 
 // ModelsPatch carries optional `models.toml` updates.

@@ -38,12 +38,20 @@ type ProvidersView struct {
 
 	// uiMu serializes state and widget mutations across both the real Fyne event loop and
 	// Fyne's headless test driver where fyne.Do runs on the caller's goroutine.
-	uiMu        sync.Mutex
-	providers   []desktop.ProviderAuthView
-	keyFormFor  string
-	keyEntry    *widget.Entry
-	activeFlows map[string]desktop.OAuthFlowView
-	testResults map[string]desktop.ProviderTestResult
+	uiMu          sync.Mutex
+	providers     []desktop.ProviderAuthView
+	keyFormFor    string
+	keyEntry      *widget.Entry
+	addFormOpen   bool
+	addType       string
+	addID         string
+	addURL        string
+	addModel      string
+	addAuthMethod string
+	addClientID   string
+	addKeyEntry   *widget.Entry
+	activeFlows   map[string]desktop.OAuthFlowView
+	testResults   map[string]desktop.ProviderTestResult
 
 	pollMu     sync.Mutex
 	pollCancel map[string]chan struct{}
@@ -69,6 +77,7 @@ func NewProvidersView(bridge BridgeClient, status *StatusBar) *ProvidersView {
 	}
 
 	actions := container.NewHBox(
+		widget.NewButton("+ Add Provider", func() { v.OpenAddProviderForm() }),
 		widget.NewButton("Reload Config", func() { _ = v.ReloadConfig() }),
 		widget.NewButton("Refresh", func() { _ = v.Refresh() }),
 	)
@@ -172,6 +181,169 @@ func (v *ProvidersView) OpenKeyForm(providerID string) {
 	v.uiMu.Unlock()
 }
 
+// OpenAddProviderForm toggles the inline Add Provider form for local or cloud providers
+// (Anthropic, OpenAI, Google Gemini, Grok/xAI, OpenRouter, Ollama).
+func (v *ProvidersView) OpenAddProviderForm() {
+	v.uiMu.Lock()
+	v.addFormOpen = !v.addFormOpen
+	if v.addFormOpen && v.addType == "" {
+		p := cloudProviderPresets[0]
+		v.addType = p.Type
+		v.addID = p.ID
+		v.addURL = p.BaseURL
+		v.addModel = p.DefaultModel
+		v.addAuthMethod = authMethodAPIKey
+	}
+	if v.addFormOpen {
+		entry := widget.NewPasswordEntry()
+		entry.SetPlaceHolder("Paste API key (stored strictly in OS keyring, never in TOML)")
+		v.addKeyEntry = entry
+	} else {
+		if v.addKeyEntry != nil {
+			v.addKeyEntry.SetText("")
+		}
+		v.addKeyEntry = nil
+	}
+	v.rebuildListLocked()
+	v.uiMu.Unlock()
+}
+
+// AddProvider persists a local or cloud provider in models.toml (using a keyring:<path>
+// reference, never plaintext credentials) and stores apiKey in the OS keyring when provided
+// (Art. 4, REQ-DSK-005).
+func (v *ProvidersView) AddProvider(id, ptype, baseURL, apiKey, defaultModel string) error {
+	id = strings.TrimSpace(id)
+	ptype = strings.TrimSpace(ptype)
+	baseURL = strings.TrimSpace(baseURL)
+	secret := strings.TrimSpace(apiKey)
+	defaultModel = strings.TrimSpace(defaultModel)
+
+	v.uiMu.Lock()
+	if v.addKeyEntry != nil {
+		v.addKeyEntry.SetText("")
+	}
+	v.uiMu.Unlock()
+
+	if ptype == "" {
+		v.setStatus("provider type is required")
+		return fmt.Errorf("provider type is required")
+	}
+	if id == "" {
+		id = ptype
+	}
+	if ptype == providerOllama && baseURL == "" {
+		baseURL = defaultOllamaURL
+	}
+
+	up := &desktop.ProviderPatchParams{
+		ID:      id,
+		Type:    ptype,
+		BaseURL: baseURL,
+	}
+	isLocal := ptype == providerOllama || ptype == "lmstudio" || ptype == "llamacpp" || ptype == "yzma"
+	if !isLocal || secret != "" {
+		up.APIKeyRef = "keyring:umbral/" + id
+	}
+
+	mp := &desktop.ModelsPatchParams{
+		UpsertProvider: up,
+	}
+	if !isLocal {
+		offline := false
+		mp.Offline = &offline
+	}
+	if defaultModel != "" {
+		mp.Classes = map[string][]string{
+			modelClassCode: {defaultModel},
+		}
+	}
+	if _, err := v.bridge.SettingsUpdate(nil, mp, "providers: add "+id); err != nil {
+		v.setStatus("add provider failed: " + SanitizeLine(err.Error(), 120))
+		return err
+	}
+	if secret != "" {
+		if err := v.bridge.AuthSetKey(id, secret); err != nil {
+			v.setStatus("provider saved, but keyring store failed: " + SanitizeLine(err.Error(), 120))
+			return err
+		}
+	}
+	v.uiMu.Lock()
+	v.addFormOpen = false
+	v.addKeyEntry = nil
+	v.rebuildListLocked()
+	v.uiMu.Unlock()
+	v.setStatus("added provider " + SanitizeLine(id, 40) + " (" + SanitizeLine(ptype, 24) + ")")
+	return v.Refresh()
+}
+
+// AddProviderOAuth persists a provider configured for OAuth 2.0 PKCE (OpenRouter or Google
+// Gemini, delta `2026-12-provider-patch-oauth`), refreshes the list, and launches browser
+// OAuth login via `auth.oauth.start`.
+func (v *ProvidersView) AddProviderOAuth(id, ptype, baseURL, preset, clientID, defaultModel string) (desktop.OAuthFlowView, error) {
+	id = strings.TrimSpace(id)
+	ptype = strings.TrimSpace(ptype)
+	baseURL = strings.TrimSpace(baseURL)
+	preset = strings.TrimSpace(preset)
+	clientID = strings.TrimSpace(clientID)
+	defaultModel = strings.TrimSpace(defaultModel)
+
+	if ptype == "" {
+		v.setStatus("provider type is required")
+		return desktop.OAuthFlowView{}, fmt.Errorf("provider type is required")
+	}
+	if id == "" {
+		id = ptype
+	}
+	if preset == "" {
+		var ok bool
+		preset, ok = oauthPresetForProvider(ptype)
+		if !ok {
+			v.setStatus("OAuth is supported for OpenRouter and Google Gemini")
+			return desktop.OAuthFlowView{}, fmt.Errorf("provider %q does not have a built-in OAuth preset", ptype)
+		}
+	}
+	if preset == providerGoogle && clientID == "" {
+		v.setStatus("Google OAuth requires an OAuth Client ID")
+		return desktop.OAuthFlowView{}, fmt.Errorf("google OAuth requires an OAuth Client ID")
+	}
+	if baseURL == "" {
+		if cp, ok := lookupCloudPreset(ptype); ok {
+			baseURL = cp.BaseURL
+		}
+	}
+
+	offline := false
+	mp := &desktop.ModelsPatchParams{
+		Offline: &offline,
+		UpsertProvider: &desktop.ProviderPatchParams{
+			ID:      id,
+			Type:    ptype,
+			BaseURL: baseURL,
+			OAuth: &desktop.OAuthPatchParams{
+				Preset:   preset,
+				Flow:     oauthFlowPKCE,
+				ClientID: clientID,
+			},
+		},
+	}
+	if defaultModel != "" {
+		mp.Classes = map[string][]string{
+			modelClassCode: {defaultModel},
+		}
+	}
+	if _, err := v.bridge.SettingsUpdate(nil, mp, "providers: add oauth "+id); err != nil {
+		v.setStatus("add OAuth provider failed: " + SanitizeLine(err.Error(), 120))
+		return desktop.OAuthFlowView{}, err
+	}
+	v.uiMu.Lock()
+	v.addFormOpen = false
+	v.addKeyEntry = nil
+	v.rebuildListLocked()
+	v.uiMu.Unlock()
+	_ = v.Refresh()
+	return v.StartOAuth(id)
+}
+
 // SaveKey stores secret in the OS keyring for providerID, clears the form, and refreshes.
 func (v *ProvidersView) SaveKey(providerID, secret string) error {
 	trimmed := strings.TrimSpace(secret)
@@ -252,7 +424,7 @@ func (v *ProvidersView) StartOAuth(providerID string) (desktop.OAuthFlowView, er
 	v.rebuildListLocked()
 	v.uiMu.Unlock()
 	if flow.AuthURL != "" && v.openURL != nil {
-		if u, parseErr := url.Parse(flow.AuthURL); parseErr == nil && (u.Scheme == "https" || u.Scheme == "http") {
+		if u, parseErr := url.Parse(flow.AuthURL); parseErr == nil && (u.Scheme == schemeHTTPS || u.Scheme == schemeHTTP) {
 			_ = v.openURL(u)
 		}
 	}
@@ -378,8 +550,12 @@ func (v *ProvidersView) setStatus(msg string) {
 
 func (v *ProvidersView) rebuildListLocked() {
 	v.listBox.Objects = nil
+	if v.addFormOpen {
+		v.listBox.Add(v.buildAddProviderFormLocked())
+		v.listBox.Add(widget.NewSeparator())
+	}
 	if len(v.providers) == 0 {
-		v.listBox.Add(widget.NewLabel("No model providers configured in models.toml."))
+		v.listBox.Add(widget.NewLabel("No model providers configured in models.toml. Click '+ Add Provider' to add Anthropic, OpenAI, Google Gemini, Grok (xAI), OpenRouter, or Ollama."))
 		v.listBox.Refresh()
 		return
 	}
@@ -388,6 +564,182 @@ func (v *ProvidersView) rebuildListLocked() {
 		v.listBox.Add(widget.NewSeparator())
 	}
 	v.listBox.Refresh()
+}
+
+func (v *ProvidersView) buildAddProviderFormLocked() fyne.CanvasObject {
+	title := widget.NewLabelWithStyle("Add Provider (API Key in OS Keyring or OAuth 2.0 PKCE)", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	if v.addAuthMethod == "" {
+		v.addAuthMethod = authMethodAPIKey
+	}
+
+	idEntry := widget.NewEntry()
+	idEntry.SetText(v.addID)
+	idEntry.OnChanged = func(s string) {
+		v.uiMu.Lock()
+		v.addID = strings.TrimSpace(s)
+		v.uiMu.Unlock()
+	}
+
+	urlEntry := widget.NewEntry()
+	urlEntry.SetPlaceHolder("Provider API Base URL (e.g. https://api.anthropic.com)")
+	urlEntry.SetText(v.addURL)
+	urlEntry.OnChanged = func(s string) {
+		v.uiMu.Lock()
+		v.addURL = strings.TrimSpace(s)
+		v.uiMu.Unlock()
+	}
+
+	modelEntry := widget.NewEntry()
+	modelEntry.SetPlaceHolder("Optional default chat model (e.g. anthropic/claude-sonnet-4-5)")
+	modelEntry.SetText(v.addModel)
+	modelEntry.OnChanged = func(s string) {
+		v.uiMu.Lock()
+		v.addModel = strings.TrimSpace(s)
+		v.uiMu.Unlock()
+	}
+
+	clientIDEntry := widget.NewEntry()
+	clientIDEntry.SetPlaceHolder("Google OAuth Client ID (e.g. 123456.apps.googleusercontent.com)")
+	clientIDEntry.SetText(v.addClientID)
+	clientIDEntry.OnChanged = func(s string) {
+		v.uiMu.Lock()
+		v.addClientID = strings.TrimSpace(s)
+		v.uiMu.Unlock()
+	}
+
+	typeSel := widget.NewSelect(onboardingProviderTypes, nil)
+	typeSel.SetSelected(v.addType)
+	typeSel.OnChanged = func(s string) {
+		v.uiMu.Lock()
+		prev := v.addType
+		v.addType = s
+		if v.addID == "" || v.addID == prev {
+			v.addID = s
+		}
+		if s == providerOllama {
+			if v.addURL == "" {
+				v.addURL = defaultOllamaURL
+			}
+			v.addAuthMethod = authMethodAPIKey
+		} else if cp, ok := lookupCloudPreset(s); ok {
+			v.addURL = cp.BaseURL
+			if v.addModel == "" || strings.HasPrefix(v.addModel, prev+"/") {
+				v.addModel = cp.DefaultModel
+			}
+			if cp.OAuthPreset == "" {
+				v.addAuthMethod = authMethodAPIKey
+			}
+		} else {
+			if v.addURL == defaultOllamaURL {
+				v.addURL = ""
+			}
+			v.addAuthMethod = authMethodAPIKey
+		}
+		v.rebuildListLocked()
+		v.uiMu.Unlock()
+	}
+
+	presetRow := container.NewHBox()
+	for _, cp := range cloudProviderPresets {
+		preset := cp
+		presetRow.Add(widget.NewButton(preset.Label, func() {
+			v.uiMu.Lock()
+			v.addType = preset.Type
+			v.addID = preset.ID
+			v.addURL = preset.BaseURL
+			v.addModel = preset.DefaultModel
+			if preset.OAuthPreset == "" {
+				v.addAuthMethod = authMethodAPIKey
+			}
+			v.rebuildListLocked()
+			v.uiMu.Unlock()
+		}))
+	}
+	presetRow.Add(widget.NewButton("Ollama", func() {
+		v.uiMu.Lock()
+		v.addType = providerOllama
+		v.addID = providerOllama
+		v.addURL = defaultOllamaURL
+		v.addModel = ""
+		v.addAuthMethod = authMethodAPIKey
+		v.rebuildListLocked()
+		v.uiMu.Unlock()
+	}))
+
+	keyEntry := v.addKeyEntry
+	if keyEntry == nil {
+		keyEntry = widget.NewPasswordEntry()
+		keyEntry.SetPlaceHolder("Paste API key (stored strictly in OS keyring, never in TOML)")
+		v.addKeyEntry = keyEntry
+	}
+
+	formItems := []*widget.FormItem{
+		widget.NewFormItem("Provider Type", typeSel),
+		widget.NewFormItem("Provider ID", idEntry),
+		widget.NewFormItem("Base URL", urlEntry),
+	}
+
+	oauthPreset, hasOAuth := oauthPresetForProvider(v.addType)
+	if hasOAuth {
+		authSel := widget.NewSelect([]string{authOptionKeyringLabel, authOptionOAuthLabel}, nil)
+		if v.addAuthMethod == authMethodOAuth {
+			authSel.SetSelected(authOptionOAuthLabel)
+		} else {
+			authSel.SetSelected(authOptionKeyringLabel)
+		}
+		authSel.OnChanged = func(choice string) {
+			v.uiMu.Lock()
+			if choice == authOptionOAuthLabel {
+				v.addAuthMethod = authMethodOAuth
+			} else {
+				v.addAuthMethod = authMethodAPIKey
+			}
+			v.rebuildListLocked()
+			v.uiMu.Unlock()
+		}
+		formItems = append(formItems, widget.NewFormItem("Auth Method", authSel))
+	}
+
+	useOAuth := hasOAuth && v.addAuthMethod == authMethodOAuth
+	if useOAuth {
+		if oauthPreset == providerGoogle {
+			formItems = append(formItems, widget.NewFormItem("OAuth Client ID", clientIDEntry))
+		} else {
+			orNote := widget.NewLabel("OpenRouter PKCE requires no Client ID — clicking Save opens your browser and stores the key in OS Keyring.")
+			orNote.Wrapping = fyne.TextWrapWord
+			formItems = append(formItems, widget.NewFormItem("OAuth Login", orNote))
+		}
+	} else {
+		formItems = append(formItems, widget.NewFormItem("API Key (OS Keyring)", keyEntry))
+	}
+	formItems = append(formItems, widget.NewFormItem("Default Chat Model", modelEntry))
+
+	saveLabel := "Save Provider"
+	if useOAuth {
+		saveLabel = "Save & Sign in (OAuth)"
+	}
+	saveBtn := widget.NewButton(saveLabel, func() {
+		v.uiMu.Lock()
+		id, ptype, baseURL, defModel := v.addID, v.addType, v.addURL, v.addModel
+		authMode, clientID := v.addAuthMethod, v.addClientID
+		secret := keyEntry.Text
+		v.uiMu.Unlock()
+		if preset, ok := oauthPresetForProvider(ptype); ok && authMode == authMethodOAuth {
+			_, _ = v.AddProviderOAuth(id, ptype, baseURL, preset, clientID, defModel)
+			return
+		}
+		_ = v.AddProvider(id, ptype, baseURL, secret, defModel)
+	})
+	cancelBtn := widget.NewButton("Cancel", func() {
+		v.OpenAddProviderForm()
+	})
+
+	return container.NewVBox(
+		title,
+		presetRow,
+		widget.NewForm(formItems...),
+		container.NewHBox(saveBtn, cancelBtn),
+	)
 }
 
 func (v *ProvidersView) buildProviderRowLocked(p desktop.ProviderAuthView) fyne.CanvasObject {

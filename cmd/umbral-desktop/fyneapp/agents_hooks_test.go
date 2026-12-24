@@ -12,6 +12,7 @@ import (
 )
 
 func TestDesktopAgentsAndHooksViewsCRUDAndTrust_REQ_DSK_017(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a := test.NewApp()
 	defer a.Quit()
 

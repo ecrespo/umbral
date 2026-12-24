@@ -2,9 +2,12 @@ package fyneapp
 
 import (
 	"fmt"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -29,17 +32,72 @@ const (
 	defaultAgentBudget = int64(200000)
 	defaultAgentTurns  = 4
 	providerOllama     = "ollama"
+	providerAnthropic  = "anthropic"
+	providerOpenAI     = "openai"
+	providerGoogle     = "google"
+	providerXAI        = "xai"
+	providerOpenRouter = "openrouter"
 	policyLocalFirst   = "local-first"
+
+	authMethodAPIKey = "api_key"
+	authMethodOAuth  = "oauth"
+
+	authOptionKeyringLabel = "API Key (OS Keyring)"
+	authOptionOAuthLabel   = "OAuth 2.0 (Browser PKCE)"
+
+	modelClassCode = "code"
+	oauthFlowPKCE  = "pkce"
+	schemeHTTP     = "http"
+	schemeHTTPS    = "https"
 )
 
 var onboardingProviderTypes = []string{
 	providerOllama,
-	"anthropic",
-	"openai",
-	"google",
-	"xai",
-	"openrouter",
+	providerAnthropic,
+	providerOpenAI,
+	providerGoogle,
+	providerXAI,
+	providerOpenRouter,
 	"openai-compat",
+}
+
+type providerPreset struct {
+	Label        string
+	ID           string
+	Type         string
+	BaseURL      string
+	DefaultModel string
+	NeedsKey     bool
+	OAuthPreset  string
+}
+
+var cloudProviderPresets = []providerPreset{
+	{Label: "Anthropic", ID: providerAnthropic, Type: providerAnthropic, BaseURL: "https://api.anthropic.com", DefaultModel: "anthropic/claude-sonnet-4-5", NeedsKey: true},
+	{Label: "OpenAI", ID: providerOpenAI, Type: providerOpenAI, BaseURL: "https://api.openai.com/v1", DefaultModel: "openai/gpt-5.2", NeedsKey: true},
+	{Label: "Google Gemini", ID: providerGoogle, Type: providerGoogle, BaseURL: "https://generativelanguage.googleapis.com", DefaultModel: "google/gemini-2.5-pro", NeedsKey: true, OAuthPreset: providerGoogle},
+	{Label: "Grok (xAI)", ID: providerXAI, Type: providerXAI, BaseURL: "https://api.x.ai/v1", DefaultModel: "xai/grok-4", NeedsKey: true},
+	{Label: "OpenRouter", ID: providerOpenRouter, Type: providerOpenRouter, BaseURL: "https://openrouter.ai/api/v1", DefaultModel: "openrouter/anthropic/claude-sonnet-4.5", NeedsKey: true, OAuthPreset: providerOpenRouter},
+}
+
+func oauthPresetForProvider(ptype string) (string, bool) {
+	if cp, ok := lookupCloudPreset(ptype); ok && cp.OAuthPreset != "" {
+		return cp.OAuthPreset, true
+	}
+	return "", false
+}
+
+func lookupCloudPreset(ptype string) (providerPreset, bool) {
+	key := strings.ToLower(strings.TrimSpace(ptype))
+	for _, p := range cloudProviderPresets {
+		if p.Type == key || p.ID == key {
+			return p, true
+		}
+	}
+	return providerPreset{}, false
+}
+
+func isEmbeddingModelName(name string) bool {
+	return strings.Contains(strings.ToLower(name), "embed")
 }
 
 // ShouldSuppressOnboarding reports whether automatic first-run Onboarding modal display
@@ -82,8 +140,13 @@ type OnboardingWizard struct {
 	providerID             string
 	providerType           string
 	baseURL                string
+	authMethod             string
 	apiKey                 string
+	oauthClientID          string
+	oauthStartedFor        string
+	oauthCompletedFor      string
 	defaultModel           string
+	openURL                func(*url.URL) error
 	defaultBudgetTokens    int64
 	maxConcurrentTurns     int
 	compactThresholdTokens int64
@@ -215,8 +278,8 @@ func (w *OnboardingWizard) Load() (desktop.FullConfigView, error) {
 	if embeds := cfg.Models.Classes["embed"]; len(embeds) > 0 {
 		w.embedModel = embeds[0]
 	}
-	if defaults := cfg.Models.Classes["default"]; len(defaults) > 0 {
-		w.defaultModel = defaults[0]
+	if code := cfg.Models.Classes[modelClassCode]; len(code) > 0 {
+		w.defaultModel = code[0]
 	}
 	if len(cfg.Models.Providers) > 0 {
 		p := cfg.Models.Providers[0]
@@ -228,7 +291,20 @@ func (w *OnboardingWizard) Load() (desktop.FullConfigView, error) {
 		w.providerType = providerOllama
 		w.baseURL = defaultOllamaURL
 		if w.defaultModel == "" {
-			w.defaultModel = "ollama/" + cfg.Onboarding.OllamaModels[0]
+			chatModel := cfg.Onboarding.OllamaModels[0]
+			for _, m := range cfg.Onboarding.OllamaModels {
+				if !isEmbeddingModelName(m) {
+					chatModel = m
+					break
+				}
+			}
+			w.defaultModel = providerOllama + "/" + chatModel
+		}
+		for _, m := range cfg.Onboarding.OllamaModels {
+			if isEmbeddingModelName(m) {
+				w.embedModel = providerOllama + "/" + m
+				break
+			}
 		}
 	}
 	w.mu.Unlock()
@@ -320,12 +396,186 @@ func (w *OnboardingWizard) SetTheme(name string) {
 func (w *OnboardingWizard) SetOffline(offline bool) {
 	w.mu.Lock()
 	w.offline = offline
-	if offline {
-		w.routerPolicy = "local-only"
-	} else if w.routerPolicy == "local-only" {
+	if w.routerPolicy == "" {
 		w.routerPolicy = policyLocalFirst
 	}
 	w.mu.Unlock()
+}
+
+// SelectCloudPreset applies a cloud provider preset (anthropic, openai, google, xai, openrouter),
+// clearing any local Ollama URL and disabling offline mode so the provider can be saved cleanly.
+func (w *OnboardingWizard) SelectCloudPreset(preset string) {
+	p, ok := lookupCloudPreset(preset)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	w.providerID = p.ID
+	w.providerType = p.Type
+	w.baseURL = p.BaseURL
+	w.defaultModel = p.DefaultModel
+	w.offline = false
+	if _, ok := oauthPresetForProvider(p.Type); !ok {
+		w.authMethod = authMethodAPIKey
+	} else if w.authMethod == "" {
+		w.authMethod = authMethodAPIKey
+	}
+	if w.routerPolicy == "" {
+		w.routerPolicy = policyLocalFirst
+	}
+	w.mu.Unlock()
+	w.renderStep()
+}
+
+// SetAuthMethod switches Step 2 authentication between "api_key" and "oauth" (supported for
+// OpenRouter and Google Gemini, delta `2026-12-provider-patch-oauth`).
+func (w *OnboardingWizard) SetAuthMethod(method string) {
+	m := strings.ToLower(strings.TrimSpace(method))
+	if m != authMethodOAuth {
+		m = authMethodAPIKey
+	}
+	w.mu.Lock()
+	w.authMethod = m
+	if m == authMethodOAuth {
+		w.apiKey = ""
+	}
+	w.mu.Unlock()
+}
+
+// SetOAuthClientID sets the OAuth 2.0 Client ID (required for Google OAuth PKCE; optional for OpenRouter).
+func (w *OnboardingWizard) SetOAuthClientID(clientID string) {
+	w.mu.Lock()
+	w.oauthClientID = strings.TrimSpace(clientID)
+	w.mu.Unlock()
+}
+
+// SetOpenURL overrides the browser URL opener used when OAuth login launches (for tests).
+func (w *OnboardingWizard) SetOpenURL(fn func(*url.URL) error) {
+	w.mu.Lock()
+	w.openURL = fn
+	w.mu.Unlock()
+}
+
+// StartOAuthNow saves the provider's `[providers.oauth]` entry via `config.settings.update`,
+// starts `auth.oauth.start`, opens the browser authorization URL immediately, and polls
+// until sign-in completes (delta `2026-12-provider-patch-oauth`).
+func (w *OnboardingWizard) StartOAuthNow() (desktop.OAuthFlowView, error) {
+	if w.bridge == nil {
+		return desktop.OAuthFlowView{}, nil
+	}
+	w.mu.Lock()
+	ptype := w.providerType
+	pid := w.providerID
+	if pid == "" {
+		pid = ptype
+		w.providerID = pid
+	}
+	baseURL := w.baseURL
+	clientID := strings.TrimSpace(w.oauthClientID)
+	openURL := w.openURL
+	preset, ok := oauthPresetForProvider(ptype)
+	if !ok {
+		w.mu.Unlock()
+		err := fmt.Errorf("provider %q does not support built-in OAuth", ptype)
+		w.setFeedback(err.Error())
+		return desktop.OAuthFlowView{}, err
+	}
+	if preset == providerGoogle && clientID == "" {
+		if envID := strings.TrimSpace(os.Getenv("UMBRAL_GOOGLE_OAUTH_CLIENT_ID")); envID != "" {
+			clientID = envID
+			w.oauthClientID = envID
+		} else {
+			w.mu.Unlock()
+			err := fmt.Errorf("google OAuth requires an OAuth Client ID (set UMBRAL_GOOGLE_OAUTH_CLIENT_ID or enter one below; OpenRouter OAuth needs no Client ID)")
+			w.setFeedback(err.Error())
+			return desktop.OAuthFlowView{}, err
+		}
+	}
+	if baseURL == "" {
+		if cp, found := lookupCloudPreset(ptype); found {
+			baseURL = cp.BaseURL
+			w.baseURL = baseURL
+		}
+	}
+	w.authMethod = authMethodOAuth
+	w.apiKey = ""
+	w.mu.Unlock()
+
+	offline := false
+	mp := &desktop.ModelsPatchParams{
+		Offline: &offline,
+		UpsertProvider: &desktop.ProviderPatchParams{
+			ID:      pid,
+			Type:    ptype,
+			BaseURL: baseURL,
+			OAuth: &desktop.OAuthPatchParams{
+				Preset:   preset,
+				Flow:     oauthFlowPKCE,
+				ClientID: clientID,
+			},
+		},
+	}
+	if _, err := w.bridge.SettingsUpdate(nil, mp, "onboarding: enable oauth "+pid); err != nil {
+		w.setFeedback("OAuth setup failed: " + err.Error())
+		return desktop.OAuthFlowView{}, err
+	}
+	flow, err := w.bridge.AuthStartOAuth(pid)
+	if err != nil {
+		w.setFeedback("OAuth start failed: " + err.Error())
+		return desktop.OAuthFlowView{}, err
+	}
+
+	w.mu.Lock()
+	w.oauthStartedFor = pid
+	if flow.State == oauthStateCompleted {
+		w.oauthCompletedFor = pid
+	}
+	w.mu.Unlock()
+
+	if flow.AuthURL != "" {
+		if u, parseErr := url.Parse(flow.AuthURL); parseErr == nil && (u.Scheme == schemeHTTPS || u.Scheme == schemeHTTP) {
+			if openURL != nil {
+				_ = openURL(u)
+			} else if app := fyne.CurrentApp(); app != nil {
+				_ = app.OpenURL(u)
+			}
+		}
+	}
+	if flow.State == oauthStateCompleted {
+		w.setFeedback("OAuth sign-in complete for " + SanitizeLine(pid, 32) + " (stored in OS keyring).")
+		return flow, nil
+	}
+	w.setFeedback("Browser opened for " + SanitizeLine(pid, 32) + " OAuth sign-in — waiting for callback...")
+	go w.pollOnboardingOAuth(pid, flow.FlowID)
+	return flow, nil
+}
+
+func (w *OnboardingWizard) pollOnboardingOAuth(providerID, flowID string) {
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.Now().Add(5 * time.Minute)
+	for time.Now().Before(deadline) {
+		<-ticker.C
+		st, err := w.bridge.AuthOAuthStatus(flowID)
+		if err != nil {
+			w.setFeedback("OAuth check failed: " + SanitizeLine(err.Error(), 120))
+			return
+		}
+		switch st.State {
+		case oauthStateCompleted:
+			w.mu.Lock()
+			w.oauthCompletedFor = providerID
+			w.mu.Unlock()
+			w.setFeedback("OAuth sign-in complete for " + SanitizeLine(providerID, 32) + " (stored in OS keyring).")
+			return
+		case oauthStateFailed:
+			w.setFeedback("OAuth sign-in failed: " + SanitizeLine(st.Error, 120))
+			return
+		case oauthStateCancelled:
+			w.setFeedback("OAuth sign-in cancelled.")
+			return
+		}
+	}
 }
 
 // SetProvider configures the Step 2 provider selection.
@@ -411,7 +661,11 @@ func (w *OnboardingWizard) ReviewSummary() string {
 		privacy = "Local-only / Offline"
 	}
 	keySummary := "none (local / configure later)"
-	if w.apiKey != "" {
+	if w.authMethod == authMethodOAuth {
+		if preset, ok := oauthPresetForProvider(w.providerType); ok {
+			keySummary = fmt.Sprintf("OAuth 2.0 PKCE (%s — browser login, tokens in OS keyring)", preset)
+		}
+	} else if w.apiKey != "" {
 		keySummary = "stored in OS keyring (never written to TOML)"
 	}
 	providerLine := "(not configured)"
@@ -477,20 +731,51 @@ func (w *OnboardingWizard) Finish() (desktop.OnboardingCompleteView, error) {
 			ActiveAIEnabled:        &activeAI,
 		},
 	}
+	var oauthProviderID string
 	if w.providerType != "" {
 		pid := w.providerID
 		if pid == "" {
 			pid = w.providerType
 		}
-		req.Provider = &desktop.ProviderPatchParams{
+		pp := &desktop.ProviderPatchParams{
 			ID:      pid,
 			Type:    w.providerType,
 			BaseURL: w.baseURL,
 		}
+		if w.authMethod == authMethodOAuth {
+			if preset, ok := oauthPresetForProvider(w.providerType); ok {
+				cid := strings.TrimSpace(w.oauthClientID)
+				if preset == providerGoogle && cid == "" {
+					cid = strings.TrimSpace(os.Getenv("UMBRAL_GOOGLE_OAUTH_CLIENT_ID"))
+				}
+				if preset == providerGoogle && cid == "" {
+					w.mu.RUnlock()
+					err := fmt.Errorf("google OAuth requires an OAuth Client ID (or switch Auth Method to API Key)")
+					w.setFeedback(err.Error())
+					return desktop.OnboardingCompleteView{}, err
+				}
+				pp.OAuth = &desktop.OAuthPatchParams{
+					Preset:   preset,
+					Flow:     oauthFlowPKCE,
+					ClientID: cid,
+				}
+				req.APIKey = ""
+				if w.oauthStartedFor != pid && w.oauthCompletedFor != pid {
+					oauthProviderID = pid
+				}
+			}
+		}
+		req.Provider = pp
 	}
 	classes := map[string][]string{}
 	if w.defaultModel != "" {
-		classes["default"] = []string{w.defaultModel}
+		classes[modelClassCode] = []string{w.defaultModel}
+		if len(w.cfg.Models.Classes["fast"]) == 0 {
+			classes["fast"] = []string{w.defaultModel}
+		}
+		if len(w.cfg.Models.Classes["plan"]) == 0 {
+			classes["plan"] = []string{w.defaultModel}
+		}
 	}
 	if w.embedModel != "" {
 		classes["embed"] = []string{w.embedModel}
@@ -516,8 +801,21 @@ func (w *OnboardingWizard) Finish() (desktop.OnboardingCompleteView, error) {
 	w.cfg.Settings = res.Settings
 	w.cfg.Models = res.Models
 	dlg := w.dlg
+	openURL := w.openURL
 	w.open = false
 	w.mu.Unlock()
+
+	if oauthProviderID != "" {
+		if flow, oerr := w.bridge.AuthStartOAuth(oauthProviderID); oerr == nil && flow.AuthURL != "" {
+			if u, parseErr := url.Parse(flow.AuthURL); parseErr == nil && (u.Scheme == schemeHTTPS || u.Scheme == schemeHTTP) {
+				if openURL != nil {
+					_ = openURL(u)
+				} else if app := fyne.CurrentApp(); app != nil {
+					_ = app.OpenURL(u)
+				}
+			}
+		}
+	}
 
 	if dlg != nil {
 		fyne.Do(dlg.Hide)
@@ -703,20 +1001,29 @@ func (w *OnboardingWizard) buildStepProvider() fyne.CanvasObject {
 	ptype := w.providerType
 	pid := w.providerID
 	baseURL := w.baseURL
+	authMethod := w.authMethod
 	apiKey := w.apiKey
+	oauthClientID := w.oauthClientID
 	defModel := w.defaultModel
 	ollamaOK := w.cfg.Onboarding.OllamaDetected
 	ollamaModels := append([]string(nil), w.cfg.Onboarding.OllamaModels...)
 	w.mu.RUnlock()
+	if authMethod == "" {
+		authMethod = authMethodAPIKey
+	}
 
 	objs := []fyne.CanvasObject{}
 	if ollamaOK && len(ollamaModels) > 0 {
-		ollamaNote := widget.NewLabel(fmt.Sprintf("Local Ollama detected (%d models). Click a model to use it locally:", len(ollamaModels)))
+		ollamaNote := widget.NewLabel(fmt.Sprintf("Local Ollama detected (%d models). Click a local model:", len(ollamaModels)))
 		ollamaNote.Wrapping = fyne.TextWrapWord
 		objs = append(objs, ollamaNote)
 		btnRow := container.NewHBox()
-		for i, m := range ollamaModels {
-			if i >= 4 {
+		shown := 0
+		for _, m := range ollamaModels {
+			if isEmbeddingModelName(m) {
+				continue
+			}
+			if shown >= 4 {
 				break
 			}
 			modelName := m
@@ -724,13 +1031,27 @@ func (w *OnboardingWizard) buildStepProvider() fyne.CanvasObject {
 				w.SetProvider(providerOllama, providerOllama, defaultOllamaURL, providerOllama+"/"+modelName)
 				w.renderStep()
 			}))
+			shown++
 		}
-		objs = append(objs, btnRow, widget.NewSeparator())
+		if shown > 0 {
+			objs = append(objs, btnRow)
+		}
 	} else {
 		note := widget.NewLabel("No local Ollama models detected on 127.0.0.1:11434. Choose a local or cloud provider below (or click Next/Skip to configure later).")
 		note.Wrapping = fyne.TextWrapWord
 		objs = append(objs, note)
 	}
+
+	cloudNote := widget.NewLabel("Or pick a cloud provider (official API URL pre-filled; OpenRouter & Google Gemini also support OAuth 2.0 browser login):")
+	cloudNote.Wrapping = fyne.TextWrapWord
+	cloudRow := container.NewHBox()
+	for _, cp := range cloudProviderPresets {
+		presetType := cp.Type
+		cloudRow.Add(widget.NewButton(cp.Label, func() {
+			w.SelectCloudPreset(presetType)
+		}))
+	}
+	objs = append(objs, cloudNote, cloudRow, widget.NewSeparator())
 
 	idEntry := widget.NewEntry()
 	idEntry.SetText(pid)
@@ -741,7 +1062,7 @@ func (w *OnboardingWizard) buildStepProvider() fyne.CanvasObject {
 	}
 
 	urlEntry := widget.NewEntry()
-	urlEntry.SetPlaceHolder("Optional custom base URL (e.g. http://127.0.0.1:11434)")
+	urlEntry.SetPlaceHolder("Provider API Base URL (e.g. https://api.anthropic.com)")
 	urlEntry.SetText(baseURL)
 	urlEntry.OnChanged = func(s string) {
 		w.mu.Lock()
@@ -749,35 +1070,18 @@ func (w *OnboardingWizard) buildStepProvider() fyne.CanvasObject {
 		w.mu.Unlock()
 	}
 
-	typeSel := widget.NewSelect(onboardingProviderTypes, nil)
-	typeSel.SetSelected(ptype)
-	typeSel.OnChanged = func(s string) {
-		var setID, setURL string
-		w.mu.Lock()
-		prevType := w.providerType
-		w.providerType = s
-		if w.providerID == "" || w.providerID == prevType {
-			w.providerID = s
-			setID = s
-		}
-		if s == providerOllama && w.baseURL == "" {
-			w.baseURL = defaultOllamaURL
-			setURL = defaultOllamaURL
-		}
-		w.mu.Unlock()
-		if setID != "" {
-			idEntry.SetText(setID)
-		}
-		if setURL != "" {
-			urlEntry.SetText(setURL)
-		}
-	}
-
 	keyEntry := widget.NewPasswordEntry()
 	keyEntry.SetPlaceHolder("Stored strictly in OS Keyring — never written to TOML (Art. 4)")
 	keyEntry.SetText(apiKey)
 	keyEntry.OnChanged = func(s string) {
 		w.SetAPIKey(s)
+	}
+
+	clientIDEntry := widget.NewEntry()
+	clientIDEntry.SetPlaceHolder("Google OAuth Client ID (e.g. 123456.apps.googleusercontent.com)")
+	clientIDEntry.SetText(oauthClientID)
+	clientIDEntry.OnChanged = func(s string) {
+		w.SetOAuthClientID(s)
 	}
 
 	modelEntry := widget.NewEntry()
@@ -789,19 +1093,105 @@ func (w *OnboardingWizard) buildStepProvider() fyne.CanvasObject {
 		w.mu.Unlock()
 	}
 
+	typeSel := widget.NewSelect(onboardingProviderTypes, nil)
+	typeSel.SetSelected(ptype)
+	typeSel.OnChanged = func(s string) {
+		w.mu.Lock()
+		prevType := w.providerType
+		w.providerType = s
+		if w.providerID == "" || w.providerID == prevType {
+			w.providerID = s
+		}
+		if s == providerOllama {
+			if w.baseURL == "" {
+				w.baseURL = defaultOllamaURL
+			}
+			w.authMethod = authMethodAPIKey
+		} else if cp, ok := lookupCloudPreset(s); ok {
+			w.offline = false
+			if w.baseURL == defaultOllamaURL || w.baseURL == "" || prevType != s {
+				w.baseURL = cp.BaseURL
+			}
+			if w.defaultModel == "" || strings.HasPrefix(w.defaultModel, prevType+"/") {
+				w.defaultModel = cp.DefaultModel
+			}
+			if cp.OAuthPreset == "" {
+				w.authMethod = authMethodAPIKey
+			}
+		} else {
+			if w.baseURL == defaultOllamaURL {
+				w.baseURL = ""
+			}
+			w.authMethod = authMethodAPIKey
+		}
+		w.mu.Unlock()
+		w.renderStep()
+	}
+
+	formItems := []*widget.FormItem{
+		widget.NewFormItem("Provider Type", typeSel),
+		widget.NewFormItem("Provider ID", idEntry),
+		widget.NewFormItem("Base URL", urlEntry),
+	}
+
+	oauthPreset, hasOAuth := oauthPresetForProvider(ptype)
+	if hasOAuth {
+		authSel := widget.NewSelect([]string{authOptionKeyringLabel, authOptionOAuthLabel}, nil)
+		if authMethod == authMethodOAuth {
+			authSel.SetSelected(authOptionOAuthLabel)
+		} else {
+			authSel.SetSelected(authOptionKeyringLabel)
+		}
+		authSel.OnChanged = func(choice string) {
+			if choice == authOptionOAuthLabel {
+				w.SetAuthMethod(authMethodOAuth)
+				w.renderStep()
+				// Auto-launch browser OAuth immediately when no extra Client ID is needed
+				// (OpenRouter PKCE, or Google when Client ID / env var is already set).
+				w.mu.RLock()
+				cid := strings.TrimSpace(w.oauthClientID)
+				w.mu.RUnlock()
+				if oauthPreset == providerOpenRouter || cid != "" || strings.TrimSpace(os.Getenv("UMBRAL_GOOGLE_OAUTH_CLIENT_ID")) != "" {
+					go func() { _, _ = w.StartOAuthNow() }()
+				}
+			} else {
+				w.SetAuthMethod(authMethodAPIKey)
+				w.renderStep()
+			}
+		}
+		formItems = append(formItems, widget.NewFormItem("Auth Method", authSel))
+	}
+
+	var actionBtns []fyne.CanvasObject
+	if hasOAuth && authMethod == authMethodOAuth {
+		if oauthPreset == providerGoogle {
+			gNote := widget.NewLabel("Google's OAuth server requires a registered Desktop OAuth Client ID (or set UMBRAL_GOOGLE_OAUTH_CLIENT_ID). For zero-config browser OAuth, choose OpenRouter, or switch Google to API Key.")
+			gNote.Wrapping = fyne.TextWrapWord
+			formItems = append(formItems,
+				widget.NewFormItem("OAuth Client ID", clientIDEntry),
+				widget.NewFormItem("Note", gNote),
+			)
+		} else {
+			orNote := widget.NewLabel("OpenRouter PKCE launches automatically in your browser (no Client ID required) and stores the resulting key in OS Keyring.")
+			orNote.Wrapping = fyne.TextWrapWord
+			formItems = append(formItems, widget.NewFormItem("OAuth Login", orNote))
+		}
+		actionBtns = append(actionBtns, widget.NewButton("Sign in via Browser (OAuth)", func() {
+			go func() { _, _ = w.StartOAuthNow() }()
+		}))
+	} else {
+		formItems = append(formItems, widget.NewFormItem("API Key (OS Keyring)", keyEntry))
+	}
+	formItems = append(formItems, widget.NewFormItem("Default Chat Model", modelEntry))
+
 	testBtn := widget.NewButton(w.tr("onb.test_conn", "Test Connection"), func() {
 		go func() { _, _ = w.TestConnection() }()
 	})
+	actionBtns = append(actionBtns, testBtn)
 
 	objs = append(objs,
-		widget.NewForm(
-			widget.NewFormItem("Provider Type", typeSel),
-			widget.NewFormItem("Provider ID", idEntry),
-			widget.NewFormItem("Base URL", urlEntry),
-			widget.NewFormItem("API Key (OS Keyring)", keyEntry),
-			widget.NewFormItem("Default Chat Model", modelEntry),
-		),
-		testBtn,
+		widget.NewForm(formItems...),
+		container.NewHBox(actionBtns...),
 	)
 	return container.NewVBox(objs...)
 }
