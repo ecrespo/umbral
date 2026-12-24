@@ -241,15 +241,16 @@ func threadMethods() map[string]method {
 		"thread.delete": {handle: handleThreadDelete, userOnly: true, kinds: treeClients, params: threadIDParams{}, result: threadDeleteResult{}},
 		// The take-over chord's two halves (REQ-FTU-002): refused to an agent's terminal, which
 		// must not hand itself its terminal back.
-		"thread.take_over":    {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
-		"thread.hand_back":    {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
-		"thread.plan.get":     {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
-		"thread.fork":         {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
-		"thread.compact":      {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
-		"thread.context":      {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
-		"thread.panes.list":   {handle: handleThreadPanesList, kinds: treeClients, params: threadIDParams{}, result: threadPanesResult{}},
-		"thread.panes.attach": {handle: handleThreadPanesAttach, userOnly: true, kinds: treeClients, params: threadPanesAttachParams{}, result: threadPanesResult{}},
-		"thread.panes.detach": {handle: handleThreadPanesDetach, userOnly: true, kinds: treeClients, params: threadPanesDetachParams{}, result: threadPanesResult{}},
+		"thread.take_over":      {handle: handleThreadTakeOver, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: takeOverResult{}},
+		"thread.hand_back":      {handle: handleThreadHandBack, userOnly: true, kinds: interactiveClients, available: hasTerminals, params: threadIDParams{}, result: emptyResult{}},
+		"thread.plan.get":       {handle: handleThreadPlanGet, kinds: treeClients, params: threadIDParams{}, result: threadPlanResult{}},
+		"thread.fork":           {handle: handleThreadFork, kinds: treeClients, params: forkThreadParams{}, result: Thread{}},
+		"thread.compact":        {handle: handleThreadCompact, userOnly: true, kinds: treeClients, params: compactThreadParams{}, result: compactThreadResult{}},
+		"thread.context":        {handle: handleThreadContext, kinds: treeClients, params: threadIDParams{}, result: threadContextResult{}},
+		"thread.panes.list":     {handle: handleThreadPanesList, kinds: treeClients, params: threadIDParams{}, result: threadPanesResult{}},
+		"thread.panes.attach":   {handle: handleThreadPanesAttach, userOnly: true, kinds: treeClients, params: threadPanesAttachParams{}, result: threadPanesResult{}},
+		"thread.panes.detach":   {handle: handleThreadPanesDetach, userOnly: true, kinds: treeClients, params: threadPanesDetachParams{}, result: threadPanesResult{}},
+		"thread.artifacts.list": {handle: handleThreadArtifactsList, kinds: treeClients, params: threadIDParams{}, result: threadArtifactsResult{}},
 	}
 }
 
@@ -686,10 +687,13 @@ type sendAttachment struct {
 	Truncated bool    `json:"truncated" api:"optional"`
 }
 
-// kindStdin and kindImage are the attachment kinds that may carry inline data_b64.
+// kindStdin, kindImage, kindAudio, and kindVideo are the attachment kinds that may carry
+// inline data_b64.
 const (
 	kindStdin = "stdin"
 	kindImage = "image"
+	kindAudio = "audio"
+	kindVideo = "video"
 
 	issueUnsupported = "unsupported"
 	issueTooLarge    = "too_large"
@@ -808,52 +812,91 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 	refs := make([]agentsports.AttachmentRef, 0, len(in))
 	stdin := false
 	imageCount := 0
+	audioCount := 0
+	videoCount := 0
 	var imageTotalBytes int64
+	var mediaTotalBytes int64
 	for i, a := range in {
 		field := fmt.Sprintf("attachments[%d]", i)
-		if a.Kind == kindImage {
-			imageCount++
-			if imageCount > ctxdomain.MaxTurnImages {
-				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d images", ctxdomain.MaxTurnImages),
+		if a.Kind == kindImage || a.Kind == kindAudio || a.Kind == kindVideo {
+			var (
+				maxCount int
+				maxBytes int64
+				sniff    func([]byte) (string, error)
+				issueTag string
+				curCount int
+			)
+			switch a.Kind {
+			case kindImage:
+				imageCount++
+				curCount = imageCount
+				maxCount = ctxdomain.MaxTurnImages
+				maxBytes = ctxdomain.MaxImageBytes
+				sniff = ctxdomain.SniffImageMIME
+				issueTag = "unsupported_image"
+			case kindAudio:
+				audioCount++
+				curCount = audioCount
+				maxCount = ctxdomain.MaxTurnAudio
+				maxBytes = ctxdomain.MaxAudioBytes
+				sniff = ctxdomain.SniffAudioMIME
+				issueTag = "unsupported_audio"
+			case kindVideo:
+				videoCount++
+				curCount = videoCount
+				maxCount = ctxdomain.MaxTurnVideo
+				maxBytes = ctxdomain.MaxVideoBytes
+				sniff = ctxdomain.SniffVideoMIME
+				issueTag = "unsupported_video"
+			}
+			if curCount > maxCount {
+				return nil, ValidationError(fmt.Sprintf("a message may attach at most %d %s items", maxCount, a.Kind),
 					ErrorField{Field: field, Issue: "too_many"})
 			}
 			if a.Truncated {
-				return nil, ValidationError("an image attachment cannot be truncated", ErrorField{Field: field, Issue: issueUnsupported})
+				return nil, ValidationError(fmt.Sprintf("a %s attachment cannot be truncated", a.Kind), ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			if a.DataB64 != nil {
-				if base64.StdEncoding.DecodedLen(len(*a.DataB64)) > ctxdomain.MaxImageBytes+2 {
-					return nil, ValidationError(fmt.Sprintf("image is over %d bytes", ctxdomain.MaxImageBytes),
+				if int64(base64.StdEncoding.DecodedLen(len(*a.DataB64))) > maxBytes+2 {
+					return nil, ValidationError(fmt.Sprintf("%s is over %d bytes", a.Kind, maxBytes),
 						ErrorField{Field: field, Issue: issueTooLarge})
 				}
 				data, err := base64.StdEncoding.DecodeString(*a.DataB64)
 				if err != nil {
 					return nil, ValidationError("data_b64 is not base64", ErrorField{Field: field + "." + fieldDataB64, Issue: issueInvalid})
 				}
-				mime, err := ctxdomain.SniffImageMIME(data)
+				mime, err := sniff(data)
 				if err != nil {
-					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: "unsupported_image"})
+					return nil, ValidationError(err.Error(), ErrorField{Field: field, Issue: issueTag})
 				}
-				imageTotalBytes += int64(len(data))
-				if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
-					return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+				if a.Kind == kindImage {
+					imageTotalBytes += int64(len(data))
+					if imageTotalBytes > ctxdomain.MaxTurnImageTotalBytes {
+						return nil, ValidationError(fmt.Sprintf("total image attachments exceed %d bytes", ctxdomain.MaxTurnImageTotalBytes),
+							ErrorField{Field: field, Issue: issueTooLarge})
+					}
+				}
+				mediaTotalBytes += int64(len(data))
+				if mediaTotalBytes > ctxdomain.MaxTurnMediaTotalBytes {
+					return nil, ValidationError(fmt.Sprintf("total media attachments exceed %d bytes", ctxdomain.MaxTurnMediaTotalBytes),
 						ErrorField{Field: field, Issue: issueTooLarge})
 				}
 				refLabel := a.Ref
 				if refLabel == "" {
-					refLabel = "image"
+					refLabel = a.Kind
 				}
-				refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: refLabel, Data: data, MimeType: mime})
+				refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: refLabel, Data: data, MimeType: mime})
 				continue
 			}
 			if a.Ref == "" {
-				return nil, ValidationError("an image attachment needs ref or data_b64", ErrorField{Field: field, Issue: issueUnsupported})
+				return nil, ValidationError(fmt.Sprintf("a %s attachment needs ref or data_b64", a.Kind), ErrorField{Field: field, Issue: issueUnsupported})
 			}
-			refs = append(refs, agentsports.AttachmentRef{Kind: kindImage, Ref: a.Ref})
+			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
 			continue
 		}
 		if a.Kind != kindStdin {
 			if a.DataB64 != nil || a.Truncated || a.Ref == "" {
-				return nil, ValidationError("only stdin and image attachments carry data; any other needs a ref",
+				return nil, ValidationError("only stdin and media attachments carry data; any other needs a ref",
 					ErrorField{Field: field, Issue: issueUnsupported})
 			}
 			refs = append(refs, agentsports.AttachmentRef{Kind: a.Kind, Ref: a.Ref})
@@ -884,13 +927,17 @@ func sendAttachments(in []sendAttachment, fromAgent bool) ([]agentsports.Attachm
 	return refs, nil
 }
 
-// validateAgentAttachments enforces REQ-SEC-031: file and directory attachments submitted by
-// an agent-terminal peer must resolve inside the thread's CWD and must never target Umbral
-// state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
+func isFileBackedMedia(r agentsports.AttachmentRef) bool {
+	return (r.Kind == kindImage || r.Kind == kindAudio || r.Kind == kindVideo) && len(r.Data) == 0
+}
+
+// validateAgentAttachments enforces REQ-SEC-031: file, directory, and file-backed media
+// attachments submitted by an agent-terminal peer must resolve inside the thread's CWD and
+// must never target Umbral state/config/runtime directories or user credential stores (~/.ssh, ~/.gnupg).
 func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, threadID string, refs []agentsports.AttachmentRef) error {
 	needsFS := false
 	for _, r := range refs {
-		if r.Kind == "file" || r.Kind == "dir" || (r.Kind == kindImage && len(r.Data) == 0) {
+		if r.Kind == "file" || r.Kind == "dir" || isFileBackedMedia(r) {
 			needsFS = true
 			break
 		}
@@ -908,7 +955,7 @@ func validateAgentAttachments(ctx context.Context, svc agentsports.Threads, thre
 	realCWD := resolveAboveSymlinks(th.Cwd)
 	protected := agentProtectedAttachmentDirs()
 	for _, r := range refs {
-		if r.Kind != "file" && r.Kind != "dir" && (r.Kind != kindImage || len(r.Data) > 0) {
+		if r.Kind != "file" && r.Kind != "dir" && !isFileBackedMedia(r) {
 			continue
 		}
 		if strings.ContainsRune(r.Ref, '\x00') {
@@ -989,12 +1036,64 @@ type getThreadParams struct {
 	Cursor          string `json:"cursor" api:"optional"`
 }
 
+// ThreadArtifact is API §4 / §5.66's downloadable deliverable produced by a thread (DD-043).
+type ThreadArtifact struct {
+	ID          string `json:"id"`
+	ThreadID    string `json:"thread_id"`
+	MessageID   string `json:"message_id,omitempty"`
+	Title       string `json:"title"`
+	Kind        string `json:"kind"`
+	MimeType    string `json:"mime_type"`
+	Filename    string `json:"filename"`
+	StoragePath string `json:"storage_path"`
+	SourcePath  string `json:"source_path,omitempty"`
+	Bytes       int64  `json:"bytes"`
+	SHA256      string `json:"sha256"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+type threadArtifactsResult struct {
+	ThreadID  string           `json:"thread_id"`
+	Artifacts []ThreadArtifact `json:"artifacts"`
+}
+
+type threadArtifactCreatedPayload struct {
+	ThreadID string         `json:"thread_id"`
+	Artifact ThreadArtifact `json:"artifact"`
+}
+
+func toWireArtifact(a agentsdomain.Artifact) ThreadArtifact {
+	return ThreadArtifact{
+		ID:          a.ID,
+		ThreadID:    a.ThreadID,
+		MessageID:   a.MessageID,
+		Title:       a.Title,
+		Kind:        string(a.Kind),
+		MimeType:    a.MimeType,
+		Filename:    a.Filename,
+		StoragePath: a.StoragePath,
+		SourcePath:  a.SourcePath,
+		Bytes:       a.Bytes,
+		SHA256:      a.SHA256,
+		CreatedAt:   a.CreatedAt,
+	}
+}
+
+func toWireArtifacts(in []agentsdomain.Artifact) []ThreadArtifact {
+	out := make([]ThreadArtifact, 0, len(in))
+	for _, a := range in {
+		out = append(out, toWireArtifact(a))
+	}
+	return out
+}
+
 // threadResult is thread.get's answer: the Thread and, when asked for, a page of its
-// messages, oldest first (API §5.23).
+// messages, oldest first (API §5.23), plus any published deliverables (API §5.66).
 type threadResult struct {
 	Thread
-	Messages   *[]Message `json:"messages,omitempty"`
-	NextCursor *string    `json:"next_cursor,omitempty"`
+	Messages   *[]Message       `json:"messages,omitempty"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+	Artifacts  []ThreadArtifact `json:"artifacts,omitempty"`
 }
 
 const (
@@ -1022,6 +1121,11 @@ func handleThreadGet(ctx context.Context, c *conn, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	out := threadResult{Thread: c.server.wireThread(t)}
+	if ops, ok := svc.(agentsports.ArtifactOps); ok {
+		if arts, aerr := ops.ListArtifacts(ctx, p.ThreadID); aerr == nil && len(arts) > 0 {
+			out.Artifacts = toWireArtifacts(arts)
+		}
+	}
 	if !p.IncludeMessages {
 		return out, nil
 	}
@@ -1224,6 +1328,29 @@ func handleThreadPanesList(ctx context.Context, c *conn, raw json.RawMessage) (a
 	return threadPanesResult{ThreadID: p.ThreadID, Panes: toWireBoundPanes(panes)}, nil
 }
 
+func handleThreadArtifactsList(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
+	svc, err := threads(c)
+	if err != nil {
+		return nil, err
+	}
+	ops, ok := svc.(agentsports.ArtifactOps)
+	if !ok {
+		return nil, fmt.Errorf("%w: thread artifacts are not wired in", ErrNotImplemented)
+	}
+	var p threadIDParams
+	if err := decode(raw, &p, "thread.artifacts.list"); err != nil {
+		return nil, err
+	}
+	if p.ThreadID == "" {
+		return nil, ValidationError("thread_id is required", ErrorField{Field: fieldThreadID, Issue: requiredTag})
+	}
+	arts, err := ops.ListArtifacts(ctx, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	return threadArtifactsResult{ThreadID: p.ThreadID, Artifacts: toWireArtifacts(arts)}, nil
+}
+
 func handleThreadPanesAttach(ctx context.Context, c *conn, raw json.RawMessage) (any, error) {
 	ops, err := threadPaneOps(c)
 	if err != nil {
@@ -1357,6 +1484,8 @@ func agentsDomainError(err error) (int, string, bool) {
 		return codeNotFound, domainNotFound, true
 	case errors.Is(err, agentsdomain.ErrValidation), errors.Is(err, agentsports.ErrAgentRefused):
 		return codeValidationError, domainValidationError, true
+	case errors.Is(err, agentsdomain.ErrPermissionDenied):
+		return codePermissionDenied, domainPermissionDenied, true
 	case errors.Is(err, agentsdomain.ErrConflict):
 		return codeConflict, domainConflict, true
 	case errors.Is(err, agentsdomain.ErrBudgetExceeded):

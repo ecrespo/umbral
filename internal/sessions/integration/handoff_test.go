@@ -119,7 +119,14 @@ func TestAnAdoptedSessionContinuesItsBlock_REQ_HND_001(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plain, wantCount()) {
+	var plainLines strings.Builder
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.HasPrefix(line, "bash: child setpgid") {
+			continue
+		}
+		plainLines.WriteString(line + "\n")
+	}
+	if !strings.Contains(plainLines.String(), wantCount()) {
 		t.Errorf("the transcript across the handoff is %q, want every line n1 … n40", plain)
 	}
 	// The raw output too: the chunk the first service had not stored yet is stored, and the

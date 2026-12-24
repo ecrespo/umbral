@@ -349,10 +349,10 @@ func (v *SettingsView) SaveModelsRouting() (desktop.SettingsUpdateView, error) {
 		Offline:             &offline,
 		MaxCostUSDPerThread: &cost,
 		Classes: map[string][]string{
-			"fast":  splitCSV(c.classFastEntry.Text),
-			"code":  splitCSV(c.classCodeEntry.Text),
-			"plan":  splitCSV(c.classPlanEntry.Text),
-			"embed": splitCSV(c.classEmbEntry.Text),
+			"fast":         splitCSV(c.classFastEntry.Text),
+			modelClassCode: splitCSV(c.classCodeEntry.Text),
+			"plan":         splitCSV(c.classPlanEntry.Text),
+			"embed":        splitCSV(c.classEmbEntry.Text),
 		},
 	}
 	return v.applySettingsUpdate(nil, mp, "desktop settings: update models & routing")

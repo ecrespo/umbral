@@ -50,10 +50,30 @@ var specialKeySequences = map[fyne.KeyName]string{
 	fyne.KeyF12:       "\x1b[24~",
 }
 
+var appCursorKeySequences = map[fyne.KeyName]string{
+	fyne.KeyUp:    "\x1bOA",
+	fyne.KeyDown:  "\x1bOB",
+	fyne.KeyRight: "\x1bOC",
+	fyne.KeyLeft:  "\x1bOD",
+	fyne.KeyHome:  "\x1bOH",
+	fyne.KeyEnd:   "\x1bOF",
+}
+
 // EncodeKey translates a Fyne key name and modifier bitmask into VT input bytes or a local
-// terminal UI action (copy, paste, or Ctrl+] take-over per REQ-FTU-002).
+// terminal UI action (copy, paste, or Ctrl+] take-over per REQ-FTU-002), assuming normal
+// cursor-key mode (DECCKM off).
 func EncodeKey(name fyne.KeyName, mods fyne.KeyModifier) (string, KeyAction) {
+	return EncodeKeyWithMode(name, mods, false)
+}
+
+// EncodeKeyWithMode translates a Fyne key name and modifier bitmask into VT input bytes or
+// a local terminal UI action, honouring DEC mode 1 (DECCKM) application cursor keys.
+func EncodeKeyWithMode(name fyne.KeyName, mods fyne.KeyModifier, appCursorKeys bool) (string, KeyAction) {
 	if mods&fyne.KeyModifierSuper != 0 {
+		// macOS Cmd+L clears the terminal screen (matching Ctrl+L / zsh clear-screen).
+		if mods == fyne.KeyModifierSuper && name == fyne.KeyL {
+			return "\x0c", KeyActionNone
+		}
 		return "", KeyActionNone
 	}
 
@@ -68,23 +88,89 @@ func EncodeKey(name fyne.KeyName, mods fyne.KeyModifier) (string, KeyAction) {
 		case fyne.KeyV:
 			return "", KeyActionPaste
 		}
+		if isAppCanvasShortcut(name, mods) {
+			return "", KeyActionNone
+		}
+	}
+
+	if isAppCanvasShortcut(name, mods) {
+		return "", KeyActionNone
 	}
 
 	if ctrl && !alt {
+		switch name {
+		case fyne.KeyLeft:
+			return "\x1b[1;5D", KeyActionNone
+		case fyne.KeyRight:
+			return "\x1b[1;5C", KeyActionNone
+		case fyne.KeyUp:
+			return "\x1b[1;5A", KeyActionNone
+		case fyne.KeyDown:
+			return "\x1b[1;5B", KeyActionNone
+		}
 		return encodeCtrlKey(name)
+	}
+
+	if alt && !ctrl {
+		switch name {
+		case fyne.KeyLeft:
+			return "\x1bb", KeyActionNone
+		case fyne.KeyRight:
+			return "\x1bf", KeyActionNone
+		case fyne.KeyBackspace:
+			return "\x1b\x7f", KeyActionNone
+		}
+		if ch, ok := printableKeyChar(name, shift); ok {
+			return "\x1b" + ch, KeyActionNone
+		}
+	}
+
+	if shift && !ctrl && !alt && name == fyne.KeyTab {
+		return "\x1b[Z", KeyActionNone
+	}
+
+	if appCursorKeys && !ctrl && !alt && !shift {
+		if seq, ok := appCursorKeySequences[name]; ok {
+			return seq, KeyActionNone
+		}
 	}
 
 	if seq, ok := specialKeySequences[name]; ok {
 		return seq, KeyActionNone
 	}
 
-	if alt && !ctrl {
-		if ch, ok := printableKeyChar(name, shift); ok {
-			return "\x1b" + ch, KeyActionNone
+	return "", KeyActionNone
+}
+
+// isAppCanvasShortcut reports chords owned by the window's global Canvas shortcuts (app.go)
+// so focusing a Terminal widget forwards them to the window instead of leaking PTY bytes.
+func isAppCanvasShortcut(name fyne.KeyName, mods fyne.KeyModifier) bool {
+	if mods&fyne.KeyModifierSuper != 0 {
+		// Cmd+L is handled locally by the terminal to clear the screen.
+		return mods != fyne.KeyModifierSuper || name != fyne.KeyL
+	}
+	switch mods {
+	case fyne.KeyModifierControl:
+		return name == fyne.KeyTab
+	case fyne.KeyModifierControl | fyne.KeyModifierShift:
+		switch name {
+		case fyne.KeyTab, fyne.KeyD, fyne.KeyE, fyne.KeyF, fyne.KeyI,
+			fyne.KeyP, fyne.KeyT, fyne.KeyW, fyne.KeyUp, fyne.KeyDown:
+			return true
+		}
+	case fyne.KeyModifierControl | fyne.KeyModifierAlt:
+		switch name {
+		case fyne.KeyLeft, fyne.KeyRight, fyne.KeyUp, fyne.KeyDown:
+			return true
+		}
+	case fyne.KeyModifierAlt:
+		switch name {
+		case fyne.Key1, fyne.Key2, fyne.Key3, fyne.Key4, fyne.Key5,
+			fyne.Key6, fyne.Key7, fyne.Key8, fyne.Key9:
+			return true
 		}
 	}
-
-	return "", KeyActionNone
+	return false
 }
 
 func encodeCtrlKey(name fyne.KeyName) (string, KeyAction) {

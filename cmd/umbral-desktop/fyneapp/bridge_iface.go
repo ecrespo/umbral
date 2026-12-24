@@ -101,6 +101,7 @@ type BridgeClient interface {
 	RenameWorkspace(workspaceID, label string) error
 	CloseWorkspace(workspaceID string) error
 	ThreadPanesList(threadID string) ([]desktop.BoundPaneView, error)
+	ThreadArtifactsList(threadID string) ([]desktop.ThreadArtifactView, error)
 	ThreadPanesAttach(threadID string, paneIDs []string, primaryPaneID string) ([]desktop.BoundPaneView, error)
 	ThreadPanesDetach(threadID string, paneIDs []string) ([]desktop.BoundPaneView, error)
 	ThreadsFiltered(workspaceID, tabID, paneID string) ([]desktop.ThreadRow, error)

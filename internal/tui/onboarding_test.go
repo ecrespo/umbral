@@ -191,6 +191,15 @@ func TestUmbralCodeOnboardingWizardCompleteAndSkip_REQ_ONB_001(t *testing.T) {
 	if len(fd.commits) != 1 || fd.commits[0].Skip || fd.commits[0].APIKey != secret {
 		t.Fatalf("unexpected OnboardingComplete commit: %+v", fd.commits)
 	}
+	if _, bad := fd.commits[0].Classes["default"]; bad {
+		t.Fatalf("TUI onboarding emitted forbidden [classes] key 'default': %+v", fd.commits[0].Classes)
+	}
+	if got := fd.commits[0].Classes["code"]; len(got) == 0 {
+		t.Fatalf("TUI onboarding missing valid [classes].code: %+v", fd.commits[0].Classes)
+	}
+	if p := fd.commits[0].RouterPolicy; p != "" && p != "local-first" && p != "cost" && p != "quality" {
+		t.Fatalf("TUI onboarding emitted invalid router_policy %q", p)
+	}
 
 	// 4. Re-open via `/onboarding` slash command and dismiss safely with Esc (Skip).
 	h.m.agent.setInput("/onboarding")

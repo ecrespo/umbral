@@ -34,6 +34,7 @@ const (
 	modeAutoEdit             = "auto-edit"
 	modeFullAuto             = "full-auto"
 	roleStatus               = "status"
+	roleSystemNote           = "system_note"
 	roleUser                 = "user"
 	roleAssistant            = "assistant"
 	paramText                = "text"
@@ -41,7 +42,12 @@ const (
 	proactiveContextWarnPct  = int64(70)
 	maxAutoForkDepth         = 3
 	autoForkContinuationMsg  = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
+	maxStepsContinuePrompt   = "Continue seamlessly from where you left off. Do NOT repeat already completed steps; finish any remaining work and summarize the final result."
+	stopReasonEndTurn        = "end_turn"
+	stopReasonMaxSteps       = "max_steps"
 	autoForkContinuationNote = "✦ Auto-continuing from compacted summary…"
+	labelToggleShow          = "▾ Show"
+	labelToggleHide          = "▴ Hide"
 )
 
 // ThreadDetail holds the metadata returned by `thread.get` (API §5.23).
@@ -66,24 +72,35 @@ type ThreadDetail struct {
 	AgentSessionID   string             `json:"agent_session_id,omitempty"`
 }
 
+// MessageAttachment holds normalized attachment metadata carried on a chat message
+// (API §4 MessageAttachment, DD-043).
+type MessageAttachment struct {
+	Kind  string `json:"kind"`
+	Ref   string `json:"ref"`
+	Bytes int64  `json:"bytes"`
+}
+
 // ThreadMessage is one normalized transcript message displayed in the thread view.
 type ThreadMessage struct {
 	ID          string
 	Role        string
 	Text        string
 	ToolPreview string
+	Attachments []MessageAttachment
 }
 
 type rawThreadMessage struct {
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-	Text    string          `json:"text"`
+	Role        string              `json:"role"`
+	Content     json.RawMessage     `json:"content"`
+	Text        string              `json:"text"`
+	Attachments []MessageAttachment `json:"attachments"`
 }
 
 type threadGetResponse struct {
 	ThreadDetail
-	Messages   []rawThreadMessage `json:"messages"`
-	NextCursor *string            `json:"next_cursor"`
+	Messages   []rawThreadMessage           `json:"messages"`
+	NextCursor *string                      `json:"next_cursor"`
+	Artifacts  []desktop.ThreadArtifactView `json:"artifacts,omitempty"`
 }
 
 type threadDeltaPayload struct {
@@ -130,6 +147,9 @@ type ThreadsView struct {
 	activeDetail         ThreadDetail
 	activePlan           []desktop.PlanStep
 	planExpanded         bool
+	activeArtifacts      []desktop.ThreadArtifactView
+	artifactsExpanded    bool
+	artifactsRoot        string
 	messages             []ThreadMessage
 	confinement          string
 	compacting           bool
@@ -138,6 +158,7 @@ type ThreadsView struct {
 	autoForkFinishing    bool
 	autoForkDepth        int
 	contextWarnDismissed map[string]bool
+	maxStepsHit          map[string]bool
 	queuedPrompts        map[string][]queuedPrompt
 	steerPending         map[string]bool
 	cwdProvider          func() string
@@ -179,6 +200,10 @@ type ThreadsView struct {
 	clipboardReader    func() (ClipboardAttachment, bool)
 	chipsBox           *fyne.Container
 	addContextBtn      *widget.Button
+	voiceRec           *VoiceRecorder
+	audioPlayer        *AudioPlayer
+	voiceBtn           *widget.Button
+	voiceCancelBtn     *widget.Button
 	// Execution target selector (`This Computer` vs `SSH Host`, DD-032, REQ-DSK-011).
 	executionTarget string
 	sshHosts        []desktop.SSHHostView
@@ -410,6 +435,8 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 		approvalBox:         approvalBox,
 		approvalArea:        approvalArea,
 		chatFollowBottom:    true,
+		voiceRec:            NewVoiceRecorder(),
+		audioPlayer:         NewAudioPlayer(),
 	}
 	v.chatScroll.OnScrolled = func(pos fyne.Position) {
 		v.updateScrollFollow(pos)
@@ -436,6 +463,15 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.addContextBtn = widget.NewButton("+ Add Context", func() {
 		v.showAddContextMenu()
 	})
+	v.voiceBtn = widget.NewButton("🎙", func() {
+		_ = v.ToggleVoiceRecording()
+	})
+	v.voiceBtn.Importance = widget.LowImportance
+	v.voiceCancelBtn = widget.NewButton("✕", func() {
+		v.CancelVoiceRecording()
+	})
+	v.voiceCancelBtn.Importance = widget.LowImportance
+	v.voiceCancelBtn.Hide()
 	prevBtn := widget.NewButton("↑ Prev", func() {
 		v.promptEntry.SetText(v.HistoryPrev(v.promptEntry.Text))
 	})
@@ -452,7 +488,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	promptRow := container.NewBorder(nil, nil, nil, container.NewVBox(sendBtn, cancelBtn), v.promptEntry)
 	bottomBar := container.NewBorder(
 		nil, nil,
-		container.NewHBox(v.targetBtn, v.addContextBtn),
+		container.NewHBox(v.targetBtn, v.addContextBtn, v.voiceBtn, v.voiceCancelBtn),
 		container.NewHBox(prevBtn, nextBtn),
 		nil,
 	)
@@ -547,6 +583,8 @@ func chatRoleTitle(role string) string {
 		return "You"
 	case roleAssistant:
 		return "Assistant"
+	case roleSystemNote:
+		return "System"
 	default:
 		return role
 	}
@@ -696,9 +734,12 @@ func (v *ThreadsView) SteerNow(text string) error {
 		if v.drafts != nil {
 			delete(v.drafts, tid)
 		}
+		if v.maxStepsHit != nil {
+			delete(v.maxStepsHit, tid)
+		}
 	}
 	hasQueued := len(v.queuedPrompts[tid]) > 0
-	isRunning := v.activeThreadID == tid && v.activeDetail.State == stateRunning
+	isRunning := v.activeThreadID == tid && (v.activeDetail.State == stateRunning || v.activeDetail.State == "awaiting_approval" || len(v.pendingApprovals) > 0)
 	if hasQueued && isRunning {
 		if v.steerPending == nil {
 			v.steerPending = make(map[string]bool)
@@ -727,6 +768,7 @@ func (v *ThreadsView) SteerNow(text string) error {
 	if v.status != nil {
 		v.status.SetStatus("Interrupting current turn to send your message…")
 	}
+	v.clearApprovalsForThread(tid)
 	if err := callJSON(v.bridge, "thread.cancel", map[string]string{paramThreadID: tid}, nil); err != nil {
 		// If the turn already finished before cancel arrived, dispatch immediately.
 		v.mu.Lock()
@@ -816,8 +858,9 @@ func (v *ThreadsView) dispatchQueuedPrompt(threadID, text string, atts []Pending
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: roleUser,
-			Text: SanitizeMultiline(text),
+			Role:        roleUser,
+			Text:        SanitizeMultiline(text),
+			Attachments: pendingToMessageAttachments(atts),
 		})
 	}
 	v.mu.Unlock()
@@ -1398,6 +1441,7 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	}
 	var detail ThreadDetail
 	msgs := make([]ThreadMessage, 0)
+	var artifacts []desktop.ThreadArtifactView
 	cursor := ""
 	for {
 		params := map[string]any{
@@ -1416,18 +1460,25 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 			return err
 		}
 		detail = resp.ThreadDetail
+		if len(resp.Artifacts) > 0 {
+			artifacts = resp.Artifacts
+		}
 		for _, m := range resp.Messages {
 			role := SanitizeLine(m.Role, 24)
 			text := SanitizeMultiline(extractMessageText(m))
+			atts := append([]MessageAttachment(nil), m.Attachments...)
+			if role == roleUser && len(atts) > 0 {
+				text = StripInlineMediaAttachmentTags(text, atts)
+			}
 			// Skip empty assistant turns (tool-call-only placeholders) so the chat never fills
-			// with blank "assistant:" rows.
-			if strings.TrimSpace(text) == "" {
+			// with blank "assistant:" rows, while preserving media-only user turns.
+			if strings.TrimSpace(text) == "" && len(atts) == 0 {
 				continue
 			}
-			if role == "system_note" {
+			if role == roleSystemNote {
 				msgs = append(msgs, ThreadMessage{
-					Role: roleStatus,
-					Text: "✦ Compacted context summary:\n" + text,
+					Role: roleSystemNote,
+					Text: "✦ Compacted context summary:\n\n" + text,
 				})
 				continue
 			}
@@ -1439,8 +1490,9 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 				continue
 			}
 			msgs = append(msgs, ThreadMessage{
-				Role: role,
-				Text: text,
+				Role:        role,
+				Text:        text,
+				Attachments: atts,
 			})
 		}
 		if resp.NextCursor == nil || *resp.NextCursor == "" {
@@ -1457,6 +1509,7 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	v.activeDetail = detail
 	v.chatFollowBottom = true
 	v.activePlan = append([]desktop.PlanStep(nil), detail.Plan...)
+	v.activeArtifacts = append([]desktop.ThreadArtifactView(nil), artifacts...)
 	v.messages = msgs
 	v.confinement = notice
 	if detail.Model != "" {
@@ -1546,8 +1599,14 @@ func (v *ThreadsView) LeaveThread() {
 // SendPrompt submits text to the currently opened thread with a fresh ULID client_msg_id.
 func (v *ThreadsView) SendPrompt(text string) error {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	v.mu.RLock()
+	hasPendingAtts := len(v.pendingAttachments) > 0
+	v.mu.RUnlock()
+	if text == "" && !hasPendingAtts {
 		return errors.New("prompt cannot be empty")
+	}
+	if text == "" && hasPendingAtts {
+		text = "See attached media."
 	}
 	threadID := v.ActiveThreadID()
 	if threadID == "" {
@@ -1714,12 +1773,16 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if v.drafts != nil {
 		delete(v.drafts, threadID)
 	}
+	if v.maxStepsHit != nil {
+		delete(v.maxStepsHit, threadID)
+	}
 	if v.activeThreadID == threadID {
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
-			Role: roleUser,
-			Text: SanitizeMultiline(text),
+			Role:        roleUser,
+			Text:        SanitizeMultiline(text),
+			Attachments: pendingToMessageAttachments(pending),
 		})
 	}
 	v.mu.Unlock()
@@ -1727,6 +1790,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.status.ClearError()
 	}
 	v.FlushDrafts()
+	v.clearApprovalsForThread(threadID)
 	v.renderContextChips()
 	v.renderDetail()
 	return nil
@@ -1747,6 +1811,7 @@ func (v *ThreadsView) Cancel() error {
 		}
 		return err
 	}
+	v.clearApprovalsForThread(threadID)
 	return nil
 }
 
@@ -1839,23 +1904,33 @@ func (v *ThreadsView) IsAutoForking() bool {
 	return v.autoForking || v.autoForkFinishing
 }
 
-// HandleTurnFinished updates thread state when a turn completes in the currently open thread.
+// HandleTurnFinished updates thread state when a turn completes in the currently open thread,
+// and clears any expired approvals belonging to the finished thread (including background subagents).
 func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	var p threadTurnFinishedPayload
 	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
 		return
 	}
+	v.clearApprovalsForThread(p.ThreadID)
 	v.mu.Lock()
 	if p.ThreadID != v.activeThreadID {
 		v.mu.Unlock()
 		return
 	}
 	v.activeDetail.State = stateIdle
-	if p.StopReason == "end_turn" {
+	if v.maxStepsHit == nil {
+		v.maxStepsHit = make(map[string]bool)
+	}
+	if p.StopReason == stopReasonMaxSteps {
+		v.maxStepsHit[p.ThreadID] = true
+	} else {
+		delete(v.maxStepsHit, p.ThreadID)
+	}
+	if p.StopReason == stopReasonEndTurn {
 		v.activeDetail.AttentionState = stateIdle
 		v.autoForkDepth = 0
 	}
-	if p.StopReason != "" && p.StopReason != "end_turn" {
+	if p.StopReason != "" && p.StopReason != stopReasonEndTurn {
 		v.messages = append(v.messages, ThreadMessage{
 			Role: roleStatus,
 			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
@@ -1881,6 +1956,20 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		queuedText, queuedAtts = v.popQueuedPromptsLocked(p.ThreadID)
 	}
 	v.mu.Unlock()
+	if v.status != nil && !shouldAutoFork {
+		switch p.StopReason {
+		case stopReasonEndTurn, "":
+			v.status.SetStatus("Turn completed")
+		case stopReasonMaxSteps:
+			v.status.SetStatus("Turn paused: step limit reached")
+		case "cancelled":
+			v.status.SetStatus("Turn stopped")
+		case "budget":
+			v.status.SetStatus("Turn paused: token budget reached")
+		default:
+			v.status.SetStatus("Turn ended: " + SanitizeLine(p.StopReason, 64))
+		}
+	}
 	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
 	if shouldAutoFork {
@@ -1891,6 +1980,21 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	} else if queuedText != "" {
 		go v.dispatchQueuedPrompt(p.ThreadID, queuedText, queuedAtts)
 	}
+}
+
+// ContinueAfterMaxSteps dismisses the step-limit banner on the active thread and dispatches
+// a concise continuation prompt so the agent finishes any remaining work without repeating steps.
+func (v *ThreadsView) ContinueAfterMaxSteps() error {
+	tid := v.ActiveThreadID()
+	if tid == "" {
+		return nil
+	}
+	v.mu.Lock()
+	if v.maxStepsHit != nil {
+		delete(v.maxStepsHit, tid)
+	}
+	v.mu.Unlock()
+	return v.SendPrompt(maxStepsContinuePrompt)
 }
 
 // defaultBudgetExtensionStep is the token increment offered by the inline "+400k tokens" button.
@@ -2387,6 +2491,152 @@ func (v *ThreadsView) ToggleOtherApprovalsExpanded() {
 	}
 }
 
+// HandleAttentionChanged reconciles stale approvals when a thread leaves the `blocked`
+// attention state (e.g. turn resumed `working`, finished `done`, or cancelled `idle`).
+func (v *ThreadsView) HandleAttentionChanged(raw json.RawMessage) {
+	var p struct {
+		ThreadID       string `json:"thread_id"`
+		AttentionState string `json:"attention_state"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
+		return
+	}
+	v.mu.Lock()
+	isActive := v.activeThreadID == p.ThreadID
+	if isActive && p.AttentionState != "" {
+		v.activeDetail.AttentionState = p.AttentionState
+	}
+	v.mu.Unlock()
+	if p.AttentionState != "" && p.AttentionState != activityBlocked {
+		v.clearApprovalsForThread(p.ThreadID)
+	} else if isActive {
+		v.renderDetail()
+	}
+}
+
+func isStaleApprovalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "is already expired") ||
+		strings.Contains(msg, "is already approved") ||
+		strings.Contains(msg, "is already denied") ||
+		strings.Contains(msg, "not_found") ||
+		strings.Contains(msg, "not found")
+}
+
+func (v *ThreadsView) clearApprovalsForThread(threadID string) {
+	if threadID == "" {
+		return
+	}
+	v.mu.Lock()
+	removed := false
+	nextMine := v.pendingApprovals[:0]
+	for _, a := range v.pendingApprovals {
+		if a.ThreadID == threadID {
+			delete(v.approvalPickers, a.ID)
+			removed = true
+			continue
+		}
+		nextMine = append(nextMine, a)
+	}
+	v.pendingApprovals = nextMine
+
+	nextOthers := v.otherApprovals[:0]
+	for _, a := range v.otherApprovals {
+		if a.ThreadID == threadID {
+			delete(v.approvalPickers, a.ID)
+			removed = true
+			continue
+		}
+		nextOthers = append(nextOthers, a)
+	}
+	v.otherApprovals = nextOthers
+
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
+	hasActive := v.activeThreadID != ""
+	cb := v.onApprovalChange
+	onCount := v.onApprovalsCount
+	v.mu.Unlock()
+
+	if !removed {
+		return
+	}
+	if onCount != nil {
+		onCount(total)
+	}
+	if cb != nil {
+		cb()
+	}
+	if hasActive {
+		v.renderDetail()
+	}
+}
+
+func (v *ThreadsView) removeApprovalByID(approvalID string) {
+	v.mu.Lock()
+	nextMine := v.pendingApprovals[:0]
+	for _, a := range v.pendingApprovals {
+		if a.ID != approvalID {
+			nextMine = append(nextMine, a)
+		}
+	}
+	v.pendingApprovals = nextMine
+
+	nextOthers := v.otherApprovals[:0]
+	for _, a := range v.otherApprovals {
+		if a.ID != approvalID {
+			nextOthers = append(nextOthers, a)
+		}
+	}
+	v.otherApprovals = nextOthers
+
+	delete(v.approvalPickers, approvalID)
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
+	cb := v.onApprovalChange
+	onCount := v.onApprovalsCount
+	v.mu.Unlock()
+
+	if onCount != nil {
+		onCount(total)
+	}
+	if cb != nil {
+		cb()
+	}
+	v.renderDetail()
+}
+
+// DismissApproval closes an inline approval card safely: if the daemon no longer lists the
+// approval as pending (expired or resolved elsewhere), it is removed immediately with zero
+// error; if still genuinely pending, it is safely denied so the thread does not deadlock (Art. 5).
+func (v *ThreadsView) DismissApproval(approvalID string) error {
+	if approvalID == "" {
+		return nil
+	}
+	if v.bridge != nil {
+		var resp approvalListResponse
+		if err := callJSON(v.bridge, "approval.list", nil, &resp); err == nil {
+			stillPending := false
+			for _, it := range resp.Items {
+				if it.ID == approvalID {
+					stillPending = true
+					break
+				}
+			}
+			if stillPending {
+				return v.RespondApproval(approvalID, "deny", "once")
+			}
+		}
+	}
+	v.removeApprovalByID(approvalID)
+	if v.status != nil {
+		v.status.ClearError()
+		v.status.SetStatus("Expired approval dismissed")
+	}
+	return nil
+}
+
 // RespondApproval answers an inline chat approval via `approval.respond`, honoring per-hunk
 // selection (REQ-DSK-002), removes it from the chat, and updates the global Approvals badge.
 func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error {
@@ -2435,35 +2685,24 @@ func (v *ThreadsView) RespondApprovalWithPattern(approvalID, decision, scope, pa
 		}
 	}
 	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
+		if isStaleApprovalError(err) {
+			v.removeApprovalByID(approvalID)
+			v.RefreshApprovals()
+			if v.status != nil {
+				v.status.ClearError()
+				v.status.SetStatus("Approval already expired or resolved — dismissed")
+			}
+			return nil
+		}
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
 		return err
 	}
-	v.mu.Lock()
-	next := v.pendingApprovals[:0]
-	for _, a := range v.pendingApprovals {
-		if a.ID != approvalID {
-			next = append(next, a)
-		}
-	}
-	v.pendingApprovals = next
-	delete(v.approvalPickers, approvalID)
-	total := len(v.pendingApprovals) + len(v.otherApprovals)
-	cb := v.onApprovalChange
-	onCount := v.onApprovalsCount
-	v.mu.Unlock()
-
 	if v.status != nil {
 		v.status.ClearError()
 	}
-	if onCount != nil {
-		onCount(total)
-	}
-	if cb != nil {
-		cb()
-	}
-	v.renderDetail()
+	v.removeApprovalByID(approvalID)
 	return nil
 }
 
@@ -2752,6 +2991,11 @@ func (v *ThreadsView) renderDetail() {
 	d := v.activeDetail
 	plan := append([]desktop.PlanStep(nil), v.activePlan...)
 	planExpanded := v.planExpanded
+	artifacts := append([]desktop.ThreadArtifactView(nil), v.activeArtifacts...)
+	artifactsExpanded := v.artifactsExpanded
+	artifactsRoot := v.artifactsRoot
+	win := v.win
+	player := v.audioPlayer
 	notice := v.confinement
 	msgs := make([]ThreadMessage, len(v.messages))
 	copy(msgs, v.messages)
@@ -2764,6 +3008,7 @@ func (v *ThreadsView) renderDetail() {
 		pickers[k] = p
 	}
 	warnDismissed := v.contextWarnDismissed[d.ID]
+	hitMaxSteps := v.maxStepsHit[d.ID]
 	isCompacting := v.compacting
 	isAutoForking := v.autoForking
 	autoForkEnabled := v.autoForkOnBudget
@@ -2864,9 +3109,9 @@ func (v *ThreadsView) renderDetail() {
 		}
 		hdrLbl := widget.NewLabelWithStyle(summary, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		hdrLbl.Truncation = fyne.TextTruncateEllipsis
-		toggleLabel := "▾ Show"
+		toggleLabel := labelToggleShow
 		if planExpanded {
-			toggleLabel = "▴ Hide"
+			toggleLabel = labelToggleHide
 		}
 		toggleBtn := widget.NewButton(toggleLabel, func() {
 			v.TogglePlanExpanded()
@@ -2886,6 +3131,28 @@ func (v *ThreadsView) renderDetail() {
 				planBox.Add(pl)
 			}
 			topObjs = append(topObjs, newBoundedVScroll(planBox, 160))
+		}
+	}
+
+	// Collapsible published deliverables tray (DD-043, REQ-DSK-024).
+	if len(artifacts) > 0 {
+		artHdr := widget.NewLabelWithStyle(fmt.Sprintf("Artifacts (%d)", len(artifacts)), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		artToggleLabel := labelToggleShow
+		if artifactsExpanded {
+			artToggleLabel = labelToggleHide
+		}
+		artToggleBtn := widget.NewButton(artToggleLabel, func() {
+			v.ToggleArtifactsExpanded()
+		})
+		artToggleBtn.Importance = widget.LowImportance
+		topObjs = append(topObjs, container.NewBorder(nil, nil, nil, artToggleBtn, artHdr))
+		if artifactsExpanded {
+			artTray := container.NewVBox()
+			for _, art := range artifacts {
+				artTray.Add(BuildArtifactCard(art, win, player, v.status, artifactsRoot))
+				artTray.Add(widget.NewSeparator())
+			}
+			topObjs = append(topObjs, newBoundedVScroll(artTray, 180))
 		}
 	}
 
@@ -2920,10 +3187,29 @@ func (v *ThreadsView) renderDetail() {
 			chatObjs = append(chatObjs, widget.NewSeparator())
 		}
 		roleLbl := widget.NewLabelWithStyle(chatRoleTitle(m.Role), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-		body := widget.NewLabel(m.Text)
-		body.Wrapping = fyne.TextWrapWord
 		hdr := container.NewBorder(nil, nil, roleLbl, copyBtn, nil)
-		chatObjs = append(chatObjs, container.NewVBox(hdr, body))
+		rowItems := []fyne.CanvasObject{hdr}
+		if strings.TrimSpace(m.Text) != "" {
+			if m.Role == roleAssistant || m.Role == roleSystemNote {
+				rt := widget.NewRichTextFromMarkdown(m.Text)
+				rt.Wrapping = fyne.TextWrapWord
+				rowItems = append(rowItems, rt)
+			} else {
+				body := widget.NewLabel(m.Text)
+				body.Wrapping = fyne.TextWrapWord
+				rowItems = append(rowItems, body)
+			}
+		}
+		if mediaRow := v.renderMessageAttachments(m.Attachments); mediaRow != nil {
+			rowItems = append(rowItems, mediaRow)
+		}
+		chatObjs = append(chatObjs, container.NewVBox(rowItems...))
+	}
+	for _, art := range artifacts {
+		chatObjs = append(chatObjs,
+			widget.NewSeparator(),
+			BuildArtifactCard(art, win, player, v.status, artifactsRoot),
+		)
 	}
 
 	// Pin pending approval cards (and inline budget-exhausted / proactive 60% context recovery
@@ -3063,14 +3349,39 @@ func (v *ThreadsView) renderDetail() {
 		)
 		approvalObjs = append(approvalObjs, warnCard)
 	}
+	if hitMaxSteps && d.State != stateRunning {
+		tidForMaxSteps := d.ID
+		contBtn := widget.NewButton("Continue", func() { _ = v.ContinueAfterMaxSteps() })
+		contBtn.Importance = widget.HighImportance
+		dismissStepBtn := widget.NewButton("×", func() {
+			v.mu.Lock()
+			if v.maxStepsHit != nil {
+				delete(v.maxStepsHit, tidForMaxSteps)
+			}
+			v.mu.Unlock()
+			v.renderDetail()
+		})
+		dismissStepBtn.Importance = widget.LowImportance
+		stepLbl := widget.NewLabel("⚠ Step limit reached for this turn — review the summary above or continue.")
+		stepLbl.Wrapping = fyne.TextWrapWord
+		stepCard := container.NewVBox(
+			widget.NewSeparator(),
+			container.NewBorder(nil, nil, nil, dismissStepBtn, stepLbl),
+			container.NewHBox(contBtn),
+		)
+		approvalObjs = append(approvalObjs, stepCard)
+	}
 	for _, ap := range approvals {
 		aprID := ap.ID
+		titleLbl := widget.NewLabelWithStyle(
+			fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+		)
+		dismissBtn := widget.NewButton("×", func() { _ = v.DismissApproval(aprID) })
+		dismissBtn.Importance = widget.LowImportance
 		header := container.NewVBox(
 			widget.NewSeparator(),
-			widget.NewLabelWithStyle(
-				fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
-				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
-			),
+			container.NewBorder(nil, nil, nil, dismissBtn, titleLbl),
 		)
 		if ap.Reason != "" {
 			r := widget.NewLabel(SanitizeLine(ap.Reason, 200))
@@ -3320,6 +3631,197 @@ func BuildConfinementNotice(d ThreadDetail) string {
 		return "full-auto: this thread's commands run without asking, and its shell runs unconfined: a command can write outside the worktree."
 	}
 	return ""
+}
+
+func pendingToMessageAttachments(pending []PendingAttachment) []MessageAttachment {
+	if len(pending) == 0 {
+		return nil
+	}
+	out := make([]MessageAttachment, 0, len(pending))
+	for _, a := range pending {
+		var sz int64
+		if info, err := os.Stat(a.Ref); err == nil && !info.IsDir() {
+			sz = info.Size()
+		}
+		out = append(out, MessageAttachment{
+			Kind:  a.Kind,
+			Ref:   a.Ref,
+			Bytes: sz,
+		})
+	}
+	return out
+}
+
+func (v *ThreadsView) renderMessageAttachments(atts []MessageAttachment) fyne.CanvasObject {
+	if len(atts) == 0 {
+		return nil
+	}
+	v.mu.RLock()
+	win := v.win
+	player := v.audioPlayer
+	v.mu.RUnlock()
+
+	items := make([]fyne.CanvasObject, 0, len(atts))
+	for _, att := range atts {
+		ref := att.Ref
+		label := SanitizeLine(filepath.Base(ref), 32)
+		switch att.Kind {
+		case ctxKindImage:
+			items = append(items, BuildChatImageThumbnail(ref, label, func() {
+				ShowImageLightbox(win, ref, label, v.status)
+			}))
+		case ctxKindAudio:
+			items = append(items, BuildChatAudioCard(ref, label, player, win, v.status))
+		case ctxKindVideo:
+			items = append(items, BuildChatVideoCard(ref, label, win, v.status))
+		}
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return container.New(&flowWrapLayout{pad: 8}, items...)
+}
+
+// SetMediaControllers injects custom VoiceRecorder and AudioPlayer controllers for testing.
+func (v *ThreadsView) SetMediaControllers(rec *VoiceRecorder, player *AudioPlayer) {
+	v.mu.Lock()
+	if rec != nil {
+		v.voiceRec = rec
+	}
+	if player != nil {
+		v.audioPlayer = player
+	}
+	v.mu.Unlock()
+}
+
+// StopMedia terminates any active audio playback or voice recording subprocess cleanly.
+func (v *ThreadsView) StopMedia() {
+	v.mu.RLock()
+	rec := v.voiceRec
+	player := v.audioPlayer
+	v.mu.RUnlock()
+	if rec != nil {
+		rec.Cancel()
+	}
+	if player != nil {
+		player.Stop()
+	}
+	v.resetVoiceButtons()
+}
+
+// ToggleVoiceRecording starts recording a WAV voice note if idle, or stops recording and
+// attaches the WAV clip to pendingAttachments when active (DD-043, REQ-DSK-023).
+func (v *ThreadsView) ToggleVoiceRecording() error {
+	v.mu.RLock()
+	rec := v.voiceRec
+	btn := v.voiceBtn
+	cancelBtn := v.voiceCancelBtn
+	v.mu.RUnlock()
+	if rec == nil {
+		return errors.New("voice recorder is unavailable")
+	}
+	if rec.IsRecording() {
+		path, err := rec.Stop()
+		v.resetVoiceButtons()
+		if err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		if err := v.AddPendingAttachment(ctxKindAudio, path); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		if v.status != nil {
+			v.status.SetStatus("Voice note attached")
+		}
+		return nil
+	}
+	if _, err := rec.Start(func(elapsed time.Duration) {
+		if btn == nil {
+			return
+		}
+		fyne.Do(func() {
+			btn.SetText("⏹ " + FormatMediaDuration(elapsed))
+		})
+	}); err != nil {
+		if v.status != nil {
+			v.status.ShowError(err)
+		}
+		return err
+	}
+	fyne.Do(func() {
+		if btn != nil {
+			btn.SetText("⏹ 00:00")
+			btn.Importance = widget.DangerImportance
+			btn.Refresh()
+		}
+		if cancelBtn != nil {
+			cancelBtn.Show()
+		}
+	})
+	if v.status != nil {
+		v.status.SetStatus("Recording voice note…")
+	}
+	return nil
+}
+
+// CancelVoiceRecording aborts an in-progress voice recording and discards its file.
+func (v *ThreadsView) CancelVoiceRecording() {
+	v.mu.RLock()
+	rec := v.voiceRec
+	v.mu.RUnlock()
+	if rec != nil {
+		rec.Cancel()
+	}
+	v.resetVoiceButtons()
+	if v.status != nil {
+		v.status.SetStatus("Voice recording cancelled")
+	}
+}
+
+func (v *ThreadsView) resetVoiceButtons() {
+	v.mu.RLock()
+	btn := v.voiceBtn
+	cancelBtn := v.voiceCancelBtn
+	v.mu.RUnlock()
+	fyne.Do(func() {
+		if btn != nil {
+			btn.SetText("🎙")
+			btn.Importance = widget.LowImportance
+			btn.Refresh()
+		}
+		if cancelBtn != nil {
+			cancelBtn.Hide()
+		}
+	})
+}
+
+func (v *ThreadsView) toggleInlineAudioPreview(path string, btn *widget.Button, baseLabel string) {
+	v.mu.RLock()
+	player := v.audioPlayer
+	v.mu.RUnlock()
+	if player == nil {
+		return
+	}
+	if player.IsPlaying(path) {
+		player.Stop()
+		return
+	}
+	if err := player.Play(path, func(playing bool, elapsed time.Duration) {
+		fyne.Do(func() {
+			if playing {
+				btn.SetText("⏹ " + FormatMediaDuration(elapsed) + " " + baseLabel)
+			} else {
+				btn.SetText("▶ " + baseLabel)
+			}
+		})
+	}); err != nil && v.status != nil {
+		v.status.ShowError(err)
+	}
 }
 
 func extractMessageText(m rawThreadMessage) string {

@@ -105,6 +105,6 @@ format. The 16 and 24 px sizes have their own hand-drawn sources (`object_16`, `
 
 - [ ] Trademark/name search for "Umbral" in software (EUIPO, USPTO, app stores, Flathub).
 - [ ] Pixel-level review of 22 px (today it is the 24 px scaled) on XFCE/KDE panels.
-- [ ] Build the `.icon` in Icon Composer and validate Liquid Glass on a real Mac.
+- [x] Build the `.icon` in Icon Composer and validate Liquid Glass on a real Mac (`T-PKG-05`, 2026-12-20).
 - [ ] Dark variant for the Windows taskbar if tests call for it.
 - [ ] "Nightly" variant (GNOME recommends distinguishing development builds), e.g. with diagonal stripes on the step.

@@ -181,3 +181,17 @@ func (t *turnRun) attachTurnImages(ctx context.Context) {
 		}
 	}
 }
+
+// attachTurnMedia attaches validated audio/video MediaPart slices to the current turn's user
+// message in history so multimodal providers receive them via fantasy.FilePart (REQ-LLM-012).
+func (t *turnRun) attachTurnMedia() {
+	if len(t.turnMedia) == 0 {
+		return
+	}
+	for i := len(t.history) - 1; i >= 0; i-- {
+		if t.history[i].Role == llm.RoleUser {
+			t.history[i].Media = append([]llm.MediaPart(nil), t.turnMedia...)
+			return
+		}
+	}
+}

@@ -89,6 +89,9 @@ type Config struct {
 	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
 	// window in tokens (REQ-CTX-004). Zero uses the budget-aware automatic threshold.
 	CompactThresholdTokens int64
+	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
+	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
+	ArtifactsDir string
 	// Harness is the optional composable Loop 1/2 middleware pipeline (REQ-HRN-001…005).
 	Harness        harnessports.Runner
 	HarnessProfile harnessdomain.Profile
@@ -612,9 +615,16 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 			return ports.SendResult{}, fmt.Errorf("%w: %s", domain.ErrValidation, reason)
 		}
 	}
-	content, attachments, images, err := r.userContent(ctx, thread, p)
+	content, attachments, images, media, err := r.userContent(ctx, thread, p)
 	if err != nil {
 		return ports.SendResult{}, err
+	}
+	if len(media) > 0 && thread.Agent == "" {
+		for _, mp := range media {
+			if ok, hint := llm.ProviderSupportsMedia(thread.Model, mp.Kind, mp.MediaType); !ok {
+				return ports.SendResult{}, fmt.Errorf("%w: %s", domain.ErrValidation, hint)
+			}
+		}
 	}
 	msg := domain.Message{
 		ID: r.cfg.NewID(prefixMessage), ThreadID: thread.ID, TurnID: r.cfg.NewID(prefixTurn), Role: domain.RoleUser,
@@ -634,7 +644,7 @@ func (r *Runtime) Send(ctx context.Context, p ports.SendParams) (ports.SendResul
 		return ports.SendResult{}, err
 	}
 	r.maybeAutoTitle(ctx, &running, p.Text)
-	if !r.start(running, msg, images, slot) { //nolint:contextcheck // the turn outlives the request: it runs on the runtime's context
+	if !r.start(running, msg, images, media, slot) { //nolint:contextcheck // the turn outlives the request: it runs on the runtime's context
 		slot.Release()
 		return ports.SendResult{}, errors.New("agents: the runtime is closed")
 	}
@@ -697,37 +707,75 @@ func (r *Runtime) threadLock(id string) *sync.Mutex {
 
 // userContent is the user's text with its attachments read and rendered (REQ-CTX-002): what
 // the model reads, and so what is persisted (REQ-AGT-011).
-func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports.SendParams) (string, []domain.Attachment, []llm.ImagePart, error) {
+func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports.SendParams) (string, []domain.Attachment, []llm.ImagePart, []llm.MediaPart, error) {
 	var read []ctxdomain.Attachment
 	var recorded []domain.Attachment
 	var images []llm.ImagePart
+	var media []llm.MediaPart
 	var imageTotal int64
+	var mediaTotal int64
+	var audioCount, videoCount int
 	cwd := thread.Cwd
 	if len(p.Attachments) > 0 {
 		// A relative path names a file where the turn will run: in the worktree, if any.
 		place, err := r.place(ctx, thread)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
 		cwd = place.Cwd
 	}
 	for _, ref := range p.Attachments {
 		a, err := r.attach(ctx, cwd, ref)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
-		if a.Kind == ctxdomain.KindImage {
+		switch a.Kind {
+		case ctxdomain.KindImage:
 			if len(images) >= ctxdomain.MaxTurnImages {
-				return "", nil, nil, fmt.Errorf("%w: at most %d images may be attached per turn", domain.ErrValidation, ctxdomain.MaxTurnImages)
+				return "", nil, nil, nil, fmt.Errorf("%w: at most %d images may be attached per turn", domain.ErrValidation, ctxdomain.MaxTurnImages)
 			}
 			imageTotal += int64(len(a.ImageData))
 			if imageTotal > ctxdomain.MaxTurnImageTotalBytes {
-				return "", nil, nil, fmt.Errorf("%w: total image attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnImageTotalBytes>>20)
+				return "", nil, nil, nil, fmt.Errorf("%w: total image attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnImageTotalBytes>>20)
+			}
+			mediaTotal += int64(len(a.ImageData))
+			if mediaTotal > ctxdomain.MaxTurnMediaTotalBytes {
+				return "", nil, nil, nil, fmt.Errorf("%w: total media attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnMediaTotalBytes>>20)
 			}
 			images = append(images, llm.ImagePart{
 				Filename:  filepath.Base(a.Ref),
 				MediaType: a.MimeType,
 				Data:      a.ImageData,
+			})
+		case ctxdomain.KindAudio:
+			audioCount++
+			if audioCount > ctxdomain.MaxTurnAudio {
+				return "", nil, nil, nil, fmt.Errorf("%w: at most %d audio clips may be attached per turn", domain.ErrValidation, ctxdomain.MaxTurnAudio)
+			}
+			mediaTotal += int64(len(a.MediaData))
+			if mediaTotal > ctxdomain.MaxTurnMediaTotalBytes {
+				return "", nil, nil, nil, fmt.Errorf("%w: total media attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnMediaTotalBytes>>20)
+			}
+			media = append(media, llm.MediaPart{
+				Kind:      string(ctxdomain.KindAudio),
+				Filename:  filepath.Base(a.Ref),
+				MediaType: a.MimeType,
+				Data:      a.MediaData,
+			})
+		case ctxdomain.KindVideo:
+			videoCount++
+			if videoCount > ctxdomain.MaxTurnVideo {
+				return "", nil, nil, nil, fmt.Errorf("%w: at most %d video clip may be attached per turn", domain.ErrValidation, ctxdomain.MaxTurnVideo)
+			}
+			mediaTotal += int64(len(a.MediaData))
+			if mediaTotal > ctxdomain.MaxTurnMediaTotalBytes {
+				return "", nil, nil, nil, fmt.Errorf("%w: total media attachments exceed %d MiB", domain.ErrValidation, ctxdomain.MaxTurnMediaTotalBytes>>20)
+			}
+			media = append(media, llm.MediaPart{
+				Kind:      string(ctxdomain.KindVideo),
+				Filename:  filepath.Base(a.Ref),
+				MediaType: a.MimeType,
+				Data:      a.MediaData,
 			})
 		}
 		read = append(read, a)
@@ -735,23 +783,42 @@ func (r *Runtime) userContent(ctx context.Context, thread domain.Thread, p ports
 	}
 	content, err := ctxdomain.RenderUser(ctxdomain.UserInput{Text: p.Text, Attachments: read})
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("agents: render the message: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("agents: render the message: %w", err)
 	}
-	return content, recorded, images, nil
+	return content, recorded, images, media, nil
 }
 
 // attach reads one attachment. A `stdin` one arrived inline with the request, so it needs no
-// gatherer; the others are read from the machine.
+// gatherer; inline media (image/audio/video) with Data is validated directly; the others are
+// read from the machine.
 func (r *Runtime) attach(ctx context.Context, cwd string, ref ports.AttachmentRef) (ctxdomain.Attachment, error) {
-	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindStdin {
+	switch ctxdomain.Kind(ref.Kind) {
+	case ctxdomain.KindStdin:
 		return ctxdomain.NewStdinAttachment(ref.Data, ref.Truncated), nil
-	}
-	if ctxdomain.Kind(ref.Kind) == ctxdomain.KindImage && len(ref.Data) > 0 {
-		a, err := ctxdomain.NewImageAttachment(ref.Ref, ref.Data)
-		if err != nil {
-			return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	case ctxdomain.KindImage:
+		if len(ref.Data) > 0 {
+			a, err := ctxdomain.NewImageAttachment(ref.Ref, ref.Data)
+			if err != nil {
+				return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+			}
+			return a, nil
 		}
-		return a, nil
+	case ctxdomain.KindAudio:
+		if len(ref.Data) > 0 {
+			a, err := ctxdomain.NewAudioAttachment(ref.Ref, ref.Data)
+			if err != nil {
+				return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+			}
+			return a, nil
+		}
+	case ctxdomain.KindVideo:
+		if len(ref.Data) > 0 {
+			a, err := ctxdomain.NewVideoAttachment(ref.Ref, ref.Data)
+			if err != nil {
+				return ctxdomain.Attachment{}, fmt.Errorf("%w: %w", domain.ErrValidation, err)
+			}
+			return a, nil
+		}
 	}
 	if r.cfg.Context == nil {
 		return ctxdomain.Attachment{}, fmt.Errorf("%w: attachments are not available", domain.ErrValidation)
@@ -766,7 +833,7 @@ func (r *Runtime) attach(ctx context.Context, cwd string, ref ports.AttachmentRe
 // start runs the turn in its own goroutine, on the runtime's context rather than the
 // request's: the turn outlives the thread.send call that started it. A closed runtime starts
 // nothing. The turn owns slot from here, and releases it once its end is written.
-func (r *Runtime) start(thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) bool {
+func (r *Runtime) start(thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) bool {
 	ctx, cancel := context.WithCancel(r.base)
 	t := &turn{id: msg.TurnID, cancel: cancel, done: make(chan struct{}), slot: slot, live: liveness{
 		window: r.stallWindow(ctx, thread), lastAt: r.cfg.Now(), lastEvent: activityTurnStarted, queued: thread.Queued,
@@ -785,7 +852,7 @@ func (r *Runtime) start(thread domain.Thread, msg domain.Message, images []llm.I
 		defer close(t.done)
 		defer cancel()
 		defer slot.Release()
-		t.stop, t.ended = r.runTurn(ctx, thread, msg, images, slot)
+		t.stop, t.ended = r.runTurn(ctx, thread, msg, images, media, slot)
 		r.mu.Lock()
 		if r.turns[thread.ID] == t {
 			delete(r.turns, thread.ID)

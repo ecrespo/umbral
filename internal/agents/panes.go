@@ -126,6 +126,7 @@ func (r *Runtime) DeleteThread(ctx context.Context, threadID string) (bool, erro
 	if err := ps.DeleteThreadCascade(ctx, threadID); err != nil {
 		return false, err
 	}
+	r.cleanupThreadArtifactsDir(threadID)
 	r.publish(ports.ThreadDeleted{ThreadID: threadID})
 	return true, nil
 }

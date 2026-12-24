@@ -15,7 +15,13 @@ d76115ca8aba659e5275e6de7652e41eda327790706592438c824645a6d88095  ./linux/share/
 37e62f89fa38fc84189d14c632a5ccea0c5d82c5d7f3339848340fa73f292769  ./linux/share/icons/hicolor/64x64/apps/io.github.ecrespo.Umbral.png
 f383d5032f70dd60fb051d71bcdcbaaa1c4552b180a807f7cd4b4b6b680a49c9  ./linux/share/icons/hicolor/scalable/apps/io.github.ecrespo.Umbral.svg
 47d43804686e9795b0d0c023d6e06bd093f50f14fa13abf608a99c6ca5e4dff4  ./linux/share/icons/hicolor/symbolic/apps/io.github.ecrespo.Umbral-symbolic.svg
+04e91490f2f1317a931d1060a4b89e96e28771e5759297df5f9a58387e56788c  ./macos/Assets.car
 71c256fb61a37bad4b029772a6ca2be240fc5cdef4c4bf9d5084677e21370d17  ./macos/appicon-1024-legacy.png
+975b51cdcc783ddaa50a8b11b9f5154d2cf57a90427de74edccb77bd2afc45dc  ./macos/appicon.icon/Assets/0-background.svg
+97aa589495daed6dce0f128e6756129fb77a601101bab20791544db2a990c623  ./macos/appicon.icon/Assets/1-spill-and-sill.svg
+00fb6852f63b3c34509378e573f510aa18ab4be927ef0b708d6e5f43bffff6df  ./macos/appicon.icon/Assets/2-door-light.svg
+2890141a856c780557c518a8562f1be26b6e7368cf85ce3652e516b560ff0d2e  ./macos/appicon.icon/Assets/3-prompt.svg
+1cd8f17da2fb3d3dc5570d3cd296d42361b7b70296f60f2af3ed255f8b4f0b0d  ./macos/appicon.icon/icon.json
 975b51cdcc783ddaa50a8b11b9f5154d2cf57a90427de74edccb77bd2afc45dc  ./macos/icon-composer-layers/0-background.svg
 97aa589495daed6dce0f128e6756129fb77a601101bab20791544db2a990c623  ./macos/icon-composer-layers/1-spill-and-sill.svg
 00fb6852f63b3c34509378e573f510aa18ab4be927ef0b708d6e5f43bffff6df  ./macos/icon-composer-layers/2-door-light.svg

@@ -11,15 +11,32 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// ProviderPatch adds or updates one `[[providers]]` entry in `models.toml` (DD-041).
-// APIKey MUST be empty (local provider) or a reference (`keyring:<path>` or `env:<VAR>`);
-// plaintext credentials are strictly refused (Art. 4, REQ-SEC-004).
+// OAuthPatch configures a `[providers.oauth]` block in `models.toml` (delta
+// `2026-12-provider-patch-oauth`, REQ-SEC-020). ClientSecretRef MUST be empty or a
+// `keyring:<path>` / `env:<VAR>` reference; plaintext secrets are refused (Art. 4).
+type OAuthPatch struct {
+	Preset          string   `json:"preset"`
+	Flow            string   `json:"flow,omitempty"`
+	ClientID        string   `json:"client_id,omitempty"`
+	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
+	AuthURL         string   `json:"auth_url,omitempty"`
+	TokenURL        string   `json:"token_url,omitempty"`
+	DeviceURL       string   `json:"device_url,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	KeyringPath     string   `json:"keyring_path,omitempty"`
+}
+
+// ProviderPatch adds or updates one `[[providers]]` entry in `models.toml` (DD-041,
+// delta `2026-12-provider-patch-oauth`). APIKeyRef MUST be empty (local or OAuth provider)
+// or a reference (`keyring:<path>` or `env:<VAR>`); plaintext credentials are strictly
+// refused (Art. 4, REQ-SEC-004). APIKeyRef and OAuth are mutually exclusive.
 type ProviderPatch struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	BaseURL     string `json:"base_url,omitempty"`
-	APIKeyRef   string `json:"api_key_ref,omitempty"`
-	MaxParallel int    `json:"max_parallel,omitempty"`
+	ID          string      `json:"id"`
+	Type        string      `json:"type"`
+	BaseURL     string      `json:"base_url,omitempty"`
+	APIKeyRef   string      `json:"api_key_ref,omitempty"`
+	OAuth       *OAuthPatch `json:"oauth,omitempty"`
+	MaxParallel int         `json:"max_parallel,omitempty"`
 }
 
 // ModelsPatch carries optional updates for `models.toml` (`[router]`, `[classes]`, `[[providers]]`).
@@ -130,6 +147,9 @@ func SaveModelsPatch(path string, patch ModelsPatch) (Models, error) {
 			if err := validateProviderAPIKeyRef(up.APIKeyRef); err != nil {
 				return Models{}, fmt.Errorf("%w: %w", ErrSettingsInvalid, err)
 			}
+			if err := validateProviderOAuthPatch(up.APIKeyRef, up.OAuth); err != nil {
+				return Models{}, fmt.Errorf("%w: %w", ErrSettingsInvalid, err)
+			}
 			id := strings.TrimSpace(up.ID)
 			typ := strings.TrimSpace(up.Type)
 			found := false
@@ -191,6 +211,22 @@ func validateProviderAPIKeyRef(ref string) error {
 	return errors.New("api_key must be a keyring:<path> or env:<VAR> reference, never a plaintext secret")
 }
 
+func validateProviderOAuthPatch(apiKeyRef string, oa *OAuthPatch) error {
+	if oa == nil {
+		return nil
+	}
+	if strings.TrimSpace(apiKeyRef) != "" {
+		return errors.New("provider cannot specify both api_key_ref and oauth")
+	}
+	if strings.TrimSpace(oa.Preset) == "" {
+		return errors.New("oauth.preset is required")
+	}
+	if err := validateProviderAPIKeyRef(oa.ClientSecretRef); err != nil {
+		return fmt.Errorf("oauth.client_secret_ref: %w", err)
+	}
+	return nil
+}
+
 func applyProviderPatch(dst map[string]any, id, typ string, up *ProviderPatch) {
 	dst["id"] = id
 	dst["type"] = typ
@@ -199,10 +235,43 @@ func applyProviderPatch(dst map[string]any, id, typ string, up *ProviderPatch) {
 	} else if def := DefaultProviderBaseURL(typ); def != "" {
 		delete(dst, "base_url")
 	}
-	if ref := strings.TrimSpace(up.APIKeyRef); ref != "" {
-		dst["api_key"] = ref
-	} else {
+	if up.OAuth != nil {
 		delete(dst, "api_key")
+		oa := map[string]any{
+			"preset": strings.TrimSpace(up.OAuth.Preset),
+		}
+		if f := strings.TrimSpace(up.OAuth.Flow); f != "" {
+			oa["flow"] = f
+		}
+		if cid := strings.TrimSpace(up.OAuth.ClientID); cid != "" {
+			oa["client_id"] = cid
+		}
+		if cs := strings.TrimSpace(up.OAuth.ClientSecretRef); cs != "" {
+			oa["client_secret"] = cs
+		}
+		if u := strings.TrimSpace(up.OAuth.AuthURL); u != "" {
+			oa["auth_url"] = u
+		}
+		if u := strings.TrimSpace(up.OAuth.TokenURL); u != "" {
+			oa["token_url"] = u
+		}
+		if u := strings.TrimSpace(up.OAuth.DeviceURL); u != "" {
+			oa["device_url"] = u
+		}
+		if len(up.OAuth.Scopes) > 0 {
+			oa["scopes"] = append([]string(nil), up.OAuth.Scopes...)
+		}
+		if kp := strings.TrimSpace(up.OAuth.KeyringPath); kp != "" {
+			oa["keyring_path"] = kp
+		}
+		dst["oauth"] = oa
+	} else {
+		delete(dst, "oauth")
+		if ref := strings.TrimSpace(up.APIKeyRef); ref != "" {
+			dst["api_key"] = ref
+		} else {
+			delete(dst, "api_key")
+		}
 	}
 	if up.MaxParallel > 0 {
 		dst["max_parallel"] = up.MaxParallel

@@ -88,6 +88,7 @@ type turnRun struct {
 	compactedAt70       bool
 	lastCompactStep     int
 	turnImages          []llm.ImagePart
+	turnMedia           []llm.MediaPart
 	vision              bool
 	lastAnswer          string
 	htc                 *harnessdomain.TurnContext
@@ -99,16 +100,16 @@ type turnRun struct {
 // answers without asking for one or a limit stops it (REQ-AGT-008).
 // It returns how the turn ended: its stop reason, and the moment its end was written, 0 when
 // the write failed.
-func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64) {
-	stop, ended, _, _, _ := r.runTurnDetailed(ctx, thread, msg, images, slot)
+func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) (domain.StopReason, int64) {
+	stop, ended, _, _, _ := r.runTurnDetailed(ctx, thread, msg, images, media, slot)
 	return stop, ended
 }
 
-func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
+func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
-	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images}
+	t := &turnRun{r: r, thread: thread, turnID: turnID, slot: slot, prompt: msg.Content, turnImages: images, turnMedia: media}
 	stop := t.run(ctx)
 
 	// Fold any child subagent spend into this turn's persisted usage (REQ-HRN-007).
@@ -194,8 +195,9 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if t.htc != nil {
 			t.htc.StepIndex = t.stepIdx
 		}
+		finalWrapUp := step > 0 && step == t.thread.MaxSteps-1
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
-		calls, err := t.step(stepCtx)
+		calls, err := t.step(stepCtx, finalWrapUp)
 		if err != nil && t.unreadableCall(stepCtx, err) {
 			endStep(spanStatusError, map[string]any{"repair": true})
 			continue
@@ -203,6 +205,10 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if err != nil {
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
+		}
+		if finalWrapUp {
+			endStep("ok", map[string]any{spanAttrToolCalls: len(calls), "max_steps_wrapup": true})
+			return domain.StopMaxSteps
 		}
 		if len(calls) == 0 {
 			if t.r.cfg.Harness != nil && t.htc != nil {
@@ -346,6 +352,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 		return storageErr(err)
 	}
 	t.attachTurnImages(ctx)
+	t.attachTurnMedia()
 	in := ctxdomain.SystemInput{Cwd: t.cwd, Mode: string(t.mode)}
 	if cfg.Context != nil {
 		if in.Rules, err = cfg.Context.Rules(ctx, t.cwd); err != nil {
@@ -405,9 +412,17 @@ func toolMessage(c domain.ToolCall) llm.Message {
 
 // step makes one model call: compacts the context if it must, streams the answer — each
 // chunk persisted, then published — and returns the tool calls the model asked for.
-func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
+const maxStepsWrapUpPrompt = "\n\n[Turn Step Limit]\nThis is the final step of this turn. Do NOT call any tools. Deliver a concise, clear summary to the user covering what was completed, key results, and anything still remaining (if any)."
+
+func (t *turnRun) step(ctx context.Context, finalWrapUp bool) ([]domain.ToolCall, error) {
 	cfg := t.r.cfg
-	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools, Vision: t.vision})
+	system := t.system
+	tools := t.tools
+	if finalWrapUp {
+		system += maxStepsWrapUpPrompt
+		tools = nil
+	}
+	req, err := t.compact(ctx, llm.Request{System: system, Messages: t.history, Tools: tools, Vision: t.vision})
 	if err != nil {
 		return nil, err
 	}

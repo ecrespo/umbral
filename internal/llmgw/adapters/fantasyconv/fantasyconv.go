@@ -73,16 +73,24 @@ func message(m domain.Message) fantasy.Message {
 			fantasy.ToolResultPart{ToolCallID: m.ToolCallID, Output: output},
 		}}
 	default:
-		if len(m.Images) == 0 {
+		totalFiles := len(m.Images) + len(m.Media)
+		if totalFiles == 0 {
 			return fantasy.NewUserMessage(m.Text)
 		}
-		files := make([]fantasy.FilePart, len(m.Images))
-		for i, img := range m.Images {
-			files[i] = fantasy.FilePart{
+		files := make([]fantasy.FilePart, 0, totalFiles)
+		for _, img := range m.Images {
+			files = append(files, fantasy.FilePart{
 				Filename:  img.Filename,
 				Data:      img.Data,
 				MediaType: img.MediaType,
-			}
+			})
+		}
+		for _, media := range m.Media {
+			files = append(files, fantasy.FilePart{
+				Filename:  media.Filename,
+				Data:      media.Data,
+				MediaType: media.MediaType,
+			})
 		}
 		return fantasy.NewUserMessage(m.Text, files...)
 	}

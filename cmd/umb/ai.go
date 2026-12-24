@@ -58,10 +58,12 @@ func cmdAI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *
 	fs.BoolVar(&f.noAutostart, "no-autostart", false, "do not start umbrald if it is not running")
 	model := fs.String("model", "", "the model to use, e.g. ollama/gpt-oss:20b; default is the code class")
 	timeout := fs.Duration("timeout", defaultAITimeout, "how long to wait for the answer, 1s to 1h")
-	var folders, files, images stringSliceFlag
+	var folders, files, images, audios, videos stringSliceFlag
 	fs.Var(&folders, "folder", "attach a folder/repository directory (repeatable)")
 	fs.Var(&files, "file", "attach a file (repeatable)")
 	fs.Var(&images, "image", "attach an image for vision models (repeatable)")
+	fs.Var(&audios, "audio", "attach an audio file for multimodal models (repeatable, REQ-CLI-014)")
+	fs.Var(&videos, "video", "attach a video file for multimodal models (repeatable, REQ-CLI-014)")
 	pos, rest, err := parseInterleaved(fs, args)
 	if err != nil {
 		return exitFailure
@@ -136,7 +138,7 @@ func cmdAI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *
 		}
 		return true
 	}
-	if !addRefs("dir", folders) || !addRefs("file", files) || !addRefs("image", images) {
+	if !addRefs("dir", folders) || !addRefs("file", files) || !addRefs("image", images) || !addRefs("audio", audios) || !addRefs("video", videos) {
 		return exitFailure
 	}
 	if data != nil {

@@ -14,6 +14,9 @@ type Frame struct {
 	// Fg and Bg are the terminal's default colours, `#rrggbb`.
 	Fg string `json:"fg"`
 	Bg string `json:"bg"`
+	// AppCursorKeys reports DEC mode 1 (DECCKM): when true, arrow/home/end keys emit SS3
+	// (`ESC O ...`) instead of CSI (`ESC [ ...`).
+	AppCursorKeys bool `json:"app_cursor_keys,omitempty"`
 }
 
 // Run is a stretch of one row sharing a style. Fg and Bg are `#rrggbb`, or "" for the

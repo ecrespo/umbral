@@ -1240,6 +1240,30 @@ CREATE TABLE thread_panes (
 CREATE INDEX idx_thread_panes_pane ON thread_panes(pane_id, thread_id);
 ```
 
+### 2.26 `thread_artifacts` (Migration `0023_thread_artifacts.sql`, DD-043)
+
+Stores immutable metadata and SHA-256 digests for downloadable deliverables published by agent threads via `publish_artifact` (presentations, reports, diagrams, spreadsheets, images, audio, video, or general files copied into `$XDG_DATA_HOME/umbral/artifacts/<thread_id>/`, `REQ-AGT-020`).
+
+```sql
+CREATE TABLE thread_artifacts (
+  id           TEXT PRIMARY KEY,
+  thread_id    TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  message_id   TEXT,
+  title        TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'file'
+               CHECK (kind IN ('presentation', 'document', 'diagram', 'spreadsheet', 'image', 'audio', 'video', 'file')),
+  mime_type    TEXT NOT NULL,
+  filename     TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  source_path  TEXT NOT NULL DEFAULT '',
+  bytes        INTEGER NOT NULL CHECK (bytes >= 0),
+  sha256       TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+
+CREATE INDEX idx_thread_artifacts_thread ON thread_artifacts(thread_id, created_at ASC);
+```
+
 ## 3. Indexes ↔ queries
 
 | Query (API / Tech Design) | Index |
@@ -1337,6 +1361,7 @@ A daily maintenance job applies retention and runs `PRAGMA optimize` and
 | `0020_agents_and_hooks.sql` | DD-038/039 | `agent_profiles`, `hooks`, `hook_trust`, `threads.agent_profile`, `threads.isolation` (§2.23): declarative multi-agent profiles and trust-pinned lifecycle hooks |
 | `0021_semantic_index.sql` | DD-040 | `index_roots`, `index_chunks`, `index_chunks_fts` (§2.24): pure-Go local-first hybrid semantic code index |
 | `0022_thread_panes.sql` | DD-042 | `threads.pinned` and `thread_panes` (§2.25): 1:N thread ↔ terminal pane bindings and persistent thread pinning |
+| `0023_thread_artifacts.sql` | DD-043 | `thread_artifacts` (§2.26): persistent downloadable deliverables published by agent threads |
 
 `threads` belongs to 0001 even though the agent arrives in F1: `sessions.owner_thread_id` and
 `blocks.thread_id` point at it, and with `foreign_keys=ON` SQLite rejects every insert into those
@@ -1439,3 +1464,4 @@ earlier drafts named.
 | 1.34 | 2026-12-11 | Delta `2026-12-multi-agent-hooks-worktrees` (`DD-038`, `DD-039`, `T-AGH-02`): migration `0020_agents_and_hooks.sql` (§2.23, §5) for `agent_profiles`, `hooks`, `hook_trust`, and `threads.agent_profile`/`isolation` |
 | 1.35 | 2026-12-12 | Delta `2026-12-semantic-index` (`DD-040`, `T-IDX-01`): migration `0021_semantic_index.sql` (§2.24, §5) for `index_roots`, `index_chunks`, and `index_chunks_fts` |
 | 1.36 | 2026-12-13 | Delta `2026-12-desktop-terminal-tabs-splits-and-thread-bindings` (`DD-042`, `T-MTB-02`): migration `0022_thread_panes.sql` (§2.25, §5) for `threads.pinned` and `thread_panes` |
+| 1.37 | 2026-12-13 | Delta `2026-12-rich-chat-media-and-artifacts` (`DD-043`, `T-RCM-07`): migration `0023_thread_artifacts.sql` (§2.26, §5) for `thread_artifacts` |

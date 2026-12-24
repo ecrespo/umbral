@@ -161,7 +161,11 @@ func TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001(t *testing.T) {
 
 	waitFor(t, func() bool {
 		cur, gErr := svc.Get(ctx, rec.ID)
-		return gErr == nil && cur.EventCount >= 4
+		if gErr != nil || cur.EventCount < 6 {
+			return false
+		}
+		raw, rErr := os.ReadFile(cur.AgentPath)
+		return rErr == nil && strings.Contains(string(raw), "thread.turn_finished")
 	})
 
 	// Pause drops events while paused; resume captures again.
@@ -173,8 +177,17 @@ func TestRecordingCapturesTerminalAndAgentRedacted_REQ_REC_001(t *testing.T) {
 	if _, err := svc.Resume(ctx, rec.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
+	beforeResume, err := svc.Get(ctx, rec.ID)
+	if err != nil {
+		t.Fatalf("Get before resumed output: %v", err)
+	}
 	b.Publish(sessports.SessionOutput{SessionID: "ses_demo", Seq: 3, Data: []byte("resumed ok\r\n")})
-	time.Sleep(40 * time.Millisecond)
+	// Follow with a resize fence so FIFO delivery guarantees Seq 3 entered the redactor before Stop.
+	b.Publish(sessports.SessionResized{SessionID: "ses_demo", Size: sessdomain.Size{Cols: 120, Rows: 40}})
+	waitFor(t, func() bool {
+		cur, gErr := svc.Get(ctx, rec.ID)
+		return gErr == nil && cur.EventCount > beforeResume.EventCount
+	})
 
 	stopped, err := svc.Stop(ctx, rec.ID)
 	if err != nil {

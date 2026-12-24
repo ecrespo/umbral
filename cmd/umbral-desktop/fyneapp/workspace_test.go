@@ -74,6 +74,7 @@ type fakeBridge struct {
 	lastIndexQuery    string
 	fullConfig        desktop.FullConfigView
 	settingsUpdates   int
+	lastModelsPatch   *desktop.ModelsPatchParams
 	onboardingCommits []desktop.OnboardingCompleteParams
 	paneResizes       []string
 	boundPanes        map[string][]desktop.BoundPaneView
@@ -595,6 +596,8 @@ func (f *fakeBridge) SettingsUpdate(sp *desktop.SettingsPatchParams, mp *desktop
 		}
 	}
 	if mp != nil {
+		cp := *mp
+		f.lastModelsPatch = &cp
 		if mp.Policy != nil {
 			f.fullConfig.Models.Policy = *mp.Policy
 		}
@@ -694,6 +697,20 @@ func (f *fakeBridge) ThreadPanesList(threadID string) ([]desktop.BoundPaneView, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]desktop.BoundPaneView(nil), f.boundPanes[threadID]...), nil
+}
+
+func (f *fakeBridge) ThreadArtifactsList(threadID string) ([]desktop.ThreadArtifactView, error) {
+	raw, err := f.Call("thread.artifacts.list", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Artifacts []desktop.ThreadArtifactView `json:"artifacts"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Artifacts, nil
 }
 
 func (f *fakeBridge) ThreadPanesAttach(threadID string, paneIDs []string, primaryPaneID string) ([]desktop.BoundPaneView, error) {
