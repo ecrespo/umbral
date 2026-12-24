@@ -5,6 +5,7 @@ package google
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"iter"
@@ -156,10 +157,11 @@ func (p *Provider) Models(ctx context.Context) ([]domain.Model, error) {
 	return out, nil
 }
 
-// skipThoughtSignatureValidator is Google's documented sentinel for replayed historical
+// skipThoughtSignatureValidatorB64 is Google's documented sentinel for replayed historical
 // function calls that do not carry a Gemini thought_signature (e.g. from an earlier turn or
-// another provider in the same thread).
-const skipThoughtSignatureValidator = "skip_thought_signature_validator"
+// another provider in the same thread), standard-base64 encoded as required by fantasy's
+// ReasoningMetadata.Signature (v0.48.6+).
+var skipThoughtSignatureValidatorB64 = base64.StdEncoding.EncodeToString([]byte("skip_thought_signature_validator"))
 
 // Stream implements ports.Provider.
 func (p *Provider) Stream(ctx context.Context, req domain.Request) (iter.Seq2[domain.Event, error], error) {
@@ -172,29 +174,45 @@ func (p *Provider) Stream(ctx context.Context, req domain.Request) (iter.Seq2[do
 
 func withFallbackThoughtSignatures(req domain.Request) domain.Request {
 	cloned := false
-	for i, m := range req.Messages {
-		if m.Role != domain.RoleAssistant || len(m.ToolCalls) == 0 {
-			continue
-		}
-		hasSig := false
-		for _, tc := range m.ToolCalls {
-			if tc.ThoughtSignature != "" {
-				hasSig = true
-				break
-			}
-		}
-		if hasSig {
-			continue
-		}
+	ensureCloned := func() {
 		if !cloned {
 			msgs := make([]domain.Message, len(req.Messages))
 			copy(msgs, req.Messages)
 			req.Messages = msgs
 			cloned = true
 		}
+	}
+	for i, m := range req.Messages {
+		if m.Role != domain.RoleAssistant || len(m.ToolCalls) == 0 {
+			continue
+		}
+		hasSig := false
+		needsNormalize := false
+		for _, tc := range m.ToolCalls {
+			if tc.ThoughtSignature != "" {
+				hasSig = true
+				if _, err := base64.StdEncoding.DecodeString(tc.ThoughtSignature); err != nil {
+					needsNormalize = true
+				}
+			}
+		}
+		if hasSig && !needsNormalize {
+			continue
+		}
+		ensureCloned()
 		tcs := make([]domain.ToolCall, len(m.ToolCalls))
 		copy(tcs, m.ToolCalls)
-		tcs[0].ThoughtSignature = skipThoughtSignatureValidator
+		if !hasSig {
+			tcs[0].ThoughtSignature = skipThoughtSignatureValidatorB64
+		} else {
+			for j := range tcs {
+				if tcs[j].ThoughtSignature != "" {
+					if _, err := base64.StdEncoding.DecodeString(tcs[j].ThoughtSignature); err != nil {
+						tcs[j].ThoughtSignature = base64.StdEncoding.EncodeToString([]byte(tcs[j].ThoughtSignature))
+					}
+				}
+			}
+		}
 		req.Messages[i].ToolCalls = tcs
 	}
 	return req
