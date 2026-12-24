@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ecrespo/umbral/internal/desktop"
@@ -463,11 +464,11 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	v.addContextBtn = widget.NewButton("+ Add Context", func() {
 		v.showAddContextMenu()
 	})
-	v.voiceBtn = widget.NewButton("🎙", func() {
+	v.voiceBtn = widget.NewButtonWithIcon("", micIconResource(), func() {
 		_ = v.ToggleVoiceRecording()
 	})
-	v.voiceBtn.Importance = widget.LowImportance
-	v.voiceCancelBtn = widget.NewButton("✕", func() {
+	v.voiceBtn.Importance = widget.MediumImportance
+	v.voiceCancelBtn = widget.NewButtonWithIcon("", theme.CancelIcon(), func() {
 		v.CancelVoiceRecording()
 	})
 	v.voiceCancelBtn.Importance = widget.LowImportance
@@ -485,10 +486,12 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	cancelBtn := widget.NewButton("Cancel", func() {
 		_ = v.Cancel()
 	})
-	promptRow := container.NewBorder(nil, nil, nil, container.NewVBox(sendBtn, cancelBtn), v.promptEntry)
+	micCol := container.NewVBox(v.voiceBtn, v.voiceCancelBtn)
+	actionCol := container.NewVBox(sendBtn, cancelBtn)
+	promptRow := container.NewBorder(nil, nil, nil, container.NewHBox(micCol, actionCol), v.promptEntry)
 	bottomBar := container.NewBorder(
 		nil, nil,
-		container.NewHBox(v.targetBtn, v.addContextBtn, v.voiceBtn, v.voiceCancelBtn),
+		container.NewHBox(v.targetBtn, v.addContextBtn),
 		container.NewHBox(prevBtn, nextBtn),
 		nil,
 	)
@@ -666,10 +669,62 @@ func (v *ThreadsView) SetOnApprovalsCount(fn func(count int)) {
 // PromptEntry returns the composer entry as fyne.Shortcutable for shortcut testing.
 func (v *ThreadsView) PromptEntry() fyne.Shortcutable { return v.promptEntry }
 
+const (
+	syntheticMediaPromptText = "See attached media."
+	syntheticVoicePromptText = "Listen to the attached voice note and respond to the user's request."
+)
+
+func isSyntheticMediaPrompt(s string) bool {
+	t := strings.TrimSpace(s)
+	return t == syntheticMediaPromptText || t == syntheticVoicePromptText
+}
+
+func displayThreadTitle(raw, fallbackID string, maxLen int) string {
+	clean := SanitizeLine(raw, maxLen)
+	switch {
+	case strings.HasPrefix(clean, "Listen to the attached voice note"):
+		return "Voice note"
+	case clean == syntheticMediaPromptText:
+		return "Media attachment"
+	case clean == "":
+		return fallbackID
+	default:
+		return clean
+	}
+}
+
+func syntheticPromptForAttachments(atts []PendingAttachment) string {
+	if len(atts) > 0 {
+		allAudio := true
+		for _, a := range atts {
+			if a.Kind != ctxKindAudio {
+				allAudio = false
+				break
+			}
+		}
+		if allAudio {
+			return syntheticVoicePromptText
+		}
+	}
+	return syntheticMediaPromptText
+}
+
 func (v *ThreadsView) submitComposer() {
+	v.mu.RLock()
+	recording := v.voiceRec != nil && v.voiceRec.IsRecording()
+	v.mu.RUnlock()
+	if recording {
+		if err := v.ToggleVoiceRecording(); err != nil {
+			return
+		}
+	}
+
 	raw := v.promptEntry.Text
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	v.mu.RLock()
+	hasPending := len(v.pendingAttachments) > 0
+	v.mu.RUnlock()
+	if trimmed == "" && !hasPending {
 		return
 	}
 	if trimmed == cmdCompact || strings.HasPrefix(trimmed, cmdCompact+" ") {
@@ -1469,6 +1524,9 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 			atts := append([]MessageAttachment(nil), m.Attachments...)
 			if role == roleUser && len(atts) > 0 {
 				text = StripInlineMediaAttachmentTags(text, atts)
+				if isSyntheticMediaPrompt(text) {
+					text = ""
+				}
 			}
 			// Skip empty assistant turns (tool-call-only placeholders) so the chat never fills
 			// with blank "assistant:" rows, while preserving media-only user turns.
@@ -1598,15 +1656,18 @@ func (v *ThreadsView) LeaveThread() {
 
 // SendPrompt submits text to the currently opened thread with a fresh ULID client_msg_id.
 func (v *ThreadsView) SendPrompt(text string) error {
-	text = strings.TrimSpace(text)
+	userText := strings.TrimSpace(text)
 	v.mu.RLock()
 	hasPendingAtts := len(v.pendingAttachments) > 0
+	pendingSnapshot := make([]PendingAttachment, len(v.pendingAttachments))
+	copy(pendingSnapshot, v.pendingAttachments)
 	v.mu.RUnlock()
-	if text == "" && !hasPendingAtts {
+	if userText == "" && !hasPendingAtts {
 		return errors.New("prompt cannot be empty")
 	}
+	text = userText
 	if text == "" && hasPendingAtts {
-		text = "See attached media."
+		text = syntheticPromptForAttachments(pendingSnapshot)
 	}
 	threadID := v.ActiveThreadID()
 	if threadID == "" {
@@ -1781,7 +1842,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.chatFollowBottom = true
 		v.messages = append(v.messages, ThreadMessage{
 			Role:        roleUser,
-			Text:        SanitizeMultiline(text),
+			Text:        SanitizeMultiline(userText),
 			Attachments: pendingToMessageAttachments(pending),
 		})
 	}
@@ -2945,10 +3006,7 @@ func (v *ThreadsView) renderList() {
 		objs = append(objs, hdr)
 		for _, r := range g.Rows {
 			row := r
-			title := SanitizeLine(row.Title, 64)
-			if title == "" {
-				title = row.ID
-			}
+			title := displayThreadTitle(row.Title, row.ID, 64)
 			prefix := ""
 			if row.Pinned {
 				prefix += "📌 "
@@ -3017,10 +3075,7 @@ func (v *ThreadsView) renderDetail() {
 	v.mu.RUnlock()
 
 	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
-	title := SanitizeLine(d.Title, 100)
-	if title == "" {
-		title = d.ID
-	}
+	title := displayThreadTitle(d.Title, d.ID, 100)
 	titleLbl := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	titleLbl.Truncation = fyne.TextTruncateEllipsis
 	contextBtn := widget.NewButton("Context", func() {
@@ -3682,6 +3737,20 @@ func (v *ThreadsView) renderMessageAttachments(atts []MessageAttachment) fyne.Ca
 	return container.New(&flowWrapLayout{pad: 8}, items...)
 }
 
+// VoiceButton returns the composer's microphone recording toggle button (REQ-DSK-023).
+func (v *ThreadsView) VoiceButton() *widget.Button {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.voiceBtn
+}
+
+// VoiceCancelButton returns the cancel button shown while a voice note is recording (REQ-DSK-023).
+func (v *ThreadsView) VoiceCancelButton() *widget.Button {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.voiceCancelBtn
+}
+
 // SetMediaControllers injects custom VoiceRecorder and AudioPlayer controllers for testing.
 func (v *ThreadsView) SetMediaControllers(rec *VoiceRecorder, player *AudioPlayer) {
 	v.mu.Lock()
@@ -3745,7 +3814,7 @@ func (v *ThreadsView) ToggleVoiceRecording() error {
 			return
 		}
 		fyne.Do(func() {
-			btn.SetText("⏹ " + FormatMediaDuration(elapsed))
+			btn.SetText(FormatMediaDuration(elapsed))
 		})
 	}); err != nil {
 		if v.status != nil {
@@ -3755,7 +3824,8 @@ func (v *ThreadsView) ToggleVoiceRecording() error {
 	}
 	fyne.Do(func() {
 		if btn != nil {
-			btn.SetText("⏹ 00:00")
+			btn.SetIcon(theme.MediaStopIcon())
+			btn.SetText("00:00")
 			btn.Importance = widget.DangerImportance
 			btn.Refresh()
 		}
@@ -3790,8 +3860,9 @@ func (v *ThreadsView) resetVoiceButtons() {
 	v.mu.RUnlock()
 	fyne.Do(func() {
 		if btn != nil {
-			btn.SetText("🎙")
-			btn.Importance = widget.LowImportance
+			btn.SetIcon(micIconResource())
+			btn.SetText("")
+			btn.Importance = widget.MediumImportance
 			btn.Refresh()
 		}
 		if cancelBtn != nil {
@@ -3814,10 +3885,15 @@ func (v *ThreadsView) toggleInlineAudioPreview(path string, btn *widget.Button, 
 	if err := player.Play(path, func(playing bool, elapsed time.Duration) {
 		fyne.Do(func() {
 			if playing {
-				btn.SetText("⏹ " + FormatMediaDuration(elapsed) + " " + baseLabel)
+				btn.SetIcon(theme.MediaStopIcon())
+				btn.SetText(FormatMediaDuration(elapsed) + " · " + baseLabel)
+				btn.Importance = widget.DangerImportance
 			} else {
-				btn.SetText("▶ " + baseLabel)
+				btn.SetIcon(theme.MediaPlayIcon())
+				btn.SetText(baseLabel)
+				btn.Importance = widget.MediumImportance
 			}
+			btn.Refresh()
 		})
 	}); err != nil && v.status != nil {
 		v.status.ShowError(err)

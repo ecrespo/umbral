@@ -140,6 +140,9 @@ func TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007(t *testing.T) {
 	if got := plist["CFBundleIconFile"]; got != "icons.icns" {
 		t.Errorf("CFBundleIconFile = %q, want %q", got, "icons.icns")
 	}
+	if got := plist["NSMicrophoneUsageDescription"]; got == "" {
+		t.Errorf("NSMicrophoneUsageDescription missing from Info.plist (required for macOS voice notes)")
+	}
 
 	bundledCar, err := os.ReadFile(filepath.Join(appDir, "Contents", "Resources", "Assets.car"))
 	if err != nil {

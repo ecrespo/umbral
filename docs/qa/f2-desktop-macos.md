@@ -101,10 +101,18 @@ were reproduced and fixed with TDD regression tests before closing this branch:
 4. **Live Markdown chat rendering (`REQ-DSK-022`):** Verified live in the 931-PDF cataloguing
    session (bold headings, bullet lists, inline code blocks rendered cleanly).
 
-### 4. Deferred to Follow-Up Hardware QA Pass
+### 4. Rich Chat Media & Voice Notes (`DD-043`) Live macOS Verification
 
-- **Rich Chat Media & Downloadable Artifacts (`DD-043`: `Cmd+V` clipboard image paste, `afplay`
-  audio, `avfoundation` voice-note recording, `.mp4` video poster/playback, `publish_artifact`
-  card/tray + CLI `umb thread artifacts list/export`):** Deferred to a dedicated follow-up QA pass
-  per Tech Lead direction so `T-PKG-05` and the macOS onboarding/approval/max-steps fixes land on
-  `develop` cleanly.
+- **Microphone Voice Notes & Playable Chat Audio Bubble (`REQ-DSK-023`) — VERIFIED PASS (2026-12-24):**
+  - Clicked the vector microphone button beside `Send` / `Cancel`, granted macOS microphone
+    permission (`NSMicrophoneUsageDescription` in `Info.plist`), recorded a 5-second Spanish voice
+    note via Homebrew `ffmpeg -f avfoundation -i :default`, and sent directly with **1-click Send**
+    (empty prompt text).
+  - Verified the chat rendered a clean playable voice-message bubble (`00:00 / 00:05 · 153.1 KiB`)
+    with real 16-bit PCM WAV waveform bars, live `▶ Play` / `⏹ Stop` playback via `afplay` with
+    progressive accent-color waveform highlighting, and `Save as…` download control.
+  - Confirmed `google/gemini-3.8-flash` understood the spoken Spanish request, executed `list_dir`
+    on `/Users/ernestocrespo`, and replied in rendered Markdown.
+- **Remaining Follow-Up Hardware QA Items (`DD-043`):**
+  - `Cmd+V` clipboard screenshot paste, `.mp4` video poster/playback, and `publish_artifact`
+    downloadable HTML card/tray + `umb thread artifacts list/export` CLI parity.

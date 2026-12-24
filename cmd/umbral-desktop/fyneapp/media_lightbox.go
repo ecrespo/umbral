@@ -2,6 +2,7 @@ package fyneapp
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -222,30 +224,86 @@ func formatHumanBytes(n int64) string {
 	}
 }
 
-// BuildChatAudioCard builds an inline chat audio card with Play/Stop toggle, duration/elapsed
-// readout, and Save as… export (DD-043, REQ-DSK-023).
+// BuildChatAudioCard builds a native voice/audio message bubble with Play/Stop vector toggle,
+// real-time highlighted waveform strip, live elapsed/total time readout, and Save as… export
+// (DD-043, REQ-DSK-023).
 func BuildChatAudioCard(path, label string, player *AudioPlayer, win fyne.Window, status *StatusBar) fyne.CanvasObject {
-	title := SanitizeLine(label, 36)
+	title := SanitizeLine(label, 28)
 	if title == "" {
-		title = SanitizeLine(filepath.Base(path), 36)
+		title = SanitizeLine(filepath.Base(path), 28)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
-		btn := widget.NewButton("🎵 "+title+" (missing)", nil)
+		btn := widget.NewButtonWithIcon(title+" (missing)", theme.VolumeMuteIcon(), nil)
 		btn.Importance = widget.LowImportance
 		btn.Disable()
 		return btn
 	}
 	totalDur := ProbeMediaDuration(path)
-	durText := formatHumanBytes(info.Size())
-	if totalDur > 0 {
-		durText = FormatMediaDuration(totalDur)
+	sizeText := formatHumanBytes(info.Size())
+	isVoiceNote := strings.HasPrefix(strings.ToLower(filepath.Base(path)), "voice-")
+	shortTitle := SanitizeLine(title, 16)
+	formatTimeMeta := func(elapsed time.Duration) string {
+		if totalDur > 0 {
+			if isVoiceNote {
+				return fmt.Sprintf("%s / %s · %s", FormatMediaDuration(elapsed), FormatMediaDuration(totalDur), sizeText)
+			}
+			return fmt.Sprintf("%s / %s · %s", FormatMediaDuration(elapsed), FormatMediaDuration(totalDur), shortTitle)
+		}
+		if elapsed > 0 {
+			return fmt.Sprintf("%s · %s", FormatMediaDuration(elapsed), sizeText)
+		}
+		if isVoiceNote {
+			return sizeText
+		}
+		return fmt.Sprintf("%s · %s", shortTitle, sizeText)
 	}
-	metaLbl := widget.NewLabel(fmt.Sprintf("🎵 %s · %s", title, durText))
-	playBtn := widget.NewButton("▶ Play", nil)
+
+	idleBorder := color.NRGBA{R: 0x38, G: 0x32, B: 0x6b, A: 0xff}
+	bubbleBg := canvas.NewRectangle(color.NRGBA{R: 0x1a, G: 0x16, B: 0x42, A: 0xff})
+	bubbleBg.CornerRadius = 10
+	bubbleBg.StrokeColor = idleBorder
+	bubbleBg.StrokeWidth = 1
+
+	wave := NewAudioWaveform(SampleAudioWaveform(path, defaultWaveformBars))
+	metaLbl := widget.NewLabel(formatTimeMeta(0))
+	metaLbl.TextStyle = fyne.TextStyle{Monospace: true}
+	metaLbl.Truncation = fyne.TextTruncateEllipsis
+
+	playBtn := widget.NewButtonWithIcon("Play", theme.MediaPlayIcon(), nil)
+	playBtn.Importance = widget.HighImportance
+
+	applyVisualState := func(playing bool, elapsed time.Duration) {
+		if playing {
+			playBtn.SetIcon(theme.MediaStopIcon())
+			playBtn.SetText("Stop")
+			playBtn.Importance = widget.DangerImportance
+			playBtn.Refresh()
+			bubbleBg.StrokeColor = colorAccent
+			bubbleBg.Refresh()
+			if totalDur > 0 {
+				wave.SetProgress(float64(elapsed) / float64(totalDur))
+			} else {
+				// Pulse progress smoothly when total duration is unknown.
+				wave.SetProgress(float64((int(elapsed.Milliseconds()/200)%defaultWaveformBars)+1) / float64(defaultWaveformBars))
+			}
+			metaLbl.SetText(formatTimeMeta(elapsed))
+		} else {
+			playBtn.SetIcon(theme.MediaPlayIcon())
+			playBtn.SetText("Play")
+			playBtn.Importance = widget.HighImportance
+			playBtn.Refresh()
+			bubbleBg.StrokeColor = idleBorder
+			bubbleBg.Refresh()
+			wave.SetProgress(0)
+			metaLbl.SetText(formatTimeMeta(0))
+		}
+	}
+
 	if player != nil && player.IsPlaying(path) {
-		playBtn.SetText("⏹ Stop")
+		applyVisualState(true, 0)
 	}
+
 	playBtn.OnTapped = func() {
 		if player == nil {
 			return
@@ -256,25 +314,21 @@ func BuildChatAudioCard(path, label string, player *AudioPlayer, win fyne.Window
 		}
 		if playErr := player.Play(path, func(playing bool, elapsed time.Duration) {
 			fyne.Do(func() {
-				if playing {
-					if totalDur > 0 {
-						playBtn.SetText(fmt.Sprintf("⏹ %s / %s", FormatMediaDuration(elapsed), FormatMediaDuration(totalDur)))
-					} else {
-						playBtn.SetText("⏹ " + FormatMediaDuration(elapsed))
-					}
-				} else {
-					playBtn.SetText("▶ Play")
-				}
+				applyVisualState(playing, elapsed)
 			})
 		}); playErr != nil && status != nil {
 			status.ShowError(playErr)
 		}
 	}
-	saveBtn := widget.NewButton("Save as…", func() {
+
+	saveBtn := widget.NewButtonWithIcon("Save as…", theme.DownloadIcon(), func() {
 		ShowSaveFileDialog(win, path, filepath.Base(path), status)
 	})
 	saveBtn.Importance = widget.LowImportance
-	return container.NewHBox(playBtn, metaLbl, saveBtn)
+
+	center := container.NewVBox(wave, metaLbl)
+	row := container.NewBorder(nil, nil, playBtn, saveBtn, center)
+	return container.NewStack(bubbleBg, container.NewPadded(row))
 }
 
 // BuildChatVideoCard builds an inline chat video card with cached first-frame poster thumbnail
@@ -287,15 +341,15 @@ func BuildChatVideoCard(path, label string, win fyne.Window, status *StatusBar) 
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
-		btn := widget.NewButton("🎬 "+title+" (missing)", nil)
+		btn := widget.NewButtonWithIcon(title+" (missing)", theme.MediaVideoIcon(), nil)
 		btn.Importance = widget.LowImportance
 		btn.Disable()
 		return btn
 	}
 	totalDur := ProbeMediaDuration(path)
-	metaText := fmt.Sprintf("🎬 %s · %s", title, formatHumanBytes(info.Size()))
+	metaText := fmt.Sprintf("%s · %s", title, formatHumanBytes(info.Size()))
 	if totalDur > 0 {
-		metaText = fmt.Sprintf("🎬 %s · %s", title, FormatMediaDuration(totalDur))
+		metaText = fmt.Sprintf("%s · %s", title, FormatMediaDuration(totalDur))
 	}
 	openVideo := func() {
 		if openErr := OpenVideoPlayer(path); openErr != nil && status != nil {
@@ -310,12 +364,12 @@ func BuildChatVideoCard(path, label string, win fyne.Window, status *StatusBar) 
 		img.SetMinSize(fyne.NewSize(VideoPosterWidth, VideoPosterHeight))
 		visual = container.NewStack(img, newTappableOverlay(openVideo))
 	} else {
-		visual = widget.NewLabelWithStyle("🎬 Video", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		visual = widget.NewLabelWithStyle("Video", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	}
 	metaLbl := widget.NewLabel(metaText)
-	playBtn := widget.NewButton("▶ Play", openVideo)
+	playBtn := widget.NewButtonWithIcon("Play", theme.MediaPlayIcon(), openVideo)
 	playBtn.Importance = widget.HighImportance
-	saveBtn := widget.NewButton("Save as…", func() {
+	saveBtn := widget.NewButtonWithIcon("Save as…", theme.DownloadIcon(), func() {
 		ShowSaveFileDialog(win, path, filepath.Base(path), status)
 	})
 	saveBtn.Importance = widget.LowImportance
