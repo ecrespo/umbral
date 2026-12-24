@@ -252,10 +252,20 @@ func (v *ApprovalsView) respond(approvalID, decision, scope string, hunks []stri
 		params["pattern"] = p
 	}
 	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
+		if isStaleApprovalError(err) {
+			if v.status != nil {
+				v.status.ClearError()
+				v.status.SetStatus("Approval already expired or resolved — refreshed")
+			}
+			return v.Refresh()
+		}
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
 		return err
+	}
+	if v.status != nil {
+		v.status.ClearError()
 	}
 	return v.Refresh()
 }

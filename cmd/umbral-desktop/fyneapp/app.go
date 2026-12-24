@@ -693,10 +693,13 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			tv.HandleContextCompacted(params)
 		case "thread.turn_finished":
 			tv.HandleTurnFinished(params)
+			_ = av.Refresh()
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}
 		case "thread.attention_changed":
+			tv.HandleAttentionChanged(params)
+			_ = av.Refresh()
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}

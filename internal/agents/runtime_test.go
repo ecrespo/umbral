@@ -122,6 +122,46 @@ func TestStopsAtMaxSteps_REQ_AGT_008(t *testing.T) {
 	}
 }
 
+// TestMaxStepsFinalStepRequestsWrapUpSummaryWithoutTools_REQ_AGT_008 verifies that when a
+// multi-step turn reaches its final step (MaxSteps), the runtime withholds tools and injects
+// a wrap-up instruction so the model delivers a final summary message within MaxSteps calls.
+func TestMaxStepsFinalStepRequestsWrapUpSummaryWithoutTools_REQ_AGT_008(t *testing.T) {
+	r := newRig(t,
+		callTool("read_file", `{"path":"a"}`),
+		callTool("read_file", `{"path":"b"}`),
+		answer("Completed steps 1-2; all links verified."),
+	)
+	th := r.thread(t, domain.CreateParams{MaxSteps: 3})
+	_, end := r.send(t, th.ID, "organize books", "")
+	if end.StopReason != domain.StopMaxSteps {
+		t.Fatalf("stop_reason = %s, want max_steps", end.StopReason)
+	}
+	reqs := r.models.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("model calls = %d, want 3 (must not exceed MaxSteps)", len(reqs))
+	}
+	lastReq := reqs[2].Request
+	if len(lastReq.Tools) != 0 {
+		t.Fatalf("final wrap-up step offered %d tools, want 0", len(lastReq.Tools))
+	}
+	if !strings.Contains(lastReq.System, "[Turn Step Limit]") {
+		t.Fatalf("final wrap-up step missing step-limit system nudge: %q", lastReq.System)
+	}
+	msgs, err := r.rt.Messages(t.Context(), th.ID)
+	if err != nil {
+		t.Fatalf("Messages: %v", err)
+	}
+	foundSummary := false
+	for _, m := range msgs {
+		if m.Role == domain.RoleAssistant && strings.Contains(m.Content, "Completed steps 1-2") {
+			foundSummary = true
+		}
+	}
+	if !foundSummary {
+		t.Fatalf("expected persisted assistant wrap-up summary, got %+v", msgs)
+	}
+}
+
 // TestAskModeReadOnlyTools_REQ_AGT_009: in `ask` mode the model is offered ReadOnly tools
 // only, and a call to another one is refused by the policy without running.
 func TestAskModeReadOnlyTools_REQ_AGT_009(t *testing.T) {

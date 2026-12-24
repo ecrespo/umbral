@@ -195,8 +195,9 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if t.htc != nil {
 			t.htc.StepIndex = t.stepIdx
 		}
+		finalWrapUp := step > 0 && step == t.thread.MaxSteps-1
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
-		calls, err := t.step(stepCtx)
+		calls, err := t.step(stepCtx, finalWrapUp)
 		if err != nil && t.unreadableCall(stepCtx, err) {
 			endStep(spanStatusError, map[string]any{"repair": true})
 			continue
@@ -204,6 +205,10 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if err != nil {
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
+		}
+		if finalWrapUp {
+			endStep("ok", map[string]any{spanAttrToolCalls: len(calls), "max_steps_wrapup": true})
+			return domain.StopMaxSteps
 		}
 		if len(calls) == 0 {
 			if t.r.cfg.Harness != nil && t.htc != nil {
@@ -407,9 +412,17 @@ func toolMessage(c domain.ToolCall) llm.Message {
 
 // step makes one model call: compacts the context if it must, streams the answer — each
 // chunk persisted, then published — and returns the tool calls the model asked for.
-func (t *turnRun) step(ctx context.Context) ([]domain.ToolCall, error) {
+const maxStepsWrapUpPrompt = "\n\n[Turn Step Limit]\nThis is the final step of this turn. Do NOT call any tools. Deliver a concise, clear summary to the user covering what was completed, key results, and anything still remaining (if any)."
+
+func (t *turnRun) step(ctx context.Context, finalWrapUp bool) ([]domain.ToolCall, error) {
 	cfg := t.r.cfg
-	req, err := t.compact(ctx, llm.Request{System: t.system, Messages: t.history, Tools: t.tools, Vision: t.vision})
+	system := t.system
+	tools := t.tools
+	if finalWrapUp {
+		system += maxStepsWrapUpPrompt
+		tools = nil
+	}
+	req, err := t.compact(ctx, llm.Request{System: system, Messages: t.history, Tools: tools, Vision: t.vision})
 	if err != nil {
 		return nil, err
 	}

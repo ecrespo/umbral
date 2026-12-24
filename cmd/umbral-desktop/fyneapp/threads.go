@@ -42,6 +42,9 @@ const (
 	proactiveContextWarnPct  = int64(70)
 	maxAutoForkDepth         = 3
 	autoForkContinuationMsg  = "Continue seamlessly from the compacted context summary above. Do NOT repeat steps already listed under COMPLETED; execute NEXT ACTION directly."
+	maxStepsContinuePrompt   = "Continue seamlessly from where you left off. Do NOT repeat already completed steps; finish any remaining work and summarize the final result."
+	stopReasonEndTurn        = "end_turn"
+	stopReasonMaxSteps       = "max_steps"
 	autoForkContinuationNote = "✦ Auto-continuing from compacted summary…"
 	labelToggleShow          = "▾ Show"
 	labelToggleHide          = "▴ Hide"
@@ -155,6 +158,7 @@ type ThreadsView struct {
 	autoForkFinishing    bool
 	autoForkDepth        int
 	contextWarnDismissed map[string]bool
+	maxStepsHit          map[string]bool
 	queuedPrompts        map[string][]queuedPrompt
 	steerPending         map[string]bool
 	cwdProvider          func() string
@@ -730,9 +734,12 @@ func (v *ThreadsView) SteerNow(text string) error {
 		if v.drafts != nil {
 			delete(v.drafts, tid)
 		}
+		if v.maxStepsHit != nil {
+			delete(v.maxStepsHit, tid)
+		}
 	}
 	hasQueued := len(v.queuedPrompts[tid]) > 0
-	isRunning := v.activeThreadID == tid && v.activeDetail.State == stateRunning
+	isRunning := v.activeThreadID == tid && (v.activeDetail.State == stateRunning || v.activeDetail.State == "awaiting_approval" || len(v.pendingApprovals) > 0)
 	if hasQueued && isRunning {
 		if v.steerPending == nil {
 			v.steerPending = make(map[string]bool)
@@ -761,6 +768,7 @@ func (v *ThreadsView) SteerNow(text string) error {
 	if v.status != nil {
 		v.status.SetStatus("Interrupting current turn to send your message…")
 	}
+	v.clearApprovalsForThread(tid)
 	if err := callJSON(v.bridge, "thread.cancel", map[string]string{paramThreadID: tid}, nil); err != nil {
 		// If the turn already finished before cancel arrived, dispatch immediately.
 		v.mu.Lock()
@@ -1765,6 +1773,9 @@ func (v *ThreadsView) SendPrompt(text string) error {
 	if v.drafts != nil {
 		delete(v.drafts, threadID)
 	}
+	if v.maxStepsHit != nil {
+		delete(v.maxStepsHit, threadID)
+	}
 	if v.activeThreadID == threadID {
 		v.activeDetail.State = stateRunning
 		v.chatFollowBottom = true
@@ -1779,6 +1790,7 @@ func (v *ThreadsView) SendPrompt(text string) error {
 		v.status.ClearError()
 	}
 	v.FlushDrafts()
+	v.clearApprovalsForThread(threadID)
 	v.renderContextChips()
 	v.renderDetail()
 	return nil
@@ -1799,6 +1811,7 @@ func (v *ThreadsView) Cancel() error {
 		}
 		return err
 	}
+	v.clearApprovalsForThread(threadID)
 	return nil
 }
 
@@ -1891,23 +1904,33 @@ func (v *ThreadsView) IsAutoForking() bool {
 	return v.autoForking || v.autoForkFinishing
 }
 
-// HandleTurnFinished updates thread state when a turn completes in the currently open thread.
+// HandleTurnFinished updates thread state when a turn completes in the currently open thread,
+// and clears any expired approvals belonging to the finished thread (including background subagents).
 func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	var p threadTurnFinishedPayload
 	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
 		return
 	}
+	v.clearApprovalsForThread(p.ThreadID)
 	v.mu.Lock()
 	if p.ThreadID != v.activeThreadID {
 		v.mu.Unlock()
 		return
 	}
 	v.activeDetail.State = stateIdle
-	if p.StopReason == "end_turn" {
+	if v.maxStepsHit == nil {
+		v.maxStepsHit = make(map[string]bool)
+	}
+	if p.StopReason == stopReasonMaxSteps {
+		v.maxStepsHit[p.ThreadID] = true
+	} else {
+		delete(v.maxStepsHit, p.ThreadID)
+	}
+	if p.StopReason == stopReasonEndTurn {
 		v.activeDetail.AttentionState = stateIdle
 		v.autoForkDepth = 0
 	}
-	if p.StopReason != "" && p.StopReason != "end_turn" {
+	if p.StopReason != "" && p.StopReason != stopReasonEndTurn {
 		v.messages = append(v.messages, ThreadMessage{
 			Role: roleStatus,
 			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
@@ -1933,6 +1956,20 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 		queuedText, queuedAtts = v.popQueuedPromptsLocked(p.ThreadID)
 	}
 	v.mu.Unlock()
+	if v.status != nil && !shouldAutoFork {
+		switch p.StopReason {
+		case stopReasonEndTurn, "":
+			v.status.SetStatus("Turn completed")
+		case stopReasonMaxSteps:
+			v.status.SetStatus("Turn paused: step limit reached")
+		case "cancelled":
+			v.status.SetStatus("Turn stopped")
+		case "budget":
+			v.status.SetStatus("Turn paused: token budget reached")
+		default:
+			v.status.SetStatus("Turn ended: " + SanitizeLine(p.StopReason, 64))
+		}
+	}
 	v.refreshBudgetStats(p.ThreadID)
 	v.renderDetail()
 	if shouldAutoFork {
@@ -1943,6 +1980,21 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 	} else if queuedText != "" {
 		go v.dispatchQueuedPrompt(p.ThreadID, queuedText, queuedAtts)
 	}
+}
+
+// ContinueAfterMaxSteps dismisses the step-limit banner on the active thread and dispatches
+// a concise continuation prompt so the agent finishes any remaining work without repeating steps.
+func (v *ThreadsView) ContinueAfterMaxSteps() error {
+	tid := v.ActiveThreadID()
+	if tid == "" {
+		return nil
+	}
+	v.mu.Lock()
+	if v.maxStepsHit != nil {
+		delete(v.maxStepsHit, tid)
+	}
+	v.mu.Unlock()
+	return v.SendPrompt(maxStepsContinuePrompt)
 }
 
 // defaultBudgetExtensionStep is the token increment offered by the inline "+400k tokens" button.
@@ -2439,6 +2491,152 @@ func (v *ThreadsView) ToggleOtherApprovalsExpanded() {
 	}
 }
 
+// HandleAttentionChanged reconciles stale approvals when a thread leaves the `blocked`
+// attention state (e.g. turn resumed `working`, finished `done`, or cancelled `idle`).
+func (v *ThreadsView) HandleAttentionChanged(raw json.RawMessage) {
+	var p struct {
+		ThreadID       string `json:"thread_id"`
+		AttentionState string `json:"attention_state"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.ThreadID == "" {
+		return
+	}
+	v.mu.Lock()
+	isActive := v.activeThreadID == p.ThreadID
+	if isActive && p.AttentionState != "" {
+		v.activeDetail.AttentionState = p.AttentionState
+	}
+	v.mu.Unlock()
+	if p.AttentionState != "" && p.AttentionState != activityBlocked {
+		v.clearApprovalsForThread(p.ThreadID)
+	} else if isActive {
+		v.renderDetail()
+	}
+}
+
+func isStaleApprovalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "is already expired") ||
+		strings.Contains(msg, "is already approved") ||
+		strings.Contains(msg, "is already denied") ||
+		strings.Contains(msg, "not_found") ||
+		strings.Contains(msg, "not found")
+}
+
+func (v *ThreadsView) clearApprovalsForThread(threadID string) {
+	if threadID == "" {
+		return
+	}
+	v.mu.Lock()
+	removed := false
+	nextMine := v.pendingApprovals[:0]
+	for _, a := range v.pendingApprovals {
+		if a.ThreadID == threadID {
+			delete(v.approvalPickers, a.ID)
+			removed = true
+			continue
+		}
+		nextMine = append(nextMine, a)
+	}
+	v.pendingApprovals = nextMine
+
+	nextOthers := v.otherApprovals[:0]
+	for _, a := range v.otherApprovals {
+		if a.ThreadID == threadID {
+			delete(v.approvalPickers, a.ID)
+			removed = true
+			continue
+		}
+		nextOthers = append(nextOthers, a)
+	}
+	v.otherApprovals = nextOthers
+
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
+	hasActive := v.activeThreadID != ""
+	cb := v.onApprovalChange
+	onCount := v.onApprovalsCount
+	v.mu.Unlock()
+
+	if !removed {
+		return
+	}
+	if onCount != nil {
+		onCount(total)
+	}
+	if cb != nil {
+		cb()
+	}
+	if hasActive {
+		v.renderDetail()
+	}
+}
+
+func (v *ThreadsView) removeApprovalByID(approvalID string) {
+	v.mu.Lock()
+	nextMine := v.pendingApprovals[:0]
+	for _, a := range v.pendingApprovals {
+		if a.ID != approvalID {
+			nextMine = append(nextMine, a)
+		}
+	}
+	v.pendingApprovals = nextMine
+
+	nextOthers := v.otherApprovals[:0]
+	for _, a := range v.otherApprovals {
+		if a.ID != approvalID {
+			nextOthers = append(nextOthers, a)
+		}
+	}
+	v.otherApprovals = nextOthers
+
+	delete(v.approvalPickers, approvalID)
+	total := len(v.pendingApprovals) + len(v.otherApprovals)
+	cb := v.onApprovalChange
+	onCount := v.onApprovalsCount
+	v.mu.Unlock()
+
+	if onCount != nil {
+		onCount(total)
+	}
+	if cb != nil {
+		cb()
+	}
+	v.renderDetail()
+}
+
+// DismissApproval closes an inline approval card safely: if the daemon no longer lists the
+// approval as pending (expired or resolved elsewhere), it is removed immediately with zero
+// error; if still genuinely pending, it is safely denied so the thread does not deadlock (Art. 5).
+func (v *ThreadsView) DismissApproval(approvalID string) error {
+	if approvalID == "" {
+		return nil
+	}
+	if v.bridge != nil {
+		var resp approvalListResponse
+		if err := callJSON(v.bridge, "approval.list", nil, &resp); err == nil {
+			stillPending := false
+			for _, it := range resp.Items {
+				if it.ID == approvalID {
+					stillPending = true
+					break
+				}
+			}
+			if stillPending {
+				return v.RespondApproval(approvalID, "deny", "once")
+			}
+		}
+	}
+	v.removeApprovalByID(approvalID)
+	if v.status != nil {
+		v.status.ClearError()
+		v.status.SetStatus("Expired approval dismissed")
+	}
+	return nil
+}
+
 // RespondApproval answers an inline chat approval via `approval.respond`, honoring per-hunk
 // selection (REQ-DSK-002), removes it from the chat, and updates the global Approvals badge.
 func (v *ThreadsView) RespondApproval(approvalID, decision, scope string) error {
@@ -2487,35 +2685,24 @@ func (v *ThreadsView) RespondApprovalWithPattern(approvalID, decision, scope, pa
 		}
 	}
 	if err := callJSON(v.bridge, "approval.respond", params, nil); err != nil {
+		if isStaleApprovalError(err) {
+			v.removeApprovalByID(approvalID)
+			v.RefreshApprovals()
+			if v.status != nil {
+				v.status.ClearError()
+				v.status.SetStatus("Approval already expired or resolved — dismissed")
+			}
+			return nil
+		}
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
 		return err
 	}
-	v.mu.Lock()
-	next := v.pendingApprovals[:0]
-	for _, a := range v.pendingApprovals {
-		if a.ID != approvalID {
-			next = append(next, a)
-		}
-	}
-	v.pendingApprovals = next
-	delete(v.approvalPickers, approvalID)
-	total := len(v.pendingApprovals) + len(v.otherApprovals)
-	cb := v.onApprovalChange
-	onCount := v.onApprovalsCount
-	v.mu.Unlock()
-
 	if v.status != nil {
 		v.status.ClearError()
 	}
-	if onCount != nil {
-		onCount(total)
-	}
-	if cb != nil {
-		cb()
-	}
-	v.renderDetail()
+	v.removeApprovalByID(approvalID)
 	return nil
 }
 
@@ -2821,6 +3008,7 @@ func (v *ThreadsView) renderDetail() {
 		pickers[k] = p
 	}
 	warnDismissed := v.contextWarnDismissed[d.ID]
+	hitMaxSteps := v.maxStepsHit[d.ID]
 	isCompacting := v.compacting
 	isAutoForking := v.autoForking
 	autoForkEnabled := v.autoForkOnBudget
@@ -3161,14 +3349,39 @@ func (v *ThreadsView) renderDetail() {
 		)
 		approvalObjs = append(approvalObjs, warnCard)
 	}
+	if hitMaxSteps && d.State != stateRunning {
+		tidForMaxSteps := d.ID
+		contBtn := widget.NewButton("Continue", func() { _ = v.ContinueAfterMaxSteps() })
+		contBtn.Importance = widget.HighImportance
+		dismissStepBtn := widget.NewButton("×", func() {
+			v.mu.Lock()
+			if v.maxStepsHit != nil {
+				delete(v.maxStepsHit, tidForMaxSteps)
+			}
+			v.mu.Unlock()
+			v.renderDetail()
+		})
+		dismissStepBtn.Importance = widget.LowImportance
+		stepLbl := widget.NewLabel("⚠ Step limit reached for this turn — review the summary above or continue.")
+		stepLbl.Wrapping = fyne.TextWrapWord
+		stepCard := container.NewVBox(
+			widget.NewSeparator(),
+			container.NewBorder(nil, nil, nil, dismissStepBtn, stepLbl),
+			container.NewHBox(contBtn),
+		)
+		approvalObjs = append(approvalObjs, stepCard)
+	}
 	for _, ap := range approvals {
 		aprID := ap.ID
+		titleLbl := widget.NewLabelWithStyle(
+			fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+		)
+		dismissBtn := widget.NewButton("×", func() { _ = v.DismissApproval(aprID) })
+		dismissBtn.Importance = widget.LowImportance
 		header := container.NewVBox(
 			widget.NewSeparator(),
-			widget.NewLabelWithStyle(
-				fmt.Sprintf("⚠ Approval required: %s · %s", SanitizeLine(ap.Tool, 64), SanitizeLine(ap.Risk, 32)),
-				fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
-			),
+			container.NewBorder(nil, nil, nil, dismissBtn, titleLbl),
 		)
 		if ap.Reason != "" {
 			r := widget.NewLabel(SanitizeLine(ap.Reason, 200))
