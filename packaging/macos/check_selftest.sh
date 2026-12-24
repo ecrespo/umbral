@@ -113,11 +113,32 @@ mut_missing_launchd_plist() {
 }
 
 mut_dangling_icon_name() {
+  rm -f "$1/Umbral.app/Contents/Resources/Assets.car"
   python3 - "$1/Umbral.app/Contents/Info.plist" <<'PY'
-import pathlib, sys
+import pathlib, plistlib, sys
 p = pathlib.Path(sys.argv[1])
-p.write_text(p.read_text().replace("<key>CFBundleIdentifier</key>", "<key>CFBundleIconName</key><string>appicon</string>\n  <key>CFBundleIdentifier</key>"), encoding="utf-8")
+with p.open("rb") as f:
+    data = plistlib.load(f)
+data["CFBundleIconName"] = "appicon"
+with p.open("wb") as f:
+    plistlib.dump(data, f)
 PY
+}
+
+mut_missing_icon_name() {
+  python3 - "$1/Umbral.app/Contents/Info.plist" <<'PY'
+import pathlib, plistlib, sys
+p = pathlib.Path(sys.argv[1])
+with p.open("rb") as f:
+    data = plistlib.load(f)
+data.pop("CFBundleIconName", None)
+with p.open("wb") as f:
+    plistlib.dump(data, f)
+PY
+}
+
+mut_altered_assets_car() {
+  printf 'not-the-kit-assets-car' > "$1/Umbral.app/Contents/Resources/Assets.car"
 }
 
 mut_missing_applications_symlink() {
@@ -129,6 +150,10 @@ reject "altered icons.icns (REQ-PKG-006)" mut_altered_icns
 reject "missing umbral-desktop binary" mut_missing_desktop_bin
 reject "missing launchd plist" mut_missing_launchd_plist
 reject "CFBundleIconName without Assets.car (REQ-PKG-007)" mut_dangling_icon_name
+if [[ -f "$base_stage/Umbral.app/Contents/Resources/Assets.car" ]]; then
+  reject "Assets.car without CFBundleIconName (REQ-PKG-007)" mut_missing_icon_name
+  reject "altered Assets.car (REQ-PKG-006/007)" mut_altered_assets_car
+fi
 if [[ "$app_mode" -eq 0 ]]; then
   reject "missing /Applications symlink" mut_missing_applications_symlink
 fi

@@ -29,6 +29,7 @@ cd "$repo_root"
 ID="io.github.ecrespo.Umbral"
 LABEL="io.github.ecrespo.umbral.umbrald"
 ICNS_KIT="assets/branding/umbral-icons/macos/umbral.icns"
+ASSETS_CAR_KIT="assets/branding/umbral-icons/macos/Assets.car"
 SUMS_FILE="assets/branding/umbral-icons/CHECKSUMS.sha256"
 LAUNCHD_SRC="packaging/launchd/$LABEL.plist"
 
@@ -93,9 +94,9 @@ else
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$info_plist" >/dev/null || fail "plutil -lint rejected Contents/Info.plist"
   fi
-  if ! python3 - "$info_plist" "$ID" "$expected_ver" "$app/Contents/Resources/Assets.car" <<'PY'
+  if ! python3 - "$info_plist" "$ID" "$expected_ver" "$app/Contents/Resources/Assets.car" "$ASSETS_CAR_KIT" <<'PY'
 import os, plistlib, sys
-plist_path, want_id, want_ver, assets_car = sys.argv[1:5]
+plist_path, want_id, want_ver, assets_car, kit_car = sys.argv[1:6]
 with open(plist_path, "rb") as f:
     data = plistlib.load(f)
 errs = []
@@ -108,10 +109,13 @@ if data.get("CFBundleIconFile") != "icons.icns":
 if want_ver and data.get("CFBundleShortVersionString") != want_ver:
     errs.append(f"CFBundleShortVersionString={data.get('CFBundleShortVersionString')!r}, want {want_ver!r}")
 has_car = os.path.isfile(assets_car)
-has_icon_name = "CFBundleIconName" in data
-if has_car and not has_icon_name:
-    errs.append("Assets.car is present without CFBundleIconName (REQ-PKG-007)")
-if not has_car and has_icon_name:
+kit_has_car = os.path.isfile(kit_car)
+icon_name = data.get("CFBundleIconName")
+if kit_has_car and not has_car:
+    errs.append("Contents/Resources/Assets.car is missing while branding kit ships Assets.car (REQ-PKG-007)")
+if has_car and icon_name != "appicon":
+    errs.append(f"CFBundleIconName={icon_name!r}, want 'appicon' when Assets.car is present (REQ-PKG-007)")
+if not has_car and icon_name is not None:
     errs.append("CFBundleIconName is set without Assets.car (REQ-PKG-007)")
 if errs:
     for e in errs:
@@ -134,7 +138,7 @@ else
   fi
 fi
 
-echo "macos-dmg-check: 3/4 icons.icns byte-for-byte match against branding kit and CHECKSUMS.sha256"
+echo "macos-dmg-check: 3/4 icons.icns and Assets.car byte-for-byte match against branding kit and CHECKSUMS.sha256"
 icns_bundled="$app/Contents/Resources/icons.icns"
 if [[ ! -f "$icns_bundled" ]]; then
   fail "Contents/Resources/icons.icns is missing"
@@ -143,6 +147,20 @@ else
   expected_sha="$(awk '$2 == "./macos/umbral.icns" || $2 == "macos/umbral.icns" {print $1; exit}' "$SUMS_FILE")"
   actual_sha="$(sha256_of "$icns_bundled")"
   [[ "$actual_sha" == "$expected_sha" ]] || fail "icons.icns sha256 $actual_sha != $expected_sha (REQ-PKG-006)"
+fi
+
+assets_car_bundled="$app/Contents/Resources/Assets.car"
+if [[ -f "$ASSETS_CAR_KIT" || -f "$assets_car_bundled" ]]; then
+  if [[ ! -f "$assets_car_bundled" ]]; then
+    fail "Contents/Resources/Assets.car is missing (REQ-PKG-007)"
+  elif [[ ! -f "$ASSETS_CAR_KIT" ]]; then
+    fail "Contents/Resources/Assets.car present in bundle but missing from $ASSETS_CAR_KIT (REQ-PKG-007)"
+  else
+    cmp -s "$assets_car_bundled" "$ASSETS_CAR_KIT" || fail "Contents/Resources/Assets.car differs from $ASSETS_CAR_KIT (REQ-PKG-006/007)"
+    expected_car_sha="$(awk '$2 == "./macos/Assets.car" || $2 == "macos/Assets.car" {print $1; exit}' "$SUMS_FILE")"
+    actual_car_sha="$(sha256_of "$assets_car_bundled")"
+    [[ -n "$expected_car_sha" && "$actual_car_sha" == "$expected_car_sha" ]] || fail "Assets.car sha256 $actual_car_sha != ${expected_car_sha:-<missing>} (REQ-PKG-006/007)"
+  fi
 fi
 
 [[ -f "$app/Contents/Resources/LICENSE" ]] || fail "Contents/Resources/LICENSE is missing"
