@@ -3,10 +3,13 @@ package fyneapp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +18,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
 )
+
+// micIconSVG is a crisp theme-adaptive vector microphone icon (replaces missing emoji glyphs
+// across Linux, macOS, and Windows fonts).
+const micIconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/><line x1="8" x2="16" y1="22" y2="22"/></svg>`
+
+var cachedMicIcon = theme.NewThemedResource(fyne.NewStaticResource("umbral-mic.svg", []byte(micIconSVG)))
+
+func micIconResource() fyne.Resource { return cachedMicIcon }
 
 // MediaCommandSpec describes a local OS media command (recorder or player).
 type MediaCommandSpec struct {
@@ -31,10 +47,32 @@ type MediaProcess interface {
 }
 
 type execMediaProcess struct {
-	cmd  *exec.Cmd
-	once sync.Once
-	done chan struct{}
-	err  error
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stderrMu sync.Mutex
+	stderr   bytes.Buffer
+	once     sync.Once
+	done     chan struct{}
+	err      error
+}
+
+type limitedBuffer struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+	max int
+}
+
+func (w *limitedBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if rem := w.max - w.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			_, _ = w.buf.Write(p[:rem])
+		} else {
+			_, _ = w.buf.Write(p)
+		}
+	}
+	return len(p), nil
 }
 
 const (
@@ -46,14 +84,29 @@ const (
 	ffmpegLogLevelError = "error"
 	mediaInputDefault   = "default"
 	mediaProtoLocal     = "file,pipe"
+	maxMediaStderrBytes = 4096
 )
+
+func isFFmpegBinary(name string) bool {
+	base := strings.ToLower(filepath.Base(name))
+	return base == "ffmpeg" || base == "ffmpeg.exe"
+}
 
 func startExecMediaProcess(spec MediaCommandSpec) (MediaProcess, error) {
 	cmd := exec.CommandContext(context.Background(), spec.Name, spec.Args...) // #nosec G204 -- spec comes from fixed runtime-detected media tool list
+	p := &execMediaProcess{cmd: cmd, done: make(chan struct{})}
+	cmd.Stderr = &limitedBuffer{mu: &p.stderrMu, buf: &p.stderr, max: maxMediaStderrBytes}
+	if isFFmpegBinary(spec.Name) {
+		if stdin, err := cmd.StdinPipe(); err == nil {
+			p.stdin = stdin
+		}
+	}
 	if err := cmd.Start(); err != nil {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
 		return nil, err
 	}
-	p := &execMediaProcess{cmd: cmd, done: make(chan struct{})}
 	go func() {
 		p.err = cmd.Wait()
 		close(p.done)
@@ -67,12 +120,20 @@ func (p *execMediaProcess) Stop() error {
 		if p.cmd == nil || p.cmd.Process == nil {
 			return
 		}
-		// Send graceful interrupt first so WAV/media recorders finalize RIFF headers before exit.
-		_ = p.cmd.Process.Signal(os.Interrupt)
+		// Sending 'q\n' to ffmpeg stdin finalizes WAV RIFF headers cleanly on Linux, macOS, and Windows
+		// (where os.Interrupt is unsupported by Go's os.Process.Signal).
+		if p.stdin != nil {
+			_, _ = io.WriteString(p.stdin, "q\n")
+			_ = p.stdin.Close()
+		}
+		// Also send graceful interrupt on Unix for pw-record / arecord / afplay.
+		if runtime.GOOS != osWindows {
+			_ = p.cmd.Process.Signal(os.Interrupt)
+		}
 		select {
 		case <-p.done:
 			return
-		case <-time.After(1200 * time.Millisecond):
+		case <-time.After(1500 * time.Millisecond):
 			stopErr = p.cmd.Process.Kill()
 			<-p.done
 		}
@@ -83,6 +144,52 @@ func (p *execMediaProcess) Stop() error {
 func (p *execMediaProcess) Wait() error {
 	<-p.done
 	return p.err
+}
+
+func (p *execMediaProcess) Stderr() string {
+	p.stderrMu.Lock()
+	defer p.stderrMu.Unlock()
+	return strings.TrimSpace(p.stderr.String())
+}
+
+// lookPathMedia resolves an external media binary via PATH first, then checks standard
+// OS-specific install directories (e.g. /opt/homebrew/bin when Umbral.app is launched from
+// macOS Finder/Dock without Homebrew on PATH, or WinGet/Chocolatey folders on Windows).
+func lookPathMedia(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	var dirs []string
+	var suffix string
+	switch runtime.GOOS {
+	case osDarwin:
+		dirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"}
+	case osLinux:
+		dirs = []string{"/usr/bin", "/usr/local/bin", "/snap/bin"}
+	case osWindows:
+		suffix = ".exe"
+		dirs = []string{`C:\ffmpeg\bin`, `C:\ProgramData\chocolatey\bin`}
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			dirs = append(dirs, filepath.Join(pf, "ffmpeg", "bin"))
+		}
+		if pf86 := os.Getenv("ProgramFiles(x86)"); pf86 != "" {
+			dirs = append(dirs, filepath.Join(pf86, "ffmpeg", "bin"))
+		}
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			dirs = append(dirs, filepath.Join(local, "Microsoft", "WinGet", "Links"))
+		}
+	}
+	binName := filepath.Base(name)
+	if suffix != "" && !strings.HasSuffix(strings.ToLower(binName), suffix) {
+		binName += suffix
+	}
+	for _, dir := range dirs {
+		cand := filepath.Clean(filepath.Join(dir, binName))
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() { // #nosec G703 -- probing fixed OS standard binary install directories for known media tool
+			return cand, nil
+		}
+	}
+	return "", exec.ErrNotFound
 }
 
 // ParseWAVDuration reads a RIFF/WAVE header in pure Go and returns its duration (REQ-DSK-023).
@@ -155,7 +262,7 @@ func ProbeMediaDuration(path string) time.Duration {
 	if d, ok := ParseWAVDuration(path); ok {
 		return d
 	}
-	bin, err := exec.LookPath("ffprobe")
+	bin, err := lookPathMedia("ffprobe")
 	if err != nil {
 		return 0
 	}
@@ -209,31 +316,110 @@ func ffplayAudioSpec(bin, path string) MediaCommandSpec {
 // DetectVoiceRecorderCommand returns the best local 16 kHz mono WAV recording command available
 // on this OS without requiring CGo audio dependencies (DD-043, REQ-DSK-023).
 func DetectVoiceRecorderCommand(outPath string) (MediaCommandSpec, error) {
-	switch runtime.GOOS {
+	return DetectVoiceRecorderCommandForOS(runtime.GOOS, outPath, lookPathMedia, probeWindowsDShowAudioDevice)
+}
+
+// DetectVoiceRecorderCommandForOS builds a cross-platform 16 kHz mono WAV recording command
+// for goos (linux, darwin, windows) using injected lookup/device-probe hooks for deterministic tests.
+func DetectVoiceRecorderCommandForOS(
+	goos, outPath string,
+	lookPath func(string) (string, error),
+	listWinDShow func(ffmpegBin string) string,
+) (MediaCommandSpec, error) {
+	if lookPath == nil {
+		lookPath = lookPathMedia
+	}
+	switch goos {
 	case osLinux:
-		if p, err := exec.LookPath("pw-record"); err == nil {
+		if p, err := lookPath("pw-record"); err == nil {
 			return MediaCommandSpec{Name: p, Args: []string{"--format", "s16", "--rate", "16000", "--channels", "1", outPath}}, nil
 		}
-		if p, err := exec.LookPath("arecord"); err == nil {
+		if p, err := lookPath("arecord"); err == nil {
 			return MediaCommandSpec{Name: p, Args: []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", outPath}}, nil
 		}
-		if p, err := exec.LookPath("ffmpeg"); err == nil {
+		if p, err := lookPath("ffmpeg"); err == nil {
 			return ffmpegRecordSpec(p, "pulse", mediaInputDefault, outPath), nil
 		}
 		return MediaCommandSpec{}, errors.New("no microphone recorder found (install pipewire-utils, alsa-utils, or ffmpeg)")
 	case osDarwin:
-		if p, err := exec.LookPath("ffmpeg"); err == nil {
-			return ffmpegRecordSpec(p, "avfoundation", ":0", outPath), nil
+		if p, err := lookPath("ffmpeg"); err == nil {
+			// :default captures macOS's active system default audio input device.
+			return ffmpegRecordSpec(p, "avfoundation", ":"+mediaInputDefault, outPath), nil
 		}
-		return MediaCommandSpec{}, errors.New("no microphone recorder found (install ffmpeg)")
+		return MediaCommandSpec{}, errors.New("no microphone recorder found (install ffmpeg via Homebrew: brew install ffmpeg)")
 	case osWindows:
-		if p, err := exec.LookPath("ffmpeg"); err == nil {
-			return ffmpegRecordSpec(p, "dshow", "audio="+mediaInputDefault, outPath), nil
+		if p, err := lookPath("ffmpeg"); err == nil {
+			var dev string
+			if listWinDShow != nil {
+				dev = strings.TrimSpace(listWinDShow(p))
+			}
+			if dev == "" {
+				return MediaCommandSpec{}, errors.New("no Windows microphone found via DirectShow (check Settings > Privacy & security > Microphone)")
+			}
+			return ffmpegRecordSpec(p, "dshow", "audio="+dev, outPath), nil
 		}
-		return MediaCommandSpec{}, errors.New("no microphone recorder found (install ffmpeg)")
+		return MediaCommandSpec{}, errors.New("no microphone recorder found (install ffmpeg: winget install Gyan.FFmpeg)")
 	default:
-		return MediaCommandSpec{}, fmt.Errorf("voice recording is not supported on %s", runtime.GOOS)
+		return MediaCommandSpec{}, fmt.Errorf("voice recording is not supported on %s", goos)
 	}
+}
+
+// ParseWindowsDShowAudioDevice extracts the first Windows DirectShow audio input device name
+// from `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` output (supporting both modern
+// `(audio)` tagged lines and legacy `DirectShow audio devices` sections).
+func ParseWindowsDShowAudioDevice(output string) string {
+	lines := strings.Split(output, "\n")
+	// Pass 1: modern ffmpeg format: `[dshow @ ...] "Microphone Array (...)" (audio)`.
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.Contains(line, "(audio)") && !strings.Contains(line, "Alternative name") {
+			if name := firstQuotedString(line); name != "" {
+				return name
+			}
+		}
+	}
+	// Pass 2: legacy ffmpeg format with "DirectShow audio devices" header.
+	inAudio := false
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.Contains(line, "DirectShow audio devices") {
+			inAudio = true
+			continue
+		}
+		if strings.Contains(line, "DirectShow video devices") {
+			inAudio = false
+			continue
+		}
+		if !inAudio || strings.Contains(line, "Alternative name") {
+			continue
+		}
+		if name := firstQuotedString(line); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func firstQuotedString(s string) string {
+	start := strings.IndexByte(s, '"')
+	if start < 0 {
+		return ""
+	}
+	rest := s[start+1:]
+	end := strings.IndexByte(rest, '"')
+	if end <= 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
+func probeWindowsDShowAudioDevice(ffmpegBin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, ffmpegBin,
+		"-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy",
+	).CombinedOutput() // #nosec G204 -- fixed ffmpeg DirectShow device enumeration flags
+	return ParseWindowsDShowAudioDevice(string(out))
 }
 
 // DetectAudioPlayerCommand returns the best local background audio playback command available
@@ -243,40 +429,40 @@ func DetectAudioPlayerCommand(path string) (MediaCommandSpec, error) {
 	switch runtime.GOOS {
 	case osLinux:
 		if ext == extWAV {
-			if p, err := exec.LookPath("pw-play"); err == nil {
+			if p, err := lookPathMedia("pw-play"); err == nil {
 				return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 			}
-			if p, err := exec.LookPath("paplay"); err == nil {
+			if p, err := lookPathMedia("paplay"); err == nil {
 				return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 			}
-			if p, err := exec.LookPath("aplay"); err == nil {
+			if p, err := lookPathMedia("aplay"); err == nil {
 				return MediaCommandSpec{Name: p, Args: []string{"-q", path}}, nil
 			}
 		}
-		if p, err := exec.LookPath("ffplay"); err == nil {
+		if p, err := lookPathMedia("ffplay"); err == nil {
 			return ffplayAudioSpec(p, path), nil
 		}
-		if p, err := exec.LookPath("pw-play"); err == nil {
+		if p, err := lookPathMedia("pw-play"); err == nil {
 			return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 		}
-		if p, err := exec.LookPath("paplay"); err == nil {
+		if p, err := lookPathMedia("paplay"); err == nil {
 			return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 		}
 		return MediaCommandSpec{}, errors.New("no audio player found (install pipewire-utils or ffmpeg)")
 	case osDarwin:
-		if p, err := exec.LookPath("afplay"); err == nil {
+		if p, err := lookPathMedia("afplay"); err == nil {
 			return MediaCommandSpec{Name: p, Args: []string{path}}, nil
 		}
-		if p, err := exec.LookPath("ffplay"); err == nil {
+		if p, err := lookPathMedia("ffplay"); err == nil {
 			return ffplayAudioSpec(p, path), nil
 		}
 		return MediaCommandSpec{}, errors.New("no audio player found (afplay or ffmpeg)")
 	case osWindows:
-		if p, err := exec.LookPath("ffplay"); err == nil {
+		if p, err := lookPathMedia("ffplay"); err == nil {
 			return ffplayAudioSpec(p, path), nil
 		}
 		if ext == extWAV {
-			if p, err := exec.LookPath("powershell"); err == nil {
+			if p, err := lookPathMedia("powershell"); err == nil {
 				escaped := strings.ReplaceAll(path, "'", "''")
 				return MediaCommandSpec{Name: p, Args: []string{"-NoProfile", "-Command", fmt.Sprintf("(New-Object Media.SoundPlayer '%s').PlaySync()", escaped)}}, nil
 			}
@@ -388,13 +574,23 @@ func (r *VoiceRecorder) Stop() (string, error) {
 	if proc != nil {
 		_ = proc.Stop()
 	}
+	var stderrDetail string
+	if sp, ok := proc.(interface{ Stderr() string }); ok {
+		stderrDetail = SanitizeLine(sp.Stderr(), 200)
+	}
 	info, err := os.Stat(outPath)
 	if err != nil {
+		if stderrDetail != "" {
+			return "", fmt.Errorf("recording failed: %s", stderrDetail)
+		}
 		return "", fmt.Errorf("recording file was not created: %w", err)
 	}
 	if info.Size() <= 44 {
 		_ = os.Remove(outPath)
-		return "", errors.New("recording is empty")
+		if stderrDetail != "" {
+			return "", fmt.Errorf("recording is empty: %s", stderrDetail)
+		}
+		return "", errors.New("recording is empty (check microphone permission in OS privacy settings)")
 	}
 	_ = os.Chmod(outPath, 0o600)
 	return outPath, nil
@@ -566,3 +762,271 @@ func (p *AudioPlayer) PlayingPath() string {
 func (p *AudioPlayer) IsPlaying(path string) bool {
 	return path != "" && p.PlayingPath() == path
 }
+
+const (
+	defaultWaveformBars      = 24
+	waveformMinAmplitude     = float32(0.15)
+	waveformDefaultWidth     = float32(176)
+	waveformDefaultHeight    = float32(26)
+	maxWaveformWAVSampleScan = 4 << 20 // cap PCM scan to 4 MiB for instant UI layout
+)
+
+// SampleAudioWaveform extracts normalized [0.15..1.0] amplitude bars for an audio file.
+// For 16-bit PCM WAV files it reads real PCM sample peaks from the RIFF data chunk; for other
+// audio formats (MP3, OGG, M4A, FLAC, WebM) it returns a deterministic speech-like waveform
+// silhouette seeded by the file's path and size (DD-043, REQ-DSK-023).
+func SampleAudioWaveform(path string, bars int) []float32 {
+	if bars <= 0 {
+		bars = defaultWaveformBars
+	}
+	if peaks, ok := sampleWAVWaveform(path, bars); ok {
+		return peaks
+	}
+	return deterministicWaveform(path, bars)
+}
+
+func sampleWAVWaveform(path string, bars int) ([]float32, bool) {
+	f, err := os.Open(path) // #nosec G304 -- validated local audio attachment path
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+
+	header := make([]byte, 12)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return nil, false
+	}
+	if !bytes.Equal(header[0:4], []byte("RIFF")) || !bytes.Equal(header[8:12], []byte("WAVE")) {
+		return nil, false
+	}
+
+	var bitsPerSample uint16
+	var audioFormat uint16
+	chunkHdr := make([]byte, 8)
+	for range 32 {
+		if _, err := io.ReadFull(f, chunkHdr); err != nil {
+			return nil, false
+		}
+		id := string(chunkHdr[0:4])
+		size := binary.LittleEndian.Uint32(chunkHdr[4:8])
+		switch id {
+		case "fmt ":
+			fmtSize := min(size, 64)
+			buf := make([]byte, fmtSize)
+			if _, err := io.ReadFull(f, buf); err != nil {
+				return nil, false
+			}
+			if len(buf) >= 16 {
+				audioFormat = binary.LittleEndian.Uint16(buf[0:2])
+				bitsPerSample = binary.LittleEndian.Uint16(buf[14:16])
+			}
+			if rem := int64(size) - int64(fmtSize); rem > 0 {
+				if _, err := f.Seek(rem, io.SeekCurrent); err != nil {
+					return nil, false
+				}
+			}
+		case "data":
+			if audioFormat != 1 || bitsPerSample != 16 || size < 4 {
+				return nil, false
+			}
+			readLen := min(int(size), maxWaveformWAVSampleScan)
+			pcm := make([]byte, readLen)
+			n, _ := io.ReadFull(f, pcm)
+			n -= n % 2
+			totalSamples := n / 2
+			if totalSamples < bars {
+				return nil, false
+			}
+			rawPeaks := make([]float64, bars)
+			var maxPeak float64
+			for b := range bars {
+				start := (b * totalSamples) / bars
+				end := ((b + 1) * totalSamples) / bars
+				if end <= start {
+					end = start + 1
+				}
+				step := max((end-start)/128, 1)
+				var peak float64
+				for s := start; s < end; s += step {
+					v := int16(binary.LittleEndian.Uint16(pcm[s*2 : s*2+2])) // #nosec G115 -- signed 16-bit PCM sample decode
+					amp := math.Abs(float64(v))
+					if amp > peak {
+						peak = amp
+					}
+				}
+				rawPeaks[b] = peak
+				if peak > maxPeak {
+					maxPeak = peak
+				}
+			}
+			if maxPeak <= 0 {
+				return nil, false
+			}
+			out := make([]float32, bars)
+			for i, p := range rawPeaks {
+				norm := float32(p / maxPeak)
+				if norm < waveformMinAmplitude {
+					norm = waveformMinAmplitude
+				}
+				if norm > 1 {
+					norm = 1
+				}
+				out[i] = norm
+			}
+			return out, true
+		default:
+			skip := int64(size)
+			if skip%2 == 1 {
+				skip++
+			}
+			if _, err := f.Seek(skip, io.SeekCurrent); err != nil {
+				return nil, false
+			}
+		}
+	}
+	return nil, false
+}
+
+func deterministicWaveform(path string, bars int) []float32 {
+	var sz int64
+	if info, err := os.Stat(path); err == nil {
+		sz = info.Size()
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", filepath.Base(path), sz)))
+	out := make([]float32, bars)
+	for i := range bars {
+		b := sum[i%len(sum)]
+		// Taper edges gently for a natural voice-message envelope.
+		pos := float64(i) / float64(max(bars-1, 1))
+		envelope := 0.55 + 0.45*math.Sin(pos*math.Pi)
+		raw := 0.25 + (float64(b)/255.0)*0.75
+		val := float32(raw * envelope)
+		if val < waveformMinAmplitude {
+			val = waveformMinAmplitude
+		}
+		if val > 1 {
+			val = 1
+		}
+		out[i] = val
+	}
+	return out
+}
+
+// AudioWaveform is a compact native Fyne voice-message waveform strip with live playback
+// progress highlighting in Umbral's accent color (DD-043, REQ-DSK-023).
+type AudioWaveform struct {
+	widget.BaseWidget
+	mu       sync.RWMutex
+	peaks    []float32
+	progress float64
+}
+
+// NewAudioWaveform creates an AudioWaveform widget displaying normalized amplitude peaks.
+func NewAudioWaveform(peaks []float32) *AudioWaveform {
+	cp := make([]float32, len(peaks))
+	copy(cp, peaks)
+	if len(cp) == 0 {
+		cp = deterministicWaveform("audio", defaultWaveformBars)
+	}
+	w := &AudioWaveform{peaks: cp}
+	w.ExtendBaseWidget(w)
+	return w
+}
+
+// SetProgress updates the playback progress fraction in [0..1] and repaints played bars.
+func (w *AudioWaveform) SetProgress(p float64) {
+	if p < 0 {
+		p = 0
+	}
+	if p > 1 {
+		p = 1
+	}
+	w.mu.Lock()
+	w.progress = p
+	w.mu.Unlock()
+	w.Refresh()
+}
+
+// Progress returns the current playback progress fraction in [0..1].
+func (w *AudioWaveform) Progress() float64 {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.progress
+}
+
+// CreateRenderer builds the rounded-bar waveform renderer.
+func (w *AudioWaveform) CreateRenderer() fyne.WidgetRenderer {
+	w.mu.RLock()
+	n := len(w.peaks)
+	w.mu.RUnlock()
+	bars := make([]*canvas.Rectangle, n)
+	objs := make([]fyne.CanvasObject, n)
+	for i := range n {
+		r := canvas.NewRectangle(color.NRGBA{R: 0x7b, G: 0x77, B: 0xa8, A: 0xff})
+		r.CornerRadius = 2
+		bars[i] = r
+		objs[i] = r
+	}
+	return &audioWaveformRenderer{wave: w, bars: bars, objs: objs}
+}
+
+type audioWaveformRenderer struct {
+	wave *AudioWaveform
+	bars []*canvas.Rectangle
+	objs []fyne.CanvasObject
+}
+
+func (r *audioWaveformRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(waveformDefaultWidth, waveformDefaultHeight)
+}
+
+func (r *audioWaveformRenderer) Layout(size fyne.Size) {
+	n := len(r.bars)
+	if n == 0 || size.Width <= 0 || size.Height <= 0 {
+		return
+	}
+	r.wave.mu.RLock()
+	peaks := r.wave.peaks
+	r.wave.mu.RUnlock()
+
+	const gap float32 = 3
+	barW := (size.Width - gap*float32(n-1)) / float32(n)
+	if barW < 2 {
+		barW = 2
+	}
+	for i, bar := range r.bars {
+		amp := waveformMinAmplitude
+		if i < len(peaks) && peaks[i] > amp {
+			amp = peaks[i]
+		}
+		h := max(size.Height*amp, 4)
+		x := float32(i) * (barW + gap)
+		y := (size.Height - h) / 2
+		bar.Move(fyne.NewPos(x, y))
+		bar.Resize(fyne.NewSize(barW, h))
+	}
+}
+
+func (r *audioWaveformRenderer) Refresh() {
+	r.wave.mu.RLock()
+	progress := r.wave.progress
+	r.wave.mu.RUnlock()
+
+	n := len(r.bars)
+	litCount := int(math.Round(progress * float64(n)))
+	if progress > 0 && litCount == 0 {
+		litCount = 1
+	}
+	unplayed := color.NRGBA{R: 0x7b, G: 0x77, B: 0xa8, A: 0xff}
+	for i, bar := range r.bars {
+		if i < litCount {
+			bar.FillColor = colorAccent
+		} else {
+			bar.FillColor = unplayed
+		}
+		bar.Refresh()
+	}
+}
+
+func (r *audioWaveformRenderer) Objects() []fyne.CanvasObject { return r.objs }
+func (r *audioWaveformRenderer) Destroy()                     {}

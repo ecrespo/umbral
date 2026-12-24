@@ -65,7 +65,7 @@ func ExtractVideoPosterWithRunner(videoPath, thumbDir string, extract func(video
 }
 
 func runFFmpegPosterExtract(videoPath, outPNG string) error {
-	bin, err := exec.LookPath("ffmpeg")
+	bin, err := lookPathMedia("ffmpeg")
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func OpenVideoPlayer(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("video %q is not a regular file", path)
 	}
-	if bin, err := exec.LookPath("ffplay"); err == nil {
+	if bin, err := lookPathMedia("ffplay"); err == nil {
 		title := SanitizeLine(filepath.Base(path), 64)
 		cmd := exec.CommandContext(context.Background(), bin,
 			ffplayFlagAutoexit,
