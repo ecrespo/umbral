@@ -33,7 +33,13 @@ type TerminalConfig struct {
 	OnResize   func(sessionID string, cols, rows int)
 	OnTakeOver func(sessionID string)
 	OnFocus    func()
+	OnShortcut func(fyne.Shortcut)
 	Clipboard  func() fyne.Clipboard
+}
+
+type keyChord struct {
+	name fyne.KeyName
+	mods fyne.KeyModifier
 }
 
 // Terminal is a native Fyne VT terminal widget that paints internal/desktop/ports.Frame rows
@@ -43,19 +49,22 @@ type Terminal struct {
 
 	cfg TerminalConfig
 
-	mu             sync.RWMutex
-	frame          deskports.Frame
-	plain          string
-	mods           fyne.KeyModifier
-	focused        bool
-	lastCols       int
-	lastRows       int
-	refreshPending atomic.Bool
-	refreshMu      sync.Mutex
+	mu                 sync.RWMutex
+	frame              deskports.Frame
+	plain              string
+	mods               fyne.KeyModifier
+	lastKeyDownHandled keyChord
+	focused            bool
+	lastCols           int
+	lastRows           int
+	refreshPending     atomic.Bool
+	forwardingShortcut atomic.Bool
+	refreshMu          sync.Mutex
 }
 
 var (
 	_ fyne.Focusable    = (*Terminal)(nil)
+	_ fyne.Tabbable     = (*Terminal)(nil)
 	_ fyne.Tappable     = (*Terminal)(nil)
 	_ fyne.Shortcutable = (*Terminal)(nil)
 	_ desktop.Keyable   = (*Terminal)(nil)
@@ -130,6 +139,10 @@ func (t *Terminal) Tapped(*fyne.PointEvent) {
 	}
 }
 
+// AcceptsTab implements fyne.Tabbable so Fyne delivers Tab/Shift+Tab to the PTY for shell
+// autocompletion instead of shifting widget focus away from the terminal (REQ-DSK-004).
+func (t *Terminal) AcceptsTab() bool { return true }
+
 // FocusGained marks the terminal focused.
 func (t *Terminal) FocusGained() {
 	t.mu.Lock()
@@ -146,16 +159,30 @@ func (t *Terminal) FocusLost() {
 	t.mu.Lock()
 	t.focused = false
 	t.mods = 0
+	t.lastKeyDownHandled = keyChord{}
 	t.mu.Unlock()
 	t.Refresh()
 }
 
-// TypedRune forwards ordinary printable UTF-8 runes to the PTY.
-func (t *Terminal) TypedRune(r rune) {
+// effectiveModifiers returns live modifier flags from Fyne's desktop driver when available
+// (preventing latched modifiers after OS-intercepted shortcuts like Cmd+Tab or Spotlight),
+// falling back to KeyDown/KeyUp tracking in headless tests.
+func (t *Terminal) effectiveModifiers() fyne.KeyModifier {
+	if app := fyne.CurrentApp(); app != nil {
+		if dd, ok := app.Driver().(desktop.Driver); ok {
+			return dd.CurrentKeyModifiers()
+		}
+	}
 	t.mu.RLock()
 	mods := t.mods
-	sid := t.cfg.SessionID
 	t.mu.RUnlock()
+	return mods
+}
+
+// TypedRune forwards ordinary printable UTF-8 runes to the PTY.
+func (t *Terminal) TypedRune(r rune) {
+	mods := t.effectiveModifiers()
+	sid := t.SessionID()
 
 	if mods&(fyne.KeyModifierControl|fyne.KeyModifierAlt|fyne.KeyModifierSuper) != 0 {
 		return
@@ -165,25 +192,27 @@ func (t *Terminal) TypedRune(r rune) {
 	}
 }
 
-// TypedKey forwards unmodified special keys (Enter, arrows, Backspace, Escape, F1-F12, etc.).
+// TypedKey forwards unmodified (and Shift-modified, e.g. Shift+Tab) special keys
+// (Enter, Tab, arrows, Backspace, Escape, F1-F12, etc.), respecting DECCKM cursor mode.
 func (t *Terminal) TypedKey(ev *fyne.KeyEvent) {
 	if ev == nil {
 		return
 	}
+	mods := t.effectiveModifiers()
 	t.mu.RLock()
-	mods := t.mods
 	sid := t.cfg.SessionID
+	appCursor := t.frame.AppCursorKeys
 	t.mu.RUnlock()
 
 	if mods&(fyne.KeyModifierControl|fyne.KeyModifierAlt|fyne.KeyModifierSuper) != 0 {
 		return
 	}
-	if data, action := EncodeKey(ev.Name, 0); action == KeyActionNone && data != "" && t.cfg.OnInput != nil {
+	if data, action := EncodeKeyWithMode(ev.Name, mods&fyne.KeyModifierShift, appCursor); action == KeyActionNone && data != "" && t.cfg.OnInput != nil {
 		t.cfg.OnInput(sid, data)
 	}
 }
 
-// KeyDown tracks modifier key state and dispatches Control/Alt chords (including Ctrl+] take-over).
+// KeyDown tracks modifier key state and dispatches Control/Alt/Cmd+L chords (including Ctrl+] take-over).
 func (t *Terminal) KeyDown(ev *fyne.KeyEvent) {
 	if ev == nil {
 		return
@@ -195,19 +224,29 @@ func (t *Terminal) KeyDown(ev *fyne.KeyEvent) {
 		return
 	}
 
+	mods := t.effectiveModifiers()
 	t.mu.RLock()
-	mods := t.mods
 	sid := t.cfg.SessionID
+	appCursor := t.frame.AppCursorKeys
 	t.mu.RUnlock()
 
-	if mods&(fyne.KeyModifierControl|fyne.KeyModifierAlt) == 0 {
+	if mods&(fyne.KeyModifierControl|fyne.KeyModifierAlt|fyne.KeyModifierSuper) == 0 {
 		return
 	}
-	data, action := EncodeKey(ev.Name, mods)
+	if isAppCanvasShortcut(ev.Name, mods) {
+		return
+	}
+	data, action := EncodeKeyWithMode(ev.Name, mods, appCursor)
+	if data == "" && action == KeyActionNone {
+		return
+	}
+	t.mu.Lock()
+	t.lastKeyDownHandled = keyChord{name: ev.Name, mods: mods}
+	t.mu.Unlock()
 	t.dispatchAction(sid, data, action)
 }
 
-// KeyUp clears released modifier keys.
+// KeyUp clears released modifier keys and key-down dedup state.
 func (t *Terminal) KeyUp(ev *fyne.KeyEvent) {
 	if ev == nil {
 		return
@@ -216,14 +255,31 @@ func (t *Terminal) KeyUp(ev *fyne.KeyEvent) {
 		t.mu.Lock()
 		t.mods &^= mod
 		t.mu.Unlock()
+		return
 	}
+	t.mu.Lock()
+	if t.lastKeyDownHandled.name == ev.Name {
+		t.lastKeyDownHandled = keyChord{}
+	}
+	t.mu.Unlock()
 }
 
-// TypedShortcut handles standard copy and paste shortcuts cleanly.
+// TypedShortcut handles copy/paste, terminal chords (including Ctrl+L / Cmd+L and repeats),
+// and forwards window-level shortcuts (Cmd+K, Cmd+B, splits, tabs) to the Canvas.
 func (t *Terminal) TypedShortcut(s fyne.Shortcut) {
 	sid := t.SessionID()
 	switch sc := s.(type) {
 	case *fyne.ShortcutCopy:
+		// On Linux/Windows Fyne maps Ctrl+C to ShortcutCopy after KeyDown already sent \x03.
+		t.mu.Lock()
+		alreadyCtrlC := t.lastKeyDownHandled.name == fyne.KeyC && t.lastKeyDownHandled.mods&fyne.KeyModifierControl != 0
+		if alreadyCtrlC {
+			t.lastKeyDownHandled = keyChord{}
+		}
+		t.mu.Unlock()
+		if alreadyCtrlC {
+			return
+		}
 		cb := sc.Clipboard
 		if cb == nil && t.cfg.Clipboard != nil {
 			cb = t.cfg.Clipboard()
@@ -239,6 +295,46 @@ func (t *Terminal) TypedShortcut(s fyne.Shortcut) {
 		if cb != nil && t.cfg.OnInput != nil {
 			if content := cb.Content(); content != "" {
 				t.cfg.OnInput(sid, content)
+			}
+		}
+	case *desktop.CustomShortcut:
+		t.mu.Lock()
+		if t.lastKeyDownHandled.name == sc.KeyName && t.lastKeyDownHandled.mods == sc.Modifier {
+			t.lastKeyDownHandled = keyChord{}
+			t.mu.Unlock()
+			return
+		}
+		appCursor := t.frame.AppCursorKeys
+		t.mu.Unlock()
+
+		if isAppCanvasShortcut(sc.KeyName, sc.Modifier) {
+			t.forwardShortcutToCanvas(s)
+			return
+		}
+		data, action := EncodeKeyWithMode(sc.KeyName, sc.Modifier, appCursor)
+		if data != "" || action != KeyActionNone {
+			t.dispatchAction(sid, data, action)
+			return
+		}
+		t.forwardShortcutToCanvas(s)
+	default:
+		t.forwardShortcutToCanvas(s)
+	}
+}
+
+func (t *Terminal) forwardShortcutToCanvas(s fyne.Shortcut) {
+	if !t.forwardingShortcut.CompareAndSwap(false, true) {
+		return
+	}
+	defer t.forwardingShortcut.Store(false)
+	if t.cfg.OnShortcut != nil {
+		t.cfg.OnShortcut(s)
+		return
+	}
+	if app := fyne.CurrentApp(); app != nil {
+		if c := app.Driver().CanvasForObject(t); c != nil {
+			if sc, ok := c.(fyne.Shortcutable); ok {
+				sc.TypedShortcut(s)
 			}
 		}
 	}

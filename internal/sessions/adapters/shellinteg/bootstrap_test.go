@@ -294,6 +294,71 @@ func TestPrepareZshUsesATemporaryZDOTDIR(t *testing.T) {
 	}
 }
 
+// TestZshBootstrapRestoresHistfileOutsideTempZDOTDIR_REQ_BLK_005 verifies that macOS
+// /etc/zshrc setting HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history while ZDOTDIR points at
+// Umbral's temporary bootstrap directory does not strand the user with an empty,
+// ephemeral history file (so Up/Down arrows navigate the real ~/.zsh_history).
+func TestZshBootstrapRestoresHistfileOutsideTempZDOTDIR_REQ_BLK_005(t *testing.T) {
+	t.Parallel()
+
+	bin, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not installed")
+	}
+
+	home := t.TempDir()
+	histPath := filepath.Join(home, ".zsh_history")
+	if err := os.WriteFile(histPath, []byte("echo umbral-history-sentinel\n"), 0o600); err != nil {
+		t.Fatalf("write .zsh_history: %v", err)
+	}
+	// Mirror Oh-My-Zsh's lib/history.zsh: only sets HISTFILE when unset, so a stale
+	// HISTFILE left pointing at the bootstrap temp dir by /etc/zshrc would mask ~/.zsh_history.
+	zshrc := "[ -z \"$HISTFILE\" ] && HISTFILE=\"$HOME/.zsh_history\"\n"
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(zshrc), 0o600); err != nil {
+		t.Fatalf("write .zshrc: %v", err)
+	}
+
+	b, err := Prepare(bin, t.TempDir())
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	defer func() { _ = b.Close() }()
+
+	var tempZdot string
+	for _, kv := range b.Env {
+		if after, ok := strings.CutPrefix(kv, "ZDOTDIR="); ok {
+			tempZdot = after
+		}
+	}
+	if tempZdot == "" {
+		t.Fatalf("missing ZDOTDIR in %v", b.Env)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-i", "-c", "printf 'HISTFILE=%s\\n' \"$HISTFILE\"; fc -R \"$HISTFILE\" 2>/dev/null; fc -l -1")
+	cmd.Env = append(os.Environ(), b.Env...)
+	// Simulate /etc/zshrc (on Linux or macOS) having set HISTFILE inside the temp ZDOTDIR.
+	cmd.Env = append(cmd.Env,
+		"HOME="+home,
+		"TERM=xterm-256color",
+		"HISTFILE="+filepath.Join(tempZdot, ".zsh_history"),
+	)
+	cmd.Dir = home
+
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("zsh failed: %v\noutput: %s", err, raw)
+	}
+	got := string(raw)
+	if !strings.Contains(got, "HISTFILE="+histPath) {
+		t.Fatalf("HISTFILE was not restored to %q; output:\n%s", histPath, got)
+	}
+	if !strings.Contains(got, "umbral-history-sentinel") {
+		t.Fatalf("expected ~/.zsh_history entry to be readable via fc -l; output:\n%s", got)
+	}
+}
+
 // runShell starts the shell under a PTY with the bootstrap injected, feeds it the given
 // input followed by exit, and returns everything it wrote.
 func runShell(t *testing.T, bin string, extraArgs []string, input string) string {

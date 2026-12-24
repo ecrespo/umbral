@@ -130,6 +130,11 @@ func (s *Screen) Frame() (ports.Frame, error) {
 		return ports.Frame{}, fmt.Errorf("vtframe: colours: %w", err)
 	}
 	f := ports.Frame{Cols: s.size.Cols, Fg: hex(colors.Foreground), Bg: hex(colors.Background)}
+	// DEC private mode 1 (DECCKM): use NewMode(1, false) instead of ModeDECCKM so type
+	// checkers running without libghostty C headers (e.g. go-arch-lint) resolve libghostty.Mode.
+	if appCursor, err := s.term.Mode(libghostty.NewMode(1, false)); err == nil {
+		f.AppCursorKeys = appCursor
+	}
 	if cur, err := s.state.Cursor(); err == nil && cur.ViewportHasValue {
 		f.Cursor = ports.Cursor{X: cur.ViewportX, Y: cur.ViewportY, Visible: cur.Visible}
 	}
