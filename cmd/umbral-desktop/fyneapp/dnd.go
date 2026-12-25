@@ -12,6 +12,60 @@ const (
 	dropTargetTerminal = "terminal"
 )
 
+// DropTargetContext describes the live window geometry and focus state when an OS drag-and-drop
+// event arrives. Fyne's GLFW DropCallback reports the last cached pointer position rather than
+// live compositor drop coordinates on Wayland, so ResolveDropTarget combines actual panel bounds,
+// focus state, and dropped media kinds (REQ-DSK-016, REQ-DSK-023).
+type DropTargetContext struct {
+	DropX            float32
+	WindowWidth      float32
+	SidePanelX       float32
+	ThreadsTabActive bool
+	ComposerFocused  bool
+	TerminalFocused  bool
+	StaleCoordsOS    bool
+	Paths            []string
+}
+
+// ResolveDropTarget decides whether dropped paths belong to the chat composer or the focused
+// local terminal pane.
+func ResolveDropTarget(ctx DropTargetContext) string {
+	boundaryX := ctx.SidePanelX
+	if boundaryX <= 0 && ctx.WindowWidth > 0 {
+		boundaryX = ctx.WindowWidth * 0.65
+	}
+	if boundaryX > 0 && ctx.DropX >= boundaryX {
+		return dropTargetComposer
+	}
+	if ctx.ThreadsTabActive && ctx.ComposerFocused {
+		return dropTargetComposer
+	}
+	if ctx.StaleCoordsOS && ctx.ThreadsTabActive {
+		if !ctx.TerminalFocused {
+			return dropTargetComposer
+		}
+		if len(ctx.Paths) > 0 && allMediaDroppedPaths(ctx.Paths) {
+			return dropTargetComposer
+		}
+	}
+	return dropTargetTerminal
+}
+
+func allMediaDroppedPaths(paths []string) bool {
+	for _, p := range paths {
+		switch ClassifyDroppedPath(p) {
+		case ctxKindImage, ctxKindAudio, ctxKindVideo:
+		default:
+			return false
+		}
+	}
+	return len(paths) > 0
+}
+
+func isWaylandSession() bool {
+	return os.Getenv("WAYLAND_DISPLAY") != ""
+}
+
 // ShellEscapePath wraps a local path in POSIX single quotes so dropping files onto a local
 // terminal pane never triggers shell expansion or control-character injection (REQ-DSK-016).
 func ShellEscapePath(raw string) string {

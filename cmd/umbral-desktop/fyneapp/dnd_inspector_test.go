@@ -112,3 +112,116 @@ func TestDesktopDragAndDropAndInspectorModal_REQ_DSK_016(t *testing.T) {
 	}
 	_ = desktop.SSHForwardView{}
 }
+
+func TestResolveDropTargetRoutesChatDropsOnWaylandAndSplitOffset_REQ_DSK_016(t *testing.T) {
+	tmpDir := t.TempDir()
+	mp4Path := filepath.Join(tmpDir, "demo.mp4")
+	goPath := filepath.Join(tmpDir, "main.go")
+	if err := os.WriteFile(mp4Path, []byte("mp4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goPath, []byte("package main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		ctx  fyneapp.DropTargetContext
+		want string
+	}{
+		{
+			name: "drop_inside_resized_right_panel_below_65pct_routes_to_composer",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            650,
+				WindowWidth:      1200,
+				SidePanelX:       600,
+				ThreadsTabActive: true,
+				Paths:            []string{goPath},
+			},
+			want: "composer",
+		},
+		{
+			name: "composer_focused_overrides_stale_left_drop_coords",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            120,
+				WindowWidth:      1200,
+				SidePanelX:       800,
+				ThreadsTabActive: true,
+				ComposerFocused:  true,
+				Paths:            []string{goPath},
+			},
+			want: "composer",
+		},
+		{
+			name: "wayland_unfocused_terminal_with_threads_open_routes_to_composer",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            0,
+				WindowWidth:      1200,
+				SidePanelX:       800,
+				ThreadsTabActive: true,
+				TerminalFocused:  false,
+				StaleCoordsOS:    true,
+				Paths:            []string{goPath},
+			},
+			want: "composer",
+		},
+		{
+			name: "wayland_media_drop_with_threads_open_routes_to_composer_even_if_terminal_focused",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            100,
+				WindowWidth:      1200,
+				SidePanelX:       800,
+				ThreadsTabActive: true,
+				TerminalFocused:  true,
+				StaleCoordsOS:    true,
+				Paths:            []string{mp4Path},
+			},
+			want: "composer",
+		},
+		{
+			name: "wayland_code_file_drop_with_terminal_focused_routes_to_terminal",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            100,
+				WindowWidth:      1200,
+				SidePanelX:       800,
+				ThreadsTabActive: true,
+				TerminalFocused:  true,
+				StaleCoordsOS:    true,
+				Paths:            []string{goPath},
+			},
+			want: "terminal",
+		},
+		{
+			name: "x11_or_macos_drop_over_terminal_routes_to_terminal",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            200,
+				WindowWidth:      1200,
+				SidePanelX:       800,
+				ThreadsTabActive: true,
+				TerminalFocused:  false,
+				StaleCoordsOS:    false,
+				Paths:            []string{mp4Path},
+			},
+			want: "terminal",
+		},
+		{
+			name: "fallback_65pct_boundary_when_side_panel_x_unknown",
+			ctx: fyneapp.DropTargetContext{
+				DropX:            900,
+				WindowWidth:      1200,
+				SidePanelX:       0,
+				ThreadsTabActive: false,
+				Paths:            []string{goPath},
+			},
+			want: "composer",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fyneapp.ResolveDropTarget(tc.ctx); got != tc.want {
+				t.Fatalf("ResolveDropTarget(%+v) = %q, want %q", tc.ctx, got, tc.want)
+			}
+		})
+	}
+}
