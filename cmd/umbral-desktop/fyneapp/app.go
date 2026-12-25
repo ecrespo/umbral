@@ -1187,5 +1187,6 @@ func (s *Shell) applyLabels() {
 	if s.workspace != nil {
 		s.workspace.SetTranslator(s.i18n)
 	}
+	s.syncRecordingChrome()
 	s.updateTabBadges()
 }

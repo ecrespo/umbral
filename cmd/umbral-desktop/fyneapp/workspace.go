@@ -436,9 +436,18 @@ func (v *WorkspaceView) SetAgentTakenOver(taken bool) {
 	v.mu.Lock()
 	v.agentViewTakenOver = taken
 	active := v.agentViewActive
+	term := v.agentViewTerm
+	win := v.window
 	v.mu.Unlock()
 	if active {
 		v.rebuildPanes(false)
+		if taken && win != nil && term != nil {
+			runOnUI(func() {
+				if c := win.Canvas(); c != nil {
+					c.Focus(term)
+				}
+			})
+		}
 	}
 }
 
@@ -679,6 +688,17 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 	if !hasTab(openTabs, v.focusedTabID) {
 		if snap.Focused.TabID != "" && hasTab(openTabs, snap.Focused.TabID) {
 			v.focusedTabID = snap.Focused.TabID
+		} else if snap.Focused.WorkspaceID != "" {
+			v.focusedTabID = ""
+			for _, t := range openTabs {
+				if t.WorkspaceID == snap.Focused.WorkspaceID {
+					v.focusedTabID = t.ID
+					break
+				}
+			}
+			if v.focusedTabID == "" && len(openTabs) > 0 {
+				v.focusedTabID = openTabs[0].ID
+			}
 		} else if len(openTabs) > 0 {
 			v.focusedTabID = openTabs[0].ID
 		} else {
@@ -707,6 +727,54 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 	if wsCB != nil && curWS != "" && curWS != prevWS {
 		wsCB(curWS)
 	}
+}
+
+// FocusWorkspace switches the active workspace via `workspace.focus`, updates the visible
+// tab/panes to the target workspace, and notifies listeners such as ThreadsView (REQ-DSK-018).
+func (v *WorkspaceView) FocusWorkspace(wsID string) error {
+	wsID = strings.TrimSpace(wsID)
+	if wsID == "" {
+		return nil
+	}
+	if v.bridge != nil {
+		if err := callJSON(v.bridge, "workspace.focus", map[string]string{paramWorkspaceID: wsID}, nil); err != nil {
+			if v.status != nil {
+				v.status.ShowError(err)
+			}
+			return err
+		}
+		v.mu.Lock()
+		v.agentViewActive = false
+		v.focusedTabID = ""
+		v.mu.Unlock()
+		return v.Refresh()
+	}
+
+	v.mu.Lock()
+	prevWS := v.focusedWorkspaceID
+	v.agentViewActive = false
+	v.focusedWorkspaceID = wsID
+	v.focusedTabID = ""
+	for _, t := range v.snap.Tabs {
+		if t.ClosedAt == nil && t.WorkspaceID == wsID {
+			v.focusedTabID = t.ID
+			break
+		}
+	}
+	wsCB := v.onWorkspaceFocus
+	tabsCB := v.onTabsChanged
+	v.mu.Unlock()
+
+	v.rebuildTree()
+	v.rebuildPanes(false)
+	v.focusActiveTerminal()
+	if tabsCB != nil {
+		tabsCB()
+	}
+	if wsCB != nil && wsID != prevWS {
+		wsCB(wsID)
+	}
+	return nil
 }
 
 // FocusTab switches the visible tab, notifies the daemon, and detaches sessions left behind.
@@ -1164,13 +1232,7 @@ func (v *WorkspaceView) rebuildTree() {
 		}
 
 		wsBtn := widget.NewButton(btnText, func() {
-			if v.bridge != nil {
-				if err := callJSON(v.bridge, "workspace.focus", map[string]string{paramWorkspaceID: wsID}, nil); err != nil && v.status != nil {
-					v.status.ShowError(err)
-					return
-				}
-				_ = v.Refresh()
-			}
+			_ = v.FocusWorkspace(wsID)
 		})
 		wsBtn.Alignment = widget.ButtonAlignLeading
 		if wsID == focusedWS {
@@ -1934,6 +1996,10 @@ func (v *WorkspaceView) CreateWorkspaceWithLabel(cwd, label string) error {
 		}
 		return err
 	}
+	v.mu.Lock()
+	v.agentViewActive = false
+	v.focusedTabID = ""
+	v.mu.Unlock()
 	return v.Refresh()
 }
 

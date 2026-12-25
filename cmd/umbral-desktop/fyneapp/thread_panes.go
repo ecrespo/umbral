@@ -911,9 +911,11 @@ func (v *ThreadsView) refreshAgentSessionForActiveThread() {
 	v.mu.Unlock()
 	if onReady != nil {
 		onReady(tid, title, resp.AgentSessionID, show)
+		runOnUI(func() { v.renderDetail() })
 		return
 	}
 	if show {
 		v.ensureAgentTerminalAttached()
 	}
+	runOnUI(func() { v.renderDetail() })
 }
