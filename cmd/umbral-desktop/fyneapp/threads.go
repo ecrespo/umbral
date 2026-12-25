@@ -27,6 +27,7 @@ const (
 	ulidAlphabet             = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	stateConfined            = "confined"
 	stateIdle                = "idle"
+	stateAwaitingApproval    = "awaiting_approval"
 	paramThreadID            = "thread_id"
 	planStatusDone           = "done"
 	providerAll              = "all"
@@ -795,7 +796,7 @@ func (v *ThreadsView) SteerNow(text string) error {
 		}
 	}
 	hasQueued := len(v.queuedPrompts[tid]) > 0
-	isRunning := v.activeThreadID == tid && (v.activeDetail.State == stateRunning || v.activeDetail.State == "awaiting_approval" || len(v.pendingApprovals) > 0)
+	isRunning := v.activeThreadID == tid && (v.activeDetail.State == stateRunning || v.activeDetail.State == stateAwaitingApproval || len(v.pendingApprovals) > 0)
 	if hasQueued && isRunning {
 		if v.steerPending == nil {
 			v.steerPending = make(map[string]bool)
@@ -2521,6 +2522,8 @@ func (v *ThreadsView) HandleApprovalRequested(raw json.RawMessage) {
 	}
 	if hasActive {
 		v.renderDetail()
+	} else {
+		v.renderList()
 	}
 }
 
@@ -2594,14 +2597,34 @@ func (v *ThreadsView) HandleAttentionChanged(raw json.RawMessage) {
 	}
 	v.mu.Lock()
 	isActive := v.activeThreadID == p.ThreadID
+	hasActive := v.activeThreadID != ""
 	if isActive && p.AttentionState != "" {
 		v.activeDetail.AttentionState = p.AttentionState
+	}
+	if p.AttentionState != "" {
+		for i := range v.rows {
+			if v.rows[i].ID == p.ThreadID {
+				v.rows[i].Attention = p.AttentionState
+				if p.AttentionState != activityBlocked {
+					v.rows[i].Pending = 0
+					if v.rows[i].State == stateAwaitingApproval {
+						v.rows[i].State = p.AttentionState
+					}
+				}
+				break
+			}
+		}
 	}
 	v.mu.Unlock()
 	if p.AttentionState != "" && p.AttentionState != activityBlocked {
 		v.clearApprovalsForThread(p.ThreadID)
+		if !hasActive {
+			v.renderList()
+		}
 	} else if isActive {
 		v.renderDetail()
+	} else if !hasActive {
+		v.renderList()
 	}
 }
 
@@ -2662,6 +2685,8 @@ func (v *ThreadsView) clearApprovalsForThread(threadID string) {
 	}
 	if hasActive {
 		v.renderDetail()
+	} else {
+		v.renderList()
 	}
 }
 
@@ -3005,6 +3030,23 @@ func (v *ThreadsView) renderList() {
 	}
 	wantWT := v.createWithWorktree
 	tr := v.i18n
+	drafts := make(map[string]string, len(v.drafts))
+	for k, d := range v.drafts {
+		if trimmed := strings.TrimSpace(d); trimmed != "" {
+			drafts[k] = trimmed
+		}
+	}
+	livePending := make(map[string]int, len(v.pendingApprovals)+len(v.otherApprovals))
+	for _, a := range v.pendingApprovals {
+		if a.ThreadID != "" {
+			livePending[a.ThreadID]++
+		}
+	}
+	for _, a := range v.otherApprovals {
+		if a.ThreadID != "" {
+			livePending[a.ThreadID]++
+		}
+	}
 	v.mu.RUnlock()
 
 	objs := make([]fyne.CanvasObject, 0, len(rows)*3+6)
@@ -3035,16 +3077,42 @@ func (v *ThreadsView) renderList() {
 		objs = append(objs, widget.NewLabel("No threads in this workspace."))
 	}
 
+	draftLabel := "Draft"
+	if tr != nil {
+		if localized := tr.T(i18nThreadsDraft); localized != "" && localized != i18nThreadsDraft {
+			draftLabel = localized
+		}
+	}
 	groups := GroupThreadsForDisplay(rows, time.Now(), tr)
 	for _, g := range groups {
 		hdr := widget.NewLabelWithStyle(g.Label, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		objs = append(objs, hdr)
 		for _, r := range g.Rows {
 			row := r
+			pending := row.Pending
+			if live := livePending[row.ID]; live > pending {
+				pending = live
+			}
+			needsApproval := pending > 0 || row.Attention == activityBlocked || row.State == stateAwaitingApproval
+			draft := drafts[row.ID]
+
 			title := displayThreadTitle(row.Title, row.ID, 64)
+			if strings.TrimSpace(row.Title) == "" && draft != "" {
+				title = SanitizeLine(draft, 64)
+			}
 			prefix := ""
 			if row.Pinned {
 				prefix += "📌 "
+			}
+			if needsApproval {
+				if pending > 1 {
+					prefix += fmt.Sprintf("⚠ (%d) ", pending)
+				} else {
+					prefix += "⚠ "
+				}
+			}
+			if draft != "" {
+				prefix += fmt.Sprintf("✎ [%s] ", draftLabel)
 			}
 			if row.ParentThreadID != "" {
 				prefix += "↳ "
@@ -3054,6 +3122,9 @@ func (v *ThreadsView) renderList() {
 				_ = v.OpenThread(tid)
 			})
 			btn.Alignment = widget.ButtonAlignLeading
+			if needsApproval {
+				btn.Importance = widget.WarningImportance
+			}
 
 			var menuBtn *widget.Button
 			menuBtn = widget.NewButton("⋮", func() {
@@ -3061,7 +3132,14 @@ func (v *ThreadsView) renderList() {
 			})
 			menuBtn.Importance = widget.LowImportance
 
-			metaText := shortThreadID(row.ID) + " · " + FormatThreadMeta(row)
+			rowForMeta := row
+			if pending > rowForMeta.Pending {
+				rowForMeta.Pending = pending
+			}
+			metaText := shortThreadID(row.ID) + " · " + FormatThreadMeta(rowForMeta)
+			if draft != "" {
+				metaText += " · " + strings.ToLower(draftLabel)
+			}
 			meta := widget.NewLabel(metaText)
 			meta.Wrapping = fyne.TextWrapWord
 			objs = append(objs, container.NewBorder(nil, nil, nil, menuBtn, btn), meta)
