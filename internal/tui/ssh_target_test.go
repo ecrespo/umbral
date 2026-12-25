@@ -122,10 +122,10 @@ func TestTUIExecutionTargetSelectorAndSSHBadge_REQ_TUI_008(t *testing.T) {
 		t.Fatalf("expected agent panel composer to render [SSH: prod-api] badge:\n%s", panelView)
 	}
 
-	// 5. Approval prompt also displays [SSH: prod-api] badge clearly.
+	// 5. Approval prompt also displays [SSH: prod-api] badge clearly (with SQLite-safe Reason enum).
 	m.agent.approvals = []ports.Approval{{
 		ID: "apr_1", ThreadID: m.agent.threadID, Tool: "run_command", Risk: "exec",
-		Reason: "[SSH: prod-api] exec asks", Summary: "systemctl status api",
+		Reason: "policy", Summary: "[SSH: prod-api] systemctl status api",
 	}}
 	aprView := strings.Join(m.renderAgentPanel(24), "\n")
 	if !strings.Contains(aprView, "[SSH: prod-api] approve run_command") {

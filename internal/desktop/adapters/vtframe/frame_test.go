@@ -113,3 +113,48 @@ func TestFrameTracksDECCKMApplicationCursorMode_REQ_DSK_004(t *testing.T) {
 		t.Fatalf("after DECCKM reset: AppCursorKeys = %v (err %v), want false", f.AppCursorKeys, err)
 	}
 }
+
+func TestScreenScrollViewportShowsScrollbackAndReturnsToBottom_REQ_DSK_004(t *testing.T) {
+	t.Parallel()
+	s, err := New(sessdomain.Size{Cols: 40, Rows: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for i := 1; i <= 20; i++ {
+		if i > 1 {
+			_, _ = s.Write([]byte("\r\n"))
+		}
+		_, _ = fmt.Fprintf(s, "line %02d", i)
+	}
+	bottom, err := s.Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rowText(bottom.Rows[0]); got != "line 16" {
+		t.Fatalf("initial top row = %q, want %q", got, "line 16")
+	}
+
+	sc, ok := s.(ports.ScrollableScreen)
+	if !ok {
+		t.Fatal("vtframe.Screen must implement ports.ScrollableScreen")
+	}
+	sc.ScrollViewport(-10)
+	up, err := s.Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rowText(up.Rows[0]); got != "line 06" {
+		t.Fatalf("after ScrollViewport(-10) top row = %q, want %q", got, "line 06")
+	}
+
+	sc.ScrollToBottom()
+	back, err := s.Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rowText(back.Rows[0]); got != "line 16" {
+		t.Fatalf("after ScrollToBottom top row = %q, want %q", got, "line 16")
+	}
+}

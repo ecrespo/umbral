@@ -114,6 +114,30 @@ func (s *Screen) Reset() error {
 	return nil
 }
 
+// ScrollViewport moves the terminal viewport through scrollback history (negative scrolls up,
+// positive scrolls down toward the live bottom).
+func (s *Screen) ScrollViewport(delta int) {
+	if delta == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.term == nil {
+		return
+	}
+	s.term.ScrollViewportDelta(delta)
+}
+
+// ScrollToBottom snaps the terminal viewport back to the active bottom area.
+func (s *Screen) ScrollToBottom() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.term == nil {
+		return
+	}
+	s.term.ScrollViewportBottom()
+}
+
 // Frame renders the visible screen: the render state is the viewport, which follows the
 // bottom of the scrollback as output arrives.
 func (s *Screen) Frame() (ports.Frame, error) {

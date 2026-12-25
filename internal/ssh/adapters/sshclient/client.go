@@ -498,15 +498,16 @@ func (c *Client) dial(ctx context.Context, host domain.Host) (*pooledConn, error
 	}
 
 	var verifiedFP string
-	hostKeyCB, err := c.hostKeyCallback(host, &verifiedFP)
+	hostKeyCB, hostKeyAlgs, err := c.hostKeyConfig(host, &verifiedFP)
 	if err != nil {
 		return nil, err
 	}
 	sshCfg := &ssh.ClientConfig{
-		User:            resolveUsername(host.Username),
-		Auth:            authMethods,
-		HostKeyCallback: hostKeyCB,
-		Timeout:         c.cfg.DialTimeout,
+		User:              resolveUsername(host.Username),
+		Auth:              authMethods,
+		HostKeyCallback:   hostKeyCB,
+		HostKeyAlgorithms: hostKeyAlgs,
+		Timeout:           c.cfg.DialTimeout,
 	}
 	rawConn, err := dialContextTCP(ctx, host.Address(), c.cfg.DialTimeout)
 	if err != nil {
@@ -531,19 +532,25 @@ func (c *Client) dial(ctx context.Context, host domain.Host) (*pooledConn, error
 	}, nil
 }
 
-func (c *Client) hostKeyCallback(host domain.Host, verifiedFP *string) (ssh.HostKeyCallback, error) {
+func (c *Client) hostKeyConfig(host domain.Host, verifiedFP *string) (ssh.HostKeyCallback, []string, error) {
 	var khDB *knownhosts.HostKeyDB
+	var hostKeyAlgs []string
 	if c.cfg.KnownHostsPath != "" {
 		c.khMu.Lock()
 		db, err := knownhosts.NewDB(c.cfg.KnownHostsPath)
 		c.khMu.Unlock()
 		if err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("sshclient: read known_hosts: %w", err)
+			return nil, nil, fmt.Errorf("sshclient: read known_hosts: %w", err)
 		}
 		khDB = db
+		if khDB != nil {
+			if algs := khDB.HostKeyAlgorithms(host.Address()); len(algs) > 0 {
+				hostKeyAlgs = algs
+			}
+		}
 	}
 
-	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+	cb := func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		presented := ssh.FingerprintSHA256(key)
 		if host.KnownHostFingerprint != "" && host.KnownHostFingerprint != presented {
 			return &domain.HostKeyMismatchError{
@@ -589,50 +596,74 @@ func (c *Client) hostKeyCallback(host domain.Host, verifiedFP *string) (ssh.Host
 			KeyType:        key.Type(),
 			AuthorizedLine: knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key),
 		}
-	}, nil
+	}
+	return cb, hostKeyAlgs, nil
 }
 
 func (c *Client) authMethods(ctx context.Context, host domain.Host) ([]ssh.AuthMethod, func()) {
-	var methods []ssh.AuthMethod
 	var closers []io.Closer
 	cleanup := func() {
 		for _, cl := range closers {
 			_ = cl.Close()
 		}
 	}
-	if len(c.cfg.ExtraSigners) > 0 {
-		methods = append(methods, ssh.PublicKeys(c.cfg.ExtraSigners...))
+
+	// golang.org/x/crypto/ssh only invokes the FIRST AuthMethod for a given RFC 4252
+	// method name ("publickey"). Combine all signers (explicit IdentityFile first,
+	// matching OpenSSH priority, then ExtraSigners, ssh-agent, and default ~/.ssh keys)
+	// into a single deduplicated publickey AuthMethod.
+	seen := make(map[string]struct{})
+	var allSigners []ssh.Signer
+	addSigner := func(s ssh.Signer) {
+		if s == nil {
+			return
+		}
+		pub := string(s.PublicKey().Marshal())
+		if _, dup := seen[pub]; dup {
+			return
+		}
+		seen[pub] = struct{}{}
+		allSigners = append(allSigners, s)
+	}
+
+	if rawPath := strings.Trim(strings.TrimSpace(host.IdentityFile), "\"'"); rawPath != "" {
+		if s, err := c.loadSigner(ctx, expandTilde(rawPath), host.Name); err == nil {
+			addSigner(s)
+		}
+	}
+	for _, s := range c.cfg.ExtraSigners {
+		addSigner(s)
 	}
 	if !c.cfg.DisableDefaultAgent {
 		if ag, rawConn, err := sshagent.New(); err == nil && ag != nil {
 			if rawConn != nil {
 				closers = append(closers, rawConn)
 			}
-			methods = append(methods, ssh.PublicKeysCallback(ag.Signers))
+			if agSigners, err := ag.Signers(); err == nil {
+				for _, s := range agSigners {
+					addSigner(s)
+				}
+			}
 		}
 	}
-	var keyPaths []string
-	if host.IdentityFile != "" {
-		keyPaths = append(keyPaths, expandTilde(host.IdentityFile))
-	} else if !c.cfg.DisableDefaultAgent {
+	if strings.TrimSpace(host.IdentityFile) == "" && !c.cfg.DisableDefaultAgent {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			keyPaths = append(keyPaths,
+			for _, p := range []string{
 				filepath.Join(home, ".ssh", "id_ed25519"),
 				filepath.Join(home, ".ssh", "id_ecdsa"),
 				filepath.Join(home, ".ssh", "id_rsa"),
-			)
+			} {
+				if s, err := c.loadSigner(ctx, p, host.Name); err == nil {
+					addSigner(s)
+				}
+			}
 		}
 	}
-	var signers []ssh.Signer
-	for _, p := range keyPaths {
-		if s, err := c.loadSigner(ctx, p, host.Name); err == nil && s != nil {
-			signers = append(signers, s)
-		}
+
+	if len(allSigners) == 0 {
+		return nil, cleanup
 	}
-	if len(signers) > 0 {
-		methods = append(methods, ssh.PublicKeys(signers...))
-	}
-	return methods, cleanup
+	return []ssh.AuthMethod{ssh.PublicKeys(allSigners...)}, cleanup
 }
 
 func (c *Client) loadSigner(ctx context.Context, keyPath, hostName string) (ssh.Signer, error) {

@@ -48,6 +48,52 @@ func (v *ThreadsView) SetExecutionTarget(target string) {
 	v.refreshTargetButton()
 }
 
+// SwitchExecutionTarget updates the active execution target and, when an open thread targets a
+// different host (for example switching from local to ssh:<host> or vice versa), creates and
+// opens a new thread bound to that target while carrying over any unsent draft text.
+func (v *ThreadsView) SwitchExecutionTarget(target string) error {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		t = executionTargetLocal
+	}
+	v.SetExecutionTarget(t)
+
+	v.mu.RLock()
+	activeID := v.activeThreadID
+	activeTarget := strings.TrimSpace(v.activeDetail.ExecutionTarget)
+	if activeTarget == "" {
+		activeTarget = executionTargetLocal
+	}
+	v.mu.RUnlock()
+
+	if activeID == "" || activeTarget == t {
+		return nil
+	}
+
+	carryDraft := v.PromptText()
+	if carryDraft != "" {
+		v.mu.Lock()
+		if v.drafts != nil {
+			delete(v.drafts, activeID)
+		}
+		v.mu.Unlock()
+	}
+	if err := v.CreateThread("", ""); err != nil {
+		return err
+	}
+	if carryDraft != "" {
+		v.SetPromptText(carryDraft)
+	}
+	if v.status != nil {
+		if badge := v.TargetBadge(); badge != "" {
+			v.status.SetStatus("Switched to " + badge + " (new thread)")
+		} else {
+			v.status.SetStatus("Switched to " + v.tr("target.local", "This Computer") + " (new thread)")
+		}
+	}
+	return nil
+}
+
 func (v *ThreadsView) refreshTargetButton() {
 	v.mu.RLock()
 	btn := v.targetBtn
@@ -167,8 +213,8 @@ func (v *ThreadsView) BuildTargetSelectorBody(
 	localTitle := v.tr("target.local", "This Computer")
 	localDesc := v.tr("target.local_desc", "Runs on this machine")
 	localBtn := widget.NewButton(localTitle+" — "+localDesc, func() {
-		v.SetExecutionTarget(executionTargetLocal)
 		dismiss()
+		_ = v.SwitchExecutionTarget(executionTargetLocal)
 	})
 	if v.ExecutionTarget() == executionTargetLocal {
 		localBtn.Importance = widget.HighImportance
@@ -204,8 +250,8 @@ func (v *ThreadsView) BuildTargetSelectorBody(
 			host := h
 			label := fmt.Sprintf("%s (%s:%d · %s)", host.Name, host.Hostname, host.Port, host.State)
 			selectBtn := widget.NewButton("Select", func() {
-				v.SetExecutionTarget("ssh:" + host.Name)
 				dismiss()
+				_ = v.SwitchExecutionTarget("ssh:" + host.Name)
 			})
 			testBtn := widget.NewButton("Test", func() {
 				if win == nil {
@@ -267,8 +313,8 @@ func (v *ThreadsView) BuildTargetSelectorBody(
 					}
 					return
 				}
-				v.SetExecutionTarget("ssh:" + cand.Name)
 				dismiss()
+				_ = v.SwitchExecutionTarget("ssh:" + cand.Name)
 			})
 			listBox.Add(impBtn)
 		}
@@ -334,7 +380,7 @@ func (v *ThreadsView) showAddSSHHostDialog(win fyne.Window) {
 			dialog.ShowError(err, win)
 			return
 		}
-		v.SetExecutionTarget("ssh:" + h.Name)
+		_ = v.SwitchExecutionTarget("ssh:" + h.Name)
 	}, win)
 	dlg.Resize(fyne.NewSize(460, 340))
 	dlg.Show()
@@ -350,7 +396,7 @@ func (v *ThreadsView) showTOFUConfirmDialog(win fyne.Window, hostName, fingerpri
 			dialog.ShowError(err, win)
 			return
 		}
-		v.SetExecutionTarget("ssh:" + hostName)
+		_ = v.SwitchExecutionTarget("ssh:" + hostName)
 	}, win)
 }
 

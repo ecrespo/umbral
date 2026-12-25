@@ -555,3 +555,161 @@ func TestDesktopCreateThreadWithWorktreeToggleSendsWorktreeParam_REQ_WT_001(t *t
 		t.Fatalf("expected worktree refusal notice in status bar, got %q", got)
 	}
 }
+
+func TestThreadListShowsApprovalWarningAndDraftIndicators_REQ_DSK_002(t *testing.T) {
+	_ = test.NewTempApp(t)
+
+	rows := []desktop.ThreadRow{
+		{ID: "thr_apr1", Title: "Create alpha.txt", State: "awaiting_approval", Attention: "blocked", Pending: 1},
+		{ID: "thr_apr2", Title: "Run deploy", State: "awaiting_approval", Attention: "blocked", Pending: 2},
+		{ID: "thr_draft_untitled", Title: "", State: "idle", Attention: "idle"},
+		{ID: "thr_draft_titled", Title: "Refactor auth", State: "idle", Attention: "idle"},
+		{ID: "thr_live", Title: "Background build", State: "running", Attention: "working"},
+	}
+
+	br := newFakeBridge()
+	br.threadsFn = func(string) ([]desktop.ThreadRow, error) {
+		out := make([]desktop.ThreadRow, len(rows))
+		copy(out, rows)
+		return out, nil
+	}
+	br.handlers["thread.get"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			ThreadID string `json:"thread_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		title := ""
+		for _, r := range rows {
+			if r.ID == p.ThreadID {
+				title = r.Title
+			}
+		}
+		return json.RawMessage(`{"id":"` + p.ThreadID + `","title":"` + title + `","mode":"normal","state":"idle","cwd":"/tmp","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	tv.SetHomeDir(t.TempDir())
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+
+	// Save unsent drafts on both an untitled and a titled thread, then return to list.
+	if err := tv.OpenThread("thr_draft_untitled"); err != nil {
+		t.Fatalf("OpenThread untitled: %v", err)
+	}
+	tv.SetPromptText("Prueba de tercer thread.")
+	tv.LeaveThread()
+
+	if err := tv.OpenThread("thr_draft_titled"); err != nil {
+		t.Fatalf("OpenThread titled: %v", err)
+	}
+	tv.SetPromptText("Continue OAuth cleanup")
+	tv.LeaveThread()
+
+	findButton := func(substr string) *widget.Button {
+		var placed []placedObject
+		collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+		for _, p := range placed {
+			if btn, ok := p.obj.(*widget.Button); ok && strings.Contains(btn.Text, substr) {
+				return btn
+			}
+		}
+		return nil
+	}
+	hasLabel := func(substr string) bool {
+		var placed []placedObject
+		collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+		for _, p := range placed {
+			if lbl, ok := p.obj.(*widget.Label); ok && strings.Contains(lbl.Text, substr) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Rows awaiting approval show ⚠ prefix (and count when >1) with WarningImportance.
+	btnApr1 := findButton("Create alpha.txt")
+	if btnApr1 == nil {
+		t.Fatal("missing button for thr_apr1")
+	}
+	if !strings.HasPrefix(btnApr1.Text, "⚠ ") || btnApr1.Importance != widget.WarningImportance {
+		t.Fatalf("thr_apr1 button = (%q, importance=%v), want prefix '⚠ ' and WarningImportance", btnApr1.Text, btnApr1.Importance)
+	}
+
+	btnApr2 := findButton("Run deploy")
+	if btnApr2 == nil {
+		t.Fatal("missing button for thr_apr2")
+	}
+	if !strings.HasPrefix(btnApr2.Text, "⚠ (2) ") || btnApr2.Importance != widget.WarningImportance {
+		t.Fatalf("thr_apr2 button = (%q, importance=%v), want prefix '⚠ (2) ' and WarningImportance", btnApr2.Text, btnApr2.Importance)
+	}
+
+	// 2. Draft rows show ✎ [Draft] badge; untitled draft shows draft preview instead of raw ULID.
+	btnUntitled := findButton("Prueba de tercer thread.")
+	if btnUntitled == nil || !strings.HasPrefix(btnUntitled.Text, "✎ [Draft] ") {
+		var got string
+		if btnUntitled != nil {
+			got = btnUntitled.Text
+		}
+		t.Fatalf("untitled draft button = %q, want '✎ [Draft] Prueba de tercer thread.'", got)
+	}
+	btnTitled := findButton("Refactor auth")
+	if btnTitled == nil || !strings.HasPrefix(btnTitled.Text, "✎ [Draft] ") {
+		var got string
+		if btnTitled != nil {
+			got = btnTitled.Text
+		}
+		t.Fatalf("titled draft button = %q, want prefix '✎ [Draft] '", got)
+	}
+	if !hasLabel("· draft") {
+		t.Fatal("expected '· draft' metadata label for draft thread rows")
+	}
+
+	// 3. Spanish localization uses ✎ [Borrador] and '· borrador'.
+	tr := fyneapp.NewTranslator("es")
+	tv.SetTranslator(tr)
+	if err := tv.Refresh("w1"); err != nil {
+		t.Fatalf("Refresh es: %v", err)
+	}
+	btnEs := findButton("Refactor auth")
+	if btnEs == nil || !strings.HasPrefix(btnEs.Text, "✎ [Borrador] ") {
+		var got string
+		if btnEs != nil {
+			got = btnEs.Text
+		}
+		t.Fatalf("Spanish draft button = %q, want prefix '✎ [Borrador] '", got)
+	}
+	if !hasLabel("· borrador") {
+		t.Fatal("expected '· borrador' metadata label in Spanish")
+	}
+
+	// 4. Live approval.requested while viewing the list adds ⚠ + WarningImportance immediately,
+	// and thread.attention_changed(working) clears it.
+	btnLiveBefore := findButton("Background build")
+	if btnLiveBefore == nil || strings.HasPrefix(btnLiveBefore.Text, "⚠") || btnLiveBefore.Importance == widget.WarningImportance {
+		t.Fatalf("thr_live should not have warning before approval, got (%v)", btnLiveBefore)
+	}
+	tv.HandleApprovalRequested(json.RawMessage(`{
+		"id":"apr_live_1",
+		"thread_id":"thr_live",
+		"tool":"run_command",
+		"risk":"Exec",
+		"summary":"make test"
+	}`))
+	btnLiveAfter := findButton("Background build")
+	if btnLiveAfter == nil || !strings.HasPrefix(btnLiveAfter.Text, "⚠ ") || btnLiveAfter.Importance != widget.WarningImportance {
+		t.Fatalf("thr_live should update live with ⚠ + WarningImportance, got (%v)", btnLiveAfter)
+	}
+	tv.HandleAttentionChanged(json.RawMessage(`{"thread_id":"thr_live","attention_state":"working"}`))
+	btnLiveCleared := findButton("Background build")
+	if btnLiveCleared == nil || strings.HasPrefix(btnLiveCleared.Text, "⚠") || btnLiveCleared.Importance == widget.WarningImportance {
+		t.Fatalf("thr_live should clear ⚠ after leaving blocked state, got (%v)", btnLiveCleared)
+	}
+}

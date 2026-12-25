@@ -265,6 +265,28 @@ func TestApprovalsRoundTrip_REQ_AGT_004(t *testing.T) {
 	if other, _ := s.Approvals(ctx, "thr_other", true); len(other) != 0 {
 		t.Fatalf("another thread's %+v", other)
 	}
+	// Direct SSH approval keeps Reason within the SQLite CHECK enum and carries [SSH: host] in Summary (REQ-RMT-008).
+	sshCall := domain.ToolCall{
+		ID: store.NewID(store.PrefixToolCall), ThreadID: th.ID, MessageID: am.ID, Tool: "run_command",
+		Risk: "Exec", Args: json.RawMessage(`{"command":"hostname"}`), Status: domain.ToolPending, StartedAt: 7,
+	}
+	if err := s.SaveToolCall(ctx, sshCall); err != nil {
+		t.Fatal(err)
+	}
+	badSSH := domain.Approval{
+		ID: store.NewID(store.PrefixApproval), ThreadID: th.ID, ToolCallID: sshCall.ID, Tool: "run_command",
+		Risk: "Exec", Reason: "[SSH: prod-api] policy", Summary: "hostname", State: domain.ApprovalPending, CreatedAt: 7,
+	}
+	if err := s.RequestApproval(ctx, badSSH); err == nil {
+		t.Fatal("expected SQLite CHECK constraint to reject non-enum reason '[SSH: prod-api] policy'")
+	}
+	goodSSH := domain.Approval{
+		ID: store.NewID(store.PrefixApproval), ThreadID: th.ID, ToolCallID: sshCall.ID, Tool: "run_command",
+		Risk: "Exec", Reason: "policy", Summary: "[SSH: prod-api] hostname", State: domain.ApprovalPending, CreatedAt: 7,
+	}
+	if err := s.RequestApproval(ctx, goodSSH); err != nil {
+		t.Fatalf("RequestApproval with SQLite-safe reason and SSH summary badge failed: %v", err)
+	}
 }
 
 // TestTurnStatusReadsTheThreadAndItsLatestTurn: one query answers what a wait pins — the

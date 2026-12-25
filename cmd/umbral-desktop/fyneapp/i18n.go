@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	langEN = "en"
-	langES = "es"
+	langEN           = "en"
+	langES           = "es"
+	i18nThreadsDraft = "threads.draft"
 )
 
 // LanguageOption describes a selectable desktop UI locale.
@@ -155,6 +156,7 @@ var messageCatalogs = map[string]map[string]string{
 		"threads.agent_terminal":     "Agent Terminal",
 		"threads.take_over":          "Take Over",
 		"threads.hand_back":          "Hand Back",
+		i18nThreadsDraft:             "Draft",
 	},
 	langES: {
 		"tab.threads":                "Hilos",
@@ -288,6 +290,7 @@ var messageCatalogs = map[string]map[string]string{
 		"threads.agent_terminal":     "Terminal del Agente",
 		"threads.take_over":          "Tomar control",
 		"threads.hand_back":          "Devolver al agente",
+		i18nThreadsDraft:             "Borrador",
 	},
 }
 

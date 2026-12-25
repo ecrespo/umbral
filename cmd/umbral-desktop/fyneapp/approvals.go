@@ -131,7 +131,7 @@ func (v *ApprovalsView) Refresh() error {
 			widget.NewButton("Approve once", func() { _ = v.ApproveOnce(aprID) }),
 		}
 		if it.Risk == "Exec" {
-			if it.Reason != "destructive" && !strings.HasPrefix(it.Reason, "[SSH:") && !desktop.IsDeleteExecCommand(it.Summary) {
+			if it.Reason != "destructive" && !strings.HasPrefix(it.Reason, "[SSH:") && !strings.HasPrefix(it.Summary, "[SSH:") && !desktop.IsDeleteExecCommand(it.Summary) {
 				if prefix := desktop.SafeExecApprovalPrefix(it.Summary); prefix != "" {
 					p := prefix
 					actionBtns = append(actionBtns, widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
