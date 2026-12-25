@@ -3574,7 +3574,7 @@ func (v *ThreadsView) renderDetail() {
 		denyBtn := widget.NewButton("Deny", func() { _ = v.RespondApproval(aprID, "deny", "once") })
 		actionBtns := []fyne.CanvasObject{onceBtn}
 		if ap.Risk == "Exec" {
-			if ap.Reason != "destructive" && !strings.HasPrefix(ap.Reason, "[SSH:") && !desktop.IsDeleteExecCommand(ap.Summary) {
+			if ap.Reason != "destructive" && !strings.HasPrefix(ap.Reason, "[SSH:") && !strings.HasPrefix(ap.Summary, "[SSH:") && !desktop.IsDeleteExecCommand(ap.Summary) {
 				if prefix := desktop.SafeExecApprovalPrefix(ap.Summary); prefix != "" {
 					p := prefix
 					actionBtns = append(actionBtns, widget.NewButton(fmt.Sprintf("Approve %q for thread", p), func() {
