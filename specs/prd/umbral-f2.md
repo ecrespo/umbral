@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
-| **Status** | `RATIFIED` 2026-10-22 by the Tech Lead (PR #32), with Q-F2-01…05, 08 and 09 and the Analyze decisions on Art. 4, Art. 5 and `full-auto`. Slice F2a implemented and closed on 2026-10-24 (delta `2026-10-f2a-close`); F2b started on 2026-10-26 |
-| **Version** | 0.27 |
-| **Date** | 2026-12-01 |
+| **Status** | `RATIFIED` 2026-10-22 by the Tech Lead (PR #32). All slices F2a–F2f (35/35 tasks, including `T-PKG-05` on 2026-12-20) and `DD-034`–`DD-043` folded and implemented |
+| **Version** | 0.34 |
+| **Date** | 2026-12-13 |
 | **Reviewers** | spec-guardian (Analyze and two verify passes); Tech Lead, ratified 2026-10-22 |
 | **Source** | `docs/ARCHITECTURE.md` §5.4–5.8 and §10 (F2 ADE row); `specs/prd/umbral-mvp.md` §5.2–5.3; Plan 1.14 §4 |
 | **Builds on** | PRD MVP 1.21, API 1.41, Tech 1.55, Data Model 1.23, constitution 1.3 |
