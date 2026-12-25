@@ -347,6 +347,11 @@ func (v *WorkspaceView) SetAgentTerminal(threadID, title, sessionID string, acti
 					_ = v.bridge.Resize(s, cols, rows)
 				}
 			},
+			OnScroll: func(s string, delta int) {
+				if sc, ok := v.bridge.(sessionScroller); ok {
+					_ = sc.Scroll(s, delta)
+				}
+			},
 		})
 	}
 	showNow := v.agentViewActive
@@ -1645,6 +1650,11 @@ func (v *WorkspaceView) ensureTerminal(paneID, sessionID string, forceReattach b
 			OnResize: func(sid string, cols, rows int) {
 				if v.bridge != nil {
 					_ = v.bridge.Resize(sid, cols, rows)
+				}
+			},
+			OnScroll: func(sid string, delta int) {
+				if sc, ok := v.bridge.(sessionScroller); ok {
+					_ = sc.Scroll(sid, delta)
 				}
 			},
 			OnFocus: func() {

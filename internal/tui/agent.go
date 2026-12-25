@@ -1471,12 +1471,18 @@ func (m *Model) renderAgentPanel(height int) []string {
 	if len(a.approvals) > 0 {
 		apr := a.approvals[0]
 		prefix := ""
-		if strings.HasPrefix(apr.Reason, "[SSH:") {
+		summary := apr.Summary
+		if strings.HasPrefix(summary, "[SSH:") {
+			if idx := strings.Index(summary, "]"); idx > 0 {
+				prefix = summary[:idx+1] + " "
+				summary = strings.TrimSpace(summary[idx+1:])
+			}
+		} else if strings.HasPrefix(apr.Reason, "[SSH:") {
 			if idx := strings.Index(apr.Reason, "]"); idx > 0 {
 				prefix = apr.Reason[:idx+1] + " "
 			}
 		}
-		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, apr.Risk, apr.Summary)
+		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, apr.Risk, summary)
 		if apr.ThreadID != a.threadID {
 			line += " · " + apr.ThreadID
 		}

@@ -19,13 +19,13 @@ const prefixApproval = "apr"
 // turn waits for approval.respond. A turn cancelled meanwhile leaves the approval expired.
 func (t *turnRun) awaitApproval(ctx context.Context, c domain.ToolCall, action secdomain.Action, decision secdomain.Decision, diff string) (approved bool, accepted []string, err error) {
 	r := t.r
-	reason := decision.Reason
+	summary := action.Target
 	if badge := t.thread.TargetBadge(); badge != "" {
-		reason = badge + " " + reason
+		summary = badge + " " + summary
 	}
 	a := domain.Approval{
 		ID: r.cfg.NewID(prefixApproval), ThreadID: t.thread.ID, ToolCallID: c.ID, Tool: c.Tool, Risk: c.Risk,
-		Reason: reason, Summary: action.Target, Diff: diff, State: domain.ApprovalPending, CreatedAt: r.now(),
+		Reason: decision.Reason, Summary: summary, Diff: diff, State: domain.ApprovalPending, CreatedAt: r.now(),
 	}
 	answer := make(chan domain.Approval, 1)
 	r.mu.Lock()
@@ -110,7 +110,7 @@ func (r *Runtime) Respond(ctx context.Context, resp domain.Response) (domain.App
 	if pattern != "" {
 		if a.Risk != string(secdomain.RiskExec) ||
 			a.Reason == secdomain.ReasonDestructive ||
-			strings.HasPrefix(a.Reason, "[SSH:") ||
+			isSSHApproval(a) ||
 			!secdomain.ValidateExecApprovalPrefix(pattern, a.Summary) {
 			return domain.Approval{}, fmt.Errorf("%w: pattern %q is not a safe command prefix for this approval", domain.ErrValidation, pattern)
 		}
@@ -174,8 +174,12 @@ func acceptable(a domain.Approval, ids []string) error {
 // command asks every time; a target holding `*` or `?` would, as a rule's glob, match more
 // than the call the user saw; and a compound command line would never match again, since the
 // rules read it one command at a time (delta `2026-09-policy-precedence`).
+func isSSHApproval(a domain.Approval) bool {
+	return strings.HasPrefix(a.Summary, "[SSH:") || strings.HasPrefix(a.Reason, "[SSH:")
+}
+
 func rememberable(a domain.Approval) bool {
-	if strings.HasPrefix(a.Reason, "[SSH:") || a.Reason == secdomain.ReasonDestructive || strings.ContainsAny(a.Summary, "*?") {
+	if isSSHApproval(a) || a.Reason == secdomain.ReasonDestructive || strings.ContainsAny(a.Summary, "*?") {
 		return false
 	}
 	return a.Risk != string(secdomain.RiskExec) || len(secdomain.CommandParts(a.Summary)) == 1

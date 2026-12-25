@@ -90,3 +90,70 @@ func TestDesktopExecutionTargetSelectorAndSSHBadge_REQ_DSK_011(t *testing.T) {
 		t.Fatalf("thread.create params = %+v", createdParams)
 	}
 }
+
+func TestDesktopOpenThreadSyncsTargetBadgeAndSwitchingCreatesTargetThread_REQ_DSK_011(t *testing.T) {
+	_ = test.NewTempApp(t)
+
+	var created []map[string]any
+	fb := newFakeBridge()
+	fb.handlers["thread.create"] = func(params json.RawMessage) (json.RawMessage, error) {
+		var p map[string]any
+		_ = json.Unmarshal(params, &p)
+		created = append(created, p)
+		return json.RawMessage(`{"id":"thr_ssh_new"}`), nil
+	}
+	fb.handlers["thread.get"] = func(params json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			ThreadID string `json:"thread_id"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.ThreadID == "thr_ssh_new" {
+			return json.RawMessage(`{"id":"thr_ssh_new","title":"Remote","mode":"normal","state":"idle","cwd":"/srv/api","execution_target":"ssh:prod-api","messages":[]}`), nil
+		}
+		return json.RawMessage(`{"id":"thr_local","title":"Local","mode":"normal","state":"idle","cwd":"/home/user","execution_target":"local","messages":[]}`), nil
+	}
+	fb.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	fb.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+
+	tv := fyneapp.NewThreadsView(fb, fyneapp.NewStatusBar("0.1.0-test"))
+	if _, err := tv.AddSSHHost(desktop.SSHHostAddParams{
+		Name:      "prod-api",
+		Hostname:  "10.0.1.5",
+		Username:  "deploy",
+		RemoteCWD: "/srv/api",
+	}); err != nil {
+		t.Fatalf("AddSSHHost: %v", err)
+	}
+
+	// Pre-select SSH target, then open a local thread -> composer MUST sync back to local.
+	tv.SetExecutionTarget("ssh:prod-api")
+	if err := tv.OpenThread("thr_local"); err != nil {
+		t.Fatalf("OpenThread(thr_local): %v", err)
+	}
+	if tv.ExecutionTarget() != "local" || tv.TargetBadge() != "" {
+		t.Fatalf("after opening local thread: target=%q badge=%q, want local / empty", tv.ExecutionTarget(), tv.TargetBadge())
+	}
+
+	// Typing a draft inside the local thread and switching target to ssh:prod-api MUST create
+	// and open a fresh SSH thread while carrying over the unsent draft.
+	tv.SetPromptText("hostname && uname -a")
+	if err := tv.SwitchExecutionTarget("ssh:prod-api"); err != nil {
+		t.Fatalf("SwitchExecutionTarget(ssh:prod-api): %v", err)
+	}
+	if len(created) != 1 || created[0]["execution_target"] != "ssh:prod-api" || created[0]["cwd"] != "/srv/api" {
+		t.Fatalf("created threads = %+v, want 1 SSH thread on /srv/api", created)
+	}
+	if tv.ActiveThreadID() != "thr_ssh_new" {
+		t.Fatalf("ActiveThreadID = %q, want thr_ssh_new", tv.ActiveThreadID())
+	}
+	if tv.ExecutionTarget() != "ssh:prod-api" || tv.TargetBadge() != "[SSH: prod-api]" {
+		t.Fatalf("after switch: target=%q badge=%q", tv.ExecutionTarget(), tv.TargetBadge())
+	}
+	if tv.PromptText() != "hostname && uname -a" {
+		t.Fatalf("unsent draft after switch = %q, want preserved draft", tv.PromptText())
+	}
+}

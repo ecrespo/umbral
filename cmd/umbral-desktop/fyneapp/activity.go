@@ -317,7 +317,7 @@ func normalizeActivityAttention(attention, state string) string {
 	if state == stateRunning {
 		return stateWorking
 	}
-	if state == "awaiting_approval" {
+	if state == stateAwaitingApproval {
 		return activityBlocked
 	}
 	return attention
