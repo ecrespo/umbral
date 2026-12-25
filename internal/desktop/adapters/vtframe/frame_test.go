@@ -126,7 +126,7 @@ func TestScreenScrollViewportShowsScrollbackAndReturnsToBottom_REQ_DSK_004(t *te
 		if i > 1 {
 			_, _ = s.Write([]byte("\r\n"))
 		}
-		_, _ = s.Write([]byte(fmt.Sprintf("line %02d", i)))
+		_, _ = fmt.Fprintf(s, "line %02d", i)
 	}
 	bottom, err := s.Frame()
 	if err != nil {
