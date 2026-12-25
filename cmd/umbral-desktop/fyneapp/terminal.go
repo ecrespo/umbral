@@ -131,11 +131,77 @@ func (t *Terminal) CreateRenderer() fyne.WidgetRenderer {
 
 // Tapped focuses the terminal widget when clicked.
 func (t *Terminal) Tapped(*fyne.PointEvent) {
-	if c := fyne.CurrentApp().Driver().CanvasForObject(t); c != nil {
-		c.Focus(t)
+	if app := fyne.CurrentApp(); app != nil {
+		if c := app.Driver().CanvasForObject(t); c != nil {
+			c.Focus(t)
+		}
 	}
 	if t.cfg.OnFocus != nil {
 		t.cfg.OnFocus()
+	}
+}
+
+// TappedSecondary implements fyne.SecondaryTappable so right-clicking inside a terminal pane
+// focuses it and opens a Paste / Copy / Clear context menu (REQ-DSK-004).
+func (t *Terminal) TappedSecondary(ev *fyne.PointEvent) {
+	t.Tapped(ev)
+	app := fyne.CurrentApp()
+	if app == nil {
+		return
+	}
+	c := app.Driver().CanvasForObject(t)
+	if c == nil {
+		return
+	}
+	var pos fyne.Position
+	if ev != nil {
+		pos = ev.AbsolutePosition
+	}
+	widget.ShowPopUpMenuAtPosition(fyne.NewMenu("", t.ContextMenuItems()...), c, pos)
+}
+
+// ContextMenuItems returns the right-click context menu entries for this terminal pane.
+func (t *Terminal) ContextMenuItems() []*fyne.MenuItem {
+	return []*fyne.MenuItem{
+		fyne.NewMenuItem("Paste", t.PasteFromClipboard),
+		fyne.NewMenuItem("Copy", t.CopyVisibleText),
+		fyne.NewMenuItemSeparator(),
+		fyne.NewMenuItem("Clear", func() {
+			if t.cfg.OnInput != nil {
+				t.cfg.OnInput(t.SessionID(), "\x0c")
+			}
+		}),
+	}
+}
+
+func (t *Terminal) clipboard() fyne.Clipboard {
+	if t.cfg.Clipboard != nil {
+		if cb := t.cfg.Clipboard(); cb != nil {
+			return cb
+		}
+	}
+	if app := fyne.CurrentApp(); app != nil {
+		return app.Clipboard()
+	}
+	return nil
+}
+
+// PasteFromClipboard writes the current OS clipboard text to the terminal PTY.
+func (t *Terminal) PasteFromClipboard() {
+	if t.cfg.OnInput == nil {
+		return
+	}
+	if cb := t.clipboard(); cb != nil {
+		if content := cb.Content(); content != "" {
+			t.cfg.OnInput(t.SessionID(), content)
+		}
+	}
+}
+
+// CopyVisibleText copies the terminal's current visible plain text to the OS clipboard.
+func (t *Terminal) CopyVisibleText() {
+	if cb := t.clipboard(); cb != nil {
+		cb.SetContent(t.PlainText())
 	}
 }
 
@@ -281,16 +347,16 @@ func (t *Terminal) TypedShortcut(s fyne.Shortcut) {
 			return
 		}
 		cb := sc.Clipboard
-		if cb == nil && t.cfg.Clipboard != nil {
-			cb = t.cfg.Clipboard()
+		if cb == nil {
+			cb = t.clipboard()
 		}
 		if cb != nil {
 			cb.SetContent(t.PlainText())
 		}
 	case *fyne.ShortcutPaste:
 		cb := sc.Clipboard
-		if cb == nil && t.cfg.Clipboard != nil {
-			cb = t.cfg.Clipboard()
+		if cb == nil {
+			cb = t.clipboard()
 		}
 		if cb != nil && t.cfg.OnInput != nil {
 			if content := cb.Content(); content != "" {
@@ -343,14 +409,10 @@ func (t *Terminal) forwardShortcutToCanvas(s fyne.Shortcut) {
 func (t *Terminal) dispatchAction(sid, data string, action KeyAction) {
 	switch action {
 	case KeyActionCopy:
-		if t.cfg.Clipboard != nil {
-			if cb := t.cfg.Clipboard(); cb != nil {
-				cb.SetContent(t.PlainText())
-			}
-		}
+		t.CopyVisibleText()
 	case KeyActionPaste:
-		if t.cfg.Clipboard != nil && t.cfg.OnInput != nil {
-			if cb := t.cfg.Clipboard(); cb != nil {
+		if t.cfg.OnInput != nil {
+			if cb := t.clipboard(); cb != nil {
 				if content := cb.Content(); content != "" {
 					t.cfg.OnInput(sid, content)
 				}
