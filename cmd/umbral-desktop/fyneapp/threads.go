@@ -69,6 +69,7 @@ type ThreadDetail struct {
 	BudgetTokens     int64              `json:"budget_tokens"`
 	TokensUsed       int64              `json:"tokens_used"`
 	Plan             []desktop.PlanStep `json:"plan"`
+	ExecutionTarget  string             `json:"execution_target,omitempty"`
 	Pinned           bool               `json:"pinned,omitempty"`
 	BoundPaneIDs     []string           `json:"bound_pane_ids,omitempty"`
 	AgentSessionID   string             `json:"agent_session_id,omitempty"`
@@ -1607,9 +1608,15 @@ func (v *ThreadsView) openThread(threadID string, marshalUI bool) error {
 	if detail.Mode != "" {
 		v.activeMode = detail.Mode
 	}
+	if strings.TrimSpace(detail.ExecutionTarget) != "" {
+		v.executionTarget = strings.TrimSpace(detail.ExecutionTarget)
+	} else {
+		v.executionTarget = executionTargetLocal
+	}
 	v.seedPromptHistoryLocked(msgs)
 	restoredDraft := v.drafts[threadID]
 	v.mu.Unlock()
+	v.refreshTargetButton()
 
 	if prev != threadID {
 		v.detachAgentTerminal()
@@ -3204,7 +3211,11 @@ func (v *ThreadsView) renderDetail() {
 		topObjs = append(topObjs, banner)
 	}
 
-	metaParts := nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)
+	metaParts := make([]string, 0, 6)
+	if host, ok := strings.CutPrefix(strings.TrimSpace(d.ExecutionTarget), "ssh:"); ok && host != "" {
+		metaParts = append(metaParts, "[SSH: "+host+"]")
+	}
+	metaParts = append(metaParts, nonEmpty(d.State, d.AttentionState, d.Mode, d.CWD)...)
 	if d.BudgetTokens > 0 {
 		pct := (d.TokensUsed * 100) / d.BudgetTokens
 		metaParts = append(metaParts, fmt.Sprintf("%s / %s tok (%d%%)", formatTokenCount(d.TokensUsed), formatTokenCount(d.BudgetTokens), pct))
@@ -3718,7 +3729,10 @@ func (v *ThreadsView) buildCompactDetailControls(modeBox fyne.CanvasObject) fyne
 // FormatThreadMeta formats one workspace thread row with REQ-ORC-003 fields: attention state,
 // queued marker, worktree, pending approvals, state, mode, and agent.
 func FormatThreadMeta(r desktop.ThreadRow) string {
-	parts := make([]string, 0, 7)
+	parts := make([]string, 0, 8)
+	if host, ok := strings.CutPrefix(strings.TrimSpace(r.ExecutionTarget), "ssh:"); ok && host != "" {
+		parts = append(parts, "[SSH: "+host+"]")
+	}
 	if r.Attention != "" {
 		parts = append(parts, SanitizeLine(r.Attention, 24))
 	}

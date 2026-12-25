@@ -3,8 +3,11 @@ package sshclient
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -20,6 +23,7 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+	"github.com/skeema/knownhosts"
 	"golang.org/x/crypto/ssh"
 
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
@@ -382,4 +386,128 @@ func TestSSHPTYInteractiveResizeAndSignal_REQ_RMT_005(t *testing.T) {
 		t.Fatalf("known_hosts missing: %v", err)
 	}
 	t.Logf("verified ssh test server at %s", srv.addr)
+}
+
+func TestSSHClientMatchesExistingKnownHostsAlgorithmWhenServerHasMultipleHostKeys_REQ_RMT_004(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ed25519 key: %v", err)
+	}
+	edSigner, err := ssh.NewSignerFromKey(edPriv)
+	if err != nil {
+		t.Fatalf("ed25519 signer: %v", err)
+	}
+	ecdsaPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa key: %v", err)
+	}
+	ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaPriv)
+	if err != nil {
+		t.Fatalf("ecdsa signer: %v", err)
+	}
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa key: %v", err)
+	}
+	rsaSigner, err := ssh.NewSignerFromKey(rsaPriv)
+	if err != nil {
+		t.Fatalf("rsa signer: %v", err)
+	}
+	_, clientPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("client key: %v", err)
+	}
+	clientSigner, err := ssh.NewSignerFromKey(clientPriv)
+	if err != nil {
+		t.Fatalf("client signer: %v", err)
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	srvCfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if bytes.Equal(key.Marshal(), clientSigner.PublicKey().Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, errors.New("unknown client key")
+		},
+	}
+	// Server advertises ed25519, ecdsa, and rsa host keys (standard OpenSSH / AWS EC2 setup).
+	srvCfg.AddHostKey(edSigner)
+	srvCfg.AddHostKey(ecdsaSigner)
+	srvCfg.AddHostKey(rsaSigner)
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				sc, chans, reqs, err := ssh.NewServerConn(c, srvCfg)
+				if err != nil {
+					return
+				}
+				defer func() { _ = sc.Close() }()
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					_ = ch.Reject(ssh.UnknownChannelType, "unused")
+				}
+			}(raw)
+		}
+	}()
+
+	// Test every single key algorithm stored alone in known_hosts (ed25519, ecdsa, rsa):
+	// client MUST advertise HostKeyAlgorithms from known_hosts so Go negotiates the matching key
+	// instead of triggering a false HOST KEY MISMATCH.
+	for _, tc := range []struct {
+		name   string
+		signer ssh.Signer
+	}{
+		{name: "ed25519", signer: edSigner},
+		{name: "ecdsa", signer: ecdsaSigner},
+		{name: "rsa", signer: rsaSigner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			khPath := filepath.Join(t.TempDir(), "known_hosts")
+			line := knownhosts.Line([]string{knownhosts.Normalize(ln.Addr().String())}, tc.signer.PublicKey())
+			if err := os.WriteFile(khPath, []byte(line+"\n"), 0o600); err != nil {
+				t.Fatalf("write known_hosts: %v", err)
+			}
+
+			cli := New(Config{
+				KnownHostsPath:      khPath,
+				DialTimeout:         5 * time.Second,
+				ExtraSigners:        []ssh.Signer{clientSigner},
+				DisableDefaultAgent: true,
+			})
+			t.Cleanup(func() { _ = cli.Close() })
+
+			host := domain.Host{
+				Name:     "ec2-qa",
+				Hostname: "127.0.0.1",
+				Port:     port,
+				Username: "ubuntu",
+				Mode:     domain.ModeDirect,
+			}
+			res, err := cli.Test(ctx, host)
+			if err != nil || !res.OK || res.HostKeyMismatch {
+				t.Fatalf("Test with existing %s known_hosts entry = (%+v, %v), want OK=true without false HostKeyMismatch", tc.name, res, err)
+			}
+			if res.Fingerprint != ssh.FingerprintSHA256(tc.signer.PublicKey()) {
+				t.Fatalf("negotiated fingerprint = %q, want %s %q", res.Fingerprint, tc.name, ssh.FingerprintSHA256(tc.signer.PublicKey()))
+			}
+		})
+	}
 }
