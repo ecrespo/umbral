@@ -548,3 +548,79 @@ func TestTerminalDragSelectionCopyDoubleClickAndWheelScroll_REQ_DSK_004(t *testi
 		t.Fatalf("SelectedText() after Tapped = %q, want empty", got)
 	}
 }
+
+func TestTerminalMiddleClickPastesLeftClickSelectionAndClipboardFallback_REQ_DSK_004(t *testing.T) {
+	a := test.NewTempApp(t)
+	fyneapp.ConfigureApp(a)
+
+	var inputsA, inputsB []string
+	cb := test.NewClipboard()
+	cb.SetContent("from-os-clipboard")
+
+	termA := fyneapp.NewTerminal(fyneapp.TerminalConfig{
+		SessionID: "ses_a",
+		OnInput:   func(_, data string) { inputsA = append(inputsA, data) },
+		Clipboard: func() fyne.Clipboard { return cb },
+	})
+	termB := fyneapp.NewTerminal(fyneapp.TerminalConfig{
+		SessionID: "ses_b",
+		OnInput:   func(_, data string) { inputsB = append(inputsB, data) },
+		Clipboard: func() fyne.Clipboard { return cb },
+	})
+	termA.SetFrame(deskports.Frame{
+		Cols: 80,
+		Rows: [][]deskports.Run{{{Text: "kubectl get pods -n qa"}}},
+	})
+	termB.SetFrame(deskports.Frame{
+		Cols: 80,
+		Rows: [][]deskports.Run{{{Text: "$ "}}},
+	})
+
+	cw, ch := termA.CellSize()
+	cellPos := func(row, col int) fyne.Position {
+		return fyne.NewPos(4+float32(col)*cw+cw/2, 4+float32(row)*ch+ch/2)
+	}
+
+	// 1. Left-click drag selection in termA ("kubectl get pods", cols 0..15).
+	termA.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 0)},
+		Button:     desktop.MouseButtonPrimary,
+	})
+	termA.Dragged(&fyne.DragEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 15)},
+	})
+	termA.DragEnd()
+	termA.MouseUp(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 15)},
+		Button:     desktop.MouseButtonPrimary,
+	})
+
+	// 2. Middle-click (MouseButtonTertiary) in termA pastes the selected text directly into PTY.
+	termA.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 20)},
+		Button:     desktop.MouseButtonTertiary,
+	})
+	if len(inputsA) != 1 || inputsA[0] != "kubectl get pods" {
+		t.Fatalf("termA middle-click inputs = %q, want [kubectl get pods]", inputsA)
+	}
+
+	// 3. Middle-click in another pane (termB) pastes the shared primary selection from termA.
+	termB.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 2)},
+		Button:     desktop.MouseButtonTertiary,
+	})
+	if len(inputsB) != 1 || inputsB[0] != "kubectl get pods" {
+		t.Fatalf("termB cross-pane middle-click inputs = %q, want [kubectl get pods]", inputsB)
+	}
+
+	// 4. Clearing shared primary selection falls back to OS clipboard on middle-click.
+	fyneapp.ResetPrimarySelectionForTest()
+	termA.ClearSelection()
+	termB.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 2)},
+		Button:     desktop.MouseButtonTertiary,
+	})
+	if len(inputsB) != 2 || inputsB[1] != "from-os-clipboard" {
+		t.Fatalf("termB fallback middle-click inputs = %q, want [..., from-os-clipboard]", inputsB)
+	}
+}

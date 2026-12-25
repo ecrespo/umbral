@@ -53,6 +53,34 @@ type termCell struct {
 	col int
 }
 
+var (
+	primarySelMu       sync.RWMutex
+	primarySelection   string
+	colorTermSelection = color.NRGBA{R: 0xff, G: 0xb4, B: 0x43, A: 0x66}
+)
+
+func setPrimarySelection(text string) {
+	if text == "" {
+		return
+	}
+	primarySelMu.Lock()
+	primarySelection = text
+	primarySelMu.Unlock()
+}
+
+func getPrimarySelection() string {
+	primarySelMu.RLock()
+	defer primarySelMu.RUnlock()
+	return primarySelection
+}
+
+// ResetPrimarySelectionForTest clears the shared in-app primary selection (used by tests).
+func ResetPrimarySelectionForTest() {
+	primarySelMu.Lock()
+	primarySelection = ""
+	primarySelMu.Unlock()
+}
+
 // Terminal is a native Fyne VT terminal widget that paints internal/desktop/ports.Frame rows
 // (styled runs, RGB/256 colors, and cursor) with zero WebView dependency (REQ-DSK-004).
 type Terminal struct {
@@ -71,6 +99,7 @@ type Terminal struct {
 	selAnchor          termCell
 	selActive          termCell
 	hasSelection       bool
+	dragging           bool
 	refreshPending     atomic.Bool
 	forwardingShortcut atomic.Bool
 	refreshMu          sync.Mutex
@@ -206,39 +235,89 @@ func (t *Terminal) posToCell(pos fyne.Position) termCell {
 	return termCell{row: row, col: col}
 }
 
-// MouseDown implements desktop.Mouseable to start a drag selection on primary button press.
+// MouseDown implements desktop.Mouseable: left-click starts a drag selection, and middle-click
+// (scroll wheel button) pastes the active/primary selection (falling back to the OS clipboard).
 func (t *Terminal) MouseDown(ev *desktop.MouseEvent) {
-	if ev == nil || ev.Button != desktop.MouseButtonPrimary {
+	if ev == nil {
 		return
 	}
-	t.focusSelf()
-	cell := t.posToCell(ev.Position)
-	t.mu.Lock()
-	t.selAnchor = cell
-	t.selActive = cell
-	t.hasSelection = false
-	t.mu.Unlock()
-	t.Refresh()
+	switch ev.Button {
+	case desktop.MouseButtonPrimary:
+		t.focusSelf()
+		cell := t.posToCell(ev.Position)
+		t.mu.Lock()
+		t.dragging = true
+		t.selAnchor = cell
+		t.selActive = cell
+		t.hasSelection = false
+		t.mu.Unlock()
+		t.Refresh()
+	case desktop.MouseButtonTertiary:
+		t.focusSelf()
+		t.PastePrimarySelection()
+	}
 }
 
-// MouseUp implements desktop.Mouseable.
-func (t *Terminal) MouseUp(*desktop.MouseEvent) {}
+// MouseUp implements desktop.Mouseable, finalizing any left-click drag selection into primary selection.
+func (t *Terminal) MouseUp(ev *desktop.MouseEvent) {
+	if ev != nil && ev.Button != desktop.MouseButtonPrimary {
+		return
+	}
+	t.mu.Lock()
+	t.dragging = false
+	t.mu.Unlock()
+	if sel := t.SelectedText(); sel != "" {
+		setPrimarySelection(sel)
+	}
+}
 
-// Dragged implements fyne.Draggable so dragging across cells highlights terminal text for copy.
+// Dragged implements fyne.Draggable so dragging with the left mouse button highlights terminal text.
 func (t *Terminal) Dragged(ev *fyne.DragEvent) {
 	if ev == nil {
 		return
 	}
 	cell := t.posToCell(ev.Position)
+	startCell := t.posToCell(fyne.NewPos(ev.Position.X-ev.Dragged.DX, ev.Position.Y-ev.Dragged.DY))
 	t.mu.Lock()
+	if !t.dragging {
+		t.dragging = true
+		t.selAnchor = startCell
+	}
 	t.selActive = cell
 	t.hasSelection = true
 	t.mu.Unlock()
 	t.Refresh()
 }
 
-// DragEnd implements fyne.Draggable, keeping the highlighted selection active for Copy.
-func (t *Terminal) DragEnd() {}
+// DragEnd implements fyne.Draggable, storing the highlighted text as primary selection for middle-click paste.
+func (t *Terminal) DragEnd() {
+	t.mu.Lock()
+	t.dragging = false
+	t.mu.Unlock()
+	if sel := t.SelectedText(); sel != "" {
+		setPrimarySelection(sel)
+	}
+}
+
+// PastePrimarySelection pastes the current terminal selection, shared in-app primary selection,
+// or OS clipboard text into the PTY (standard Linux middle-click terminal paste).
+func (t *Terminal) PastePrimarySelection() {
+	if t.cfg.OnInput == nil {
+		return
+	}
+	text := t.SelectedText()
+	if text == "" {
+		text = getPrimarySelection()
+	}
+	if text == "" {
+		if cb := t.clipboard(); cb != nil {
+			text = cb.Content()
+		}
+	}
+	if text != "" {
+		t.cfg.OnInput(t.SessionID(), text)
+	}
+}
 
 // DoubleTapped implements fyne.DoubleTappable to select the contiguous word under the pointer.
 func (t *Terminal) DoubleTapped(ev *fyne.PointEvent) {
@@ -279,6 +358,9 @@ func (t *Terminal) DoubleTapped(ev *fyne.PointEvent) {
 	t.selActive = termCell{row: cell.row, col: end}
 	t.hasSelection = true
 	t.mu.Unlock()
+	if sel := t.SelectedText(); sel != "" {
+		setPrimarySelection(sel)
+	}
 	t.Refresh()
 }
 
@@ -838,7 +920,7 @@ func (r *terminalRenderer) Refresh() {
 				c1 = rowCols - 1
 			}
 			if c0 <= c1 {
-				selRect := canvas.NewRectangle(colorSelection)
+				selRect := canvas.NewRectangle(colorTermSelection)
 				selRect.Move(fyne.NewPos(termPadding+float32(c0)*cw, y))
 				selRect.Resize(fyne.NewSize(float32(c1-c0+1)*cw, ch))
 				objs = append(objs, selRect)
