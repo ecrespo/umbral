@@ -6,10 +6,10 @@
 |---|---|
 | **Author** | Ernesto Crespo (Tech Lead) · assisted draft |
 | **Status** | `DRAFT` |
-| **Version** | 1.27 |
+| **Version** | 1.35 |
 | **Date** | 2026-09-11 |
 | **Reviewers** | pending |
-| **Last updated** | 2026-12-01 |
+| **Last updated** | 2026-12-07 |
 | **Source** | `docs/ARCHITECTURE.md` v0.1 |
 
 ---

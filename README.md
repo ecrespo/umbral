@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/ecrespo/umbral/actions/workflows/ci.yml"><img src="https://github.com/ecrespo/umbral/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-release--candidate%20(265%2F267%20tasks)-brightgreen" alt="status">
+  <img src="https://img.shields.io/badge/status-release--candidate%20(332%2F333%20tasks)-brightgreen" alt="status">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license">
   <img src="https://img.shields.io/badge/Go-%E2%89%A51.27-00ADD8" alt="Go">
 </p>
@@ -22,14 +22,18 @@
 
 ## Status
 
-🚧 **Release candidate (265 of 267 tasks complete — 99.3%). F0, F1, F2 (all slices F2a–F2f),
-H1–H4, F3, Post-Quantum Crypto, Security Audit Pass 1 & 2, UX/i18n, Multi-Root/Multimodal Context,
-and Stage 4a–4e (About, Base Skills, Session Recording, Direct SSH & 6-target Multi-Arch Packaging)
-are closed/complete and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only
-the manual 7-day TUI daily-driver soak (`T-REL-01`, 1/7 days logged) and the optional macOS Icon
-Composer `Assets.car` (`T-PKG-05`) remain before tagging `v0.1.0`. The full SDD package
-(constitution, PRD with EARS, API, technical design, data model, plan, tasks and Analyze) stays
-the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
+🚧 **Release candidate (332 of 333 tasks complete — 99.7%). F0, F1, F2 (all slices F2a–F2f,
+including macOS Liquid Glass `T-PKG-05`), H1–H4, F3, Post-Quantum Crypto, Security Audit Pass 1 & 2,
+UX/i18n, Multi-Root/Multimodal Context, Stage 4a–4e (About, Base Skills, Session Recording, Direct
+SSH & 6-target Multi-Arch Packaging), Umbral Code rebrand, OSC 7501/9;4 & Command Palettes,
+Activity Mode & SSH Port Forwarding, Context Inspector, Multi-Agent Profiles & SHA-256 Hooks,
+Local Hybrid Semantic Index, Full Settings & 5-Step Onboarding, Desktop Multi-Tabs/Splits/1:N
+Bindings, and Rich Chat Media/Voice Notes/Downloadable Artifacts (`DD-034`–`DD-043`) are
+closed/complete and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only the
+manual 7-day `umbral-code` daily-driver soak (`T-REL-01`, 1/7 days logged) remains before tagging
+`v0.1.0`. The full SDD package (constitution, PRD with EARS, API v1.84, technical design, data
+model with 23 migrations, plan, tasks and Analyze — 345/345 MUST REQs, 149 archived deltas, 0 open)
+stays the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
 
 **What is built** — verified against a running daemon, phase by phase:
 
@@ -156,17 +160,62 @@ the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
   - *4b Embedded Base Skills:* 5 built-in Umbral operational skills embedded in the binary (`assets/skills/`, `DD-030`).
   - *4c Synchronized Session Recording:* SQLite migration `0018_recordings.sql`, synchronized PTY + agent turn recording, replay, and export across daemon, CLI, TUI, and Desktop (`DD-031`).
   - *4d Execution Target Selector & Direct SSH PTY / Remote Agent:* SQLite migration `0019_ssh_targets.sql`, `This Computer` / `SSH Host >` target selector in Desktop & TUI (`alt+h`), `umb ssh`, direct SSH PTY (`SSHPTY`), and remote agent `TargetExecutor` over SSH `exec` + pure-Go `sftp` with strict `known_hosts` SHA-256 TOFU / MITM rejection, `Tainted: true`, `egress_log`, and `full-auto` refusal (`DD-032`).
+- **Umbral Code, Proactive Compaction, Terminal Protocols & Activity Mode (`DD-034`–`DD-037`, done 2026-12-10…11).**
+  Rebranded the TUI binary to **`umbral-code`** (`DD-034`); added proactive context compaction &
+  on-demand `/compact` (`thread.compact`), extendable thread token budgets, persistent chat drafts,
+  inline hunk approvals without a redundant Approvals tab, native `OSC 7501` status & `OSC 9;4`
+  progress reporting, Command Palettes, scrollback search, and safe close (`DD-035`); Activity Mode
+  with live TCP port discovery, SSH port forwarding (`umb forward`, `ssh.forward.*`), Drag & Drop,
+  and Inspector (`DD-036`); and the visual `/context` token-usage inspector (`thread.context`, `DD-037`).
+- **Declarative Multi-Agents, Subagent Worktrees & SHA-256 Lifecycle Hooks (`T-AGH-01`…`14`, done 2026-12-11).**
+  SQLite migration `0020_agents_and_hooks.sql`, `internal/agentdefs` & `internal/hooks`, embedded
+  base agent profiles + `.umbral/agents/*.md` with heterogeneous per-agent provider/model/fallback/ACP
+  routing and `isolation: worktree` (`.worktreeinclude`), `.umbral/hooks.toml` across 13 lifecycle
+  events with mandatory SHA-256 trust pinning and dry-run testing strictly subordinate to
+  `security.Decide()`, JSON-RPC API v1.80 (`agent.profile.*`, `hook.*`), CLI, Umbral Code, and
+  Desktop UIs (`DD-038`, `DD-039`).
+- **Local Hybrid Semantic Code Index (`T-IDX-01`…`09`, done 2026-12-12).**
+  100% pure-Go `internal/semindex` with SQLite migration `0021_semantic_index.sql`, AST/structural
+  chunking, `.gitignore` + secret redaction, local-first `[classes] embed` (`llmgw.Router.Embed`) +
+  SQLite FTS5 & cosine RRF with lexical offline fallback, confined `semantic_search` tool, JSON-RPC
+  API v1.81 (`index.*`), `umb index`, and `/index` UIs (`DD-040`).
+- **Full-Schema Settings UI & 5-Step Onboarding Wizard (`T-CFG-04`…`12`, done 2026-12-12; OAuth PKCE 2026-12-24).**
+  Lossless comment-preserving `SaveSettingsPatch` & schema-validated secret-rejecting `SaveModelsPatch`,
+  JSON-RPC API v1.82 (`config.settings.*`, `config.onboarding.complete`), OS Keyring-only API keys,
+  OpenRouter & Google OAuth 2.0 PKCE in Onboarding/Providers, local Ollama probe, auto-snapshots,
+  live vs. restart badges, and full `/onboarding` + `/settings` flows in Desktop, Umbral Code, and
+  `umb config` (`DD-041`).
+- **Desktop Multi-Tabs, H/V Splits, 1:N Thread Bindings & Live Agent Terminal (`T-MTB-01`…`10`, done 2026-12-13).**
+  SQLite migration `0022_thread_panes.sql`, JSON-RPC API v1.83 (`pane.resize`, `thread.panes.*`,
+  `thread.delete`, `pinned`), horizontal terminal tab bar (`Ctrl+Shift+T/W`, `Alt+1..9`), compact
+  Workspaces rail, persisted H/V split dividers, 1:N thread↔terminal bindings with confined
+  `read_pane`, non-interactive Live Agent Terminal split (`Take Over`/`Hand Back`), chronological
+  + Pinned thread grouping with `⋮` actions, dynamic auto-titles, follow-up queue/steer, and
+  collapsible Plan strip (`DD-042`).
+- **Rich Chat Media, Cross-OS Voice Notes & Downloadable Thread Artifacts (`T-RCM-01`…`10`, PRs #202–#204 & #212, done 2026-12-13…24).**
+  Markdown chat rendering (raw Markdown preserved on `Copy`), inline chat image thumbnails (`96×72`)
+  + modal lightbox + clipboard paste, magic-byte-validated `audio` & `video` attachments forwarded
+  as `MediaPart` → `fantasy.FilePart`, zero-CGo cross-OS vector microphone recording + playable
+  waveform chat audio bubble (`afplay`/`aplay`/`paplay`/`ffplay` + `ffmpeg`), video poster cards,
+  SQLite migration `0023_thread_artifacts.sql`, confined `publish_artifact` tool, JSON-RPC API v1.84
+  (`thread.artifacts.list`, `thread.artifact_created`), Desktop inline artifact cards + `Artifacts (N)`
+  tray, and `umb thread artifacts` CLI parity (`DD-043`).
+- **macOS Liquid Glass `Assets.car` & Apple Silicon Hardware QA (`T-PKG-05`, PR #210, closed 2026-12-20…24).**
+  Assembled `assets/branding/umbral-icons/macos/appicon.icon` in Apple Icon Composer and compiled
+  `Assets.car` (`xcrun actool`, `CFBundleIconName = appicon`, byte-identical `umbral.icns` fallback
+  for macOS ≤ 15), verified by `TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007`,
+  `packaging/macos/check_dmg.sh`, 8/8 mutants in `check_selftest.sh`, and live Apple Silicon QA
+  covering Dock/Spotlight rendering, Keychain, Seatbelt, `launchd`, and voice notes ([docs/qa/f2-desktop-macos.md](docs/qa/f2-desktop-macos.md)).
 - **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
-  22 checks across 6 native OS×Arch runners (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`,
+  25 checks across 6 native OS×Arch runners (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`,
   `macos-15-intel`, `windows-latest`, `windows-11-arm`).
 
-**What is open** — only **2 of 267 tracked tasks** remain open across the repository (all 15 December deltas are archived in `changes/_archive/` and F2b–F2f are closed in [docs/checkpoints/2026-12-08-f2-slices-closed.md](docs/checkpoints/2026-12-08-f2-slices-closed.md)):
+**What is open** — only **1 of 333 tracked tasks** remains open across the repository (all 149
+deltas are archived in `changes/_archive/`, 0 open; F0, F1, F2, H1–H4, F3, and every implementation
+delta through `DD-043` are closed — see [docs/checkpoints/2026-12-24-pre-release-status.md](docs/checkpoints/2026-12-24-pre-release-status.md)):
 
 - **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-code` as the main
   terminal (`T-REL-01` in [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md), currently Day 1/7 logged).
-- **Optional macOS Liquid Glass asset catalog (`T-PKG-05`):** compiling `Assets.car` with Apple
-  Icon Composer on macOS (`REQ-PKG-007`; non-blocking for `v0.1.0` since verified `icons.icns`
-  already ships in every `arm64` and `amd64` `.dmg`).
 - **Release cut:** tagging `v0.1.0` on `main` (triggering `.github/workflows/release.yml` for all
   22 Sigstore-attested packages) and attaching the signed `rules.json` + `rules.json.sig` bundle (`T-HRD-01`).
 
@@ -262,11 +311,11 @@ flowchart LR
 | F1 Agentic (MVP) | handshake deadline and frame limit (`umb limits`), permissioned agent, model gateway, MCP (`umb mcp`), skills (`umb skill`), redaction, waits, integrations, notifications, OTel | ✅ closed 2026-10-22 |
 | F2a Orchestration | worktrees, parallel threads, `full-auto`, ACP-hosted agents, policy router | ✅ closed 2026-10-24 |
 | F2b Full Terminal Use | `terminal_interact`, embedded llama.cpp provider, Active AI | ✅ closed 2026-12-08 (4/4 tasks; local `vim` model baseline noted) |
-| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust, Wayland QA walk (PASS 2026-12-05) | ✅ closed 2026-12-08 (11/12; optional `T-PKG-05` deferred) |
+| F2c Desktop | Pure-Go Fyne v2 client (`ADR-0003`), per-hunk review, file tree, MCP trust, Wayland QA walk (PASS 2026-12-05), macOS Liquid Glass `Assets.car` (`T-PKG-05`) & Apple Silicon QA (PASS 2026-12-24) | ✅ closed (12/12 tasks) |
 | F2d Handoff and remote | live PTY handoff, remote daemons over ssh | ✅ closed 2026-12-08 (3/3 tasks) |
 | F2e Windows | Windows 11 `amd64` + `arm64` (ConPTY, named pipe, Credential Manager, Inno Setup `.exe`) | ✅ closed 2026-12-08 (1/1 task, CI-verified on both arches) |
 | F2f Plugins | declarative plugins, pane graphics | ✅ closed 2026-12-08 (2/2 tasks) |
-| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0 (`13/13`), Audit Pass 1 & 2 (`55/55`), 22 multi-arch packages (`17/17`) | ⏳ 131/132 done (`T-REL-01` 7-day soak open) |
+| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0, Audit Pass 1 & 2, 22 multi-arch packages, `DD-034`–`DD-043` | ⏳ 197/198 done (`T-REL-01` 7-day soak open) |
 | H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ done (2026-12-04) |
 | H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ done (2026-12-04) |
 | H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ done (2026-12-05) |
@@ -275,6 +324,12 @@ flowchart LR
 | PQC & Audit Pass 2 | hybrid TLS (`X25519MLKEM768`), `Ed25519 + ML-DSA-65` signatures, `X25519 + ML-KEM-768` envelopes, protected state floor, all 13 deferred audit surfaces closed (`T-PQC-01..04`, `T-HRD-42..55`) | ✅ done (18/18, 2026-12-06) |
 | UX, Config Git, Sandbox & Multi-Root | `usage.summary`, dark/light/colorblind themes, `en`/`es` i18n, Git config versioning, on-demand OS sandbox, multi-root workspaces & multimodal attachments (`T-UX`, `T-CFG`, `T-SBX`, `T-MW`) | ✅ done (20/20, 2026-12-06) |
 | Stage 4a–4e (About, Skills, Recording, SSH & Multi-Arch) | About modal/CLI, 5 embedded base skills, synchronized PTY + agent session recording, `This Computer`/`SSH Host` selector with direct SSH PTY & SFTP/exec remote agent, 6-target / 22-package multi-arch CI & release | ✅ done (24/24, 2026-12-07) |
+| Umbral Code, Terminal UX & `/context` (`DD-034`–`DD-037`) | `umbral-code` rebrand, proactive `/compact`, `OSC 7501`/`9;4`, Command Palettes, scrollback search, Activity Mode, TCP port discovery, `umb forward`, DnD & `/context` token inspector (`T-TUX-01..13`) | ✅ done (2026-12-10…11) |
+| Multi-Agents, Hooks & Worktrees (`DD-038`, `DD-039`) | `.umbral/agents/*.md` heterogeneous multi-provider routing, subagent `isolation: worktree`, `.umbral/hooks.toml` across 13 events with SHA-256 trust pinning & dry-run (`T-AGH-01..14`, migration `0020`) | ✅ done (14/14, 2026-12-11) |
+| Local Hybrid Semantic Index (`DD-040`) | pure-Go `internal/semindex`, AST chunking, local-first embeddings + FTS5 cosine RRF, confined `semantic_search` tool, `umb index` & `/index` UI (`T-IDX-01..09`, migration `0021`) | ✅ done (9/9, 2026-12-12) |
+| Full Settings & Onboarding (`DD-041`) | lossless `config.toml`/`models.toml` patchers, OAuth 2.0 PKCE (OpenRouter/Google), OS Keyring-only keys, categorized `/settings` & 5-step `/onboarding` across Desktop, Code & CLI (`T-CFG-04..12`) | ✅ done (9/9, 2026-12-12…24) |
+| Desktop Multi-Tabs, Splits & 1:N Bindings (`DD-042`) | horizontal terminal tab bar, compact Workspaces rail, H/V splits (`pane.resize`), 1:N `thread_panes` + `read_pane`, Live Agent Terminal split, chronological/Pinned threads & auto-titles (`T-MTB-01..10`, migration `0022`) | ✅ done (10/10, 2026-12-13) |
+| Rich Chat Media, Voice Notes & Artifacts (`DD-043`) | Markdown chat rendering, inline image thumbnails + lightbox, audio/video `MediaPart`, cross-OS vector mic & playable waveform audio bubble, video posters, `publish_artifact` + `Artifacts (N)` tray & CLI (`T-RCM-01..10`, PR #212, migration `0023`) | ✅ done (10/10, 2026-12-13…24) |
 
 ## Documentation
 
@@ -294,7 +349,8 @@ flowchart LR
 | [`specs/`](specs/README.md) | PRD, API, technical design, data model, plan, tasks and Analyze |
 | [`changes/`](changes/) | change proposals (deltas): the folded ones under `_archive/`, the open ones beside it |
 | [`docs/security/`](docs/security/audit-2026-11-30/README.md) | the 2026-11-30 security audit: its leads, what each test showed, and the fixes |
-| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md), [F2a](docs/checkpoints/2026-10-24-f2a-closed.md), and [F2b–F2f](docs/checkpoints/2026-12-08-f2-slices-closed.md) closures |
+| [`docs/checkpoints/`](docs/checkpoints/) | verified state at each milestone, including the [F0](docs/checkpoints/2026-09-26-f0-closed.md), [F1](docs/checkpoints/2026-10-22-f1-closed.md), [F2a](docs/checkpoints/2026-10-24-f2a-closed.md), [F2b–F2f](docs/checkpoints/2026-12-08-f2-slices-closed.md), and [2026-12-24 pre-release](docs/checkpoints/2026-12-24-pre-release-status.md) checkpoints |
+| [`docs/qa/`](docs/qa/) | live hardware QA walkthroughs: [F0 TUI](docs/qa/f0-tui.md), [F1 TUI](docs/qa/f1-tui.md), [F2 Desktop Linux](docs/qa/f2-desktop.md), [F2 Desktop macOS](docs/qa/f2-desktop-macos.md), and [`T-REL-01` 7-day soak](docs/qa/rel-01-tui-week.md) |
 | [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md) | how to start development with Claude Code |
 | [`assets/branding/umbral-icons/`](assets/branding/umbral-icons/README.md) | icons for Linux, Windows and macOS |
 
