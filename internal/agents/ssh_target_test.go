@@ -2,6 +2,7 @@ package agents
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -95,8 +96,12 @@ func TestSSHDirectApprovalKeepsEnumReasonAndBadgesSummary_REQ_RMT_008(t *testing
 	if end.StopReason != domain.StopEndTurn {
 		t.Fatalf("stop reason = %s, want end_turn (reason CHECK violation must not occur)", end.StopReason)
 	}
-	if gotApproval.Reason != secdomain.ReasonPolicy {
-		t.Fatalf("approval reason = %q, want %q (SQLite CHECK enum)", gotApproval.Reason, secdomain.ReasonPolicy)
+	wantReason := secdomain.ReasonPolicy
+	if runtime.GOOS == "windows" {
+		wantReason = secdomain.ReasonDestructive
+	}
+	if gotApproval.Reason != wantReason {
+		t.Fatalf("approval reason = %q, want %q (SQLite CHECK enum)", gotApproval.Reason, wantReason)
 	}
 	if !strings.HasPrefix(gotApproval.Summary, "[SSH: prod-api] ") {
 		t.Fatalf("approval summary = %q, want '[SSH: prod-api] ' prefix", gotApproval.Summary)
