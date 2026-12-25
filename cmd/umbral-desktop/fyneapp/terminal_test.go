@@ -368,3 +368,76 @@ func TestTerminalAcceptsTabClearAndHistoryArrows_REQ_DSK_004(t *testing.T) {
 		t.Fatalf("forwardedShortcuts = %v, want [Super+K Control+Shift+D]", forwardedShortcuts)
 	}
 }
+
+func TestTerminalSecondaryTapContextMenuAndClipboardFallback_REQ_DSK_004(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	fyneapp.ConfigureApp(a)
+
+	var inputs []string
+	// Intentionally leave Clipboard nil (matching WorkspaceView.ensureTerminal) to prove
+	// Terminal falls back to fyne.CurrentApp().Clipboard() for both right-click Paste and Ctrl+Shift+V.
+	term := fyneapp.NewTerminal(fyneapp.TerminalConfig{
+		SessionID: "ses_ctx_menu",
+		OnInput: func(_, data string) {
+			inputs = append(inputs, data)
+		},
+	})
+	term.SetFrame(deskports.Frame{
+		Cols: 80,
+		Rows: [][]deskports.Run{{{Text: "visible prompt"}}},
+	})
+	w := a.NewWindow("term-ctx-menu")
+	w.SetContent(term)
+	w.Resize(fyne.NewSize(800, 400))
+
+	// 1. Terminal implements fyne.SecondaryTappable and opens a context menu popup on right-click.
+	sec, ok := any(term).(fyne.SecondaryTappable)
+	if !ok {
+		t.Fatalf("Terminal must implement fyne.SecondaryTappable for right-click context menu")
+	}
+	a.Clipboard().SetContent("cd /tmp/qa-uc-dsk-03")
+	sec.TappedSecondary(&fyne.PointEvent{
+		Position:         fyne.NewPos(40, 40),
+		AbsolutePosition: fyne.NewPos(40, 40),
+	})
+	if w.Canvas().Overlays().Top() == nil {
+		t.Fatalf("expected right-click on Terminal to open a context menu popup")
+	}
+
+	// 2. Context menu Paste, Copy, and Clear actions work with app clipboard fallback.
+	items := term.ContextMenuItems()
+	var pasteItem, copyItem, clearItem *fyne.MenuItem
+	for _, it := range items {
+		switch it.Label {
+		case "Paste":
+			pasteItem = it
+		case "Copy":
+			copyItem = it
+		case "Clear":
+			clearItem = it
+		}
+	}
+	if pasteItem == nil || copyItem == nil || clearItem == nil {
+		t.Fatalf("context menu items missing Paste/Copy/Clear: %+v", items)
+	}
+	pasteItem.Action()
+	clearItem.Action()
+	copyItem.Action()
+
+	// 3. Ctrl+Shift+V keyboard shortcut also uses the app clipboard fallback when Config.Clipboard is nil.
+	a.Clipboard().SetContent("git status")
+	term.TypedShortcut(&desktop.CustomShortcut{
+		KeyName:  fyne.KeyV,
+		Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift,
+	})
+
+	if len(inputs) != 3 || inputs[0] != "cd /tmp/qa-uc-dsk-03" || inputs[1] != "\x0c" || inputs[2] != "git status" {
+		t.Fatalf("inputs = %q, want [cd /tmp/qa-uc-dsk-03, \\x0c, git status]", inputs)
+	}
+	// Copy replaced clipboard before step 3; verify CopyVisibleText sets it cleanly now.
+	copyItem.Action()
+	if got := a.Clipboard().Content(); got != "visible prompt" {
+		t.Fatalf("clipboard after Copy = %q, want %q", got, "visible prompt")
+	}
+}

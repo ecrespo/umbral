@@ -147,7 +147,7 @@ func (p *Provider) Models(ctx context.Context) ([]domain.Model, error) {
 			Caps: domain.Capabilities{
 				Tools:         true,
 				Vision:        true,
-				Reasoning:     strings.Contains(name, "2.5") || strings.Contains(name, "thinking") || strings.Contains(name, "3"),
+				Reasoning:     isGeminiReasoningModel(name),
 				JSONSchema:    true,
 				ContextWindow: ctxWin,
 			},
@@ -169,7 +169,29 @@ func (p *Provider) Stream(ctx context.Context, req domain.Request) (iter.Seq2[do
 	if err != nil {
 		return nil, fantasyconv.Error(p.cfg.ID, err)
 	}
-	return fantasyconv.Stream(ctx, p.cfg.ID, lm, withFallbackThoughtSignatures(req))
+	var opts fantasy.ProviderOptions
+	if isGeminiReasoningModel(req.Model) && !strings.Contains(strings.ToLower(p.cfg.BaseURL), "aiplatform.googleapis.com") {
+		includeThoughts := true
+		opts = fantasy.ProviderOptions{
+			fgoogle.Name: &fgoogle.ProviderOptions{
+				ThinkingConfig: &fgoogle.ThinkingConfig{
+					IncludeThoughts: &includeThoughts,
+				},
+			},
+		}
+	}
+	return fantasyconv.StreamWithOptions(ctx, p.cfg.ID, lm, withFallbackThoughtSignatures(req), opts)
+}
+
+func isGeminiReasoningModel(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" || strings.HasPrefix(lower, "gemma") {
+		return false
+	}
+	return strings.Contains(lower, "2.5") ||
+		strings.Contains(lower, "thinking") ||
+		strings.Contains(lower, "gemini-3") ||
+		strings.Contains(lower, "gemini-4")
 }
 
 func withFallbackThoughtSignatures(req domain.Request) domain.Request {

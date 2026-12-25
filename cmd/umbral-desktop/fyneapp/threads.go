@@ -225,6 +225,7 @@ type ThreadsView struct {
 	// 1:N Thread <-> Terminal bindings, scope filter, chronological grouping & live Agent PTY (DD-042, REQ-DSK-020, REQ-DSK-021).
 	scopeFilter          string
 	autoBindFocusedPane  bool
+	createWithWorktree   bool
 	boundPanes           []desktop.BoundPaneView
 	focusedTabProvider   func() string
 	focusedPaneProvider  func() string
@@ -418,7 +419,7 @@ func NewThreadsView(bridge BridgeClient, status *StatusBar) *ThreadsView {
 	chatScroll := container.NewVScroll(chatBox)
 	chatHost := container.NewStack(chatScroll)
 	approvalBox := container.NewVBox()
-	approvalArea := newBoundedVScroll(approvalBox, 210)
+	approvalArea := newBoundedVScroll(approvalBox, 340)
 	approvalArea.Hide()
 
 	v := &ThreadsView{
@@ -1135,6 +1136,21 @@ func (v *ThreadsView) SelectMode(mode string) error {
 	return nil
 }
 
+// SetCreateWithWorktree toggles whether new threads created from the Threads panel request
+// an isolated git worktree (`worktree: true` on `thread.create`, REQ-WT-001).
+func (v *ThreadsView) SetCreateWithWorktree(enabled bool) {
+	v.mu.Lock()
+	v.createWithWorktree = enabled
+	v.mu.Unlock()
+}
+
+// CreateWithWorktree reports whether new threads will request a git worktree.
+func (v *ThreadsView) CreateWithWorktree() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.createWithWorktree
+}
+
 // CreateThread creates a new thread using an explicit optional CWD (expanding "~/") or
 // automatically resolved CWD (ActiveCWD / SSH remote CWD) and mode, then opens it immediately
 // (DD-024, DD-028, REQ-DSK-009).
@@ -1145,6 +1161,7 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 	v.mu.Lock()
 	wsID := v.workspaceID
 	homeDir := v.homeDir
+	wantWorktree := v.createWithWorktree
 	if mode != "" {
 		v.activeMode = mode
 	}
@@ -1168,6 +1185,9 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 		"mode":             chosenMode,
 		"execution_target": target,
 	}
+	if wantWorktree && !strings.HasPrefix(target, "ssh:") {
+		params["worktree"] = true
+	}
 	if wsID != "" {
 		params["workspace"] = wsID
 	}
@@ -1184,13 +1204,23 @@ func (v *ThreadsView) CreateThread(cwd, mode string) error {
 		}
 	}
 	var created struct {
-		ID string `json:"id"`
+		ID              string  `json:"id"`
+		WorktreeID      *string `json:"worktree_id"`
+		WorktreeRefused *struct {
+			Reason  string `json:"reason"`
+			Message string `json:"message"`
+		} `json:"worktree_refused"`
 	}
 	if err := callJSON(v.bridge, "thread.create", params, &created); err != nil {
 		if v.status != nil {
 			v.status.ShowError(err)
 		}
 		return err
+	}
+	if created.WorktreeRefused != nil && v.status != nil {
+		v.status.SetStatus("Worktree skipped: " + SanitizeLine(created.WorktreeRefused.Message, 120))
+	} else if created.WorktreeID != nil && *created.WorktreeID != "" && v.status != nil {
+		v.status.SetStatus("Worktree created: " + SanitizeLine(*created.WorktreeID, 48))
 	}
 	if created.ID != "" {
 		if pids, ok := params["pane_ids"].([]string); ok && len(pids) > 0 {
@@ -2973,6 +3003,7 @@ func (v *ThreadsView) renderList() {
 	if curMode == "" {
 		curMode = defaultMode
 	}
+	wantWT := v.createWithWorktree
 	tr := v.i18n
 	v.mu.RUnlock()
 
@@ -2984,11 +3015,15 @@ func (v *ThreadsView) renderList() {
 		v.activeMode = chosen
 		v.mu.Unlock()
 	}
+	wtCheck := widget.NewCheck("Worktree", func(checked bool) {
+		v.SetCreateWithWorktree(checked)
+	})
+	wtCheck.SetChecked(wantWT)
 	newBtn := widget.NewButton("New thread", func() {
 		_ = v.CreateThread("", modeSelect.Selected)
 	})
 	objs = append(objs,
-		container.NewBorder(nil, nil, widget.NewLabel("Mode:"), newBtn, modeSelect),
+		container.NewBorder(nil, nil, widget.NewLabel("Mode:"), container.NewHBox(wtCheck, newBtn), modeSelect),
 	)
 	if picker := v.buildModelPicker(); picker != nil {
 		objs = append(objs, picker)

@@ -205,3 +205,94 @@ func TestGoogleGeminiEchoesThoughtSignatureOnToolCalls_REQ_LLM_010(t *testing.T)
 		t.Fatalf("step 3 request body missing fallback thoughtSignature %q:\n%s", skipSigB64, reqBodies[2])
 	}
 }
+
+func TestGoogleGeminiReasoningModelsRequestIncludeThoughts_REQ_LLM_010(t *testing.T) {
+	t.Parallel()
+
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1beta/models":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{
+					{"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": []string{"generateContent"}},
+					{"name": "models/gemini-2.0-flash", "supportedGenerationMethods": []string{"generateContent"}},
+					{"name": "models/gemma-3-27b-it", "supportedGenerationMethods": []string{"generateContent"}},
+				},
+			})
+		case strings.Contains(r.URL.Path, ":streamGenerateContent"):
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(raw))
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p, err := New(Config{
+		ID:         "gemini",
+		BaseURL:    srv.URL,
+		APIKey:     domain.NewAPIKey("AIzaSyTestKey1234567890123456789012345"),
+		HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	models, err := p.Models(t.Context())
+	if err != nil || len(models) != 3 {
+		t.Fatalf("Models = %+v, err=%v", models, err)
+	}
+	byID := map[string]domain.Model{}
+	for _, m := range models {
+		byID[m.ID] = m
+	}
+	if !byID["gemini/gemini-4-hydrogen"].Caps.Reasoning {
+		t.Errorf("expected gemini-4-hydrogen Caps.Reasoning=true")
+	}
+	if byID["gemini/gemini-2.0-flash"].Caps.Reasoning {
+		t.Errorf("expected gemini-2.0-flash Caps.Reasoning=false")
+	}
+	if byID["gemini/gemma-3-27b-it"].Caps.Reasoning {
+		t.Errorf("expected gemma-3-27b-it Caps.Reasoning=false")
+	}
+
+	// Reasoning Gemini model requests includeThoughts:true so thinking deltas stream immediately.
+	seq1, err := p.Stream(t.Context(), domain.Request{
+		Model:    "gemini-4-hydrogen",
+		Messages: []domain.Message{{Role: domain.RoleUser, Text: "build slides"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream reasoning: %v", err)
+	}
+	for _, err := range seq1 {
+		if err != nil {
+			t.Fatalf("stream1 err: %v", err)
+		}
+	}
+	// Non-reasoning Gemma model must NOT send thinkingConfig.
+	seq2, err := p.Stream(t.Context(), domain.Request{
+		Model:    "gemma-3-27b-it",
+		Messages: []domain.Message{{Role: domain.RoleUser, Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream gemma: %v", err)
+	}
+	for _, err := range seq2 {
+		if err != nil {
+			t.Fatalf("stream2 err: %v", err)
+		}
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("got %d request bodies, want 2", len(bodies))
+	}
+	if !strings.Contains(bodies[0], `"includeThoughts":true`) {
+		t.Fatalf("gemini-4-hydrogen request missing includeThoughts:true:\n%s", bodies[0])
+	}
+	if strings.Contains(bodies[1], `"thinkingConfig"`) {
+		t.Fatalf("gemma-3-27b-it request unexpectedly carried thinkingConfig:\n%s", bodies[1])
+	}
+}

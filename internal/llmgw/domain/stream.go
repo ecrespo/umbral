@@ -135,6 +135,10 @@ const (
 	// EventSent is the router's own too: a call that said EventQueued holds its place and is
 	// sent now. Its first-token wait starts here.
 	EventSent EventKind = "sent"
+	// EventStreamProgress is an internal adapter liveness signal emitted when a provider begins
+	// streaming reasoning or tool-call input before a full delta or tool call is assembled.
+	// The router treats it as first-token liveness and absorbs it before yielding downstream.
+	EventStreamProgress EventKind = "stream_progress"
 )
 
 // Usage is what a call consumed, in tokens (REQ-LLM-005).
