@@ -441,3 +441,110 @@ func TestTerminalSecondaryTapContextMenuAndClipboardFallback_REQ_DSK_004(t *test
 		t.Fatalf("clipboard after Copy = %q, want %q", got, "visible prompt")
 	}
 }
+
+func TestTerminalDragSelectionCopyDoubleClickAndWheelScroll_REQ_DSK_004(t *testing.T) {
+	a := test.NewTempApp(t)
+	fyneapp.ConfigureApp(a)
+
+	var scrolls []int
+	cb := test.NewClipboard()
+	term := fyneapp.NewTerminal(fyneapp.TerminalConfig{
+		SessionID: "ses_sel",
+		OnScroll: func(sid string, delta int) {
+			if sid != "ses_sel" {
+				t.Errorf("OnScroll sid = %q, want ses_sel", sid)
+			}
+			scrolls = append(scrolls, delta)
+		},
+		Clipboard: func() fyne.Clipboard { return cb },
+	})
+	term.SetFrame(deskports.Frame{
+		Cols: 80,
+		Rows: [][]deskports.Run{
+			{{Text: "echo hello-world from umbral"}},
+			{{Text: "git status --short"}},
+		},
+	})
+	w := a.NewWindow("term-sel")
+	w.SetContent(term)
+	w.Resize(fyne.NewSize(800, 400))
+
+	// 1. Interfaces: Scrollable, Draggable, Mouseable, DoubleTappable.
+	sc, ok := any(term).(fyne.Scrollable)
+	if !ok {
+		t.Fatal("Terminal must implement fyne.Scrollable")
+	}
+	dr, ok := any(term).(fyne.Draggable)
+	if !ok {
+		t.Fatal("Terminal must implement fyne.Draggable")
+	}
+	ms, ok := any(term).(desktop.Mouseable)
+	if !ok {
+		t.Fatal("Terminal must implement desktop.Mouseable")
+	}
+	dt, ok := any(term).(fyne.DoubleTappable)
+	if !ok {
+		t.Fatal("Terminal must implement fyne.DoubleTappable")
+	}
+
+	// 2. Mouse wheel scroll up emits negative delta; wheel down emits positive delta.
+	sc.Scrolled(&fyne.ScrollEvent{Scrolled: fyne.Delta{DY: 10}})
+	sc.Scrolled(&fyne.ScrollEvent{Scrolled: fyne.Delta{DY: -10}})
+	if len(scrolls) != 2 || scrolls[0] >= 0 || scrolls[1] <= 0 {
+		t.Fatalf("scroll deltas = %v, want [negative, positive]", scrolls)
+	}
+
+	// 3. Drag-select "hello-world" on row 0 (cols 5..15) and copy selection (not full screen).
+	cw, ch := term.CellSize()
+	cellPos := func(row, col int) fyne.Position {
+		return fyne.NewPos(4+float32(col)*cw+cw/2, 4+float32(row)*ch+ch/2)
+	}
+	ms.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 5)},
+		Button:     desktop.MouseButtonPrimary,
+	})
+	dr.Dragged(&fyne.DragEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 15)},
+	})
+	dr.DragEnd()
+	ms.MouseUp(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 15)},
+		Button:     desktop.MouseButtonPrimary,
+	})
+
+	if got := term.SelectedText(); got != "hello-world" {
+		t.Fatalf("SelectedText() = %q, want %q", got, "hello-world")
+	}
+	term.TypedShortcut(&desktop.CustomShortcut{
+		KeyName:  fyne.KeyC,
+		Modifier: fyne.KeyModifierControl | fyne.KeyModifierShift,
+	})
+	if got := cb.Content(); got != "hello-world" {
+		t.Fatalf("clipboard after Ctrl+Shift+C = %q, want %q", got, "hello-world")
+	}
+
+	// 4. Multi-line backwards drag selection works cleanly.
+	ms.MouseDown(&desktop.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(1, 9)},
+		Button:     desktop.MouseButtonPrimary,
+	})
+	dr.Dragged(&fyne.DragEvent{
+		PointEvent: fyne.PointEvent{Position: cellPos(0, 22)},
+	})
+	dr.DragEnd()
+	if got := term.SelectedText(); got != "umbral\ngit status" {
+		t.Fatalf("backwards multiline SelectedText() = %q, want %q", got, "umbral\ngit status")
+	}
+
+	// 5. Double-click selects word under cursor ("status" on row 1, col 6).
+	dt.DoubleTapped(&fyne.PointEvent{Position: cellPos(1, 6)})
+	if got := term.SelectedText(); got != "status" {
+		t.Fatalf("DoubleTapped SelectedText() = %q, want %q", got, "status")
+	}
+
+	// 6. Plain click clears selection.
+	term.Tapped(&fyne.PointEvent{Position: cellPos(0, 0)})
+	if got := term.SelectedText(); got != "" {
+		t.Fatalf("SelectedText() after Tapped = %q, want empty", got)
+	}
+}

@@ -55,6 +55,12 @@ type Screen interface {
 	Close() error
 }
 
+// ScrollableScreen is an optional Screen capability for scrolling through VT scrollback history.
+type ScrollableScreen interface {
+	ScrollViewport(delta int)
+	ScrollToBottom()
+}
+
 // ScreenFactory builds a screen of a given size.
 type ScreenFactory func(size sessdomain.Size) (Screen, error)
 

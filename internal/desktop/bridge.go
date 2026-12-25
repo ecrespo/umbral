@@ -245,13 +245,40 @@ func (b *Bridge) Detach(sessionID string) error {
 	return b.current().Call(ctx, "session.unsubscribe", map[string]any{paramSessionID: sessionID}, nil)
 }
 
-// Input sends what the user typed to a session.
+// Input sends what the user typed to a session, snapping any scrolled-up viewport back to bottom.
 func (b *Bridge) Input(sessionID, data string) error {
+	b.mu.Lock()
+	if t := b.screens[sessionID]; t != nil {
+		if sc, ok := t.screen.(ports.ScrollableScreen); ok {
+			sc.ScrollToBottom()
+			t.dirty = true
+			b.kick()
+		}
+	}
+	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	return b.current().Call(ctx, "session.input", map[string]any{
 		paramSessionID: sessionID, "data_b64": base64.StdEncoding.EncodeToString([]byte(data)),
 	}, nil)
+}
+
+// Scroll moves a session's VT viewport through scrollback history (negative = up, positive = down)
+// and triggers an immediate redraw (REQ-DSK-004).
+func (b *Bridge) Scroll(sessionID string, delta int) error {
+	if delta == 0 {
+		return nil
+	}
+	b.mu.Lock()
+	if t := b.screens[sessionID]; t != nil {
+		if sc, ok := t.screen.(ports.ScrollableScreen); ok {
+			sc.ScrollViewport(delta)
+			t.dirty = true
+			b.kick()
+		}
+	}
+	b.mu.Unlock()
+	return nil
 }
 
 // Resize resizes a session's screen and tells the daemon (REQ-TERM-007).

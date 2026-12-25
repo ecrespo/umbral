@@ -18,19 +18,25 @@ import (
 )
 
 const (
-	termFontSize    float32 = 13
-	termLineFactor  float32 = 1.25
-	termMinCols             = 2
-	termMinRows             = 1
-	termPadding     float32 = 4
-	termDefaultCell float32 = 8
+	termFontSize       float32 = 13
+	termLineFactor     float32 = 1.25
+	termMinCols                = 2
+	termMinRows                = 1
+	termPadding        float32 = 4
+	termDefaultCell    float32 = 8
+	termScrollStepRows         = 3
 )
+
+type sessionScroller interface {
+	Scroll(sessionID string, delta int) error
+}
 
 // TerminalConfig wires a Terminal widget to daemon callbacks without coupling it to RPC details.
 type TerminalConfig struct {
 	SessionID  string
 	OnInput    func(sessionID, data string)
 	OnResize   func(sessionID string, cols, rows int)
+	OnScroll   func(sessionID string, delta int)
 	OnTakeOver func(sessionID string)
 	OnFocus    func()
 	OnShortcut func(fyne.Shortcut)
@@ -40,6 +46,11 @@ type TerminalConfig struct {
 type keyChord struct {
 	name fyne.KeyName
 	mods fyne.KeyModifier
+}
+
+type termCell struct {
+	row int
+	col int
 }
 
 // Terminal is a native Fyne VT terminal widget that paints internal/desktop/ports.Frame rows
@@ -57,17 +68,24 @@ type Terminal struct {
 	focused            bool
 	lastCols           int
 	lastRows           int
+	selAnchor          termCell
+	selActive          termCell
+	hasSelection       bool
 	refreshPending     atomic.Bool
 	forwardingShortcut atomic.Bool
 	refreshMu          sync.Mutex
 }
 
 var (
-	_ fyne.Focusable    = (*Terminal)(nil)
-	_ fyne.Tabbable     = (*Terminal)(nil)
-	_ fyne.Tappable     = (*Terminal)(nil)
-	_ fyne.Shortcutable = (*Terminal)(nil)
-	_ desktop.Keyable   = (*Terminal)(nil)
+	_ fyne.Focusable      = (*Terminal)(nil)
+	_ fyne.Tabbable       = (*Terminal)(nil)
+	_ fyne.Tappable       = (*Terminal)(nil)
+	_ fyne.DoubleTappable = (*Terminal)(nil)
+	_ fyne.Draggable      = (*Terminal)(nil)
+	_ fyne.Scrollable     = (*Terminal)(nil)
+	_ fyne.Shortcutable   = (*Terminal)(nil)
+	_ desktop.Keyable     = (*Terminal)(nil)
+	_ desktop.Mouseable   = (*Terminal)(nil)
 )
 
 // NewTerminal creates a Fyne terminal widget configured with cfg.
@@ -129,8 +147,13 @@ func (t *Terminal) CreateRenderer() fyne.WidgetRenderer {
 	return r
 }
 
-// Tapped focuses the terminal widget when clicked.
+// Tapped focuses the terminal widget when clicked and clears any active text selection.
 func (t *Terminal) Tapped(*fyne.PointEvent) {
+	t.focusSelf()
+	t.ClearSelection()
+}
+
+func (t *Terminal) focusSelf() {
 	if app := fyne.CurrentApp(); app != nil {
 		if c := app.Driver().CanvasForObject(t); c != nil {
 			c.Focus(t)
@@ -141,10 +164,210 @@ func (t *Terminal) Tapped(*fyne.PointEvent) {
 	}
 }
 
+// CellSize returns the monospace cell (width, height) in Fyne logical pixels.
+func (t *Terminal) CellSize() (float32, float32) {
+	return measureTermCell()
+}
+
+func measureTermCell() (float32, float32) {
+	m := fyne.MeasureText("MMMMMMMMMM", termFontSize, fyne.TextStyle{Monospace: true})
+	cw := m.Width / 10
+	if cw <= 0 {
+		cw = termDefaultCell
+	}
+	ch := m.Height * termLineFactor
+	if ch <= 0 {
+		ch = termFontSize * termLineFactor
+	}
+	return cw, ch
+}
+
+func (t *Terminal) posToCell(pos fyne.Position) termCell {
+	cw, ch := measureTermCell()
+	t.mu.RLock()
+	rows := len(t.frame.Rows)
+	cols := int(t.frame.Cols)
+	t.mu.RUnlock()
+
+	row := int(math.Floor(float64((pos.Y - termPadding) / ch)))
+	col := int(math.Floor(float64((pos.X - termPadding) / cw)))
+	if row < 0 {
+		row = 0
+	}
+	if rows > 0 && row >= rows {
+		row = rows - 1
+	}
+	if col < 0 {
+		col = 0
+	}
+	if cols > 0 && col >= cols {
+		col = cols - 1
+	}
+	return termCell{row: row, col: col}
+}
+
+// MouseDown implements desktop.Mouseable to start a drag selection on primary button press.
+func (t *Terminal) MouseDown(ev *desktop.MouseEvent) {
+	if ev == nil || ev.Button != desktop.MouseButtonPrimary {
+		return
+	}
+	t.focusSelf()
+	cell := t.posToCell(ev.Position)
+	t.mu.Lock()
+	t.selAnchor = cell
+	t.selActive = cell
+	t.hasSelection = false
+	t.mu.Unlock()
+	t.Refresh()
+}
+
+// MouseUp implements desktop.Mouseable.
+func (t *Terminal) MouseUp(*desktop.MouseEvent) {}
+
+// Dragged implements fyne.Draggable so dragging across cells highlights terminal text for copy.
+func (t *Terminal) Dragged(ev *fyne.DragEvent) {
+	if ev == nil {
+		return
+	}
+	cell := t.posToCell(ev.Position)
+	t.mu.Lock()
+	t.selActive = cell
+	t.hasSelection = true
+	t.mu.Unlock()
+	t.Refresh()
+}
+
+// DragEnd implements fyne.Draggable, keeping the highlighted selection active for Copy.
+func (t *Terminal) DragEnd() {}
+
+// DoubleTapped implements fyne.DoubleTappable to select the contiguous word under the pointer.
+func (t *Terminal) DoubleTapped(ev *fyne.PointEvent) {
+	if ev == nil {
+		return
+	}
+	t.focusSelf()
+	cell := t.posToCell(ev.Position)
+	t.mu.Lock()
+	if cell.row < 0 || cell.row >= len(t.frame.Rows) {
+		t.hasSelection = false
+		t.mu.Unlock()
+		t.Refresh()
+		return
+	}
+	runes := []rune(rowPlainText(t.frame.Rows[cell.row]))
+	if len(runes) == 0 || cell.col >= len(runes) {
+		t.hasSelection = false
+		t.mu.Unlock()
+		t.Refresh()
+		return
+	}
+	isSpace := func(r rune) bool { return r == ' ' || r == '\t' }
+	if isSpace(runes[cell.col]) {
+		t.hasSelection = false
+		t.mu.Unlock()
+		t.Refresh()
+		return
+	}
+	start, end := cell.col, cell.col
+	for start > 0 && !isSpace(runes[start-1]) {
+		start--
+	}
+	for end+1 < len(runes) && !isSpace(runes[end+1]) {
+		end++
+	}
+	t.selAnchor = termCell{row: cell.row, col: start}
+	t.selActive = termCell{row: cell.row, col: end}
+	t.hasSelection = true
+	t.mu.Unlock()
+	t.Refresh()
+}
+
+// ClearSelection removes any highlighted selection in the terminal.
+func (t *Terminal) ClearSelection() {
+	t.mu.Lock()
+	had := t.hasSelection
+	t.hasSelection = false
+	t.mu.Unlock()
+	if had {
+		t.Refresh()
+	}
+}
+
+func (t *Terminal) normalizedSelectionLocked() (termCell, termCell, bool) {
+	if !t.hasSelection {
+		return termCell{}, termCell{}, false
+	}
+	a, b := t.selAnchor, t.selActive
+	if a.row > b.row || (a.row == b.row && a.col > b.col) {
+		a, b = b, a
+	}
+	return a, b, true
+}
+
+// SelectedText returns the currently highlighted text in the terminal, or "" if none.
+func (t *Terminal) SelectedText() string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	start, end, ok := t.normalizedSelectionLocked()
+	if !ok || len(t.frame.Rows) == 0 {
+		return ""
+	}
+	if start.row < 0 {
+		start.row = 0
+	}
+	if end.row >= len(t.frame.Rows) {
+		end.row = len(t.frame.Rows) - 1
+	}
+	if start.row > end.row {
+		return ""
+	}
+	lines := make([]string, 0, end.row-start.row+1)
+	for r := start.row; r <= end.row; r++ {
+		runes := []rune(rowPlainText(t.frame.Rows[r]))
+		c0 := 0
+		if r == start.row {
+			c0 = start.col
+		}
+		c1 := len(runes) - 1
+		if r == end.row {
+			c1 = end.col
+		}
+		if c0 < 0 {
+			c0 = 0
+		}
+		if c1 >= len(runes) {
+			c1 = len(runes) - 1
+		}
+		if len(runes) == 0 || c0 > c1 || c0 >= len(runes) {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, strings.TrimRight(string(runes[c0:c1+1]), " "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Scrolled implements fyne.Scrollable so mouse wheel / trackpad gestures scroll through VT scrollback.
+func (t *Terminal) Scrolled(ev *fyne.ScrollEvent) {
+	if ev == nil || ev.Scrolled.DY == 0 || t.cfg.OnScroll == nil {
+		return
+	}
+	t.ClearSelection()
+	lines := termScrollStepRows
+	if mag := int(math.Round(math.Abs(float64(ev.Scrolled.DY)) / 10.0)); mag > lines {
+		lines = mag
+	}
+	delta := -lines // DY > 0 scrolls up into scrollback (negative viewport delta).
+	if ev.Scrolled.DY < 0 {
+		delta = lines // DY < 0 scrolls down toward the live bottom.
+	}
+	t.cfg.OnScroll(t.SessionID(), delta)
+}
+
 // TappedSecondary implements fyne.SecondaryTappable so right-clicking inside a terminal pane
 // focuses it and opens a Paste / Copy / Clear context menu (REQ-DSK-004).
 func (t *Terminal) TappedSecondary(ev *fyne.PointEvent) {
-	t.Tapped(ev)
+	t.focusSelf()
 	app := fyne.CurrentApp()
 	if app == nil {
 		return
@@ -198,9 +421,14 @@ func (t *Terminal) PasteFromClipboard() {
 	}
 }
 
-// CopyVisibleText copies the terminal's current visible plain text to the OS clipboard.
+// CopyVisibleText copies the highlighted terminal selection to the OS clipboard when text is
+// selected, or falls back to copying the visible screen plain text.
 func (t *Terminal) CopyVisibleText() {
 	if cb := t.clipboard(); cb != nil {
+		if sel := t.SelectedText(); sel != "" {
+			cb.SetContent(sel)
+			return
+		}
 		cb.SetContent(t.PlainText())
 	}
 }
@@ -272,6 +500,23 @@ func (t *Terminal) TypedKey(ev *fyne.KeyEvent) {
 
 	if mods&(fyne.KeyModifierControl|fyne.KeyModifierAlt|fyne.KeyModifierSuper) != 0 {
 		return
+	}
+	if mods&fyne.KeyModifierShift != 0 && t.cfg.OnScroll != nil {
+		if ev.Name == fyne.KeyPageUp || ev.Name == fyne.KeyPageDown {
+			t.mu.RLock()
+			page := t.lastRows - 1
+			t.mu.RUnlock()
+			if page < termScrollStepRows {
+				page = termScrollStepRows
+			}
+			t.ClearSelection()
+			if ev.Name == fyne.KeyPageUp {
+				t.cfg.OnScroll(sid, -page)
+			} else {
+				t.cfg.OnScroll(sid, page)
+			}
+			return
+		}
 	}
 	if data, action := EncodeKeyWithMode(ev.Name, mods&fyne.KeyModifierShift, appCursor); action == KeyActionNone && data != "" && t.cfg.OnInput != nil {
 		t.cfg.OnInput(sid, data)
@@ -351,7 +596,11 @@ func (t *Terminal) TypedShortcut(s fyne.Shortcut) {
 			cb = t.clipboard()
 		}
 		if cb != nil {
-			cb.SetContent(t.PlainText())
+			if sel := t.SelectedText(); sel != "" {
+				cb.SetContent(sel)
+			} else {
+				cb.SetContent(t.PlainText())
+			}
 		}
 	case *fyne.ShortcutPaste:
 		cb := sc.Clipboard
@@ -474,16 +723,7 @@ type terminalRenderer struct {
 }
 
 func (r *terminalRenderer) measureCell() (float32, float32) {
-	m := fyne.MeasureText("MMMMMMMMMM", termFontSize, fyne.TextStyle{Monospace: true})
-	cw := m.Width / 10
-	if cw <= 0 {
-		cw = termDefaultCell
-	}
-	ch := m.Height * termLineFactor
-	if ch <= 0 {
-		ch = termFontSize * termLineFactor
-	}
-	return cw, ch
+	return measureTermCell()
 }
 
 func (r *terminalRenderer) Layout(size fyne.Size) {
@@ -517,6 +757,7 @@ func (r *terminalRenderer) Refresh() {
 
 	r.term.mu.RLock()
 	f := r.term.frame
+	selStart, selEnd, hasSel := r.term.normalizedSelectionLocked()
 	r.term.mu.RUnlock()
 
 	defaultBg := parseHexColor(f.Bg, colorDarkBg)
@@ -524,7 +765,7 @@ func (r *terminalRenderer) Refresh() {
 	r.bg.FillColor = defaultBg
 	r.bg.Refresh()
 
-	objs := make([]fyne.CanvasObject, 0, 2+len(f.Rows)*2)
+	objs := make([]fyne.CanvasObject, 0, 2+len(f.Rows)*3)
 	objs = append(objs, r.bg)
 
 	for rowIdx, runs := range f.Rows {
@@ -576,6 +817,33 @@ func (r *terminalRenderer) Refresh() {
 
 			col += runCols
 		}
+
+		if hasSel && rowIdx >= selStart.row && rowIdx <= selEnd.row {
+			rowCols := col
+			if int(f.Cols) > rowCols {
+				rowCols = int(f.Cols)
+			}
+			c0 := 0
+			if rowIdx == selStart.row {
+				c0 = selStart.col
+			}
+			c1 := rowCols - 1
+			if rowIdx == selEnd.row {
+				c1 = selEnd.col
+			}
+			if c0 < 0 {
+				c0 = 0
+			}
+			if c1 >= rowCols {
+				c1 = rowCols - 1
+			}
+			if c0 <= c1 {
+				selRect := canvas.NewRectangle(colorSelection)
+				selRect.Move(fyne.NewPos(termPadding+float32(c0)*cw, y))
+				selRect.Resize(fyne.NewSize(float32(c1-c0+1)*cw, ch))
+				objs = append(objs, selRect)
+			}
+		}
 	}
 
 	if f.Cursor.Visible {
@@ -598,15 +866,18 @@ func (r *terminalRenderer) Objects() []fyne.CanvasObject {
 
 func (r *terminalRenderer) Destroy() {}
 
+func rowPlainText(runs []deskports.Run) string {
+	var b strings.Builder
+	for _, run := range runs {
+		b.WriteString(run.Text)
+	}
+	return b.String()
+}
+
 func framePlainText(f deskports.Frame) string {
 	lines := make([]string, len(f.Rows))
-	var b strings.Builder
 	for i, runs := range f.Rows {
-		b.Reset()
-		for _, run := range runs {
-			b.WriteString(run.Text)
-		}
-		lines[i] = b.String()
+		lines[i] = rowPlainText(runs)
 	}
 	return strings.Join(lines, "\n")
 }
