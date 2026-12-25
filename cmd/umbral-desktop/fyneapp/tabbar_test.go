@@ -257,16 +257,16 @@ func TestFocusWorkspaceSwitchesActiveWorkspaceAndNotifiesThreads_REQ_DSK_018(t *
 	if err := ws.Refresh(); err != nil {
 		t.Fatalf("initial Refresh: %v", err)
 	}
-	if ws.FocusedWorkspaceID() != "w2" || ws.FocusedTabID() != "w2:t1" {
-		t.Fatalf("initial focus = (%q, %q), want (w2, w2:t1)", ws.FocusedWorkspaceID(), ws.FocusedTabID())
+	if ws.FocusedWorkspaceID() != "w2" || ws.FocusedTabID() != "w2:t1" || ws.FocusedPaneID() != "w2:p1" {
+		t.Fatalf("initial focus = (%q, %q, %q), want (w2, w2:t1, w2:p1)", ws.FocusedWorkspaceID(), ws.FocusedTabID(), ws.FocusedPaneID())
 	}
 
-	// Switching to w1 while w2:t1 is still open MUST adopt w1 and w1:t2 instead of clamping to w2.
+	// Switching to w1 while w2:t1 is still open MUST adopt w1, w1:t2, and w1:p2 instead of clamping to w2/w2:p1.
 	if err := ws.FocusWorkspace("w1"); err != nil {
 		t.Fatalf("FocusWorkspace(w1): %v", err)
 	}
-	if ws.FocusedWorkspaceID() != "w1" || ws.FocusedTabID() != "w1:t2" {
-		t.Fatalf("after FocusWorkspace(w1) focus = (%q, %q), want (w1, w1:t2)", ws.FocusedWorkspaceID(), ws.FocusedTabID())
+	if ws.FocusedWorkspaceID() != "w1" || ws.FocusedTabID() != "w1:t2" || ws.FocusedPaneID() != "w1:p2" {
+		t.Fatalf("after FocusWorkspace(w1) focus = (%q, %q, %q), want (w1, w1:t2, w1:p2)", ws.FocusedWorkspaceID(), ws.FocusedTabID(), ws.FocusedPaneID())
 	}
 	if len(notified) == 0 || notified[len(notified)-1] != "w1" {
 		t.Fatalf("onWorkspaceFocus notifications = %v, want last=w1", notified)

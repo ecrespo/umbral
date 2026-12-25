@@ -714,6 +714,7 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 			break
 		}
 	}
+	v.syncFocusedPaneLocked()
 	curWS := v.focusedWorkspaceID
 	wsCB := v.onWorkspaceFocus
 	tabsCB := v.onTabsChanged
@@ -727,6 +728,46 @@ func (v *WorkspaceView) ApplySnapshot(snap Snapshot) {
 	if wsCB != nil && curWS != "" && curWS != prevWS {
 		wsCB(curWS)
 	}
+}
+
+// syncFocusedPaneLocked ensures v.focusedPaneID always belongs to v.focusedTabID so
+// callers such as ThreadsView.CreateThread never receive a stale pane ID from another
+// workspace or tab.
+func (v *WorkspaceView) syncFocusedPaneLocked() {
+	if v.focusedTabID == "" {
+		v.focusedPaneID = ""
+		return
+	}
+	for _, p := range v.snap.Panes {
+		if p.ID == v.focusedPaneID && p.TabID == v.focusedTabID {
+			return
+		}
+	}
+	if v.snap.Focused.PaneID != "" {
+		for _, p := range v.snap.Panes {
+			if p.ID == v.snap.Focused.PaneID && p.TabID == v.focusedTabID {
+				v.focusedPaneID = p.ID
+				return
+			}
+		}
+	}
+	for _, l := range v.snap.Layouts {
+		if l.TabID == v.focusedTabID && l.FocusedPaneID != "" {
+			for _, p := range v.snap.Panes {
+				if p.ID == l.FocusedPaneID && p.TabID == v.focusedTabID {
+					v.focusedPaneID = p.ID
+					return
+				}
+			}
+		}
+	}
+	for _, p := range v.snap.Panes {
+		if p.TabID == v.focusedTabID {
+			v.focusedPaneID = p.ID
+			return
+		}
+	}
+	v.focusedPaneID = ""
 }
 
 // FocusWorkspace switches the active workspace via `workspace.focus`, updates the visible
@@ -746,6 +787,7 @@ func (v *WorkspaceView) FocusWorkspace(wsID string) error {
 		v.mu.Lock()
 		v.agentViewActive = false
 		v.focusedTabID = ""
+		v.focusedPaneID = ""
 		v.mu.Unlock()
 		return v.Refresh()
 	}
@@ -755,12 +797,14 @@ func (v *WorkspaceView) FocusWorkspace(wsID string) error {
 	v.agentViewActive = false
 	v.focusedWorkspaceID = wsID
 	v.focusedTabID = ""
+	v.focusedPaneID = ""
 	for _, t := range v.snap.Tabs {
 		if t.ClosedAt == nil && t.WorkspaceID == wsID {
 			v.focusedTabID = t.ID
 			break
 		}
 	}
+	v.syncFocusedPaneLocked()
 	wsCB := v.onWorkspaceFocus
 	tabsCB := v.onTabsChanged
 	v.mu.Unlock()
@@ -789,6 +833,7 @@ func (v *WorkspaceView) FocusTab(tabID string) {
 			break
 		}
 	}
+	v.syncFocusedPaneLocked()
 	curWS := v.focusedWorkspaceID
 	wsCB := v.onWorkspaceFocus
 	tabsCB := v.onTabsChanged
@@ -1999,6 +2044,7 @@ func (v *WorkspaceView) CreateWorkspaceWithLabel(cwd, label string) error {
 	v.mu.Lock()
 	v.agentViewActive = false
 	v.focusedTabID = ""
+	v.focusedPaneID = ""
 	v.mu.Unlock()
 	return v.Refresh()
 }
