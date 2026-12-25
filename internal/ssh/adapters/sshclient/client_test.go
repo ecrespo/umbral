@@ -8,7 +8,9 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -509,5 +511,112 @@ func TestSSHClientMatchesExistingKnownHostsAlgorithmWhenServerHasMultipleHostKey
 				t.Fatalf("negotiated fingerprint = %q, want %s %q", res.Fingerprint, tc.name, ssh.FingerprintSHA256(tc.signer.PublicKey()))
 			}
 		})
+	}
+}
+
+func TestSSHClientCombinesIdentityFileAndAgentIntoSinglePublicKeyAuthMethod_REQ_RMT_004(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("host key: %v", err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatalf("host signer: %v", err)
+	}
+	// Unrelated key simulating ssh-agent holding keys that do not match this server.
+	_, unrelatedPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("unrelated key: %v", err)
+	}
+	unrelatedSigner, err := ssh.NewSignerFromKey(unrelatedPriv)
+	if err != nil {
+		t.Fatalf("unrelated signer: %v", err)
+	}
+	// Explicit RSA .pem IdentityFile (as used on AWS EC2) accepted by the server.
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa key: %v", err)
+	}
+	rsaSigner, err := ssh.NewSignerFromKey(rsaPriv)
+	if err != nil {
+		t.Fatalf("rsa signer: %v", err)
+	}
+	pemPath := filepath.Join(t.TempDir(), "test-ec2.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(rsaPriv),
+	})
+	if err := os.WriteFile(pemPath, pemBytes, 0o600); err != nil {
+		t.Fatalf("write pem: %v", err)
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	srvCfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if bytes.Equal(key.Marshal(), rsaSigner.PublicKey().Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, errors.New("rejected unrelated key")
+		},
+	}
+	srvCfg.AddHostKey(hostSigner)
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				sc, chans, reqs, err := ssh.NewServerConn(c, srvCfg)
+				if err != nil {
+					return
+				}
+				defer func() { _ = sc.Close() }()
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					_ = ch.Reject(ssh.UnknownChannelType, "unused")
+				}
+			}(raw)
+		}
+	}()
+
+	khPath := filepath.Join(t.TempDir(), "known_hosts")
+	khLine := knownhosts.Line([]string{knownhosts.Normalize(ln.Addr().String())}, hostSigner.PublicKey())
+	if err := os.WriteFile(khPath, []byte(khLine+"\n"), 0o600); err != nil {
+		t.Fatalf("write known_hosts: %v", err)
+	}
+
+	cli := New(Config{
+		KnownHostsPath:      khPath,
+		DialTimeout:         5 * time.Second,
+		ExtraSigners:        []ssh.Signer{unrelatedSigner},
+		DisableDefaultAgent: true,
+	})
+	t.Cleanup(func() { _ = cli.Close() })
+
+	host := domain.Host{
+		Name:         "ec2-pem",
+		Hostname:     "127.0.0.1",
+		Port:         port,
+		Username:     "ubuntu",
+		IdentityFile: pemPath,
+		Mode:         domain.ModeDirect,
+	}
+	res, err := cli.Test(ctx, host)
+	if err != nil || !res.OK {
+		t.Fatalf("Test with IdentityFile alongside other signers = (%+v, %v), want OK=true", res, err)
 	}
 }
