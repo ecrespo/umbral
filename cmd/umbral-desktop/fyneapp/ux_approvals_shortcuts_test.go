@@ -443,3 +443,115 @@ func TestMaxStepsShowsContinueCardAndUpdatesStatusBar_REQ_AGT_008(t *testing.T) 
 		t.Fatalf("status bar after end_turn = %q, want 'Turn completed'", got)
 	}
 }
+
+func TestDesktopInlineHunkApprovalButtonsStayVisibleWithoutNestedScrollClip_REQ_DSK_002(t *testing.T) {
+	a := test.NewTempApp(t)
+	br := newFakeBridge()
+	br.handlers["thread.get"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"id":"thr_hp","title":"hunks","mode":"normal","state":"running","cwd":"/tmp/repo","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	br.handlers["approval.list"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"items":[]}`), nil
+	}
+
+	w, shell := fyneapp.NewShellWindow(a, "0.1.0-test")
+	w.Resize(fyne.NewSize(1280, 800))
+	shell.MountWorkspace(w, br, t.TempDir())
+	tv := shell.ThreadsView()
+	if err := tv.OpenThread("thr_hp"); err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	tv.HandleApprovalRequested(json.RawMessage(`{
+		"id":"apr_hp1","thread_id":"thr_hp","tool":"write_file","risk":"WriteFS",
+		"reason":"policy","summary":"/tmp/repo/calc.go","hunks_selectable":true,
+		"hunks":[{
+			"path":"calc.go","status":"modified",
+			"hunks":[
+				{"id":"h1","header":"@@ -1,6 +1,6 @@","lines":[" package qacalc","-// old add","+// new add"," func Add(a, b int) int {","\treturn a + b"," }"]},
+				{"id":"h2","header":"@@ -18,7 +18,7 @@","lines":[" // footer","-// old mul","+// new mul"," func Multiply(a, b int) int {","\treturn a * b"," }"]}
+			]
+		}]
+	}`))
+	w.Resize(fyne.NewSize(1280, 800))
+
+	// Locate Approve once and ensure the outer approvalArea is tall enough to show it unclipped.
+	var placed []placedObject
+	collectPlaced(tv.Object(), fyne.NewPos(0, 0), &placed)
+	var approveBtn placedObject
+	foundApprove := false
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Approve once" {
+			approveBtn = p
+			foundApprove = true
+			break
+		}
+	}
+	if !foundApprove {
+		t.Fatal("expected inline 'Approve once' button")
+	}
+	// Find the composer's Send button to prove Approve once sits strictly above it with zero overlap/clip.
+	var sendBtn placedObject
+	for _, p := range placed {
+		if btn, ok := p.obj.(*widget.Button); ok && btn.Text == "Send" {
+			sendBtn = p
+			break
+		}
+	}
+	if sendBtn.obj == nil {
+		t.Fatal("expected composer Send button")
+	}
+	if approveBtn.pos.Y+approveBtn.obj.Size().Height > sendBtn.pos.Y {
+		t.Fatalf("Approve once bottom (%.1f) clipped behind/below composer Send top (%.1f)",
+			approveBtn.pos.Y+approveBtn.obj.Size().Height, sendBtn.pos.Y)
+	}
+}
+
+func TestDesktopCreateThreadWithWorktreeToggleSendsWorktreeParam_REQ_WT_001(t *testing.T) {
+	_ = test.NewTempApp(t)
+
+	var gotParams map[string]any
+	refuse := false
+	br := newFakeBridge()
+	br.handlers["thread.create"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		_ = json.Unmarshal(raw, &gotParams)
+		if refuse {
+			return json.RawMessage(`{"id":"thr_wt2","worktree_refused":{"reason":"not_a_repo","message":"directory is not a git repository"}}`), nil
+		}
+		return json.RawMessage(`{"id":"thr_wt1","worktree_id":"wtr_1"}`), nil
+	}
+	br.handlers["thread.get"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			ThreadID string `json:"thread_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		return json.RawMessage(`{"id":"` + p.ThreadID + `","title":"wt","mode":"normal","state":"idle","cwd":"/tmp/repo","messages":[]}`), nil
+	}
+	br.handlers["thread.focus"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+
+	sb := fyneapp.NewStatusBar("0.1.0-test")
+	tv := fyneapp.NewThreadsView(br, sb)
+	tv.SetCreateWithWorktree(true)
+	if !tv.CreateWithWorktree() {
+		t.Fatal("expected CreateWithWorktree() == true")
+	}
+	if err := tv.CreateThread("/tmp/repo", "normal"); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	if wt, ok := gotParams["worktree"].(bool); !ok || !wt {
+		t.Fatalf("thread.create params = %+v, want worktree=true", gotParams)
+	}
+
+	// Refusal surfaces cleanly in status bar instead of silently dropping worktree.
+	refuse = true
+	if err := tv.CreateThread("/tmp/not-git", "normal"); err != nil {
+		t.Fatalf("CreateThread refused: %v", err)
+	}
+	if got := sb.StatusText(); !strings.Contains(got, "not a git repository") {
+		t.Fatalf("expected worktree refusal notice in status bar, got %q", got)
+	}
+}

@@ -1045,16 +1045,29 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 				paths = append(paths, u.Path())
 			}
 		}
-		target := dropTargetComposer
-		winW := w.Canvas().Size().Width
-		if winW > 0 && pos.X < winW*0.65 {
-			target = dropTargetTerminal
+		var sidePanelX float32
+		if s.sideTabs != nil && fyne.CurrentApp() != nil && fyne.CurrentApp().Driver() != nil {
+			sidePanelX = fyne.CurrentApp().Driver().AbsolutePositionForObject(s.sideTabs).X
 		}
+		focused := w.Canvas().Focused()
+		_, composerFocused := focused.(*promptEntry)
+		_, terminalFocused := focused.(*Terminal)
+		threadsTabActive := s.sideTabs != nil && s.threadsTab != nil && s.sideTabs.Selected() == s.threadsTab
+		target := ResolveDropTarget(DropTargetContext{
+			DropX:            pos.X,
+			WindowWidth:      w.Canvas().Size().Width,
+			SidePanelX:       sidePanelX,
+			ThreadsTabActive: threadsTabActive,
+			ComposerFocused:  composerFocused,
+			TerminalFocused:  terminalFocused,
+			StaleCoordsOS:    isWaylandSession(),
+			Paths:            paths,
+		})
 		sshHost := ""
 		if h, ok := strings.CutPrefix(tv.ExecutionTarget(), "ssh:"); ok {
 			sshHost = h
 		}
-		_, _, err := HandleDroppedPaths(paths, target, ws, tv, sshHost, func(folderPath string, decide func(approveWrite bool)) {
+		attached, _, err := HandleDroppedPaths(paths, target, ws, tv, sshHost, func(folderPath string, decide func(approveWrite bool)) {
 			d := dialog.NewConfirm(
 				s.i18n.T("context.approve_title"),
 				fmt.Sprintf(s.i18n.T("context.approve_body"), folderPath),
@@ -1065,8 +1078,23 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			d.SetDismissText(s.i18n.T("context.keep_readonly"))
 			d.Show()
 		})
-		if err != nil && s.status != nil {
-			s.status.ShowError(err)
+		if err != nil {
+			if s.status != nil {
+				s.status.ShowError(err)
+			}
+			return
+		}
+		if attached > 0 && target == dropTargetComposer {
+			if s.status != nil {
+				if attached == 1 {
+					s.status.SetStatus("Attached 1 item to chat")
+				} else {
+					s.status.SetStatus(fmt.Sprintf("Attached %d items to chat", attached))
+				}
+			}
+			if focusable, ok := tv.PromptEntry().(fyne.Focusable); ok {
+				w.Canvas().Focus(focusable)
+			}
 		}
 	})
 

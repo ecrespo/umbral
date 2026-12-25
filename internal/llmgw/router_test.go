@@ -25,8 +25,9 @@ type script struct {
 	// lingerAfterCancel keeps a holdOpen Stream from returning for this long after its
 	// cancel, as a server slow to close the connection.
 	lingerAfterCancel time.Duration
-	// delay comes before the first event.
-	delay time.Duration
+	// delay comes before the first event; afterFirstDelay pauses between event 0 and event 1.
+	delay           time.Duration
+	afterFirstDelay time.Duration
 	// events are yielded in order, then err ends the stream when set.
 	events []domain.Event
 	err    error
@@ -105,7 +106,15 @@ func (p *streamProvider) Stream(ctx context.Context, req domain.Request) (iter.S
 				return
 			}
 		}
-		for _, ev := range s.events {
+		for i, ev := range s.events {
+			if i == 1 && s.afterFirstDelay > 0 {
+				select {
+				case <-time.After(s.afterFirstDelay):
+				case <-ctx.Done():
+					yield(domain.Event{}, ctx.Err())
+					return
+				}
+			}
 			if !yield(ev, nil) {
 				return
 			}
@@ -852,5 +861,51 @@ func TestALocalOnlyCallNeverReachesARemoteProvider_REQ_AAI_003(t *testing.T) {
 	}
 	if remote.called() != 0 {
 		t.Errorf("the remote provider was asked %d times", remote.called())
+	}
+}
+
+// TestStreamProgressCancelsFirstTokenTimeout_REQ_LLM_003 verifies that an adapter emitting
+// EventStreamProgress (e.g. while streaming a large tool call or reasoning block) stops the
+// first-token timeout without leaking EventStreamProgress events downstream.
+func TestStreamProgressCancelsFirstTokenTimeout_REQ_LLM_003(t *testing.T) {
+	t.Parallel()
+
+	p := &streamProvider{id: "gemini", scripts: map[string]script{
+		"gemini-4-hydrogen": {
+			delay:           40 * time.Millisecond,
+			afterFirstDelay: 220 * time.Millisecond,
+			events: []domain.Event{
+				{Kind: domain.EventStreamProgress},
+				{Kind: domain.EventToolCall, ToolCall: domain.ToolCall{
+					ID: "tc_1", Name: "write_file", Input: `{"path":"deck.html","content":"<h1>Hi</h1>"}`,
+				}},
+				{Kind: domain.EventDone, FinishReason: "tool_calls"},
+			},
+		},
+	}}
+	r := newRig(t, false,
+		map[string][]string{"code": {"gemini/gemini-4-hydrogen"}},
+		[]*streamProvider{p},
+		[]domain.Model{model("gemini", "gemini-4-hydrogen")})
+	r.router.cfg.FirstTokenRemote = 150 * time.Millisecond
+
+	stream, err := r.router.Stream(t.Context(), hello("code"))
+	if err != nil {
+		t.Fatalf("Stream timed out or failed despite progress event: %v", err)
+	}
+	var gotTool bool
+	for ev, err := range stream {
+		if err != nil {
+			t.Fatalf("stream error: %v", err)
+		}
+		if ev.Kind == domain.EventStreamProgress {
+			t.Fatalf("EventStreamProgress should be absorbed by router, not leaked downstream")
+		}
+		if ev.Kind == domain.EventToolCall && ev.ToolCall.Name == "write_file" {
+			gotTool = true
+		}
+	}
+	if !gotTool {
+		t.Fatalf("expected write_file tool call after progress liveness")
 	}
 }
