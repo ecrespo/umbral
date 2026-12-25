@@ -532,9 +532,11 @@ func (r *Router) attempt(ctx context.Context, call Call, c candidate, req domain
 			it.ev.Usage.Model = c.model.ID
 			it.ev.Usage.CostMicroUSD = c.model.Cost(usage.InputTokens, usage.OutputTokens)
 		}
-		if !yield(it.ev, nil) {
-			finish(errors.New("the caller stopped reading"))
-			return true, nil
+		if it.ev.Kind != domain.EventStreamProgress {
+			if !yield(it.ev, nil) {
+				finish(errors.New("the caller stopped reading"))
+				return true, nil
+			}
 		}
 		next, ok := <-events
 		if !ok {

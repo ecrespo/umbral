@@ -105,10 +105,20 @@ func message(m domain.Message) fantasy.Message {
 // hand back free text where the caller asked for a schema. The router moves on to the next
 // candidate.
 func Stream(ctx context.Context, provider string, lm fantasy.LanguageModel, req domain.Request) (iter.Seq2[domain.Event, error], error) {
+	return StreamWithOptions(ctx, provider, lm, req, nil)
+}
+
+// StreamWithOptions opens the call on a Fantasy model with optional provider-specific options
+// (such as Google Gemini ThinkingConfig.IncludeThoughts) and normalizes what it yields.
+func StreamWithOptions(ctx context.Context, provider string, lm fantasy.LanguageModel, req domain.Request, opts fantasy.ProviderOptions) (iter.Seq2[domain.Event, error], error) {
 	if req.Reasoning != "" || req.ResponseSchema != nil {
 		return nil, &domain.ProviderError{Provider: provider, Err: fmt.Errorf("reasoning and response schemas: %w", domain.ErrUnsupported)}
 	}
-	parts, err := lm.Stream(ctx, Call(req))
+	call := Call(req)
+	if len(opts) > 0 {
+		call.ProviderOptions = opts
+	}
+	parts, err := lm.Stream(ctx, call)
 	if err != nil {
 		return nil, Error(provider, err)
 	}
@@ -159,6 +169,8 @@ func Stream(ctx context.Context, provider string, lm fantasy.LanguageModel, req 
 
 func event(p fantasy.StreamPart) (domain.Event, bool, error) {
 	switch p.Type {
+	case fantasy.StreamPartTypeTextStart, fantasy.StreamPartTypeReasoningStart, fantasy.StreamPartTypeToolInputStart:
+		return domain.Event{Kind: domain.EventStreamProgress}, true, nil
 	case fantasy.StreamPartTypeTextDelta:
 		return domain.Event{Kind: domain.EventTextDelta, Text: p.Delta}, p.Delta != "", nil
 	case fantasy.StreamPartTypeReasoningDelta:
