@@ -240,11 +240,11 @@ func (b *Bridge) AgentProfileCreate(p AgentProfileCreateParams) (AgentProfileVie
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	params := map[string]any{
-		paramScope:     p.Scope,
-		paramName:      strings.TrimSpace(p.Name),
-		"mode":         p.Mode,
-		"description":  strings.TrimSpace(p.Description),
-		paramLocalOnly: p.LocalOnly,
+		paramScope:       p.Scope,
+		paramName:        strings.TrimSpace(p.Name),
+		"mode":           p.Mode,
+		paramDescription: strings.TrimSpace(p.Description),
+		paramLocalOnly:   p.LocalOnly,
 	}
 	if p.RepoRoot != "" {
 		params["repo_root"] = p.RepoRoot
@@ -309,9 +309,9 @@ func (b *Bridge) AgentProfileUpdate(p AgentProfileUpdateParams) (AgentProfileVie
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	params := map[string]any{
-		"id":           p.ID,
-		paramLocalOnly: p.LocalOnly,
-		"description":  strings.TrimSpace(p.Description),
+		"id":             p.ID,
+		paramLocalOnly:   p.LocalOnly,
+		paramDescription: strings.TrimSpace(p.Description),
 	}
 	if p.Mode != "" {
 		params["mode"] = p.Mode

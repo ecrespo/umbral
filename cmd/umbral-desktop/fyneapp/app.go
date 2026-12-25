@@ -836,6 +836,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			_ = pv.Refresh()
 		case usageTab:
 			_ = uv.Refresh()
+		case tracesTab:
+			_ = trv.Refresh()
 		case blocksTab:
 			_ = bv.Refresh(ws.FocusedSessionID())
 		case settingsTab:
