@@ -1,5 +1,18 @@
 # macOS Tasks & Handoff Prompt (`T-PKG-05` + MacBook Pro Hardware QA)
 
+> **Status (2026-12-24): COMPLETED (Workstream A & core Workstream B).**
+> `T-PKG-05` (`appicon.icon`, `Assets.car`, `CHECKSUMS.sha256`, `check_dmg.sh`, 8/8 mutants in
+> `check_selftest.sh`, and `TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007`) and real Apple
+> Silicon hardware QA (Dock/Spotlight Liquid Glass icon, Keychain, Seatbelt, `launchd`, Markdown,
+> OAuth PKCE onboarding, and cross-OS vector mic voice notes + playable waveform audio bubble) were
+> merged to `develop` and `main` via **PR #210**, **PR #211**, **PR #212**, and **PR #213**, and
+> recorded in [`docs/qa/f2-desktop-macos.md`](qa/f2-desktop-macos.md).
+>
+> Only the three remaining `DD-043` follow-up QA checks (`Cmd+V` clipboard screenshot paste, `.mp4`
+> video poster/playback, and `publish_artifact` downloadable card/tray + CLI parity) and `T-REL-01`
+> (Days 2–7 in [`docs/qa/rel-01-tui-week.md`](qa/rel-01-tui-week.md)) remain open. Kept below as
+> historical handoff record.
+
 > **Purpose:** Self-contained handoff guide and copy-paste prompt to execute Umbral's pending
 > macOS-only implementation (`T-PKG-05`, `REQ-PKG-007`) and real MacBook Pro hardware QA from a
 > fresh Antigravity (or Claude Code / Codex) session on macOS — no cross-machine session syncing

@@ -11,7 +11,7 @@ flowchart LR
     CLI["umb (Scriptable CLI)"]
     GUI["umbral-desktop (Pure-Go Fyne v2)"]
   end
-  subgraph Daemon["umbrald (JSON-RPC 2.0 API v1.81)"]
+  subgraph Daemon["umbrald (JSON-RPC 2.0 API v1.84)"]
     API["JSON-RPC Server & userOnly Guards"]
     WSP["Workspaces, Layouts & Recordings"]
     SES["PTY + libghostty + OSC 133/7501/9;4"]
@@ -56,7 +56,7 @@ flowchart LR
 |---|---|
 | [Installation](user/installation.md) | System requirements, signed release verification, 22 multi-arch packages (`.deb`, `.rpm`, Flatpak, Snap, AppImage, `.dmg`, `.exe`, `.tar.gz`), and building from source (`umbrald`, `umb`, `umbral-code`, `umbral-desktop`). |
 | [Step-by-Step Getting Started](user/quickstart.md) | End-to-end walkthrough from `umb status` and launching `umbral-code`/`umbral-desktop` to providers, `/context`, multi-provider agents, SHA-256 hooks, MCP, Skills, and git worktrees. |
-| [Umbral Code & Umbral Desktop](user/tui-and-desktop.md) | Complete guide to every shortcut, overlay (`/agents`, `Alt+G`, `/hooks`, `/context`, `/activity`, `/palette`), desktop tab, Drag & Drop, inline approvals, and terminal take-over (`ctrl+]`). |
+| [Umbral Code & Umbral Desktop](user/tui-and-desktop.md) | Complete guide to every shortcut, overlay (`/onboarding`, `/settings`, `/agents`, `Alt+G`, `/hooks`, `/index`, `/context`, `/activity`, `/palette`), horizontal terminal tabs & H/V splits, 1:N thread-terminal bindings, Live Agent Terminal, rich chat media/voice notes, downloadable artifacts, Drag & Drop, inline approvals, and terminal take-over (`ctrl+]`). |
 | [Workspaces and Layouts](user/workspaces-and-layouts.md) | Durable `w1` / `w1:t2` / `w1:p3` addressing, portable layouts, `--with-env` consent, restart recovery, and live PTY handoff (`--takeover`). |
 
 ### Agents, Subagents, Hooks & Worktrees
@@ -97,4 +97,4 @@ flowchart LR
 - **Architecture:** [Conceptual architecture & research](ARCHITECTURE.md), [ADR-0001 (Modular Monolith)](adr/ADR-0001-architectural-style.md), [ADR-0002 (Orchestration Surface)](adr/ADR-0002-orchestration-surface.md), [ADR-0003 (Desktop Toolkit — Fyne v2)](adr/ADR-0003-desktop-toolkit-fyne.md), and [Architecture Diagram](diagrams/README.md).
 - **Security & Operations:** [Rule-Signing Runbook](runbooks/rule-signing.md), [2026-11-30 Security Audit & Fixes](security/audit-2026-11-30/README.md), and [External Agent Integration Prompts](integration-prompts.md).
 - **Specifications (normative SDD truth):** [`specs/constitution.md`](../specs/constitution.md), [`specs/prd/umbral-mvp.md`](../specs/prd/umbral-mvp.md), [`specs/prd/umbral-f2.md`](../specs/prd/umbral-f2.md), [`specs/api/umbral-daemon-api-v1.md`](../specs/api/umbral-daemon-api-v1.md), [`specs/technical/umbral-architecture.md`](../specs/technical/umbral-architecture.md), and [`specs/data-model/umbral-schema.md`](../specs/data-model/umbral-schema.md).
-- **QA Checklists & Contributing:** [F0 TUI QA](qa/f0-tui.md), [F1 TUI QA](qa/f1-tui.md), [F2 Desktop QA](qa/f2-desktop.md), and [Developer Getting Started](GETTING-STARTED.md).
+- **QA Checklists & Contributing:** [F0 TUI QA](qa/f0-tui.md), [F1 TUI QA](qa/f1-tui.md), [F2 Desktop Linux QA](qa/f2-desktop.md), [F2 Desktop macOS QA](qa/f2-desktop-macos.md), [`T-REL-01` 7-Day Soak](qa/rel-01-tui-week.md), [2026-12-24 Pre-Release Checkpoint](checkpoints/2026-12-24-pre-release-status.md), and [Developer Getting Started](GETTING-STARTED.md).
