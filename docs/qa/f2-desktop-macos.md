@@ -14,8 +14,8 @@ confinement during real workloads, and interactive Fyne desktop flows.
 | Hardware & OS | MacBook Pro (`arm64`), macOS 27.3 (`Build 26C62`) |
 | Xcode / Icon Composer | Xcode 27.3 (`Build 27C47`), Apple Icon Composer + `xcrun actool` |
 | Go / Zig | Go 1.27.5 (`darwin/arm64`), Zig 0.16.0 (`libghostty-vt` static `arm64`) |
-| Branch / Package | `feat/T-PKG-05-macos-icon-assets`, `dist/Umbral-*-darwin-arm64.dmg` |
-| Walkthrough dates | 2026-12-20 & 2026-12-24 |
+| Branch / Package | `feat/T-PKG-05-macos-icon-assets`, `feat/macos-dd043-qa`, `dist/Umbral-*-darwin-arm64.dmg` |
+| Walkthrough dates | 2026-12-20, 2026-12-24 & 2026-12-26 |
 
 ## Steps
 
@@ -113,6 +113,30 @@ were reproduced and fixed with TDD regression tests before closing this branch:
     progressive accent-color waveform highlighting, and `Save as…` download control.
   - Confirmed `google/gemini-3.8-flash` understood the spoken Spanish request, executed `list_dir`
     on `/Users/ernestocrespo`, and replied in rendered Markdown.
-- **Remaining Follow-Up Hardware QA Items (`DD-043`):**
-  - `Cmd+V` clipboard screenshot paste, `.mp4` video poster/playback, and `publish_artifact`
-    downloadable HTML card/tray + `umb thread artifacts list/export` CLI parity.
+- **`Cmd+V` Clipboard Screenshot Paste, Inline Thumbnail & Lightbox (`REQ-DSK-022`) — VERIFIED PASS (2026-12-26, `v0.1.0-rc.2-201-g78c859f`):**
+  - Captured a macOS screenshot directly to the clipboard (`Cmd+Ctrl+Shift+4`) and pasted it into
+    the Desktop chat composer with `Cmd+V` (`paste-140932-498.png`, `497.3 KiB`).
+  - Verified the inline `96×72` chat thumbnail rendered in the user message bubble, clicked it to
+    open the full lightbox modal, exported a local copy via **`Save as…`**, and confirmed accurate
+    multimodal UI description from `google/gemini-4-hydrogen`.
+- **`.mp4` Video Drag & Drop, Poster Frame & Playback (`REQ-DSK-023`) — VERIFIED PASS (2026-12-26, `v0.1.0-rc.2-201-g78c859f`):**
+  - Dragged a 3-second H.264/AAC clip (`sample.mp4`, `640×360`, `testsrc2` + 440 Hz tone,
+    `303 KiB`) from Finder onto the Desktop chat pane (`Attached 1 item to chat`).
+  - Verified `ffmpeg` first-frame poster extraction rendered inline (`sample.mp4 · 00:03`),
+    **`▶ Play`** launched playback with audio, **`Save as…`** exported the file cleanly
+    (`Saved: sample.mp4`), and `google/gemini-4-hydrogen` analyzed the video frame-by-frame.
+- **`publish_artifact` Downloadable HTML Deliverable, Tray & CLI Parity (`REQ-AGT-020`, `REQ-DSK-024`, `REQ-CLI-014`) — VERIFIED PASS (2026-12-26, `v0.1.0-rc.2-201-g78c859f`):**
+  - In `auto-edit` mode, the agent wrote `qa-report.html` (`4070` bytes) and invoked
+    `publish_artifact` (`kind: "document"`, `title: "Reporte QA macOS DD-043"`,
+    `id: art__01MASS4F1C2TZ84G5T9T0N8DZE`).
+  - Verified the inline deliverable card (`📄 Document · Reporte QA macOS DD-043 · qa-report.html ·
+    text/html · 4.0 KiB`) and collapsible **`Artifacts (1)`** tray in the thread header.
+  - Verified **`Open`** launched the immutable stored HTML in the default macOS browser (Firefox)
+    from `~/.local/share/umbral/artifacts/thr_01MASS422EEXWBJXPERT1TYTWR/` and **`Download / Save
+    as…`** exported a local copy (`Saved: qa-report.html`).
+  - Verified CLI parity against the live daemon: `umb thread artifacts list
+    thr_01MASS422EEXWBJXPERT1TYTWR` (table and `--json`) reported `art__01MASS4F1C2TZ84G5T9T0N8DZE`
+    (`document`, `qa-report.html`, `4070B`), and `umb thread artifacts export ... --out
+    /tmp/umbral-qa/exported.html` matched the immutable artifact byte-for-byte
+    (`SHA-256: 0ab95874f77c3494ac0c32e3a8eb9fd6abd917e7962601a03401c1eb6f96716f`).
+- **Step 4 (`DD-043` macOS Hardware QA): ALL PASS** — zero remaining macOS follow-up items.
