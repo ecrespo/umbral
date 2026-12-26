@@ -48,5 +48,35 @@ func TestBoundPaneViewJSONRoundTrip_REQ_ORC_006(t *testing.T) {
 	if bp.PaneID != "w1:p2" || bp.Role != "primary" || bp.SessionID != "ses_2" {
 		t.Fatalf("bp = %+v", bp)
 	}
-	_ = context.Background()
+}
+
+type recordingCaller struct {
+	methods []string
+	params  []map[string]any
+}
+
+func (r *recordingCaller) Call(_ context.Context, method string, params, _ any) error {
+	r.methods = append(r.methods, method)
+	if m, ok := params.(map[string]any); ok {
+		r.params = append(r.params, m)
+	}
+	return nil
+}
+
+func TestTakeOverAndHandBackUseExactDaemonRPCMethodNames_REQ_FTU_002(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rc := &recordingCaller{}
+	if err := takeOverThread(ctx, rc, "thr_99"); err != nil {
+		t.Fatalf("takeOverThread: %v", err)
+	}
+	if err := handBackThread(ctx, rc, "thr_99"); err != nil {
+		t.Fatalf("handBackThread: %v", err)
+	}
+	if len(rc.methods) != 2 || rc.methods[0] != "thread.take_over" || rc.methods[1] != "thread.hand_back" {
+		t.Fatalf("RPC methods = %v, want [thread.take_over thread.hand_back]", rc.methods)
+	}
+	if rc.params[0]["thread_id"] != "thr_99" || rc.params[1]["thread_id"] != "thr_99" {
+		t.Fatalf("RPC params = %+v, want thread_id=thr_99", rc.params)
+	}
 }

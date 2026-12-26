@@ -839,7 +839,7 @@ func (f *fakeBridge) TakeOverThread(threadID string) error {
 	}
 	f.takenOverThreads[threadID] = true
 	f.mu.Unlock()
-	_, err := f.Call("thread.takeover", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	_, err := f.Call("thread.take_over", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
 	return err
 }
 
@@ -850,7 +850,7 @@ func (f *fakeBridge) HandBackThread(threadID string) error {
 	}
 	f.takenOverThreads[threadID] = false
 	f.mu.Unlock()
-	_, err := f.Call("thread.handback", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
+	_, err := f.Call("thread.hand_back", json.RawMessage(fmt.Sprintf(`{"thread_id":%q}`, threadID)))
 	return err
 }
 

@@ -228,7 +228,20 @@ func (v *AgentsView) SubmitCreateForm() (desktop.AgentProfileView, error) {
 		Tools:          splitCSV(v.toolsEntry.Text),
 		SystemPrompt:   strings.TrimSpace(v.promptEntry.Text),
 	}
-	return v.CreateProfile(req)
+	created, err := v.CreateProfile(req)
+	if err == nil {
+		v.formOpen = false
+		v.formBox.Hide()
+		v.formToggle.SetText("+ New Agent")
+		v.nameEntry.SetText("")
+		v.descEntry.SetText("")
+		v.acpEntry.SetText("")
+		v.modelEntry.SetText("")
+		v.fallbackEnt.SetText("")
+		v.toolsEntry.SetText("")
+		v.promptEntry.SetText("")
+	}
+	return created, err
 }
 
 // CreateProfile calls `agent.profile.create` and refreshes the list.

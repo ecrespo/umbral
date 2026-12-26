@@ -3035,6 +3035,10 @@ func (v *ThreadsView) renderList() {
 	if curMode == "" {
 		curMode = defaultMode
 	}
+	curScope := v.scopeFilter
+	if curScope == "" {
+		curScope = scopeWorkspace
+	}
 	wantWT := v.createWithWorktree
 	tr := v.i18n
 	drafts := make(map[string]string, len(v.drafts))
@@ -3078,10 +3082,41 @@ func (v *ThreadsView) renderList() {
 		objs = append(objs, picker)
 	}
 
+	// Thread scope filter: All Workspace / Current Tab / Focused Terminal (REQ-DSK-020).
+	lblWS := v.trThread("threads.filter_workspace")
+	lblTab := v.trThread("threads.filter_tab")
+	lblPane := v.trThread("threads.filter_pane")
+	scopeSelect := widget.NewSelect([]string{lblWS, lblTab, lblPane}, nil)
+	switch curScope {
+	case scopeTab:
+		scopeSelect.SetSelected(lblTab)
+	case scopePane:
+		scopeSelect.SetSelected(lblPane)
+	default:
+		scopeSelect.SetSelected(lblWS)
+	}
+	scopeSelect.OnChanged = func(chosen string) {
+		next := scopeWorkspace
+		switch chosen {
+		case lblTab:
+			next = scopeTab
+		case lblPane:
+			next = scopePane
+		}
+		if next != curScope {
+			_ = v.SetScopeFilter(next)
+		}
+	}
+	objs = append(objs, container.NewBorder(nil, nil, widget.NewLabel("Scope:"), nil, scopeSelect))
+
 	if wsID == "" {
 		objs = append(objs, widget.NewLabel("No workspace is focused."))
 	} else if len(rows) == 0 {
-		objs = append(objs, widget.NewLabel("No threads in this workspace."))
+		if curScope != scopeWorkspace {
+			objs = append(objs, widget.NewLabel("No threads bound to this scope."))
+		} else {
+			objs = append(objs, widget.NewLabel("No threads in this workspace."))
+		}
 	}
 
 	draftLabel := "Draft"
@@ -3192,6 +3227,7 @@ func (v *ThreadsView) renderDetail() {
 	autoForkEnabled := v.autoForkOnBudget
 	autoForkDepth := v.autoForkDepth
 	queuedItems := append([]queuedPrompt(nil), v.queuedPrompts[d.ID]...)
+	boundPanes := append([]desktop.BoundPaneView(nil), v.boundPanes...)
 	v.mu.RUnlock()
 
 	topObjs := make([]fyne.CanvasObject, 0, len(plan)+8)
@@ -3251,6 +3287,31 @@ func (v *ThreadsView) renderDetail() {
 	} else if modeBox != nil {
 		topObjs = append(topObjs, modeBox)
 	}
+
+	// Bound terminals strip (1:N bindings) + Link Terminal + live Agent Terminal toggle (REQ-DSK-020).
+	paneChips := make([]fyne.CanvasObject, 0, len(boundPanes)+2)
+	for _, bp := range boundPanes {
+		lbl := bp.PaneID
+		if bp.Role == "primary" {
+			lbl += " ★"
+		}
+		chip := widget.NewButton(lbl, func() { v.showLinkTerminalsDialog() })
+		chip.Importance = widget.LowImportance
+		paneChips = append(paneChips, chip)
+	}
+	linkBtn := widget.NewButton(v.trThread("threads.link_terminal"), func() {
+		v.showLinkTerminalsDialog()
+	})
+	linkBtn.Importance = widget.LowImportance
+	paneChips = append(paneChips, linkBtn)
+	if strings.TrimSpace(d.AgentSessionID) != "" {
+		agentTermBtn := widget.NewButton(v.trThread("threads.agent_terminal"), func() {
+			v.ToggleAgentTerminal()
+		})
+		agentTermBtn.Importance = widget.LowImportance
+		paneChips = append(paneChips, agentTermBtn)
+	}
+	topObjs = append(topObjs, container.New(&flowWrapLayout{pad: 4}, paneChips...))
 
 	// Subagent and fork child links (REQ-HRN-007, REQ-HRN-008).
 	for _, r := range rows {

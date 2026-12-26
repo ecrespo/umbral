@@ -2,6 +2,7 @@ package fyneapp
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"fyne.io/fyne/v2"
@@ -108,7 +109,7 @@ func (v *TracesView) Refresh() error {
 	return nil
 }
 
-// SelectTrace loads full spans and annotations for traceID.
+// SelectTrace loads full spans and annotations for traceID and expands it inline.
 func (v *TracesView) SelectTrace(traceID string) error {
 	detail, err := v.bridge.TraceGet(traceID)
 	if err != nil {
@@ -122,6 +123,16 @@ func (v *TracesView) SelectTrace(traceID string) error {
 		v.uiMu.Unlock()
 	})
 	return nil
+}
+
+// HideTrace collapses the currently expanded inline trace detail, if any.
+func (v *TracesView) HideTrace() {
+	fyne.Do(func() {
+		v.uiMu.Lock()
+		v.selected = nil
+		v.rebuildLocked()
+		v.uiMu.Unlock()
+	})
 }
 
 // Annotate attaches a pass/fail or custom label to traceID and refreshes the selected view.
@@ -174,38 +185,67 @@ func (v *TracesView) setStatus(msg string) {
 	})
 }
 
+func (v *TracesView) buildSelectedTraceDetailLocked(d *desktop.TraceDetailView) fyne.CanvasObject {
+	detailBox := container.NewVBox()
+	detailBox.Add(widget.NewLabelWithStyle("  Trace ID: "+d.Turn.TraceID, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	for _, sp := range d.Spans {
+		detailBox.Add(widget.NewLabel(fmt.Sprintf("    [%s] %s (%s)", sp.Kind, sp.Name, sp.Status)))
+	}
+	if len(d.Annotations) > 0 {
+		parts := make([]string, 0, len(d.Annotations))
+		for _, ann := range d.Annotations {
+			if ann.Score != nil {
+				parts = append(parts, fmt.Sprintf("%s (%.1f)", ann.Label, *ann.Score))
+			} else {
+				parts = append(parts, ann.Label)
+			}
+		}
+		detailBox.Add(widget.NewLabel("    Annotations: " + strings.Join(parts, ", ")))
+	}
+	passScore := 1.0
+	failScore := 0.0
+	traceID := d.Turn.TraceID
+	detailBox.Add(container.NewHBox(
+		widget.NewButton("Mark Pass", func() { _, _ = v.Annotate(traceID, "pass", &passScore, "") }),
+		widget.NewButton("Mark Fail", func() { _, _ = v.Annotate(traceID, "fail", &failScore, "") }),
+		widget.NewButton("Save as Eval Case", func() { _, _ = v.SaveAsEvalCase("regressions", traceID, "") }),
+	))
+	detailBox.Add(widget.NewSeparator())
+	return detailBox
+}
+
 func (v *TracesView) rebuildLocked() {
 	v.listBox.Objects = nil
 	v.listBox.Add(widget.NewLabelWithStyle("Recent Traces", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
 	if len(v.traces) == 0 {
 		v.listBox.Add(widget.NewLabel("No local traces recorded yet."))
 	}
+	selectedRendered := false
 	for _, t := range v.traces {
 		traceID := t.TraceID
 		title := fmt.Sprintf("%s · %s (%s) · %d steps · $%.4f",
 			t.TurnID, t.Status, t.StopReason, t.Steps, float64(t.CostMicroUSD)/1_000_000)
+		isSelected := v.selected != nil && v.selected.Turn.TraceID == traceID
+		var btn *widget.Button
+		if isSelected {
+			btn = widget.NewButton("Hide", func() { v.HideTrace() })
+		} else {
+			btn = widget.NewButton("Inspect", func() { _ = v.SelectTrace(traceID) })
+		}
 		v.listBox.Add(container.NewBorder(
 			nil, nil, nil,
-			widget.NewButton("Inspect", func() { _ = v.SelectTrace(traceID) }),
+			btn,
 			widget.NewLabel(title),
 		))
+		if isSelected {
+			v.listBox.Add(v.buildSelectedTraceDetailLocked(v.selected))
+			selectedRendered = true
+		}
 	}
 
-	if v.selected != nil {
-		d := v.selected
+	if v.selected != nil && !selectedRendered {
 		v.listBox.Add(widget.NewSeparator())
-		v.listBox.Add(widget.NewLabelWithStyle("Selected Trace: "+d.Turn.TraceID, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
-		for _, sp := range d.Spans {
-			v.listBox.Add(widget.NewLabel(fmt.Sprintf("  [%s] %s (%s)", sp.Kind, sp.Name, sp.Status)))
-		}
-		passScore := 1.0
-		failScore := 0.0
-		traceID := d.Turn.TraceID
-		v.listBox.Add(container.NewHBox(
-			widget.NewButton("Mark Pass", func() { _, _ = v.Annotate(traceID, "pass", &passScore, "") }),
-			widget.NewButton("Mark Fail", func() { _, _ = v.Annotate(traceID, "fail", &failScore, "") }),
-			widget.NewButton("Save as Eval Case", func() { _, _ = v.SaveAsEvalCase("regressions", traceID, "") }),
-		))
+		v.listBox.Add(v.buildSelectedTraceDetailLocked(v.selected))
 	}
 
 	v.listBox.Add(widget.NewSeparator())
