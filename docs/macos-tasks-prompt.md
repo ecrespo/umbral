@@ -1,17 +1,17 @@
 # macOS Tasks & Handoff Prompt (`T-PKG-05` + MacBook Pro Hardware QA)
 
-> **Status (2026-12-24): COMPLETED (Workstream A & core Workstream B).**
+> **Status (2026-12-26): COMPLETED (Workstream A & Workstream B — ALL PASS).**
 > `T-PKG-05` (`appicon.icon`, `Assets.car`, `CHECKSUMS.sha256`, `check_dmg.sh`, 8/8 mutants in
-> `check_selftest.sh`, and `TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007`) and real Apple
+> `check_selftest.sh`, and `TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007`) and full Apple
 > Silicon hardware QA (Dock/Spotlight Liquid Glass icon, Keychain, Seatbelt, `launchd`, Markdown,
-> OAuth PKCE onboarding, and cross-OS vector mic voice notes + playable waveform audio bubble) were
-> merged to `develop` and `main` via **PR #210**, **PR #211**, **PR #212**, and **PR #213**, and
+> OAuth PKCE onboarding, cross-OS vector mic voice notes + playable waveform audio bubble, `Cmd+V`
+> clipboard screenshot paste + lightbox, `.mp4` video poster/playback, and `publish_artifact`
+> downloadable HTML card/tray + `umb thread artifacts` CLI parity) are all verified PASS and
 > recorded in [`docs/qa/f2-desktop-macos.md`](qa/f2-desktop-macos.md).
 >
-> Only the three remaining `DD-043` follow-up QA checks (`Cmd+V` clipboard screenshot paste, `.mp4`
-> video poster/playback, and `publish_artifact` downloadable card/tray + CLI parity) and `T-REL-01`
-> (Days 2–7 in [`docs/qa/rel-01-tui-week.md`](qa/rel-01-tui-week.md)) remain open. Kept below as
-> historical handoff record.
+> Zero macOS follow-up items remain; only `T-REL-01` (Days 2–7 in
+> [`docs/qa/rel-01-tui-week.md`](qa/rel-01-tui-week.md)) remains open before tagging `v0.1.0`. Kept
+> below as historical handoff record.
 
 > **Purpose:** Self-contained handoff guide and copy-paste prompt to execute Umbral's pending
 > macOS-only implementation (`T-PKG-05`, `REQ-PKG-007`) and real MacBook Pro hardware QA from a
