@@ -204,3 +204,71 @@ func TestDesktopTerminalTabBarCreateSwitchRenameCloseAndShortcuts_REQ_DSK_018(t 
 		t.Fatalf("WorkspaceSummaries after rename+close = %v, want [core-api]", summaries)
 	}
 }
+
+func TestFocusWorkspaceSwitchesActiveWorkspaceAndNotifiesThreads_REQ_DSK_018(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+
+	focusedWS := "w2"
+	focusedTab := "w2:t1"
+	fb := newFakeBridge()
+	fb.handlers["workspace.focus"] = func(raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			WorkspaceID string `json:"workspace_id"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		focusedWS = p.WorkspaceID
+		if focusedWS == "w1" {
+			focusedTab = "w1:t2"
+		} else {
+			focusedTab = "w2:t1"
+		}
+		return json.RawMessage(`{}`), nil
+	}
+	fb.handlers["session.snapshot"] = func(json.RawMessage) (json.RawMessage, error) {
+		return json.Marshal(fyneapp.Snapshot{
+			Focused: fyneapp.FocusState{WorkspaceID: focusedWS, TabID: focusedTab},
+			Workspaces: []fyneapp.WorkspaceInfo{
+				{ID: "w1", Label: "alpha"},
+				{ID: "w2", Label: "beta"},
+			},
+			Tabs: []fyneapp.TabInfo{
+				{ID: "w1:t1", WorkspaceID: "w1", Label: "t1"},
+				{ID: "w1:t2", WorkspaceID: "w1", Label: "qa-split"},
+				{ID: "w2:t1", WorkspaceID: "w2", Label: "main"},
+			},
+			Panes: []fyneapp.PaneInfo{
+				{ID: "w1:p1", TabID: "w1:t1", SessionID: "s1", CWD: "/a"},
+				{ID: "w1:p2", TabID: "w1:t2", SessionID: "s2", CWD: "/a"},
+				{ID: "w2:p1", TabID: "w2:t1", SessionID: "s3", CWD: "/b"},
+			},
+		})
+	}
+
+	w, shell := fyneapp.NewShellWindow(app, "0.0.0-test")
+	shell.SetSavePrefs(func(desktop.Prefs) error { return nil })
+	shell.MountWorkspace(w, fb, "/tmp")
+	ws := shell.WorkspaceView()
+
+	var notified []string
+	ws.SetOnWorkspaceFocus(func(wsID string) {
+		notified = append(notified, wsID)
+	})
+	if err := ws.Refresh(); err != nil {
+		t.Fatalf("initial Refresh: %v", err)
+	}
+	if ws.FocusedWorkspaceID() != "w2" || ws.FocusedTabID() != "w2:t1" || ws.FocusedPaneID() != "w2:p1" {
+		t.Fatalf("initial focus = (%q, %q, %q), want (w2, w2:t1, w2:p1)", ws.FocusedWorkspaceID(), ws.FocusedTabID(), ws.FocusedPaneID())
+	}
+
+	// Switching to w1 while w2:t1 is still open MUST adopt w1, w1:t2, and w1:p2 instead of clamping to w2/w2:p1.
+	if err := ws.FocusWorkspace("w1"); err != nil {
+		t.Fatalf("FocusWorkspace(w1): %v", err)
+	}
+	if ws.FocusedWorkspaceID() != "w1" || ws.FocusedTabID() != "w1:t2" || ws.FocusedPaneID() != "w1:p2" {
+		t.Fatalf("after FocusWorkspace(w1) focus = (%q, %q, %q), want (w1, w1:t2, w1:p2)", ws.FocusedWorkspaceID(), ws.FocusedTabID(), ws.FocusedPaneID())
+	}
+	if len(notified) == 0 || notified[len(notified)-1] != "w1" {
+		t.Fatalf("onWorkspaceFocus notifications = %v, want last=w1", notified)
+	}
+}

@@ -227,7 +227,17 @@ func (v *HooksView) SubmitCreateForm() (desktop.HookView, error) {
 	default:
 		req.Command = raw
 	}
-	return v.CreateHook(req)
+	created, err := v.CreateHook(req)
+	if err == nil {
+		v.formOpen = false
+		v.formBox.Hide()
+		v.formToggle.SetText("+ New Hook")
+		v.nameEntry.SetText("")
+		v.cmdEntry.SetText("")
+		v.modelEntry.SetText("")
+		v.matcherEntry.SetText("*")
+	}
+	return created, err
 }
 
 // CreateHook calls `hook.create` and refreshes the list.
@@ -254,6 +264,9 @@ func (v *HooksView) CreateHook(req desktop.HookCreateParams) (desktop.HookView, 
 			v.status.ShowError(err)
 		}
 		return desktop.HookView{}, err
+	}
+	if v.status != nil {
+		v.status.SetStatus(fmt.Sprintf("Created hook %s (%s)", created.Name, created.Scope))
 	}
 	_ = v.Refresh(rr)
 	return created, nil
@@ -362,12 +375,19 @@ func (v *HooksView) rebuildList() {
 		if badge == "" {
 			badge = "TRUSTED"
 		}
+		stateBadge := "[ON]"
+		if !hk.Enabled {
+			stateBadge = "[OFF · DISABLED]"
+		}
 		header := widget.NewLabelWithStyle(
-			fmt.Sprintf("%s  [%s]  %s · %s · %s",
-				SanitizeLine(hk.Name, 40), badge, SanitizeLine(hk.Event, 24), SanitizeLine(hk.Scope, 12), SanitizeLine(hk.HandlerType, 12)),
+			fmt.Sprintf("%s  %s  [%s]  %s · %s · %s",
+				stateBadge, SanitizeLine(hk.Name, 40), badge, SanitizeLine(hk.Event, 24), SanitizeLine(hk.Scope, 12), SanitizeLine(hk.HandlerType, 12)),
 			fyne.TextAlignLeading,
 			fyne.TextStyle{Bold: true},
 		)
+		if !hk.Enabled {
+			header.Importance = widget.LowImportance
+		}
 		detail := fmt.Sprintf("Matcher: %s   FailMode: %s", SanitizeLine(hk.Matcher, 40), SanitizeLine(hk.FailMode, 12))
 		if hk.Command != "" {
 			detail += "\nCommand: " + SanitizeLine(hk.Command, 140)

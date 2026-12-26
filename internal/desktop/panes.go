@@ -241,12 +241,20 @@ func (b *Bridge) DeleteThread(threadID string) error {
 func (b *Bridge) TakeOverThread(threadID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	return b.stream.Call(ctx, "thread.takeover", map[string]any{paramThreadID: threadID}, nil)
+	return takeOverThread(ctx, b.current(), threadID)
+}
+
+func takeOverThread(ctx context.Context, d caller, threadID string) error {
+	return d.Call(ctx, "thread.take_over", map[string]any{paramThreadID: threadID}, nil)
 }
 
 // HandBackThread returns control of the thread's agent PTY back to the agent (REQ-FTU-002).
 func (b *Bridge) HandBackThread(threadID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	return b.stream.Call(ctx, "thread.handback", map[string]any{paramThreadID: threadID}, nil)
+	return handBackThread(ctx, b.current(), threadID)
+}
+
+func handBackThread(ctx context.Context, d caller, threadID string) error {
+	return d.Call(ctx, "thread.hand_back", map[string]any{paramThreadID: threadID}, nil)
 }

@@ -2,12 +2,16 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"strings"
+
+	"github.com/ecrespo/umbral/internal/client"
 )
 
 const (
-	paramTraceID = "trace_id"
-	paramName    = "name"
+	paramTraceID     = "trace_id"
+	paramName        = "name"
+	paramDescription = "description"
 )
 
 // TraceTurnView is one durable turn summary displayed in Desktop's Traces & Evals tab.
@@ -152,23 +156,54 @@ func (b *Bridge) TraceAnnotate(traceID, label string, score *float64, comment st
 }
 
 // EvalCaseFromTrace saves a trace as a regression case in dataset via `eval.dataset.from_trace`.
+// If the target dataset does not exist yet (e.g. first 1-click "Save as Eval Case" into
+// "regressions"), it creates the dataset once via `eval.dataset.create` and retries.
 func (b *Bridge) EvalCaseFromTrace(dataset, traceID, caseName string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	return evalCaseFromTrace(ctx, b.current(), dataset, traceID, caseName)
+}
+
+func evalCaseFromTrace(ctx context.Context, d caller, dataset, traceID, caseName string) (string, error) {
+	ds := strings.TrimSpace(dataset)
+	params := map[string]any{
+		"dataset":    ds,
+		paramTraceID: strings.TrimSpace(traceID),
+		paramName:    strings.TrimSpace(caseName),
+	}
 	var resp struct {
 		Case struct {
 			ID string `json:"id"`
 		} `json:"case"`
 	}
-	params := map[string]any{
-		"dataset":    strings.TrimSpace(dataset),
-		paramTraceID: strings.TrimSpace(traceID),
-		paramName:    strings.TrimSpace(caseName),
+	err := d.Call(ctx, "eval.dataset.from_trace", params, &resp)
+	if err != nil && ds != "" && isMissingDatasetErr(err) {
+		var created struct{}
+		createErr := d.Call(ctx, "eval.dataset.create", map[string]any{
+			paramName:        ds,
+			paramDescription: "Regression cases saved from Umbral Desktop traces",
+		}, &created)
+		if createErr == nil || isConflictErr(createErr) {
+			err = d.Call(ctx, "eval.dataset.from_trace", params, &resp)
+		}
 	}
-	if err := b.current().Call(ctx, "eval.dataset.from_trace", params, &resp); err != nil {
+	if err != nil {
 		return "", err
 	}
 	return resp.Case.ID, nil
+}
+
+func isMissingDatasetErr(err error) bool {
+	var ce *client.Error
+	if !errors.As(err, &ce) {
+		return false
+	}
+	return ce.DomainCode == "NOT_FOUND" && strings.Contains(strings.ToLower(ce.Message), "dataset")
+}
+
+func isConflictErr(err error) bool {
+	var ce *client.Error
+	return errors.As(err, &ce) && ce.DomainCode == "CONFLICT"
 }
 
 // EvalListRuns lists recent eval runs via `eval.runs`.
