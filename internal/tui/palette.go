@@ -70,7 +70,7 @@ func (m *Model) openPaletteView() tea.Cmd {
 func (m *Model) buildPaletteItems() []paletteItem {
 	items := []paletteItem{
 		{
-			id: "cmd.toggle_agent", category: "Action", title: "Toggle Agent / Shell Mode", shortcut: "ctrl+space / f2",
+			id: "cmd.toggle_agent", category: "Action", title: "Toggle Agent / Shell Mode", shortcut: m.paletteToggleHint(),
 			run: func() tea.Cmd { return m.toggleMode() },
 		},
 		{
@@ -85,7 +85,7 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			},
 		},
 		{
-			id: "cmd.attach_failed", category: "Block", title: "Attach Last Failed / Selected Block to Agent", shortcut: "alt+f",
+			id: "cmd.attach_failed", category: "Block", title: "Attach Last Failed / Selected Block to Agent", shortcut: m.chordHint("f"),
 			run: func() tea.Cmd { return m.attachFailedOrSelectedBlock() },
 		},
 		{
@@ -108,23 +108,23 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			},
 		},
 		{
-			id: "cmd.record", category: catSlash, title: "/record — Start / Stop Session Recording", shortcut: "alt+r",
+			id: "cmd.record", category: catSlash, title: "/record — Start / Stop Session Recording", shortcut: m.chordHint("r"),
 			run: func() tea.Cmd { return m.toggleRecordingCmd() },
 		},
 		{
-			id: "cmd.target", category: catSlash, title: "/target — Execution Target (Local / SSH)", shortcut: "alt+h",
+			id: "cmd.target", category: catSlash, title: "/target — Execution Target (Local / SSH)", shortcut: m.chordHint("h"),
 			run: func() tea.Cmd { return m.openTargetSelectorView() },
 		},
 		{
-			id: "cmd.about", category: catSlash, title: "/about — About Umbral Code", shortcut: "alt+i",
+			id: "cmd.about", category: catSlash, title: "/about — About Umbral Code", shortcut: m.chordHint("i"),
 			run: func() tea.Cmd { return m.openAboutView() },
 		},
 		{
-			id: "cmd.activity", category: catSlash, title: "/activity — Activity Switcher (Blocked / Working / Done)", shortcut: "alt+w",
+			id: "cmd.activity", category: catSlash, title: "/activity — Activity Switcher (Blocked / Working / Done)", shortcut: m.chordHint("w"),
 			run: func() tea.Cmd { return m.openActivityView() },
 		},
 		{
-			id: "cmd.agents", category: catSlash, title: "/agents — Manage Agent & Subagent Profiles", shortcut: "alt+g",
+			id: "cmd.agents", category: catSlash, title: "/agents — Manage Agent & Subagent Profiles", shortcut: m.chordHint("g"),
 			run: func() tea.Cmd { return m.openAgentsManagerView() },
 		},
 		{
@@ -144,27 +144,27 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			run: func() tea.Cmd { return m.openSettingsView() },
 		},
 		{
-			id: "cmd.context", category: catSlash, title: "/context — Context Usage Breakdown", shortcut: "alt+c",
+			id: "cmd.context", category: catSlash, title: "/context — Context Usage Breakdown", shortcut: m.chordHint("c"),
 			run: func() tea.Cmd { return m.openContextUsageView() },
 		},
 		{
-			id: "cmd.models", category: catOverlay, title: "Select Model & Provider", shortcut: "alt+m",
+			id: "cmd.models", category: catOverlay, title: "Select Model & Provider", shortcut: m.chordHint("m"),
 			run: func() tea.Cmd { return m.openModelsView("") },
 		},
 		{
-			id: "cmd.providers", category: catOverlay, title: "Providers & Authentication", shortcut: "alt+p",
+			id: "cmd.providers", category: catOverlay, title: "Providers & Authentication", shortcut: m.chordHint("p"),
 			run: func() tea.Cmd { return m.openProvidersView() },
 		},
 		{
-			id: "cmd.extensions", category: catOverlay, title: "MCP Servers & Skills", shortcut: "alt+e",
+			id: "cmd.extensions", category: catOverlay, title: "MCP Servers & Skills", shortcut: m.chordHint("e"),
 			run: func() tea.Cmd { return m.openExtensionsView() },
 		},
 		{
-			id: "cmd.traces", category: catOverlay, title: "Trace Inspector", shortcut: "alt+t",
+			id: "cmd.traces", category: catOverlay, title: "Trace Inspector", shortcut: m.chordHint("t"),
 			run: func() tea.Cmd { return m.openTracesView() },
 		},
 		{
-			id: "cmd.usage", category: catOverlay, title: "Token Usage & Cost", shortcut: "alt+u",
+			id: "cmd.usage", category: catOverlay, title: "Token Usage & Cost", shortcut: m.chordHint("u"),
 			run: func() tea.Cmd { return m.openUsageView() },
 		},
 		{
@@ -241,6 +241,24 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			},
 		})
 	}
+	items = append(items,
+		paletteItem{
+			id: "cmd.mode", category: catSlash, title: "/mode — Cycle Permission Mode (normal / auto-edit / ask)", shortcut: m.chordHint("o"),
+			run: func() tea.Cmd { return m.cyclePermissionMode() },
+		},
+		paletteItem{
+			id: "cmd.budget", category: catSlash, title: "/budget — Extend Active Thread Token Budget (+200k)", shortcut: "/budget",
+			run: func() tea.Cmd { return m.handleBudgetSlash("") },
+		},
+		paletteItem{
+			id: "cmd.fork", category: catSlash, title: "/fork — Fork Active Thread with Fresh Token Budget", shortcut: "/fork",
+			run: func() tea.Cmd { return m.handleForkSlash("") },
+		},
+		paletteItem{
+			id: "cmd.copy_cmd", category: catSlash, title: "/copy cmd — Copy Last Assistant Command Block", shortcut: m.chordHint("y"),
+			run: func() tea.Cmd { return m.handleCopySlash("cmd") },
+		},
+	)
 	return items
 }
 

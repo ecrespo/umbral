@@ -1368,14 +1368,15 @@ func TestAcceptingASuggestionOpensADraft_REQ_AAI_002(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.openSession()
+	wantAccept := h.m.chordHint("s") + " accept"
 	h.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: "ses_elsewhere", BlockID: "blk_other", Text: "nope"})
-	if strings.Contains(h.m.renderStatus(), "alt+s") {
+	if strings.Contains(h.m.renderStatus(), wantAccept) {
 		t.Fatalf("another session's suggestion is shown: %q", h.m.renderStatus())
 	}
 	h.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_gti"})
 	h.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_gti", Text: "git status"})
-	if s := h.m.renderStatus(); !strings.Contains(s, "git status") || !strings.Contains(s, "alt+s accept") {
-		t.Fatalf("status = %q, want the suggestion and alt+s accept", s)
+	if s := h.m.renderStatus(); !strings.Contains(s, "git status") || !strings.Contains(s, wantAccept) {
+		t.Fatalf("status = %q, want the suggestion and %s", s, wantAccept)
 	}
 
 	h.step(altKey('s'))
@@ -1390,17 +1391,18 @@ func TestAcceptingASuggestionOpensADraft_REQ_AAI_002(t *testing.T) {
 		t.Fatalf("created %v, sent %+v; want one thread and nothing sent", threads, sent)
 	}
 	h.step(ctrlSpace())
-	if strings.Contains(h.m.renderStatus(), "alt+s") {
+	if strings.Contains(h.m.renderStatus(), wantAccept) {
 		t.Errorf("the accepted suggestion is still shown: %q", h.m.renderStatus())
 	}
 
 	// A block that closes after a suggestion clears it, and alt+s goes to the shell again.
 	h2 := newHarness(t)
 	h2.openSession()
+	wantAccept2 := h2.m.chordHint("s") + " accept"
 	h2.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_gti"})
 	h2.event(ports.Event{Kind: ports.EventBlockSuggestion, SessionID: sessionID(1), BlockID: "blk_gti", Text: "git status"})
 	h2.event(ports.Event{Kind: ports.EventBlockClosed, SessionID: sessionID(1), BlockID: "blk_ls"})
-	if strings.Contains(h2.m.renderStatus(), "alt+s") {
+	if strings.Contains(h2.m.renderStatus(), wantAccept2) {
 		t.Fatalf("a closed block left the suggestion: %q", h2.m.renderStatus())
 	}
 	h2.step(altKey('s'))

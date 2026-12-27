@@ -75,6 +75,8 @@ type threadView struct {
 	turnSkills []string
 	// plan is the thread's live structured checklist (REQ-HRN-006).
 	plan []ports.PlanStep
+	// scrollOffset is the number of wrapped transcript lines scrolled up from the live bottom (0 = pinned).
+	scrollOffset int
 }
 
 // agentPanel is the panel's state. The model owns one. Its thread is the selected one: the
@@ -408,6 +410,8 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case keyAltG:
 		return m.openAgentsManagerView()
+	case keyAltO, keyShiftTab:
+		return m.cyclePermissionMode()
 	case keyTab:
 		if len(a.input) == 0 {
 			return m.cyclePrimaryAgentProfile()
@@ -463,6 +467,18 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.selectThread(-1)
 	case "alt+down":
 		return m.selectThread(+1)
+	case "pgup", "ctrl+u":
+		m.scrollAgent(max(m.bodyHeight()/3, 5))
+		return nil
+	case "pgdown", "ctrl+d":
+		m.scrollAgent(-max(m.bodyHeight()/3, 5))
+		return nil
+	case "shift+up":
+		m.scrollAgent(1)
+		return nil
+	case "shift+down":
+		m.scrollAgent(-1)
+		return nil
 	case keyLeft:
 		a.clampCursor()
 		if a.cursor > 0 {
@@ -506,6 +522,10 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		if len(a.input) > 0 {
 			a.clearInput()
 			a.histActive, a.histDraft = false, nil
+			return nil
+		}
+		if a.scrollOffset > 0 {
+			a.scrollOffset = 0
 			return nil
 		}
 		return m.closePanel()
@@ -666,6 +686,74 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openSettingsView()
 	}
+	if text == "/models" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openModelsView("")
+	}
+	if text == "/providers" || text == "/auth" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openProvidersView()
+	}
+	if text == "/mcp" || text == "/skills" || text == "/extensions" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openExtensionsView()
+	}
+	if text == "/traces" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openTracesView()
+	}
+	if text == "/usage" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.openUsageView()
+	}
+	if text == "/auto" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.setPermissionMode(modeAutoEdit)
+	}
+	if text == "/mode" || strings.HasPrefix(text, "/mode ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleModeSlash(strings.TrimPrefix(text, "/mode"))
+	}
+	if text == "/budget" || strings.HasPrefix(text, "/budget ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleBudgetSlash(strings.TrimPrefix(text, "/budget"))
+	}
+	if strings.HasPrefix(text, "!") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		a.scrollOffset = 0
+		return m.handleBangCommand(strings.TrimPrefix(text, "!"))
+	}
+	if text == "/fork" || strings.HasPrefix(text, "/fork ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		a.scrollOffset = 0
+		return m.handleForkSlash(strings.TrimPrefix(text, "/fork"))
+	}
+	if text == "/copy" || strings.HasPrefix(text, "/copy ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleCopySlash(strings.TrimPrefix(text, "/copy"))
+	}
+	if text == "/mouse" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		m.mouseScroll = !m.mouseScroll
+		if m.mouseScroll {
+			m.status = "mouse wheel scroll: ON (hold Option/Shift to select text; /mouse to turn off)"
+		} else {
+			m.status = "mouse wheel scroll: OFF (native mouse select & copy enabled; use ctrl+u/d to scroll)"
+		}
+		return nil
+	}
 	if text == "/agent" || strings.HasPrefix(text, "/agent ") {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -717,6 +805,7 @@ func (m *Model) sendInput() tea.Cmd {
 		a.promptHistory = append(a.promptHistory, text)
 	}
 	a.histActive, a.histDraft = false, nil
+	a.scrollOffset = 0
 	a.clearInput()
 	a.entries = append(a.entries, entry{kind: entryUser, text: text})
 	a.running = true
@@ -1167,7 +1256,106 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 	} else {
 		m.viewOf(ev.ThreadID).apply(ev)
 	}
+	if ev.Kind == ports.EventTurnFinished && ev.StopReason == stopReasonBudget {
+		note := entry{
+			kind: entryNote,
+			text: "budget reached before final answer · /budget +200k to extend, or /fork to continue",
+		}
+		if ev.ThreadID == a.threadID {
+			a.entries = append(a.entries, note)
+			m.status = "budget reached · type /budget +200k or /fork to continue"
+		} else {
+			v := m.viewOf(ev.ThreadID)
+			v.entries = append(v.entries, note)
+		}
+	}
+	if ev.Kind == ports.EventTurnFinished && isErrorStopReason(ev.StopReason) && ev.TurnID != "" {
+		return tea.Batch(relist, m.loadTurnErrorCmd(ev.ThreadID, ev.TurnID, ev.StopReason))
+	}
 	return relist
+}
+
+type turnErrorLoadedMsg struct {
+	threadID   string
+	stopReason string
+	detail     string
+}
+
+const stopReasonBudget = "budget"
+
+func isErrorStopReason(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "", "end_turn", tuiOAuthCancelled, "max_steps", stopReasonBudget:
+		return false
+	default:
+		return true
+	}
+}
+
+func extractTraceError(det ports.TraceDetail) string {
+	var fallback string
+	for _, sp := range det.Spans {
+		if sp.Kind == "compact" {
+			continue
+		}
+		msg := strings.TrimSpace(sp.Error)
+		if msg == "" {
+			continue
+		}
+		if sp.Kind == "llm" {
+			return msg
+		}
+		if fallback == "" {
+			fallback = msg
+		}
+	}
+	return fallback
+}
+
+func (m *Model) loadTurnErrorCmd(threadID, turnID, stopReason string) tea.Cmd {
+	daemon := m.daemon
+	return func() tea.Msg {
+		ctx, cancel := withTimeout()
+		defer cancel()
+		det, err := daemon.TraceGet(ctx, turnID)
+		if err != nil {
+			return turnErrorLoadedMsg{threadID: threadID, stopReason: stopReason}
+		}
+		return turnErrorLoadedMsg{
+			threadID:   threadID,
+			stopReason: stopReason,
+			detail:     extractTraceError(det),
+		}
+	}
+}
+
+func (m *Model) turnErrorLoaded(msg turnErrorLoadedMsg) {
+	clean := truncate(oneLine(msg.detail), 240)
+	if clean == "" {
+		return
+	}
+	errEntry := entry{kind: entryNote, text: "error: " + clean}
+	var hintEntry *entry
+	if msg.stopReason == "provider_error" {
+		e := entry{
+			kind: entryNote,
+			text: fmt.Sprintf("hint: %s switch model · %s traces", m.chordHint("m"), m.chordHint("t")),
+		}
+		hintEntry = &e
+	}
+	if msg.threadID == m.agent.threadID {
+		m.agent.entries = append(m.agent.entries, errEntry)
+		if hintEntry != nil {
+			m.agent.entries = append(m.agent.entries, *hintEntry)
+		}
+		m.status = oneLine(msg.stopReason) + ": " + truncate(clean, 120)
+		return
+	}
+	v := m.viewOf(msg.threadID)
+	v.entries = append(v.entries, errEntry)
+	if hintEntry != nil {
+		v.entries = append(v.entries, *hintEntry)
+	}
 }
 
 // viewOf is a thread's kept view, made when the panel first hears of it.
@@ -1461,6 +1649,9 @@ func (m *Model) renderAgentPanel(height int) []string {
 		state = stateWorking
 	}
 	header := "agent · " + state
+	if mode := m.SelectedMode(); mode != modeNormal {
+		header += " · " + mode
+	}
 	if a.threadID != "" {
 		header += " · " + a.threadID
 	} else if m.selectedModel != "" {
@@ -1503,7 +1694,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	}
 	input := []string{strings.Repeat("─", width)}
 	if badge := m.ExecutionTargetBadge(); badge != "" {
-		input = append(input, truncate("target: "+badge+" · alt+h switch", width))
+		input = append(input, truncate("target: "+badge+" · "+m.chordHint("h")+" switch", width))
 	}
 	if chips := m.contextChipLines(width); len(chips) > 0 {
 		input = append(input, chips...)
@@ -1516,7 +1707,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 		}
 		input = append(input, wrap(line, width)...)
 	} else {
-		input = append(input, "f2 / ctrl+space to type here")
+		input = append(input, m.toggleKeyHint()+" to type here")
 	}
 
 	// The approval takes what the header, its keys and the input leave, keeping its head:
@@ -1585,9 +1776,22 @@ func (m *Model) renderAgentPanel(height int) []string {
 	case a.settingsView != nil:
 		body = m.renderSettingsViewLines(width, room)
 	case m.richChrome && len(body) == 0 && len(a.approvals) == 0 && room >= 5:
-		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel())
+		a.scrollOffset = 0
+		body = agentEmptyArt(width, m.selectedModel, m.hostOSLabel(), m.agentEmptyHint())
 	case len(body) > room:
-		body = body[len(body)-room:]
+		maxOff := len(body) - room
+		off := clamp(a.scrollOffset, 0, maxOff)
+		a.scrollOffset = off
+		if off > 0 && room >= 3 {
+			start := maxOff - off
+			banner := truncate(fmt.Sprintf("↑ scrolled up (%d below · ctrl+u/d · esc live)", off), width)
+			body = append([]string{banner}, body[start:start+room-1]...)
+		} else {
+			start := maxOff - off
+			body = body[start : start+room]
+		}
+	default:
+		a.scrollOffset = 0
 	}
 
 	rows := append(top, body...)
@@ -1601,6 +1805,63 @@ func (m *Model) renderAgentPanel(height int) []string {
 		rows = rows[len(rows)-height:]
 	}
 	return rows
+}
+
+func (m *Model) agentPanelStartX() int {
+	t := m.focusedTab()
+	if t == nil {
+		return 0
+	}
+	x := 0
+	for i, p := range t.panes {
+		if i > 0 {
+			x++
+		}
+		x += int(p.size.Cols)
+	}
+	if m.showBlocks {
+		x += 1 + blockListWidth
+	}
+	return x + 1
+}
+
+func (m *Model) agentMaxScrollOffset() int {
+	a := &m.agent
+	width := m.agentPanelWidth()
+	var total int
+	for _, e := range a.entries {
+		prefix := map[entryKind]string{entryUser: "you: ", entryAgent: "", entryTool: "⚙ ", entryNote: "— "}[e.kind]
+		for _, line := range strings.Split(sanitize(prefix+e.text), "\n") {
+			total += len(wrap(line, width))
+		}
+	}
+	topLen := 1 + len(m.extensionLines(width)) + len(m.threadLines(width)) + len(m.planLines(width))
+	bottomLen := 2 // divider + input line minimum
+	room := max(m.bodyHeight()-topLen-bottomLen, 1)
+	if total <= room {
+		return 0
+	}
+	return total - room
+}
+
+func (m *Model) scrollAgent(delta int) {
+	maxOff := m.agentMaxScrollOffset()
+	m.agent.scrollOffset = clamp(m.agent.scrollOffset+delta, 0, maxOff)
+}
+
+func (m *Model) handleMouseWheel(mouse tea.Mouse) {
+	if !m.agent.open || m.held != nil || m.agent.trust != nil || m.hasAgentSubOverlay() {
+		return
+	}
+	if mouse.X < m.agentPanelStartX() && !m.agent.mode {
+		return
+	}
+	switch mouse.Button {
+	case tea.MouseWheelUp:
+		m.scrollAgent(3)
+	case tea.MouseWheelDown:
+		m.scrollAgent(-3)
+	}
 }
 
 // sanitize makes text from the model or a tool's target safe to draw: escape sequences,
@@ -1658,8 +1919,19 @@ func sanitize(s string) string {
 	return b.String()
 }
 
-// wrap breaks a line into rows of at most width runes, at spaces where it can.
+// wrap breaks text into rows of at most width runes, splitting explicit newlines first so no
+// returned row ever contains an embedded '\n' that could bleed across adjacent TUI columns.
 func wrap(line string, width int) []string {
+	parts := strings.Split(strings.ReplaceAll(line, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.ReplaceAll(part, "\r", "")
+		out = append(out, wrapSingleLine(part, width)...)
+	}
+	return out
+}
+
+func wrapSingleLine(line string, width int) []string {
 	r := []rune(line)
 	if width < 1 || len(r) <= width {
 		return []string{line}

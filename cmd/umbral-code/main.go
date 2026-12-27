@@ -55,6 +55,7 @@ func run(args []string, stderr *os.File) int {
 	resume := fs.Bool("resume", false, "re-attach to live daemon shell sessions and restore the latest thread")
 	sessionID := fs.String("session", "", "re-attach to a specific live daemon session id")
 	noOnboarding := fs.Bool("no-onboarding", false, "suppress automatic first-run Onboarding Wizard")
+	mode := fs.String("mode", "", "initial permission mode for agent threads (ask, normal, auto-edit, or auto)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return exitFailure
@@ -62,6 +63,12 @@ func run(args []string, stderr *os.File) int {
 	if *showVersion {
 		report(stderr, "%s\n", buildVersion())
 		return exitOK
+	}
+	if *mode != "" {
+		if _, ok := tui.NormalizeThreadMode(*mode); !ok {
+			report(stderr, "umbral-code: invalid -mode %q (expected ask, normal, auto-edit, or auto)\n", *mode)
+			return exitFailure
+		}
 	}
 
 	client.Version = buildVersion()
@@ -118,6 +125,9 @@ func run(args []string, stderr *os.File) int {
 	}
 	if tui.ShouldSuppressOnboarding(*noOnboarding, os.Getenv) {
 		model.SetNoOnboarding(true)
+	}
+	if *mode != "" {
+		model.SetDefaultMode(*mode)
 	}
 
 	p := tea.NewProgram(model, tea.WithContext(ctx))

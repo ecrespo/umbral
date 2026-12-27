@@ -11,10 +11,10 @@
 | Field | Value |
 |---|---|
 | Maintainer | Ernesto Crespo (Tech Lead) |
-| OS & Desktop | Ubuntu 26.04.1 LTS (linux/amd64, GNOME Wayland) |
-| Host terminal | Terminator |
-| Binary commit | `9d39f1c` (`main`) + `feat/tui-resume-thread-history` (`--resume`) |
-| Providers / models used | `ollama/gpt-oss:20b`, `gemini/gemini-2.5-flash-lite` / `gemini-3.5-flash-lite` |
+| OS & Desktop | Ubuntu 26.04.1 LTS (`linux/amd64`, GNOME Wayland) & macOS 27.3 (`darwin/arm64`, MacBook Pro) |
+| Host terminal | Terminator (Linux) · Wave Terminal (macOS) |
+| Binary commit | `9d39f1c` (Day 1) · `d98ecc7` + `feat/macos-tui-keymap` (Day 2) |
+| Providers / models used | `ollama/gpt-oss:20b`, `gemini/gemini-2.5-flash-lite`, `google/gemini-4-hydrogen`, `google/gemini-3.8-flash` |
 | Start date | 2026-12-05 |
 
 ## Daily log
@@ -22,7 +22,7 @@
 | Day | Date | Primary workload | Session resume / daemon stability | Agent / MCP / Skills notes | Blocking regressions? | Verdict |
 |---|---|---|---|---|---|---|
 | 1 | 2026-12-05 | F1 TUI 14-step QA walk + `--resume` validation | `umbrald --takeover` + 8 resumed sessions clean | Ollama & Gemini 2.5/3.x, `alt+m`, `alt+e`, `T-HRD-39` MCP trust | None (2 bugs found in QA fixed with TDD) | ✓ |
-| 2 | | | | | | |
+| 2 | 2026-12-26 | End-to-end real Python repo debugging & release workflow on `vigia-eew` (macOS `arm64`, Wave): diagnosed & fixed `pystray` AppKit `SIGTRAP` crash, ran `pytest` (1355 passed), `ruff`, `mypy`, rebuilt `Vigía-eew-1.1.1.dmg`, verified `--simulate` & `xattr`, committed (`ec60890`) & pushed `origin/develop` | `umbral-code --resume -mode auto` clean across multiple daemon restarts (`sandbox: enforcing (seatbelt)`) | `google/gemini-4-hydrogen` + `gemini-3.8-flash` (`fast` compaction), `auto-edit` mode, `/fork <prompt>`, `!cmd` direct shell exec, `/copy`, `Ctrl+U`/`Ctrl+D` scrolling, subagent orchestrator workflow | None remaining (all Day 2 dogfooding UX/compaction findings fixed with TDD on `feat/macos-tui-keymap`: macOS `Ctrl+F`/`Ctrl+K` keymap, multiline approval `wrap()`, inline error details, `USER GOAL:` compaction & budget wrap-up, native copy + scrolling) | ✓ |
 | 3 | | | | | | |
 | 4 | | | | | | |
 | 5 | | | | | | |
@@ -43,6 +43,6 @@
 |---|---|
 | Completed by | |
 | Completion date | |
-| Total days logged | 1 / 7 |
-| Blocking regressions remaining | |
-| Release 0.1 gate verdict | Pending (Day 1 logged) |
+| Total days logged | 2 / 7 |
+| Blocking regressions remaining | 0 |
+| Release 0.1 gate verdict | Pending (Days 1–2 logged) |

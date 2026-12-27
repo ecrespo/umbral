@@ -184,7 +184,8 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			return domain.StopMaxSteps
 		}
 		sub := t.r.subagentUsage(t.thread.ID)
-		if t.thread.TokensUsed+t.usage.InTokens+t.usage.OutTokens+sub.InTokens+sub.OutTokens >= t.thread.BudgetTokens {
+		spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
+		if spent >= t.thread.BudgetTokens {
 			return domain.StopBudget
 		}
 		if t.overCostCap() {
@@ -195,9 +196,18 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if t.htc != nil {
 			t.htc.StepIndex = t.stepIdx
 		}
-		finalWrapUp := step > 0 && step == t.thread.MaxSteps-1
+		maxStepsWrapUp := step > 0 && step == t.thread.MaxSteps-1
+		budgetWrapUp := !maxStepsWrapUp && step > 0 && t.thread.BudgetTokens >= minWrapUpBudgetTokens &&
+			spent*100 >= t.thread.BudgetTokens*budgetWrapUpPct
+		wrapUpPrompt := ""
+		switch {
+		case maxStepsWrapUp:
+			wrapUpPrompt = maxStepsWrapUpPrompt
+		case budgetWrapUp:
+			wrapUpPrompt = budgetWrapUpPrompt
+		}
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
-		calls, err := t.step(stepCtx, finalWrapUp)
+		calls, err := t.step(stepCtx, wrapUpPrompt)
 		if err != nil && t.unreadableCall(stepCtx, err) {
 			endStep(spanStatusError, map[string]any{"repair": true})
 			continue
@@ -206,9 +216,13 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
 		}
-		if finalWrapUp {
+		if maxStepsWrapUp {
 			endStep("ok", map[string]any{spanAttrToolCalls: len(calls), "max_steps_wrapup": true})
 			return domain.StopMaxSteps
+		}
+		if budgetWrapUp {
+			endStep("ok", map[string]any{spanAttrToolCalls: len(calls), "budget_wrapup": true})
+			return domain.StopBudget
 		}
 		if len(calls) == 0 {
 			if t.r.cfg.Harness != nil && t.htc != nil {
@@ -412,17 +426,29 @@ func toolMessage(c domain.ToolCall) llm.Message {
 
 // step makes one model call: compacts the context if it must, streams the answer — each
 // chunk persisted, then published — and returns the tool calls the model asked for.
-const maxStepsWrapUpPrompt = "\n\n[Turn Step Limit]\nThis is the final step of this turn. Do NOT call any tools. Deliver a concise, clear summary to the user covering what was completed, key results, and anything still remaining (if any)."
+const (
+	maxStepsWrapUpPrompt = "\n\n[Turn Step Limit]\nThis is the final step of this turn. Do NOT call any tools. Deliver a concise, clear summary to the user covering what was completed, key results, and anything still remaining (if any)."
+	budgetWrapUpPrompt   = "\n\n[Turn Budget Limit]\nThis thread is approaching its token budget limit. Do NOT call any tools. Deliver a complete, clear final answer to the user covering everything discovered, completed, and any remaining next steps."
 
-func (t *turnRun) step(ctx context.Context, finalWrapUp bool) ([]domain.ToolCall, error) {
+	minWrapUpBudgetTokens int64 = 50_000
+	budgetWrapUpPct       int64 = 85
+)
+
+func (t *turnRun) step(ctx context.Context, wrapUpPrompt string) ([]domain.ToolCall, error) {
 	cfg := t.r.cfg
 	system := t.system
 	tools := t.tools
-	if finalWrapUp {
-		system += maxStepsWrapUpPrompt
+	isWrapUp := wrapUpPrompt != ""
+	msgs := t.history
+	if isWrapUp {
+		system += wrapUpPrompt
 		tools = nil
+		msgs = append(append([]llm.Message(nil), t.history...), llm.Message{
+			Role: llm.RoleUser,
+			Text: strings.TrimSpace(wrapUpPrompt),
+		})
 	}
-	req, err := t.compact(ctx, llm.Request{System: system, Messages: t.history, Tools: tools, Vision: t.vision})
+	req, err := t.compact(ctx, llm.Request{System: system, Messages: msgs, Tools: tools, Vision: t.vision}, isWrapUp)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +689,7 @@ func minViableSoftWindow(req llm.Request) int64 {
 
 // compact fits the request to the thread's budget (REQ-CTX-004). A compaction's summary is
 // persisted as a system_note before context.compacted is published (DD-007).
-func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, error) {
+func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 bool) (llm.Request, error) {
 	cfg := t.r.cfg
 	modelWin := cfg.Models.Window(ctx, t.thread.ModelClass, t.thread.Model)
 	baseWin := effectiveCompactionWindow(modelWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens)
@@ -674,7 +700,10 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	// Proactive 70% budget checkpoint: once cumulative thread spend crosses 70% of BudgetTokens
 	// during a multi-step turn, pause right before the next model call to summarize post-checkpoint
 	// history into a persisted RoleSystemNote so the remaining 30% budget runs on a tiny context.
-	if cfg.CompactThresholdTokens <= 0 && t.thread.BudgetTokens > 0 && !t.compactedAt70 &&
+	// Skip when a summary already exists and post-checkpoint history is still small (<8k tokens)
+	// so follow-up turns never thrash tiny histories into amnesia.
+	shouldCompact70 := !skipProactive70 && (t.summary == "" || ctxdomain.EstimateRequest(llm.Request{Messages: req.Messages}) >= minPostSummaryRecompactTokens)
+	if cfg.CompactThresholdTokens <= 0 && t.thread.BudgetTokens > 0 && !t.compactedAt70 && shouldCompact70 &&
 		spent*100 >= t.thread.BudgetTokens*proactiveBudgetCompactPct && len(t.history) >= minMessagesToCompact {
 		t.compactedAt70 = true
 		if out, ok := t.forceMidTurnCheckpoint(ctx, req, modelWin, cacheSafe); ok {
@@ -755,6 +784,9 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 	t.lastEstimatedTokens = 0
 	t.lastActualInTokens = 0
 	endCompact("ok", map[string]any{"before_tokens": compacted.BeforeTokens, "after_tokens": compacted.AfterTokens})
+	if compacted.Summary != "" {
+		compacted.Summary = ensureSummaryPreservesGoal(compacted.Summary, t.summary, req.Messages)
+	}
 	if compacted.Summary != "" && compacted.Summary != t.summary {
 		note := domain.Message{
 			ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
@@ -780,16 +812,68 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request) (llm.Request, er
 // headroom for internal reasoning plus the concise prose summary instead of hitting MAX_TOKENS
 // with zero text output.
 const (
-	summaryClass              = "fast"
-	summaryMaxTokens          = 4096
-	fastSummaryTimeout        = 25 * time.Second
-	proactiveBudgetCompactPct = int64(70)
-	summaryPrompt             = "Produce a concise, structured continuation state for the assistant resuming this task in progress. " +
+	summaryClass                  = "fast"
+	summaryMaxTokens              = 8192
+	fastSummaryTimeout            = 25 * time.Second
+	proactiveBudgetCompactPct     = int64(70)
+	minPostSummaryRecompactTokens = int64(8_000)
+	summaryPrompt                 = "Produce a concise, structured continuation state for the assistant resuming this task in progress. " +
 		"Write plain text with no preamble using these exact sections:\n" +
+		"USER GOAL: the user's original request, task, and constraints (preserve accurately — NEVER drop the user's task).\n" +
 		"COMPLETED: steps, commands, and discoveries already finished (explicitly note what MUST NOT be re-run).\n" +
 		"KEY DATA: exact file paths, folder structure, counts, and facts required to finish.\n" +
 		"NEXT ACTION: the single immediate next action to execute right now (do NOT restart from step 1)."
 )
+
+// ensureSummaryPreservesGoal guarantees that a compaction summary never loses the user's
+// original objective even if a small/weak summarizer model emits a terse stub.
+func ensureSummaryPreservesGoal(summary, prevSummary string, msgs []llm.Message) string {
+	trimmed := strings.TrimSpace(summary)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.Contains(strings.ToUpper(trimmed), "USER GOAL:") {
+		return trimmed
+	}
+	goal := extractPrevSummaryGoal(prevSummary)
+	if goal == "" {
+		for _, m := range msgs {
+			if m.Role != llm.RoleUser {
+				continue
+			}
+			flat := strings.Join(strings.Fields(m.Text), " ")
+			if flat == "" {
+				continue
+			}
+			goal = truncateGoalRunes(flat, 140)
+			break
+		}
+	}
+	if goal == "" {
+		return trimmed
+	}
+	return "USER GOAL: " + goal + "\n" + trimmed
+}
+
+func extractPrevSummaryGoal(prev string) string {
+	for _, line := range strings.Split(prev, "\n") {
+		l := strings.TrimSpace(line)
+		if len(l) >= len("USER GOAL:") && strings.EqualFold(l[:len("USER GOAL:")], "USER GOAL:") {
+			if rest := strings.TrimSpace(l[len("USER GOAL:"):]); rest != "" {
+				return rest
+			}
+		}
+	}
+	return ""
+}
+
+func truncateGoalRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes-1]) + "…"
+}
 
 // forceMidTurnCheckpoint pauses before the next model call at 70% budget spend to summarize
 // post-checkpoint history into a persisted RoleSystemNote and emit `context.compacted`.
@@ -825,6 +909,7 @@ func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, m
 		return llm.Request{}, false
 	}
 
+	summary = ensureSummaryPreservesGoal(summary, t.summary, pruned)
 	note := domain.Message{
 		ID: cfg.NewID(prefixMessage), ThreadID: t.thread.ID, TurnID: t.turnID, Role: domain.RoleSystemNote,
 		Content: summary, CreatedAt: t.r.now(),

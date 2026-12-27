@@ -29,6 +29,24 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.heldKey(msg)
 	}
 
+	if m.macKeymap && m.macLeader {
+		return m.handleMacLeaderKey(msg)
+	}
+
+	if m.macKeymap {
+		switch msg.String() {
+		case keyMacToggle:
+			m.showWelcome = false
+			return m, m.toggleMode()
+		case keyMacLeader:
+			if !m.agent.mode || !m.hasAgentSubOverlay() {
+				m.macLeader = true
+				m.showWelcome = false
+				return m, nil
+			}
+		}
+	}
+
 	switch msg.String() {
 
 	case "ctrl+t":
@@ -134,6 +152,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case keyAltR:
 		return m, m.toggleRecordingCmd()
+
+	case keyAltO:
+		return m, m.cyclePermissionMode()
 
 	case "alt+a":
 		// Only where there is a block to attach: elsewhere it is the shell's ESC a.

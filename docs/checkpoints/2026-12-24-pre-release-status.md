@@ -38,13 +38,16 @@ Performance, and Dependency Graph workflows green on both branches).
 
 ## 3. Remaining Open Gate & Manual QA Cases Before Tagging `v0.1.0`
 
-1. **Release gate (`T-REL-01` — blocking for `v0.1.0`):** Complete Days 2–7 and the 5 Day-7 exit checks in [`docs/qa/rel-01-tui-week.md`](../qa/rel-01-tui-week.md) (currently Day 1/7 logged).
-2. **`DD-043` hardware follow-up QA (Linux & macOS):**
-   - Clipboard image paste (`Cmd+V` / `Ctrl+V`), inline `96×72` chat thumbnails, lightbox modal, and *Save as…*.
-   - `.mp4` video attachment poster frame (`ffmpeg`), `▶ Play`, and *Save as…*.
-   - `publish_artifact` inline card + collapsible `Artifacts (N)` tray (**Open** / **Download**) and CLI parity (`umb thread artifacts list` / `export`).
-   - Linux live verification of the vector mic button & playable PCM waveform audio bubble (`PR #212`).
-3. **Remaining interactive Desktop & Code dogfooding flows:**
-   - Desktop: isolated worktree per-hunk `HunkPicker` + `Files` editor (`UC-DSK-03`), parallel multi-thread approvals banner (`UC-DSK-04`), direct SSH target (`UC-DSK-06`), MCP trust pinning + redacted `● REC` export (`UC-DSK-07`), `Providers`/`Usage`/`Traces`/themes/i18n (`UC-DSK-08`), multi-tabs/splits/1:N `read_pane` (`UC-DSK-09`), Settings snapshot/rollback (`UC-DSK-10`), local semantic index (`UC-DSK-11`), heterogeneous subagents + SHA-256 hooks (`UC-DSK-12`).
-   - Umbral Code: daily-driver soak (`UC-CODE-01`…`08`, closing `T-REL-01`).
-4. **Release cut:** Once `T-REL-01` closes, tag `v0.1.0` on `main` (triggering `.github/workflows/release.yml` for all 22 Sigstore-attested packages) and attach the signed `rules.json` + `rules.json.sig` bundle (`T-HRD-01`).
+> **Update (2026-12-26):** All Linux Desktop (`DD-041`–`DD-043`, `UC-DSK-01`…`12`) and macOS Apple
+> Silicon (`T-PKG-05`, `DD-043` voice/image/video/artifact + CLI parity) hardware QA items below
+> are now **VERIFIED PASS** across PRs `#216`, `#218`, `#220`, `#222`, `#223` (recorded in
+> [`docs/qa/f2-desktop.md`](../qa/f2-desktop.md) and
+> [`docs/qa/f2-desktop-macos.md`](../qa/f2-desktop-macos.md)). Only **`T-REL-01`** (Days 3–7 of the
+> 7-day `umbral-code` daily-driver soak; Days 1–2 logged in
+> [`docs/qa/rel-01-tui-week.md`](../qa/rel-01-tui-week.md)) remains open before tagging `v0.1.0`.
+
+1. **Release gate (`T-REL-01` — ONLY open blocker for `v0.1.0`):** Complete Days 3–7 and the 5 Day-7 exit checks in [`docs/qa/rel-01-tui-week.md`](../qa/rel-01-tui-week.md) (Days 1–2/7 logged: Ubuntu + macOS Apple Silicon `vigia-eew`).
+2. **Completed hardware & interactive QA (closed 2026-12-25 / 2026-12-26):**
+   - ~~`DD-043` hardware follow-up QA (Linux & macOS):~~ **PASS** — Linux verified 2026-12-25 (PRs #216/#218/#220, `docs/qa/f2-desktop.md` §3); macOS verified 2026-12-24 & 2026-12-26 (PRs #212/#222/#223, `docs/qa/f2-desktop-macos.md` §4).
+   - ~~Remaining interactive Desktop dogfooding flows (`UC-DSK-03`…`12`):~~ **PASS** — all verified on Ubuntu GNOME Wayland 2026-12-25 (PRs #216/#218/#220, `docs/qa/f2-desktop.md` §3).
+3. **Release cut:** Once `T-REL-01` closes at Day 7, tag `v0.1.0` on `main` (triggering `.github/workflows/release.yml` for all 22 Sigstore-attested packages) and attach the signed `rules.json` + `rules.json.sig` bundle (`T-HRD-01`).
