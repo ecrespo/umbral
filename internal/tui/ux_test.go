@@ -50,8 +50,9 @@ func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t 
 
 	v := h.m.View()
 	plain := ansi.Strip(v.Content)
-	if !strings.Contains(plain, "Umbral Code") || !strings.Contains(plain, ">_") || !strings.Contains(plain, "alt+p") || !strings.Contains(plain, "alt+t") {
-		t.Fatalf("expected Umbral Code logo welcome banner on launch:\n%s", plain)
+	wantProviders, wantTraces := h.m.chordHint("p"), h.m.chordHint("t")
+	if !strings.Contains(plain, "Umbral Code") || !strings.Contains(plain, ">_") || !strings.Contains(plain, wantProviders) || !strings.Contains(plain, wantTraces) {
+		t.Fatalf("expected Umbral Code logo welcome banner on launch (want %q & %q):\n%s", wantProviders, wantTraces, plain)
 	}
 	rows := strings.Split(strings.TrimSuffix(v.Content, "\n"), "\n")
 	if len(rows) != h.m.height {

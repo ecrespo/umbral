@@ -103,6 +103,7 @@ func (r *Runtime) Compact(ctx context.Context, p ports.CompactParams) (ports.Com
 		return ports.CompactResult{}, fmt.Errorf("%w: model returned an empty compaction summary", domain.ErrProviderUnavailable)
 	}
 
+	summary = ensureSummaryPreservesGoal(summary, prevSummary, pruned)
 	note := domain.Message{
 		ID:        r.cfg.NewID(prefixMessage),
 		ThreadID:  th.ID,

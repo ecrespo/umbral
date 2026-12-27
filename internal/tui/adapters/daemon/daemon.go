@@ -287,12 +287,21 @@ func (d *Daemon) CreateThread(ctx context.Context, cwd, workspaceID string) (str
 // CreateThreadWithModel starts a thread in cwd with an optional explicit provider/model
 // override (API Spec §5.19, REQ-AGT-010).
 func (d *Daemon) CreateThreadWithModel(ctx context.Context, cwd, workspaceID, model string) (string, error) {
+	return d.CreateThreadWithOptions(ctx, cwd, workspaceID, model, "")
+}
+
+// CreateThreadWithOptions starts a thread in cwd with optional explicit model and permission
+// mode (`ask`, `normal`, `auto-edit`) overrides (API Spec §5.19).
+func (d *Daemon) CreateThreadWithOptions(ctx context.Context, cwd, workspaceID, model, mode string) (string, error) {
 	params := map[string]any{"cwd": cwd}
 	if workspaceID != "" {
 		params["workspace"] = workspaceID
 	}
 	if model != "" {
 		params["model"] = model
+	}
+	if mode != "" {
+		params[paramMode] = mode
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -308,6 +317,33 @@ func (d *Daemon) SetThreadModel(ctx context.Context, threadID, model string) err
 	params := map[string]any{paramThreadID: threadID, "model": model}
 	var out map[string]any
 	return d.current().Call(ctx, "thread.update", params, &out)
+}
+
+// SetThreadMode switches an existing thread's permission mode (`ask`, `normal`, `auto-edit`)
+// via `thread.update` (API Spec §5.22).
+func (d *Daemon) SetThreadMode(ctx context.Context, threadID, mode string) error {
+	params := map[string]any{paramThreadID: threadID, paramMode: mode}
+	var out map[string]any
+	return d.current().Call(ctx, "thread.update", params, &out)
+}
+
+// SetThreadBudget updates a thread's token budget via `thread.update` (API Spec §5.22).
+func (d *Daemon) SetThreadBudget(ctx context.Context, threadID string, budgetTokens int64) error {
+	params := map[string]any{paramThreadID: threadID, "budget_tokens": budgetTokens}
+	var out map[string]any
+	return d.current().Call(ctx, "thread.update", params, &out)
+}
+
+// ForkThread creates a child thread copying the conversation history with a fresh token
+// budget (`thread.fork`, API Spec §5.54).
+func (d *Daemon) ForkThread(ctx context.Context, threadID string) (string, error) {
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := d.current().Call(ctx, "thread.fork", map[string]any{paramThreadID: threadID}, &out); err != nil {
+		return "", err
+	}
+	return out.ID, nil
 }
 
 // Models returns the daemon's discovered model catalog (`model.list`, API Spec §5.26).
@@ -389,12 +425,15 @@ type wireSnapshot struct {
 			Status string `json:"status"`
 			Notes  string `json:"notes"`
 		} `json:"plan"`
-		Attention string  `json:"attention_state"`
-		State     string  `json:"state"`
-		Queued    bool    `json:"queued"`
-		Agent     *string `json:"agent"`
-		Egress    string  `json:"egress_visibility"`
-		Sandbox   *string `json:"sandbox"`
+		Attention    string  `json:"attention_state"`
+		State        string  `json:"state"`
+		Mode         string  `json:"mode"`
+		BudgetTokens int64   `json:"budget_tokens"`
+		TokensUsed   int64   `json:"tokens_used"`
+		Queued       bool    `json:"queued"`
+		Agent        *string `json:"agent"`
+		Egress       string  `json:"egress_visibility"`
+		Sandbox      *string `json:"sandbox"`
 	} `json:"threads"`
 }
 
@@ -411,7 +450,8 @@ func (w wireSnapshot) list() ports.ThreadList {
 		list.Threads = append(list.Threads, ports.Thread{
 			ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
 			ParentThreadID: deref(t.ParentThreadID), Plan: plan,
-			Attention: t.Attention, State: t.State, Queued: t.Queued,
+			Attention: t.Attention, State: t.State, Mode: t.Mode,
+			BudgetTokens: t.BudgetTokens, TokensUsed: t.TokensUsed, Queued: t.Queued,
 			Agent: deref(t.Agent), EgressVisibility: t.Egress, Sandbox: deref(t.Sandbox),
 		})
 	}
@@ -797,9 +837,10 @@ func (d *Daemon) TraceGet(ctx context.Context, traceID string) (ports.TraceDetai
 			CostMicroUSD int64  `json:"cost_micro_usd"`
 		} `json:"turn"`
 		Spans []struct {
-			Kind   string `json:"kind"`
-			Name   string `json:"name"`
-			Status string `json:"status"`
+			Kind      string `json:"kind"`
+			Name      string `json:"name"`
+			Status    string `json:"status"`
+			AttrsJSON string `json:"attrs_json"`
 		} `json:"spans"`
 		Annotations []struct {
 			ID      string   `json:"id"`
@@ -822,7 +863,12 @@ func (d *Daemon) TraceGet(ctx context.Context, traceID string) (ports.TraceDetai
 		Annotations: make([]ports.TraceAnnotation, 0, len(out.Annotations)),
 	}
 	for _, sp := range out.Spans {
-		det.Spans = append(det.Spans, ports.TraceSpan{Kind: sp.Kind, Name: sp.Name, Status: sp.Status})
+		det.Spans = append(det.Spans, ports.TraceSpan{
+			Kind:   sp.Kind,
+			Name:   sp.Name,
+			Status: sp.Status,
+			Error:  extractSpanError(sp.AttrsJSON),
+		})
 	}
 	for _, a := range out.Annotations {
 		det.Annotations = append(det.Annotations, ports.TraceAnnotation{ID: a.ID, TraceID: a.TraceID, Label: a.Label, Score: a.Score, Comment: a.Comment})
@@ -1338,12 +1384,18 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 	case "thread.turn_finished":
 		var p struct {
 			ThreadID   string `json:"thread_id"`
+			TurnID     string `json:"turn_id"`
 			StopReason string `json:"stop_reason"`
 		}
 		if err := n.Decode(&p); err != nil {
 			return ports.Event{}, false
 		}
-		return ports.Event{Kind: ports.EventTurnFinished, ThreadID: p.ThreadID, StopReason: p.StopReason}, true
+		return ports.Event{
+			Kind:       ports.EventTurnFinished,
+			ThreadID:   p.ThreadID,
+			TurnID:     p.TurnID,
+			StopReason: p.StopReason,
+		}, true
 
 	case "context.compacted":
 		var p struct {
@@ -1598,4 +1650,19 @@ func (d *Daemon) WorkspaceContextSetWriteApproved(ctx context.Context, workspace
 		return ports.WorkspaceContextItem{}, err
 	}
 	return out.Item.toPort(), nil
+}
+
+const paramMode = "mode"
+
+func extractSpanError(attrsJSON string) string {
+	if strings.TrimSpace(attrsJSON) == "" {
+		return ""
+	}
+	var attrs struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(attrsJSON), &attrs); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(attrs.Error)
 }

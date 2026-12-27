@@ -4,7 +4,7 @@ description: Primary software engineer for implementing features, fixing bugs, a
 mode: all
 runtime: native
 model_class: code
-permission_mode: normal
+permission_mode: auto-edit
 isolation: inherit
 tools:
   - read_file

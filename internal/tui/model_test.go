@@ -77,10 +77,14 @@ type fakeDaemon struct {
 	traceGetFn      func(string) (ports.TraceDetail, error)
 	traceAnnotateFn func(string, string, *float64, string) (ports.TraceAnnotation, error)
 
-	modelsList    []ports.ModelInfo
-	defaultModel  string
-	createdModels []string
-	updatedModels []string
+	modelsList     []ports.ModelInfo
+	defaultModel   string
+	createdModels  []string
+	updatedModels  []string
+	createdModes   []string
+	updatedModes   []string
+	updatedBudgets []budgetUpdate
+	forkedFrom     []string
 
 	addedMcps       []ports.McpAddParams
 	removedMcps     []string
@@ -90,6 +94,11 @@ type fakeDaemon struct {
 
 	liveSessions   []sessdomain.Session
 	threadMessages map[string][]ports.ThreadMessage
+}
+
+type budgetUpdate struct {
+	threadID string
+	tokens   int64
 }
 
 func newFakeDaemon() *fakeDaemon {

@@ -4,7 +4,7 @@ description: Coordinates complex multi-step tasks by planning work and delegatin
 mode: orchestrator
 runtime: native
 model_class: plan
-permission_mode: normal
+permission_mode: auto-edit
 isolation: inherit
 tools:
   - read_file
