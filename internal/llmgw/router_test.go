@@ -28,6 +28,8 @@ type script struct {
 	// delay comes before the first event; afterFirstDelay pauses between event 0 and event 1.
 	delay           time.Duration
 	afterFirstDelay time.Duration
+	// release, when non-nil, pauses the stream after event 0 until closed or cancelled.
+	release <-chan struct{}
 	// events are yielded in order, then err ends the stream when set.
 	events []domain.Event
 	err    error
@@ -117,6 +119,14 @@ func (p *streamProvider) Stream(ctx context.Context, req domain.Request) (iter.S
 			}
 			if !yield(ev, nil) {
 				return
+			}
+			if i == 0 && s.release != nil {
+				select {
+				case <-s.release:
+				case <-ctx.Done():
+					yield(domain.Event{}, ctx.Err())
+					return
+				}
 			}
 		}
 		if s.err != nil {
