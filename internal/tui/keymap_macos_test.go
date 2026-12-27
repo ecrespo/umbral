@@ -179,6 +179,9 @@ func TestNonMacOSKeymapLeavesCtrlFAndCtrlKForShell_REQ_TUI_002(t *testing.T) {
 	if !strings.Contains(got, "\x06") || !strings.Contains(got, "\x0b") {
 		t.Fatalf("expected ctrl+f (0x06) and ctrl+k (0x0b) forwarded to shell PTY on non-macOS, got %q", got)
 	}
+	if n := len([]rune(h.m.agentStatusHint())); n > 100 {
+		t.Fatalf("non-macOS agentStatusHint is %d runes (>100): %q", n, h.m.agentStatusHint())
+	}
 }
 
 // TestOverlaySlashCommandsInAgentChat_REQ_TUI_002 verifies that typing /models, /providers,

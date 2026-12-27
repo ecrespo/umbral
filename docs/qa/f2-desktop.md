@@ -68,3 +68,31 @@ the inline **Add MCP** bar updated the tab badge to `MCP (1)`, reported
 `sha256:b02686e9…` digest, all 16 wrapped tool schemas (`read_file`, `read_text_file`, …), and the
 **Trust these tools** control below them (the digest-change conflict path is also covered by
 `TestFyneMcpTabTrustsDisplayedDigest_REQ_SEC_006`). **Step 2: PASS.**
+
+### 3. Full Linux Desktop Dogfooding & `DD-041`–`DD-043` Verification (`UC-DSK-01`…`12`)
+
+On **2026-12-25**, the full pure-Go Fyne v2 Linux Desktop suite was walked end-to-end on Ubuntu
+26.04.1 LTS (GNOME Wayland) and every issue discovered during live usage was fixed with TDD
+regression tests and merged across **PR #216 (`1641fba`)**, **PR #218 (`bfb9940`)**, and
+**PR #220 (`78c859f`)**:
+
+- **Rich Chat Media, Wayland DnD & Artifacts (`DD-043`, PR #216):** Verified Wayland/split-aware
+  Drag & Drop (`ResolveDropTarget`), cross-OS voice recording & playable chat audio bubble,
+  clipboard image paste & lightbox, `.mp4` poster/playback, `publish_artifact` downloadable HTML
+  cards & tray, and Gemini stream liveness (`EventStreamProgress` + `IncludeThoughts`) during large
+  deliverable generation.
+- **Worktree Hunk Approvals & Terminal UX (`UC-DSK-03`, `UC-DSK-04`, PR #216 & #218):** Verified
+  unclipped `HunkPicker` approval cards (340 px bounded height), `Worktree` toggle on *New thread*,
+  live `⚠` pending-approval and `✎ [Draft]` thread-list badges, terminal VT scrollback, mouse
+  drag/double-click text selection, middle-click paste, and right-click Copy/Paste/Clear menu.
+- **Direct SSH Targets (`UC-DSK-06`, PR #218):** Verified remote SSH execution targets, `known_hosts`
+  `HostKeyAlgorithms` negotiation, combined `IdentityFile` + `ssh-agent` auth, and `[SSH: host]`
+  approval summaries.
+- **Traces/Evals, Take Over, Workspaces, 1:N Bindings & i18n (`UC-DSK-08`, `UC-DSK-09`, PR #220):**
+  Verified inline trace expansion with auto-refresh and 1-click *Save as Eval Case* (auto-creating
+  missing datasets), `thread.take_over` / `thread.hand_back` PTY control, multi-workspace focus
+  switching (`FocusWorkspace` + `syncFocusedPaneLocked`), bound terminal chips + scope filter
+  (`All Workspace` / `Current Tab` / `Focused Terminal`), and live EN/ES UI language switching.
+- **Declarative Agents & Lifecycle Hooks (`UC-DSK-12`, PR #220):** Verified Agents & Hooks CRUD
+  forms (auto-collapse/reset on create) and explicit `[ON]` / `[OFF · DISABLED]` hook status badges.
+- **Step 3: ALL PASS** — zero pending Linux Desktop QA items remain.

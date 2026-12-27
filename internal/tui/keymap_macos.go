@@ -188,7 +188,7 @@ func (m *Model) agentStatusHint() string {
 	if m.macKeymap {
 		return "ctrl+f shell · ctrl+u/d scroll · ctrl+k ↑/↓ thread · ctrl+k k menu · esc close"
 	}
-	return "agent mode · ↑/↓ history · ctrl+u/d scroll · alt+↑/↓ thread · ctrl+c stop · esc close · f2/ctrl+space shell"
+	return "agent · ↑/↓ hist · ctrl+u/d scroll · alt+↑/↓ thread · ctrl+c stop · esc close · f2/ctrl+space"
 }
 
 func (m *Model) approvalStatusHint() string {
