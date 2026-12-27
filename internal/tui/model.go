@@ -9,6 +9,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -56,6 +57,8 @@ type Model struct {
 	hostOS string
 	// selectedModel holds the active provider/model (e.g. "ollama/gpt-oss:20b").
 	selectedModel string
+	// selectedMode holds the active thread permission mode ("normal", "auto-edit", or "ask").
+	selectedMode string
 	// resume / resumeSession control startup re-attachment to live daemon sessions (`--resume`).
 	resume              bool
 	resumeSession       string
@@ -86,6 +89,17 @@ type Model struct {
 
 	// noOnboarding suppresses automatic first-run Onboarding overlay (--no-onboarding, REQ-ONB-003).
 	noOnboarding bool
+
+	// macKeymap enables macOS-only conflict-free shortcuts (Ctrl+F toggle, Ctrl+K leader chord)
+	// when running on darwin; macLeader tracks the pending Ctrl+K chord state (keymap_macos.go).
+	macKeymap bool
+	macLeader bool
+	// mouseScroll opts into terminal mouse wheel capture (off by default so native terminal
+	// click-and-drag text selection + Cmd+C/Ctrl+Shift+C always work out of the box).
+	mouseScroll bool
+
+	// clipboardWrite overrides OS clipboard writes in tests (defaults to pbcopy/wl-copy/xclip/clip).
+	clipboardWrite func(string) error
 
 	quitting bool
 }
@@ -149,10 +163,11 @@ type suggestion struct {
 // message the model can show rather than an error before the program starts.
 func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 	return &Model{
-		daemon:  daemon,
-		screens: screens,
-		focus:   &focusOrder{},
-		hostOS:  detectHostOS(),
+		daemon:    daemon,
+		screens:   screens,
+		focus:     &focusOrder{},
+		hostOS:    detectHostOS(),
+		macKeymap: runtime.GOOS == "darwin",
 		// A sensible size until the terminal reports its own, so the first session is
 		// created with something valid rather than 0x0.
 		width:  80,
@@ -195,6 +210,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseWheelMsg:
+		m.handleMouseWheel(msg.Mouse())
+		return m, nil
 
 	case tabOpenedMsg:
 		return m, m.addTab(msg)
@@ -360,6 +379,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case traceAnnotatedMsg:
 		return m, m.traceAnnotated(msg)
 
+	case turnErrorLoadedMsg:
+		m.turnErrorLoaded(msg)
+		return m, nil
+
+	case threadModeUpdatedMsg:
+		return m, m.threadModeUpdated(msg)
+
+	case threadBudgetUpdatedMsg:
+		return m, m.threadBudgetUpdated(msg)
+
+	case threadForkedMsg:
+		return m, m.threadForked(msg)
+
 	case modelsLoadedMsg:
 		m.modelsLoaded(msg)
 		return m, nil
@@ -482,6 +514,11 @@ func (m *Model) View() tea.View {
 
 	v := tea.NewView(b.String())
 	v.AltScreen = true
+	if m.mouseScroll {
+		v.MouseMode = tea.MouseModeCellMotion
+	} else {
+		v.MouseMode = tea.MouseModeNone
+	}
 	v.Cursor = m.viewCursor()
 	v.WindowTitle = m.windowTitle()
 	return v
@@ -804,6 +841,9 @@ func (m *Model) renderBlockList() []string {
 }
 
 func (m *Model) renderStatus() string {
+	if m.macKeymap && m.macLeader {
+		return m.macLeaderStatusHint()
+	}
 	if m.status != "" {
 		// A status can carry a daemon's error text or a plugin's name and command.
 		return oneLine(m.status)
@@ -812,16 +852,15 @@ func (m *Model) renderStatus() string {
 		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
 	}
 	if m.agent.mode {
-		return "agent mode · ↑/↓ history · alt+↑/↓ thread · ctrl+c stop · esc close · f2/ctrl+space shell"
+		return m.agentStatusHint()
 	}
 	if len(m.agent.approvals) > 0 {
-		return "the agent is waiting for an approval: f2/ctrl+space, then ctrl+y or ctrl+x"
+		return m.approvalStatusHint()
 	}
 	if p := m.focusedPane(); p != nil && p.suggestion != nil {
-		return "suggestion: " + oneLine(p.suggestion.text) + " · alt+s accept"
+		return m.suggestionStatusHint(p.suggestion.text)
 	}
-	return "f2/ctrl+space agent · alt+r rec · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · alt+i about · " +
-		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
+	return m.shellStatusHint()
 }
 
 // joinColumns places rendered columns side by side, separated by a single space, and pads

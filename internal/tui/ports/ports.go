@@ -195,6 +195,20 @@ type ModelSelector interface {
 	SetThreadModel(ctx context.Context, threadID, model string) error
 }
 
+// ThreadModeController is an optional Daemon capability for creating threads with a specific
+// permission mode (`ask`, `normal`, `auto-edit`) and switching mode live (`thread.update`).
+type ThreadModeController interface {
+	CreateThreadWithOptions(ctx context.Context, cwd, workspaceID, model, mode string) (string, error)
+	SetThreadMode(ctx context.Context, threadID, mode string) error
+}
+
+// ThreadBudgetController is an optional Daemon capability for extending a thread's token budget
+// (`thread.update` `budget_tokens`) or forking into a fresh budget (`thread.fork`).
+type ThreadBudgetController interface {
+	SetThreadBudget(ctx context.Context, threadID string, budgetTokens int64) error
+	ForkThread(ctx context.Context, threadID string) (string, error)
+}
+
 // OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
 type OAuthFlow struct {
 	FlowID          string
@@ -240,6 +254,9 @@ type Thread struct {
 	// Attention is `attention_state`; State is the thread's `state`.
 	Attention        string
 	State            string
+	Mode             string
+	BudgetTokens     int64
+	TokensUsed       int64
 	Queued           bool
 	Agent            string
 	EgressVisibility string
@@ -443,6 +460,8 @@ type Event struct {
 
 	// ThreadID names the thread of the agent events.
 	ThreadID string
+	// TurnID names the finished turn for EventTurnFinished.
+	TurnID string
 	// Text and Reasoning are a delta's, for EventThreadDelta.
 	Text      string
 	Reasoning bool
@@ -491,6 +510,7 @@ type TraceSpan struct {
 	Kind   string
 	Name   string
 	Status string
+	Error  string
 }
 
 // TraceAnnotation is a human/automated label attached to a trace.

@@ -160,8 +160,11 @@ func TestToEventMapsTheAgentsNotifications_REQ_TUI_001(t *testing.T) {
 	}
 	ev, ok = toEvent(client.Notification{Method: "thread.turn_finished", Params: json.RawMessage(
 		`{"thread_id":"thr_x","turn_id":"trn_x","stop_reason":"end_turn","usage":{"in_tokens":1,"out_tokens":2,"cost_micro_usd":0}}`)})
-	if !ok || ev.Kind != ports.EventTurnFinished || ev.ThreadID != "thr_x" || ev.StopReason != "end_turn" {
+	if !ok || ev.Kind != ports.EventTurnFinished || ev.ThreadID != "thr_x" || ev.TurnID != "trn_x" || ev.StopReason != "end_turn" {
 		t.Fatalf("thread.turn_finished = %+v %v", ev, ok)
+	}
+	if got := extractSpanError(`{"error":"provider google: HTTP 404: not found"}`); got != "provider google: HTTP 404: not found" {
+		t.Fatalf("extractSpanError = %q", got)
 	}
 	ev, ok = toEvent(client.Notification{Method: "context.compacted", Params: json.RawMessage(
 		`{"thread_id":"thr_x","before_tokens":42000,"after_tokens":1800}`)})

@@ -258,16 +258,11 @@ func (m *Model) renderWelcomeBanner() []string {
 	}
 	r3 := row(
 		fgIndigo+"━┻━━━┻━"+sgrReset,
-		fgMuted+"model: "+sgrReset+modelDesc+fgMuted+"  ("+sgrReset+fgGold+"alt+m"+sgrReset+fgMuted+" switch · "+sgrReset+fgGold+"alt+p"+sgrReset+fgMuted+" providers)"+sgrReset,
+		fgMuted+"model: "+sgrReset+modelDesc+m.welcomeRow3Hint(),
 	)
 	r4 := row(
 		"       ",
-		fgGold+"f2/ctrl+space"+sgrReset+fgMuted+" agent · "+
-			fgGold+"alt+m"+sgrReset+fgMuted+" models · "+
-			fgGold+"alt+e"+sgrReset+fgMuted+" mcp/skills · "+
-			fgGold+"alt+p"+sgrReset+fgMuted+" providers · "+
-			fgGold+"alt+t"+sgrReset+fgMuted+" traces · "+
-			fgGold+"ctrl+b"+sgrReset+fgMuted+" blocks"+sgrReset,
+		m.welcomeRow4Hint(),
 	)
 	return []string{top, r1, r2, r3, r4, bot}
 }
@@ -280,6 +275,8 @@ func (m *Model) renderStyledStatusBar() string {
 
 	var badge string
 	switch {
+	case m.macKeymap && m.macLeader:
+		badge = bgBadgeApr + sgrBold + fgDark + " CTRL+K " + sgrReset
 	case m.status != "":
 		badge = bgBadgeNtf + sgrBold + fgWhite + " NOTICE " + sgrReset
 	case m.held != nil:
@@ -352,9 +349,11 @@ func styleAgentRows(rows []string, width int) []string {
 			out[i] = fitCellWidth(sgrBold+fgAmber+r+sgrReset, width, "")
 		case strings.HasPrefix(r, "> "):
 			out[i] = fitCellWidth(sgrBold+fgGold+"> "+sgrReset+fgWhite+r[2:]+sgrReset, width, "")
+		case strings.HasPrefix(r, "↑ scrolled up"):
+			out[i] = fitCellWidth(bgPanelHdr+sgrBold+fgAmber+r+sgrReset, width, bgPanelHdr)
 		case strings.HasPrefix(r, "+") && !strings.HasPrefix(r, "+++"):
 			out[i] = fitCellWidth(fgGreen+r+sgrReset, width, "")
-		case strings.HasPrefix(r, "-") && !strings.HasPrefix(r, "---"):
+		case strings.HasPrefix(r, "-") && !strings.HasPrefix(r, "--") && !strings.HasPrefix(r, "- "):
 			out[i] = fitCellWidth(fgRed+r+sgrReset, width, "")
 		case strings.HasPrefix(r, "plan:"):
 			out[i] = fitCellWidth(sgrBold+fgIndigo+r+sgrReset, width, "")
@@ -362,6 +361,8 @@ func styleAgentRows(rows []string, width int) []string {
 			out[i] = fitCellWidth(fgGreen+r+sgrReset, width, "")
 		case strings.HasPrefix(r, "  [~] "):
 			out[i] = fitCellWidth(fgAmber+r+sgrReset, width, "")
+		case strings.HasPrefix(r, "— error: "):
+			out[i] = fitCellWidth(fgRed+r+sgrReset, width, "")
 		case strings.HasPrefix(r, "— "):
 			out[i] = fitCellWidth(fgMuted+r+sgrReset, width, "")
 		default:
@@ -372,19 +373,22 @@ func styleAgentRows(rows []string, width int) []string {
 }
 
 // agentEmptyArt returns a compact Umbral arch logo card shown inside an empty agent panel.
-func agentEmptyArt(width int, model, hostOS string) []string {
+func agentEmptyArt(width int, model, hostOS, hint string) []string {
 	if width < 24 {
 		return nil
 	}
 	if model == "" {
 		model = "auto (models.toml)"
 	}
+	if hint == "" {
+		hint = "alt+m models · alt+p providers · alt+t traces"
+	}
 	return []string{
 		"",
 		fgArch + "  ╭───╮  " + sgrBold + fgWhite + "Umbral Code Agent" + sgrReset,
 		fgArch + "  │" + fgGold + sgrBold + " >_" + sgrReset + fgArch + "│  " + fgGold + truncate(oneLine(model), max(width-11, 8)) + sgrReset,
 		fgIndigo + " ━┻━━━┻━ " + fgMuted + truncate(oneLine(hostOS), max(width-11, 8)) + sgrReset,
-		"         " + fgCyan + "alt+m models · alt+p providers · alt+t traces" + sgrReset,
+		"         " + fgCyan + hint + sgrReset,
 	}
 }
 

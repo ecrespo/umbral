@@ -13,8 +13,10 @@ Both clients stay thin: `umbrald` owns all PTYs, command blocks, workspaces, age
 Launch Umbral Code:
 
 ```bash
-umbral-code [--socket PATH] [--daemon-path PATH] [--no-autostart] [--no-onboarding] [--resume] [--version]
+umbral-code [--mode ask|normal|auto-edit|auto] [--socket PATH] [--daemon-path PATH] [--no-autostart] [--no-onboarding] [--resume] [--version]
 ```
+
+> **macOS Conflict-Free Keymap (`darwin`):** Because macOS binds `F1`/`F2` to display brightness, `Ctrl+Space` to input source switching, and `Option` (`⌥`) to Unicode symbols/dead keys instead of `Alt`, `umbral-code` on macOS automatically enables **`ctrl+f`** to toggle Shell ↔ Agent and **`ctrl+k <letter>`** as a leader chord mirroring every `alt+<letter>` shortcut below (for example `ctrl+k m` for Models, `ctrl+k p` for Providers, `ctrl+k k` for the Command Palette, `ctrl+k o` to cycle permission mode, `ctrl+k y` to copy the last command block, `ctrl+k ↑/↓` to switch threads, and `ctrl+k x` for terminal takeover). All standard `f2`/`ctrl+space`/`alt+*` bindings remain active as fallbacks, while Linux and Windows stay completely unchanged.
 
 ### Global & Shell Mode Shortcuts
 
@@ -41,6 +43,7 @@ All chords below are claimed by `umbral-code`; every other keystroke goes straig
 | `alt+h` | Open the **Execution Target** selector (`This Computer` vs `SSH Host`) |
 | `alt+r` | Toggle **Session Recording** (`REC`) |
 | `alt+i` | Open the **About Umbral Code** overlay |
+| `alt+o` | Cycle thread permission mode (`normal → auto-edit → ask`; `ctrl+k o` on macOS) |
 | `ctrl+alt+<key>` | Run an installed declarative plugin key binding |
 | `ctrl+q` | Quit `umbral-code` (sessions stay alive in `umbrald`) |
 
@@ -51,7 +54,14 @@ When focused in the agent panel (`f2` / `ctrl+space`):
 | Input / Shortcut | Action |
 |---|---|
 | `enter` | Send prompt (creates a thread on first message) |
-| `up` / `down` | Navigate prompt history (or threads when history is empty; `alt+up` / `alt+down` always switch threads) |
+| `up` / `down` | Navigate prompt history (or threads when history is empty; `alt+up` / `alt+down` or `ctrl+k ↑/↓` on macOS always switch threads) |
+| `ctrl+u` / `ctrl+d` (`pgup` / `pgdn`, `shift+↑/↓`) | Scroll the agent transcript up/down (`esc` snaps back to live bottom; `/mouse` toggles optional trackpad wheel capture while keeping native mouse select & copy by default) |
+| `shift+tab` | Cycle active thread permission mode (`normal → auto-edit → ask`) |
+| `!<command>` | Run `<command>` directly in the focused shell pane from the agent prompt without starting an LLM turn |
+| `/auto` / `/mode [ask\|normal\|auto-edit]` | Switch or cycle the thread permission mode live |
+| `/budget [+200k\|500k]` / `/fork [prompt]` | Extend the active thread's token budget, or fork with a fresh budget (optionally sending `prompt` immediately to the forked child) |
+| `/copy` / `/copy cmd` | Copy the last assistant response or last fenced command block to the OS clipboard (`ctrl+k y` on macOS) |
+| `/models` / `/providers` / `/mcp` / `/traces` / `/usage` | Open the corresponding overlay directly from the chat composer |
 | `ctrl+a` | Open **+ Add Context** overlay (attach Folders, Files, Images, Blocks) |
 | `tab` (on empty prompt) | Cycle through enabled primary agent profiles (`REQ-TUI-013`) |
 | `ctrl+c` | Cancel running turn (or clear input when idle) |

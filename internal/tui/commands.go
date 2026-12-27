@@ -148,6 +148,7 @@ func (m *Model) resizeSessionCmd(sessionID string, size sessdomain.Size) tea.Cmd
 func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 	daemon := m.daemon
 	model := m.selectedModel
+	mode := m.selectedMode
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
@@ -156,7 +157,19 @@ func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 			id  string
 			err error
 		)
-		if model != "" {
+		if mode != "" && mode != modeNormal {
+			if ctrl, ok := daemon.(ports.ThreadModeController); ok {
+				id, err = ctrl.CreateThreadWithOptions(ctx, cwd, workspaceID, model, mode)
+			} else if model != "" {
+				if sel, ok := daemon.(ports.ModelSelector); ok {
+					id, err = sel.CreateThreadWithModel(ctx, cwd, workspaceID, model)
+				} else {
+					id, err = daemon.CreateThread(ctx, cwd, workspaceID)
+				}
+			} else {
+				id, err = daemon.CreateThread(ctx, cwd, workspaceID)
+			}
+		} else if model != "" {
 			if sel, ok := daemon.(ports.ModelSelector); ok {
 				id, err = sel.CreateThreadWithModel(ctx, cwd, workspaceID, model)
 			} else {
