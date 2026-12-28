@@ -93,8 +93,9 @@ type agentPanel struct {
 	views map[string]*threadView
 	// workspace is the daemon's focused workspace, "" for none, and threads every thread it
 	// listed with it; the panel lists those of that workspace.
-	workspace string
-	threads   []ports.Thread
+	workspace      string
+	threads        []ports.Thread
+	showAllThreads bool
 	// listedSeq is the snapshot `seq` of the listing applied; an older one arriving later is
 	// stale and dropped. conn counts the connections this client has had: a seq is only
 	// comparable within one daemon's run, so a listing asked on an earlier connection is
@@ -830,6 +831,16 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.handleBudgetSlash(strings.TrimPrefix(text, "/budget"))
 	}
+	if text == "/threads" || strings.HasPrefix(text, "/threads ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleThreadsSlash(strings.TrimPrefix(text, "/threads"))
+	}
+	if text == "/help" || text == "/?" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleHelpSlash()
+	}
 	if strings.HasPrefix(text, "!") {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -1215,11 +1226,87 @@ func (m *Model) threadsLoaded(msg threadsLoadedMsg) tea.Cmd {
 	return nil
 }
 
+// handleThreadsSlash switches the AGENT thread list between current-project scoping
+// (default, matching the focused shell's CWD) and all projects (`/threads all`).
+func (m *Model) handleThreadsSlash(raw string) tea.Cmd {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		m.agent.showAllThreads = !m.agent.showAllThreads
+	case providerFilterAll:
+		m.agent.showAllThreads = true
+	case "project", "local", "cwd":
+		m.agent.showAllThreads = false
+	default:
+		m.status = "usage: /threads [project|all]"
+		return nil
+	}
+	if m.agent.showAllThreads {
+		m.status = "threads: showing all projects (/threads project to filter)"
+	} else if dir := m.activeProjectDir(); dir != "" {
+		m.status = "threads: scoped to " + filepath.Base(dir) + " (/threads all for all)"
+	} else {
+		m.status = "threads: scoped to current project"
+	}
+	return nil
+}
+
+// handleHelpSlash prints a concise reference of AGENT slash commands and shortcuts
+// directly into the active transcript, even while a turn is running.
+func (m *Model) handleHelpSlash() tea.Cmd {
+	help := strings.Join([]string{
+		"umbral-code slash commands:",
+		"  /autocontinue [on|off|1..10]  toggle or set auto-fork hop cap (live)",
+		"  /fork [prompt]                fork thread with fresh token budget",
+		"  /budget [+200k|500k]          extend active thread token budget",
+		"  /compact [focus]              compact thread context now",
+		"  /context                      inspect context window & loaded rules/skills",
+		"  /mode [normal|auto-edit|ask]  switch permission mode (/auto = auto-edit)",
+		"  /threads [project|all]        filter thread list by current project or all",
+		"  /output  (alt+l)              show last run_command block output",
+		"  /copy [cmd]                   copy last response (or fenced code block)",
+		"  /setup /settings /models /providers /agents /hooks /index /traces /usage",
+		"  !<command>                    run shell command directly in focused pane",
+	}, "\n")
+	m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: help})
+	m.agent.scrollOffset = 0
+	m.status = "slash commands listed above"
+	return nil
+}
+
+// activeProjectDir returns the current project directory for scoping AGENT threads:
+// the focused shell pane's CWD when known, falling back to launch initialCWD.
+func (m *Model) activeProjectDir() string {
+	if dir := strings.TrimSpace(m.sessionStartCWD()); dir != "" {
+		return filepath.Clean(dir)
+	}
+	return ""
+}
+
+// threadMatchesProject reports whether a thread whose CWD is threadCWD belongs to projectDir
+// (exact directory match or subdirectory). Empty projectDir or threadCWD matches everything so
+// synthetic unit-test threads without CWDs remain unaffected.
+func threadMatchesProject(threadCWD, projectDir string) bool {
+	if projectDir == "" || strings.TrimSpace(threadCWD) == "" {
+		return true
+	}
+	tc := filepath.Clean(threadCWD)
+	pc := filepath.Clean(projectDir)
+	if tc == pc {
+		return true
+	}
+	rel, err := filepath.Rel(pc, tc)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // shownThreads are the threads the panel lists: the focused workspace's, or with none focused
-// those of no workspace (REQ-ORC-003), in the daemon's order, with child subagent threads
-// grouped directly under their parent so live subagents stay immediately visible and clickable.
+// those of no workspace (REQ-ORC-003), scoped to the current project directory unless
+// `/threads all` is enabled, with child subagent threads grouped directly under their parent.
 func (m *Model) shownThreads() []ports.Thread {
 	a := &m.agent
+	projectDir := ""
+	if !a.showAllThreads {
+		projectDir = m.activeProjectDir()
+	}
 	var filtered []ports.Thread
 	selected := false
 	shownIDs := map[string]bool{}
@@ -1230,16 +1317,20 @@ func (m *Model) shownThreads() []ports.Thread {
 			shownIDs[t.ID] = true
 			continue
 		}
-		if t.WorkspaceID == a.workspace {
+		if t.WorkspaceID == a.workspace && threadMatchesProject(t.CWD, projectDir) {
 			filtered = append(filtered, t)
 			shownIDs[t.ID] = true
 		}
 	}
-	// Also keep any child subagent thread whose parent is shown (even if workspace differs).
-	for _, t := range a.threads {
-		if t.ParentThreadID != "" && shownIDs[t.ParentThreadID] && !shownIDs[t.ID] {
-			filtered = append(filtered, t)
-			shownIDs[t.ID] = true
+	// Also keep any descendant subagent or forked child whose parent is shown.
+	for changed := true; changed; {
+		changed = false
+		for _, t := range a.threads {
+			if t.ParentThreadID != "" && shownIDs[t.ParentThreadID] && !shownIDs[t.ID] {
+				filtered = append(filtered, t)
+				shownIDs[t.ID] = true
+				changed = true
+			}
 		}
 	}
 	if !selected && a.threadID != "" {
@@ -1258,18 +1349,26 @@ func (m *Model) shownThreads() []ports.Thread {
 		roots = append(roots, t)
 	}
 	shown := make([]ports.Thread, 0, len(filtered))
+	visited := make(map[string]bool, len(filtered))
 	var appendWithKids func(t ports.Thread, depth int)
 	appendWithKids = func(t ports.Thread, depth int) {
-		shown = append(shown, t)
-		if depth >= 4 {
+		if visited[t.ID] || depth >= 32 {
 			return
 		}
+		visited[t.ID] = true
+		shown = append(shown, t)
 		for _, kid := range childrenByParent[t.ID] {
 			appendWithKids(kid, depth+1)
 		}
 	}
 	for _, r := range roots {
 		appendWithKids(r, 0)
+	}
+	for _, t := range filtered {
+		if !visited[t.ID] {
+			visited[t.ID] = true
+			shown = append(shown, t)
+		}
 	}
 	return shown
 }
@@ -2053,16 +2152,18 @@ func (m *Model) renderAgentPanel(height int) []string {
 			line += " · " + apr.ThreadID
 		}
 		approval = append([]string{strings.Repeat("─", width)}, wrap(sanitize(line), width)...)
+		pfx := approvalSafePrefix(apr)
+		remember := approvalRememberable(apr)
 		if apr.Reason == secdomain.ReasonTainted {
 			approval = append(approval, wrap("tainted thread (REQ-SEC-006): Exec always asks · ctrl+n starts a clean thread", width)...)
+		} else if !remember && pfx == "" && apr.Risk == string(secdomain.RiskExec) && apr.Reason != secdomain.ReasonDestructive && len(secdomain.CommandParts(apr.Summary)) > 1 {
+			approval = append(approval, wrap("compound command (&& / |): cannot be saved as always · approve once", width)...)
 		}
 		if a.showDiff && apr.Diff != "" {
 			for _, line := range strings.Split(strings.TrimSuffix(sanitize(apr.Diff), "\n"), "\n") {
 				diff = append(diff, wrap(line, width)...)
 			}
 		}
-		pfx := approvalSafePrefix(apr)
-		remember := approvalRememberable(apr)
 		var hintParts []string
 		if remember || pfx != "" {
 			hintParts = append(hintParts, "ctrl+y approve")

@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	taskCompleteMarker  = "[TASK_COMPLETE]"
-	autoHopTitlePrefix  = "auto (hop "
-	autoContinueHandoff = "\n\n[Auto-Continue Handoff]\nAuto-continue is enabled: write a concise, concrete handoff covering COMPLETED, GIT/FILES STATE, and EXACT NEXT ACTION so the next fresh-budget thread resumes immediately without repeating completed work. If the user's entire request is already 100% finished with zero remaining work, end your reply with " + taskCompleteMarker + "."
+	taskCompleteMarker       = "[TASK_COMPLETE]"
+	autoHopTitlePrefix       = "auto (hop "
+	autoContinuePromptPrefix = "Continue autonomously from the persisted handoff checkpoint ("
+	autoContinueHandoff      = "\n\n[Auto-Continue Handoff]\nAuto-continue is enabled: write a concise, concrete handoff covering COMPLETED, GIT/FILES STATE, and EXACT NEXT ACTION so the next fresh-budget thread resumes immediately without repeating completed work. If the user's entire request is already 100% finished with zero remaining work, end your reply with " + taskCompleteMarker + "."
 )
 
 // maybeAutoContinue automatically forks a finished top-level native thread into a fresh
@@ -108,8 +109,8 @@ func (r *Runtime) maybeAutoContinue(threadID string, reason domain.StopReason) {
 	})
 
 	prompt := fmt.Sprintf(
-		"Continue autonomously from the persisted handoff checkpoint (hop %d/%d after %s). Do not repeat already completed steps; execute the next pending action directly until the full request is complete.",
-		nextHop, maxHops, reason,
+		"%shop %d/%d after %s). Do not repeat already completed steps; execute the next pending action directly until the full request is complete.",
+		autoContinuePromptPrefix, nextHop, maxHops, reason,
 	)
 	if _, err := r.Send(ctx, ports.SendParams{ThreadID: child.ID, Text: prompt}); err != nil {
 		r.cfg.Logger.WarnContext(ctx, "auto_continue: failed to start continuation turn",
@@ -122,7 +123,10 @@ func (r *Runtime) autoContinueChain(ctx context.Context, src domain.Thread) (roo
 	chainCost = src.CostMicroUSD
 	cur := src
 	seen := map[string]bool{src.ID: true}
-	countingHops := strings.HasPrefix(src.Title, autoHopTitlePrefix)
+	// Count only consecutive unattended auto-continue hops since the most recent
+	// human-initiated prompt; if the user sent a new prompt on an `auto (hop N/N)` thread,
+	// reset the consecutive hop counter to 0 while keeping cumulative chainCost intact.
+	countingHops := strings.HasPrefix(src.Title, autoHopTitlePrefix) && r.threadLastTurnWasAuto(ctx, src.ID)
 	if countingHops {
 		hop = 1
 	}
@@ -137,7 +141,7 @@ func (r *Runtime) autoContinueChain(ctx context.Context, src domain.Thread) (roo
 		}
 		rootID = parent.ID
 		chainCost += parent.CostMicroUSD
-		if countingHops && strings.HasPrefix(parent.Title, autoHopTitlePrefix) {
+		if countingHops && strings.HasPrefix(parent.Title, autoHopTitlePrefix) && r.threadLastTurnWasAuto(ctx, parent.ID) {
 			hop++
 		} else {
 			countingHops = false
@@ -145,6 +149,19 @@ func (r *Runtime) autoContinueChain(ctx context.Context, src domain.Thread) (roo
 		cur = parent
 	}
 	return rootID, hop, chainCost
+}
+
+func (r *Runtime) threadLastTurnWasAuto(ctx context.Context, threadID string) bool {
+	msgs, err := r.cfg.Store.Messages(ctx, threadID)
+	if err != nil {
+		return true
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == domain.RoleUser && strings.TrimSpace(msgs[i].Content) != "" {
+			return strings.HasPrefix(strings.TrimSpace(msgs[i].Content), autoContinuePromptPrefix)
+		}
+	}
+	return true
 }
 
 func stripAutoHopPrefix(title string) string {

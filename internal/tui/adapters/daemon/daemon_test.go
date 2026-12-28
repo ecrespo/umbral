@@ -313,12 +313,12 @@ func TestToEventDecodesThreadUpdated_REQ_TUI_014(t *testing.T) {
 
 	ev, ok := toEvent(client.Notification{
 		Method: "thread.updated",
-		Params: json.RawMessage(`{"id":"thr_live","title":"CI fix","workspace_id":"w1","attention_state":"working","state":"running","mode":"auto-edit","budget_tokens":400000,"tokens_used":84200}`),
+		Params: json.RawMessage(`{"id":"thr_live","title":"CI fix","cwd":"/work/framedown","workspace_id":"w1","attention_state":"working","state":"running","mode":"auto-edit","budget_tokens":400000,"tokens_used":84200}`),
 	})
 	if !ok || ev.Kind != ports.EventThreadUpdated || ev.ThreadID != "thr_live" || ev.Thread == nil {
 		t.Fatalf("thread.updated decoded as (%+v, %v)", ev, ok)
 	}
-	if ev.Thread.TokensUsed != 84200 || ev.Thread.BudgetTokens != 400000 || ev.Thread.Mode != "auto-edit" {
+	if ev.Thread.TokensUsed != 84200 || ev.Thread.BudgetTokens != 400000 || ev.Thread.Mode != "auto-edit" || ev.Thread.CWD != "/work/framedown" {
 		t.Fatalf("thread.updated payload = %+v", ev.Thread)
 	}
 }
