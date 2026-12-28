@@ -1046,7 +1046,7 @@ func (m *Model) answer(decision, scope string) tea.Cmd {
 			verb += " once (cannot be remembered)"
 		}
 	}
-	note := entry{kind: entryNote, text: fmt.Sprintf("%s %s %s", verb, apr.Tool, apr.Summary)}
+	note := entry{kind: entryNote, text: fmt.Sprintf("%s %s %s", verb, apr.Tool, truncate(oneLine(apr.Summary), 120))}
 	if apr.ThreadID == "" || apr.ThreadID == a.threadID {
 		a.entries = append(a.entries, note)
 	} else {
@@ -1179,7 +1179,20 @@ func (m *Model) threadsLoaded(msg threadsLoadedMsg) tea.Cmd {
 		return nil
 	}
 	a.listedSeq = msg.list.Seq
-	a.workspace, a.threads = msg.list.WorkspaceID, msg.list.Threads
+	prevTokens := make(map[string]int64, len(a.threads))
+	for _, prev := range a.threads {
+		if prev.TokensUsed > 0 {
+			prevTokens[prev.ID] = prev.TokensUsed
+		}
+	}
+	nextThreads := make([]ports.Thread, len(msg.list.Threads))
+	copy(nextThreads, msg.list.Threads)
+	for i := range nextThreads {
+		if nextThreads[i].State == "running" && prevTokens[nextThreads[i].ID] > nextThreads[i].TokensUsed {
+			nextThreads[i].TokensUsed = prevTokens[nextThreads[i].ID]
+		}
+	}
+	a.workspace, a.threads = msg.list.WorkspaceID, nextThreads
 	for id := range a.views {
 		if _, ok := m.listed(id); !ok {
 			delete(a.views, id)
@@ -1312,6 +1325,23 @@ func (m *Model) switchTo(threadID string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// visibleThreads slices shownThreads into an anchored window of at most maxThreadRows so
+// the actively selected thread (e.g. a deep /fork chain) is always visible and clickable.
+func (m *Model) visibleThreads() (window []ports.Thread, hiddenBefore, hiddenAfter int) {
+	shown := m.shownThreads()
+	if len(shown) <= maxThreadRows {
+		return shown, 0, 0
+	}
+	start := 0
+	if m.agent.threadID != "" {
+		if idx := slices.IndexFunc(shown, func(t ports.Thread) bool { return t.ID == m.agent.threadID }); idx >= maxThreadRows {
+			start = idx - maxThreadRows + 1
+		}
+	}
+	end := min(start+maxThreadRows, len(shown))
+	return shown[start:end], start, len(shown) - end
+}
+
 // threadLines are the thread list's rows: the selected one marked, each with its attention
 // state, `queued`, its worktree, the external agent hosting it and `unobserved`, and its
 // pending approvals, at most maxThreadRows of them. A selected hosted thread adds a line saying
@@ -1321,6 +1351,7 @@ func (m *Model) threadLines(width int) []string {
 	if len(shown) == 0 {
 		return nil
 	}
+	window, hiddenBefore, hiddenAfter := m.visibleThreads()
 	pending := map[string]int{}
 	for _, apr := range m.agent.approvals {
 		pending[apr.ThreadID]++
@@ -1332,11 +1363,7 @@ func (m *Model) threadLines(width int) []string {
 		}
 	}
 	var rows []string
-	for i, t := range shown {
-		if i == maxThreadRows {
-			rows = append(rows, fmt.Sprintf("  … %d more", len(shown)-i))
-			break
-		}
+	for _, t := range window {
 		mark := "  "
 		if t.ID == m.agent.threadID {
 			mark = "> "
@@ -1383,6 +1410,14 @@ func (m *Model) threadLines(width int) []string {
 		}
 		rows = append(rows, truncate(mark+strings.Join(parts, " · "), width))
 	}
+	switch {
+	case hiddenBefore > 0 && hiddenAfter > 0:
+		rows = append(rows, fmt.Sprintf("  … %d earlier · %d more", hiddenBefore, hiddenAfter))
+	case hiddenBefore > 0:
+		rows = append(rows, fmt.Sprintf("  … %d earlier", hiddenBefore))
+	case hiddenAfter > 0:
+		rows = append(rows, fmt.Sprintf("  … %d more", hiddenAfter))
+	}
 	for _, t := range shown {
 		if t.ID == m.agent.threadID && t.Agent != "" {
 			for _, line := range wrap(hostedNotice(oneLine(t.Agent), t.Sandbox, t.EgressVisibility), width-2) {
@@ -1424,11 +1459,11 @@ func (m *Model) threadRowHitAt(bodyY int) (string, bool) {
 	if idx < 0 || idx >= maxThreadRows {
 		return "", false
 	}
-	shown := m.shownThreads()
-	if idx >= len(shown) {
+	window, _, _ := m.visibleThreads()
+	if idx >= len(window) {
 		return "", false
 	}
-	return shown[idx].ID, true
+	return window[idx].ID, true
 }
 
 // planLines renders the active thread's live structured checklist strip (REQ-HRN-006).
@@ -2026,18 +2061,30 @@ func (m *Model) renderAgentPanel(height int) []string {
 				diff = append(diff, wrap(line, width)...)
 			}
 		}
-		threadHint := "ctrl+r for this thread"
-		if pfx := approvalSafePrefix(apr); pfx != "" {
-			threadHint = fmt.Sprintf("ctrl+r thread (%s)", pfx)
+		pfx := approvalSafePrefix(apr)
+		remember := approvalRememberable(apr)
+		var hintParts []string
+		if remember || pfx != "" {
+			hintParts = append(hintParts, "ctrl+y approve")
+			if pfx != "" {
+				hintParts = append(hintParts, fmt.Sprintf("ctrl+r thread (%s)", pfx))
+			} else if remember {
+				hintParts = append(hintParts, "ctrl+r for this thread")
+			}
+			if remember {
+				hintParts = append(hintParts, "ctrl+l always")
+			}
+		} else {
+			hintParts = append(hintParts, "ctrl+y approve once")
 		}
-		hint := "ctrl+y approve · " + threadHint + " · ctrl+l always · ctrl+x deny"
+		hintParts = append(hintParts, "ctrl+x deny")
 		if apr.Diff != "" {
-			hint += " · ctrl+e diff"
+			hintParts = append(hintParts, "ctrl+e diff")
 		}
 		if n := len(a.approvals); n > 1 {
-			hint += fmt.Sprintf(" · %d more", n-1)
+			hintParts = append(hintParts, fmt.Sprintf("%d more", n-1))
 		}
-		keys = wrap(hint, width)
+		keys = wrap(strings.Join(hintParts, " · "), width)
 	}
 	input := []string{strings.Repeat("─", width)}
 	if used, budget, pct, ok := m.activeThreadTokenSummary(); ok && pct >= 75 {

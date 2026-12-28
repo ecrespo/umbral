@@ -474,6 +474,14 @@ func (r *Runtime) subagentUsage(threadID string) domain.Usage {
 	return tr.subUsage
 }
 
+func (r *Runtime) setLiveUsage(threadID string, u domain.Usage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if tr := r.turns[threadID]; tr != nil {
+		tr.liveUsage = u
+	}
+}
+
 func (r *Runtime) activeTurnUsage(threadID string) domain.Usage {
 	r.mu.Lock()
 	defer r.mu.Unlock()

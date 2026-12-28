@@ -161,6 +161,7 @@ func (s *Service) runAgent(ctx context.Context, live *liveSession, run *agentRun
 			live.mu.Lock()
 			if live.agent == run {
 				run.abandoned = true
+				live.desynced = true
 				if run.blockID == "" {
 					sendCtrlC = true
 				}
@@ -292,7 +293,7 @@ func (s *Service) threadSession(ctx context.Context, threadID, cwd string) (*liv
 	for _, live := range s.live {
 		live.mu.RLock()
 		mine := live.session.OwnerThreadID == threadID && live.session.State == domain.StateAlive && !live.terminal
-		same := live.threadCwd == key
+		same := live.threadCwd == key && !live.desynced
 		live.mu.RUnlock()
 		if mine && same {
 			s.mu.Unlock()

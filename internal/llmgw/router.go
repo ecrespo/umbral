@@ -156,17 +156,23 @@ func (r *Router) limitLocked(provider string, local bool) int {
 	return 0
 }
 
+// FirstTokenTimeoutReasoning is the first-token ceiling for remote reasoning models
+// (e.g. gemini-4-neon, o3, claude-opus) that may think for >2m before streaming (REQ-LLM-003).
+const FirstTokenTimeoutReasoning = 3 * time.Minute
+
+var errFirstTokenTimeout = errors.New("first token timeout")
+
 // firstTokenTimeout returns how long the router waits for the first stream event before
-// treating the candidate as hung (REQ-LLM-003): local providers and remote reasoning models
-// receive FirstTokenLocal (120s) while standard remote models keep FirstTokenRemote (30s).
+// treating the candidate as hung (REQ-LLM-003): local providers receive FirstTokenLocal (120s),
+// remote reasoning models receive FirstTokenTimeoutReasoning (180s), and standard remote
+// models keep FirstTokenRemote (30s).
 func (r *Router) firstTokenTimeout(c candidate, req domain.Request) time.Duration {
 	if c.provider.Local() {
 		return r.cfg.FirstTokenLocal
 	}
 	timeout := r.cfg.FirstTokenRemote
-	if (c.model.Caps.Reasoning || req.Reasoning != "") &&
-		timeout >= FirstTokenTimeoutRemote && r.cfg.FirstTokenLocal > timeout {
-		return r.cfg.FirstTokenLocal
+	if (c.model.Caps.Reasoning || req.Reasoning != "") && timeout >= FirstTokenTimeoutRemote {
+		return max(timeout, r.cfg.FirstTokenLocal, FirstTokenTimeoutReasoning)
 	}
 	return timeout
 }
@@ -387,6 +393,28 @@ func (r *Router) Stream(ctx context.Context, call Call) (iter.Seq2[domain.Event,
 			if finished {
 				return
 			}
+			// When there is only a single candidate (explicitly selected model) and the call
+			// timed out before any token arrived (0 bytes emitted, 100% idempotent), perform
+			// one short backoff retry to survive transient remote reasoning stalls / hung
+			// HTTP/2 streams without aborting the turn.
+			if len(cands) == 1 && errors.Is(err, errFirstTokenTimeout) && ctx.Err() == nil {
+				backoff := min(2*time.Second, max(r.firstTokenTimeout(c, req)/4, 10*time.Millisecond))
+				wait := time.NewTimer(backoff)
+				select {
+				case <-wait.C:
+				case <-ctx.Done():
+					wait.Stop()
+					errs = append(errs, err)
+					continue
+				}
+				if ok2, probe2 := r.breakers.acquire(c.model.Provider); ok2 {
+					finished2, err2 := r.attempt(ctx, call, c, req, probe2, yield)
+					if finished2 {
+						return
+					}
+					err = err2
+				}
+			}
 			errs = append(errs, err)
 		}
 		yield(domain.Event{}, fmt.Errorf("%w: class %q: %w", domain.ErrNoCandidate, call.Class, errors.Join(errs...)))
@@ -500,8 +528,11 @@ func (r *Router) attempt(ctx context.Context, call Call, c candidate, req domain
 	case first, open = <-events:
 	case <-timer.C:
 		cancel()
-		err := &domain.ProviderError{Provider: c.model.Provider, Err: fmt.Errorf("no first token within %v", timeout)}
-		rec.Status, rec.Error = domain.UsageTimeout, err.Error()
+		err := &domain.ProviderError{
+			Provider: c.model.Provider,
+			Err:      fmt.Errorf("%w: no first token within %v", errFirstTokenTimeout, timeout),
+		}
+		rec.Status, rec.Error = domain.UsageTimeout, fmt.Sprintf("no first token within %v", timeout)
 		r.record(ctx, rec, start)
 		settle(outcomeFailure)
 		return false, err

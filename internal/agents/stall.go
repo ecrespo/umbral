@@ -161,8 +161,14 @@ func (r *Runtime) newStalls() []ports.ThreadStalled {
 	return out
 }
 
-// withStall sets the thread's Stalled from the running turn.
+// withStall sets the thread's Stalled and live in-flight token/cost counters from the running turn.
 func (r *Runtime) withStall(t domain.Thread) domain.Thread {
 	t.Stalled = r.Stalled(t.ID)
+	if t.State == domain.StateRunning {
+		if u := r.activeTurnUsage(t.ID); u.InTokens > 0 || u.OutTokens > 0 || u.CostMicroUSD > 0 {
+			t.TokensUsed += u.InTokens + u.OutTokens
+			t.CostMicroUSD += u.CostMicroUSD
+		}
+	}
 	return t
 }

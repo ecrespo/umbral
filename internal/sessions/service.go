@@ -216,6 +216,10 @@ type liveSession struct {
 	// discardLine is a hand-back: the agent's next write at the prompt drops whatever the
 	// user left on its line first (decision 6). Guarded by mu.
 	discardLine bool
+	// desynced marks a thread PTY whose cancelled/timed-out agent command had to be abandoned
+	// without its OSC 133 block closing cleanly; the next RunForThread recycles the shell so
+	// stdout capture never stays wedged or out of sync (REQ-AGT-003, REQ-AGT-007). Guarded by mu.
+	desynced bool
 	// gate is a handoff's pause of this session's drain, nil when none is (handoff.go);
 	// pendingVerdict is an adopted session whose integration verdict was still waiting.
 	// Guarded by mu.
