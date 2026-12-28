@@ -9,9 +9,26 @@ import (
 
 	agentdefsdomain "github.com/ecrespo/umbral/internal/agentdefs/domain"
 	"github.com/ecrespo/umbral/internal/agents/domain"
+	"github.com/ecrespo/umbral/internal/agents/ports"
 	ctxdomain "github.com/ecrespo/umbral/internal/context/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
+
+func providerOfModel(modelID string) string {
+	prov, _, ok := strings.Cut(strings.TrimSpace(modelID), "/")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(prov)
+}
+
+func (r *Runtime) resolveProviderRole(ctx context.Context, providerID, role string) string {
+	resolver, ok := r.cfg.Models.(ports.ProviderRoleResolver)
+	if !ok || providerID == "" || role == "" {
+		return ""
+	}
+	return strings.TrimSpace(resolver.ResolveProviderRole(ctx, providerID, role))
+}
 
 type modelCandidate struct {
 	Class string

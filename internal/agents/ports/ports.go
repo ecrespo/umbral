@@ -212,6 +212,13 @@ type Models interface {
 	Local(ctx context.Context, class, model string) bool
 }
 
+// ProviderRoleResolver is optionally implemented by Models to resolve a task role (`plan`,
+// `code`, `fast`) within a specific provider first before falling back to global `[classes]`
+// (DD-045, REQ-LLM-013).
+type ProviderRoleResolver interface {
+	ResolveProviderRole(ctx context.Context, providerID, role string) string
+}
+
 // PlanThreads is optionally implemented by Threads to serve `thread.plan.get` (REQ-HRN-006).
 type PlanThreads interface {
 	Plan(ctx context.Context, threadID string) ([]domain.PlanStep, error)

@@ -670,6 +670,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		maxTurns:               settings.MaxConcurrentTurns,
 		defaultBudgetTokens:    settings.DefaultBudgetTokens,
 		compactThresholdTokens: settings.CompactThresholdTokens,
+		defaultAgentProfile:    settings.DefaultAgentProfile,
+		defaultSubagentProfile: settings.DefaultSubagentProfile,
 	})
 	if err != nil {
 		logger.Error("cannot build the agent runtime", slog.Any("error", err))
@@ -833,14 +835,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return append(sessionService.AgentShellPIDs(), acpHost.AgentPIDs()...)
 	}, proctree.Ancestors, sessionOf(sessionService, acpHost))
 	server, err := api.Listen(ctx, api.Config{
-		SocketPath:       socket,
-		Listener:         inherited,
-		TokenPath:        tokenPath,
-		DaemonVersion:    buildVersion(),
-		Status:           withMCP(withProviders(statusFromStore(db), providers), mcpClient),
-		Sandbox:          sandboxStatus(sandbox),
-		Configuration:    providers,
-		Settings:         newDaemonSettingsService(settingsPath, modelsPath, providers, authSvc, configVer, logger),
+		SocketPath:    socket,
+		Listener:      inherited,
+		TokenPath:     tokenPath,
+		DaemonVersion: buildVersion(),
+		Status:        withMCP(withProviders(statusFromStore(db), providers), mcpClient),
+		Sandbox:       sandboxStatus(sandbox),
+		Configuration: providers,
+		Settings: func() *daemonSettingsService {
+			svc := newDaemonSettingsService(settingsPath, modelsPath, providers, authSvc, configVer, logger)
+			svc.onProfilesChanged = runtime.SetDefaultProfiles
+			return svc
+		}(),
 		Auth:             newAuthBridge(providers, authSvc, models),
 		Traces:           traceService,
 		Evals:            evalService,

@@ -50,9 +50,11 @@ type FullSettingsView struct {
 	OnboardingCompletedAt string `json:"onboarding_completed_at,omitempty"`
 
 	// [agents]
-	MaxConcurrentTurns     int   `json:"max_concurrent_turns"`
-	DefaultBudgetTokens    int64 `json:"default_budget_tokens"`
-	CompactThresholdTokens int64 `json:"compact_threshold_tokens"`
+	MaxConcurrentTurns     int    `json:"max_concurrent_turns"`
+	DefaultBudgetTokens    int64  `json:"default_budget_tokens"`
+	CompactThresholdTokens int64  `json:"compact_threshold_tokens"`
+	DefaultAgentProfile    string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile string `json:"default_subagent_profile,omitempty"`
 
 	// [harness]
 	HarnessProfile               string `json:"harness_profile"`

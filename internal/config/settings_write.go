@@ -27,9 +27,11 @@ type SettingsPatch struct {
 	OnboardingCompletedAt *string `json:"onboarding_completed_at,omitempty"`
 
 	// [agents]
-	MaxConcurrentTurns     *int   `json:"max_concurrent_turns,omitempty"`
-	DefaultBudgetTokens    *int64 `json:"default_budget_tokens,omitempty"`
-	CompactThresholdTokens *int64 `json:"compact_threshold_tokens,omitempty"`
+	MaxConcurrentTurns     *int    `json:"max_concurrent_turns,omitempty"`
+	DefaultBudgetTokens    *int64  `json:"default_budget_tokens,omitempty"`
+	CompactThresholdTokens *int64  `json:"compact_threshold_tokens,omitempty"`
+	DefaultAgentProfile    *string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile *string `json:"default_subagent_profile,omitempty"`
 
 	// [harness]
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
@@ -114,6 +116,8 @@ func IsLiveSettingKey(sectionKey string) bool {
 	switch sec {
 	case "api":
 		return key == "max_message_bytes"
+	case secAgents:
+		return key == "default_profile" || key == "default_subagent_profile"
 	case desktopSection, "onboarding":
 		return true
 	default:
@@ -258,6 +262,10 @@ func ParseSettingKeyValue(sectionKey, rawVal string) (SettingsPatch, error) {
 			p.DefaultBudgetTokens, err = parseInt64()
 		case "compact_threshold_tokens":
 			p.CompactThresholdTokens, err = parseInt64()
+		case "default_profile":
+			p.DefaultAgentProfile = &v
+		case "default_subagent_profile":
+			p.DefaultSubagentProfile = &v
 		default:
 			return SettingsPatch{}, fmt.Errorf("unknown setting key %q", k)
 		}
@@ -459,6 +467,12 @@ func (p SettingsPatch) toUpdates() ([]sectionKeyValue, error) {
 		out = append(out, sectionKeyValue{section: secAgents, key: "compact_threshold_tokens", rawTOML: ""})
 	} else {
 		addInt64(secAgents, "compact_threshold_tokens", p.CompactThresholdTokens)
+	}
+	if err := addStr(secAgents, "default_profile", p.DefaultAgentProfile, true); err != nil {
+		return nil, err
+	}
+	if err := addStr(secAgents, "default_subagent_profile", p.DefaultSubagentProfile, true); err != nil {
+		return nil, err
 	}
 
 	if err := addStr("harness", "profile", p.HarnessProfile, true); err != nil {

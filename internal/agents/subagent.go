@@ -52,7 +52,7 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		return toolsports.SubagentResult{}, fmt.Errorf("%w: subagent recursion depth limit (%d) reached", domain.ErrValidation, maxDepth)
 	}
 
-	// Resolve optional named declarative profile (DD-038, REQ-AGP-002, REQ-AGP-004).
+	// Resolve optional named declarative profile (DD-038, REQ-AGP-002, REQ-AGP-004, REQ-AGP-007).
 	var prof *agentdefsdomain.Profile
 	if agentName := strings.TrimSpace(req.Agent); agentName != "" {
 		if r.cfg.Profiles == nil {
@@ -64,6 +64,12 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 		if prof.Mode == agentdefsdomain.ModePrimary {
 			return toolsports.SubagentResult{}, fmt.Errorf("%w: agent profile %q has mode=primary and cannot be delegated as a subagent", domain.ErrValidation, prof.Name)
+		}
+	} else if r.cfg.Profiles != nil {
+		if _, defSub := r.defaultProfiles(); defSub != "" {
+			if p, pErr := r.resolveProfile(ctx, defSub, parent.Cwd); pErr == nil && p != nil && p.Mode != agentdefsdomain.ModePrimary {
+				prof = p
+			}
 		}
 	}
 
@@ -104,7 +110,9 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 
-	// Resolve heterogeneous provider/model/runtime independently from parent (REQ-AGP-002).
+	// Resolve heterogeneous provider/model/runtime independently from parent (REQ-AGP-002),
+	// preferring per-provider role routing (`[providers.roles]` / provider heuristics) within
+	// the parent's active provider before falling back to global `[classes]` (DD-045, REQ-LLM-013).
 	childModel := strings.TrimSpace(req.Model)
 	childModelClass := strings.TrimSpace(req.ModelClass)
 	childACP := ""
@@ -116,6 +124,18 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		} else if childModel == "" && childModelClass == "" {
 			childModel = prof.Model
 			childModelClass = prof.ModelClass
+		}
+	}
+	if childACP == "" && childModel == "" {
+		if parentProv := providerOfModel(parent.Model); parentProv != "" {
+			targetRole := childModelClass
+			if targetRole == "" {
+				targetRole = domain.DefaultModelClass // "code"
+			}
+			if roleModel := r.resolveProviderRole(ctx, parentProv, targetRole); roleModel != "" {
+				childModel = roleModel
+				childModelClass = targetRole
+			}
 		}
 	}
 	if childACP == "" && childModel == "" && childModelClass == "" {
@@ -224,6 +244,13 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	}
 	child.State = domain.StateRunning
 	child.Queued = false
+
+	// Announce the spawned child thread as working immediately so interactive clients
+	// (umbral-code / umbral-desktop) list live subagents without waiting for turn end.
+	childLock := r.attentionLock(child.ID)
+	childLock.Lock()
+	r.publish(ports.ThreadAttentionChanged{ThreadID: child.ID, AttentionState: attentionWorking})
+	childLock.Unlock()
 
 	// Track child turn so nested subagents and cancellation propagate properly.
 	childCtx, cancel := context.WithCancel(spanCtx)

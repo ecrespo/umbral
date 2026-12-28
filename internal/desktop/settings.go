@@ -16,6 +16,8 @@ type FullSettingsView struct {
 	MaxConcurrentTurns           int    `json:"max_concurrent_turns"`
 	DefaultBudgetTokens          int64  `json:"default_budget_tokens"`
 	CompactThresholdTokens       int64  `json:"compact_threshold_tokens"`
+	DefaultAgentProfile          string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile       string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               string `json:"harness_profile"`
 	HarnessDoomLoopThreshold     int    `json:"harness_doom_loop_threshold"`
 	HarnessDoomLoopWindow        int    `json:"harness_doom_loop_window"`
@@ -56,12 +58,13 @@ type FullSettingsView struct {
 
 // ConfigProviderView describes one provider configured in `models.toml` without secrets.
 type ConfigProviderView struct {
-	ID         string `json:"id"`
-	Type       string `json:"type"`
-	BaseURL    string `json:"base_url,omitempty"`
-	Credential string `json:"credential,omitempty"`
-	Health     string `json:"health"`
-	Reason     string `json:"reason,omitempty"`
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	BaseURL    string            `json:"base_url,omitempty"`
+	Credential string            `json:"credential,omitempty"`
+	Health     string            `json:"health"`
+	Reason     string            `json:"reason,omitempty"`
+	Roles      map[string]string `json:"roles,omitempty"`
 }
 
 // ModelsConfigView is the secret-free summary of `models.toml`.
@@ -104,6 +107,8 @@ type SettingsPatchParams struct {
 	MaxConcurrentTurns           *int    `json:"max_concurrent_turns,omitempty"`
 	DefaultBudgetTokens          *int64  `json:"default_budget_tokens,omitempty"`
 	CompactThresholdTokens       *int64  `json:"compact_threshold_tokens,omitempty"`
+	DefaultAgentProfile          *string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile       *string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
 	HarnessDoomLoopThreshold     *int    `json:"harness_doom_loop_threshold,omitempty"`
 	HarnessDoomLoopWindow        *int    `json:"harness_doom_loop_window,omitempty"`

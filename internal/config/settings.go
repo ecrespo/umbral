@@ -67,6 +67,12 @@ type Settings struct {
 	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
 	// window in tokens (REQ-CTX-004). Zero uses the runtime's budget-aware automatic default.
 	CompactThresholdTokens int64
+	// DefaultAgentProfile is `[agents] default_profile`: optional declarative agent profile
+	// applied to new native threads that omit `agent_profile` (DD-045, REQ-AGP-007).
+	DefaultAgentProfile string
+	// DefaultSubagentProfile is `[agents] default_subagent_profile`: optional declarative
+	// profile applied when `delegate_subagent` omits `agent` (DD-045, REQ-AGP-007).
+	DefaultSubagentProfile string
 	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
 	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
 	ACP ACP
@@ -407,6 +413,18 @@ func parseSettingsBytes(logger *slog.Logger, path string, raw []byte) (Settings,
 					ErrSettingsInvalid, path, key, value, MinCompactThresholdTokens, MaxCompactThresholdTokens)
 			}
 			settings.CompactThresholdTokens = n
+		case "agents.default_profile":
+			if !validProfileName(value) {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want lowercase alphanumeric/hyphens",
+					ErrSettingsInvalid, path, key, value)
+			}
+			settings.DefaultAgentProfile = value
+		case "agents.default_subagent_profile":
+			if !validProfileName(value) {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want lowercase alphanumeric/hyphens",
+					ErrSettingsInvalid, path, key, value)
+			}
+			settings.DefaultSubagentProfile = value
 		case "active_ai.enabled":
 			on, err := strconv.ParseBool(value)
 			if err != nil {
@@ -676,4 +694,20 @@ func parseTOMLSubset(text string) (map[string]string, error) {
 		values[key] = value
 	}
 	return values, nil
+}
+
+func validProfileName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			continue
+		}
+		if r == '-' && i > 0 {
+			continue
+		}
+		return false
+	}
+	return true
 }
