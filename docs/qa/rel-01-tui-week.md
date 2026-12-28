@@ -13,7 +13,7 @@
 | Maintainer | Ernesto Crespo (Tech Lead) |
 | OS & Desktop | Ubuntu 26.04.1 LTS (`linux/amd64`, GNOME Wayland) & macOS 27.3 (`darwin/arm64`, MacBook Pro) |
 | Host terminal | Terminator (Linux) · Wave Terminal (macOS) |
-| Binary commit | `9d39f1c` (Day 1) · `d98ecc7` + `feat/macos-tui-keymap` (Day 2) · `9d16492` / PR #226 (Day 3) |
+| Binary commit | `9d39f1c` (Day 1) · `d98ecc7` + `feat/macos-tui-keymap` (Day 2) · `9d16492` / PR #226 (Day 3) · `1079824` / PR #228 + `fix/soak-day4-runtime-and-tui-polish` (Day 4) |
 | Providers / models used | `ollama/gpt-oss:20b`, `gemini/gemini-2.5-flash-lite`, `google/gemini-4-hydrogen`, `google/gemini-3.8-flash`, `gemini/gemini-4-neon` |
 | Start date | 2026-12-05 |
 
@@ -24,7 +24,7 @@
 | 1 | 2026-12-05 | F1 TUI 14-step QA walk + `--resume` validation | `umbrald --takeover` + 8 resumed sessions clean | Ollama & Gemini 2.5/3.x, `alt+m`, `alt+e`, `T-HRD-39` MCP trust | None (2 bugs found in QA fixed with TDD) | ✓ |
 | 2 | 2026-12-26 | End-to-end real Python repo debugging & release workflow on `vigia-eew` (macOS `arm64`, Wave): diagnosed & fixed `pystray` AppKit `SIGTRAP` crash, ran `pytest` (1355 passed), `ruff`, `mypy`, rebuilt `Vigía-eew-1.1.1.dmg`, verified `--simulate` & `xattr`, committed (`ec60890`) & pushed `origin/develop` | `umbral-code --resume -mode auto` clean across multiple daemon restarts (`sandbox: enforcing (seatbelt)`) | `google/gemini-4-hydrogen` + `gemini-3.8-flash` (`fast` compaction), `auto-edit` mode, `/fork <prompt>`, `!cmd` direct shell exec, `/copy`, `Ctrl+U`/`Ctrl+D` scrolling, subagent orchestrator workflow | None remaining (all Day 2 dogfooding UX/compaction findings fixed with TDD on `feat/macos-tui-keymap`: macOS `Ctrl+F`/`Ctrl+K` keymap, multiline approval `wrap()`, inline error details, `USER GOAL:` compaction & budget wrap-up, native copy + scrolling) | ✓ |
 | 3 | 2026-12-27 | End-to-end real Python repo CI debugging, TDD fix & PR merge on `framedown` (Linux `amd64`, GNOME Wayland): diagnosed Playwright/Chromium CDP `HeadlessExperimental.beginFrame` missing `screenshotData` on initial frame, added `@pytest.mark.req("REQ-RND-004")` regression tests in `tests/runtime/test_beginframe.py`, fixed `src/framedown/render/session.py` (`06e2a03`), ran full CI suite (`ruff`, `bandit`, `mypy`, `pytest --cov` 560 passed, `licenses.py`, `traceability.py` 142 MUST REQs), committed, pushed `chore/deps-update`, monitored GitHub Actions, merged PR #5 into `develop` (`7b4231e`), and fast-forwarded local `develop` | `umbral-code` unified full-screen `SHELL`/`AGENT`/`SETUP` modes clean across daemon restarts (`pkill umbrald` + autostart) with launch CWD inheritance, persistent header, live `thread.updated` token %, and `/fork` continuity | `gemini/gemini-4-neon` + `gemini/gemini-4-hydrogen` (per-provider `plan`/`code` role routing), `auto-edit` mode, `/fork`, `/context`, `/compact`, `/agents init`, clipboard screenshot attachment, live subagent visibility & approval reason/prefix UX | None remaining (all Day 3 dogfooding findings fixed with TDD in `DD-044`/`DD-045` PR #226: unified modes, launch CWD, scrollback/mouse copy-paste, per-repo model persistence, `/fork` attachment forwarding, micro-pruning amnesia fix, live `thread.updated` tokens, approval reason & honest scope, provider role routing + `.md` materialization, 120s remote reasoning TTFT) | ✓ |
-| 4 | | | | | | |
+| 4 | 2026-12-28 | End-to-end GitHub Actions Node 24 LTS upgrade & full `v0.1.2` release workflow on `framedown` (Linux `amd64`, GNOME Wayland): upgraded workflows to Node 24 LTS actions, bumped `framedown` & `framedown-kokoro` to `0.1.2`, updated `CHANGELOG.md` & `uv.lock`, merged PR #6 into `develop`, merged PR #7 (`develop` → `main`), pushed annotated tag `v0.1.2`, published `framedown==0.1.2` & `framedown-kokoro==0.1.2` to PyPI, and created GitHub Release `v0.1.2` | `umbral-code` stable across multi-fork long CI runs; surfaced 6 real soak defects (PTY desync after 5m `run_command` timeout, live `TokensUsed` reset to `0%` on `thread.list`, single-model Gemini TTFT timeout without retry, non-rememberable approval banner showing `ctrl+r`/`ctrl+l`, deep fork hidden below 6-row thread window, and `/fork` divider ordering) — all fixed with TDD | `gemini/gemini-4-neon` + `gemini/gemini-4-hydrogen`, `auto-edit`, `/fork`, `DD-046` Autonomous Context Continuation (Auto-Fork) & live `[agents]` budget/compact reload landed in PR #228 (`1079824`), plus Day 4 runtime/TUI polish | None remaining (all 6 Day 4 soak findings fixed with TDD on `fix/soak-day4-runtime-and-tui-polish`: PTY auto-recycle on abandoned timeout, live in-flight `TokensUsed` in `withStall` + TUI, 180s reasoning TTFT + 1x single-candidate TTFT retry, honest approval banner + truncated confirmation notes, anchored thread window, and chronological `/fork` divider ordering) | ✓ |
 | 5 | | | | | | |
 | 6 | | | | | | |
 | 7 | | | | | | |
@@ -43,6 +43,6 @@
 |---|---|
 | Completed by | |
 | Completion date | |
-| Total days logged | 3 / 7 |
+| Total days logged | 4 / 7 |
 | Blocking regressions remaining | 0 |
-| Release 0.1 gate verdict | Pending (Days 1–3 logged) |
+| Release 0.1 gate verdict | Pending (Days 1–4 logged) |

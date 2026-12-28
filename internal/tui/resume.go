@@ -188,7 +188,34 @@ func (m *Model) threadHistoryLoaded(msg threadHistoryLoadedMsg) {
 				}
 			}
 		}
-		v.entries = append(loaded, tail...)
+		// Keep optimistic fork / auto-continue lineage dividers above the child's first
+		// user prompt rather than trailing after it once history loads.
+		var dividers []entry
+		var restTail []entry
+		for _, e := range tail {
+			if e.kind == entryNote && (strings.HasPrefix(e.text, "forked from ") || strings.Contains(e.text, "auto-continued (")) {
+				dividers = append(dividers, e)
+				continue
+			}
+			restTail = append(restTail, e)
+		}
+		if len(dividers) > 0 {
+			insertAt := len(loaded)
+			for i, e := range loaded {
+				if e.kind == entryUser {
+					insertAt = i
+					break
+				}
+			}
+			merged := make([]entry, 0, len(loaded)+len(dividers)+len(restTail))
+			merged = append(merged, loaded[:insertAt]...)
+			merged = append(merged, dividers...)
+			merged = append(merged, loaded[insertAt:]...)
+			merged = append(merged, restTail...)
+			v.entries = merged
+		} else {
+			v.entries = append(loaded, tail...)
+		}
 	}
 	if msg.threadID == m.agent.threadID && len(userPrompts) > 0 {
 		m.seedPromptHistory(userPrompts)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -783,5 +784,104 @@ func TestAutoContinueEventAndSlashAndForkDedup_REQ_HRN_009(t *testing.T) {
 	}
 	if userCount != 1 {
 		t.Fatalf("expected 1 deduplicated user entry after history load, got %d: %+v", userCount, h.m.agent.entries)
+	}
+}
+
+func TestDay4SoakFixesLiveTokensHonestBannerAnchoredThreadsAndForkOrder_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.m.agent.mode = true
+	h.m.agent.open = true
+	h.m.agent.workspace = "w1"
+	h.m.width, h.m.height = 120, 40
+
+	// 1. Live TokensUsed is never overwritten back to 0 by a stale thread.list while running.
+	h.m.agent.threadID = "thr_live_tok"
+	h.m.agent.threads = []ports.Thread{{
+		ID: "thr_live_tok", WorkspaceID: "w1", State: "running", Attention: "working",
+		BudgetTokens: 200_000, TokensUsed: 24_000,
+	}}
+	_ = h.m.threadsLoaded(threadsLoadedMsg{
+		conn: h.m.agent.conn,
+		list: ports.ThreadList{
+			Seq:         1,
+			WorkspaceID: "w1",
+			Threads: []ports.Thread{{
+				ID: "thr_live_tok", WorkspaceID: "w1", State: "running", Attention: "working",
+				BudgetTokens: 200_000, TokensUsed: 0,
+			}},
+		},
+	})
+	if got, ok := h.m.listed("thr_live_tok"); !ok || got.TokensUsed != 24_000 {
+		t.Fatalf("threadsLoaded overwrote live TokensUsed on running thread: %+v", got)
+	}
+
+	// 2. Non-rememberable destructive approval hides ctrl+r / ctrl+l from the banner and
+	// truncates huge command summaries in the transcript note.
+	longCmd := "(gh release create v0.1.2 " + strings.Repeat("--asset /tmp/very-long-artifact-name.whl ", 6) + ") > /tmp/out.txt 2>&1"
+	h.m.agent.approvals = []ports.Approval{{
+		ID: "apr_dest", ThreadID: "thr_live_tok", Tool: "run_command", Risk: "Exec",
+		Reason: "destructive", Summary: longCmd,
+	}}
+	viewDest := h.m.View().Content
+	if !strings.Contains(viewDest, "ctrl+y approve once · ctrl+x deny") {
+		t.Fatalf("destructive approval banner should display honest approve-once hint:\n%s", viewDest)
+	}
+	if strings.Contains(viewDest, "ctrl+r") || strings.Contains(viewDest, "ctrl+l") {
+		t.Fatalf("destructive approval banner must not advertise ctrl+r/ctrl+l:\n%s", viewDest)
+	}
+	h.drain(h.m.answer("approve", "once"), 0)
+	lastNote := h.m.agent.entries[len(h.m.agent.entries)-1].text
+	if len([]rune(lastNote)) > 160 {
+		t.Fatalf("approval confirmation note was not truncated (%d runes): %q", len([]rune(lastNote)), lastNote)
+	}
+
+	// 3. Anchored thread window keeps the 8th forked active thread visible and clickable.
+	many := make([]ports.Thread, 0, 9)
+	for i := range 9 {
+		id := fmt.Sprintf("thr_fork_%02d", i)
+		parent := ""
+		if i > 0 {
+			parent = "thr_fork_00"
+		}
+		many = append(many, ports.Thread{
+			ID: id, ParentThreadID: parent, WorkspaceID: "w1", Attention: "idle", Title: "fork " + id,
+		})
+	}
+	h.m.agent.threads = many
+	h.m.agent.threadID = "thr_fork_07"
+	rows := h.m.threadLines(120)
+	joined := strings.Join(rows, "\n")
+	if !strings.Contains(joined, "> ↳ thr_fork_07") {
+		t.Fatalf("anchored thread list hid active deep fork thr_fork_07:\n%s", joined)
+	}
+	if !strings.Contains(joined, "earlier") || !strings.Contains(joined, "more") {
+		t.Fatalf("expected earlier/more indicator in anchored thread list:\n%s", joined)
+	}
+	win, _, _ := h.m.visibleThreads()
+	if win[len(win)-1].ID != "thr_fork_07" {
+		t.Fatalf("expected thr_fork_07 at bottom of anchored window, got %+v", win)
+	}
+
+	// 4. Fork lineage divider stays BEFORE the child thread's first user prompt after history loads.
+	h.m.agent.threadID = "thr_child_order"
+	h.m.agent.historyLoaded = false
+	h.m.agent.entries = []entry{
+		{kind: entryNote, text: "forked from thr_parent into thr_child_order (fresh budget)"},
+		{kind: entryUser, text: "continua con la publicacion"},
+	}
+	h.m.threadHistoryLoaded(threadHistoryLoadedMsg{
+		threadID: "thr_child_order",
+		messages: []ports.ThreadMessage{
+			{Role: "system_note", Content: "Checkpoint handoff"},
+			{Role: "user", Content: "continua con la publicacion"},
+		},
+	})
+	if len(h.m.agent.entries) != 3 {
+		t.Fatalf("expected 3 ordered entries, got %d: %+v", len(h.m.agent.entries), h.m.agent.entries)
+	}
+	if !strings.Contains(h.m.agent.entries[1].text, "forked from thr_parent") || h.m.agent.entries[2].kind != entryUser {
+		t.Fatalf("expected fork divider before user prompt, got: %+v", h.m.agent.entries)
 	}
 }
