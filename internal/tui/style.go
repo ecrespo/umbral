@@ -36,6 +36,7 @@ const (
 	bgStatus   = "\x1b[48;2;24;24;37m"  // #181825 dark status bar
 	bgBadgeSh  = "\x1b[48;2;59;130;246m"
 	bgBadgeAg  = "\x1b[48;2;124;58;237m"
+	bgBadgeSt  = "\x1b[48;2;14;116;144m"
 	bgBadgeApr = "\x1b[48;2;245;158;11m"
 	bgBadgeHld = "\x1b[48;2;220;38;38m"
 	bgBadgeNtf = "\x1b[48;2;8;145;178m"
@@ -75,15 +76,27 @@ func (m *Model) activeModelLabel() string {
 	return "auto (models.toml)"
 }
 
+// headerHeight returns how many rows are permanently anchored at the top of the terminal.
+// Rich chrome uses a compact 2-line persistent header (brand + mode tabs on row 0; shell
+// tabs + CWD + live indicators on row 1) when height allows, and plain mode uses 1 line.
+func (m *Model) headerHeight() int {
+	if m.richChrome && m.height >= 8 {
+		return 2
+	}
+	return 1
+}
+
+// welcomeHeight returns the vertical footprint of the startup Umbral Code logo card
+// (6 rows while m.showWelcome is true and the window is tall/wide enough).
 func (m *Model) welcomeHeight() int {
-	if !m.showWelcome || m.height < 16 || m.width < 56 {
+	if !m.showWelcome || m.height < 18 || m.width < 56 {
 		return 0
 	}
 	return welcomeBannerHeight
 }
 
 func (m *Model) bodyHeight() int {
-	h := m.height - 2 - m.welcomeHeight()
+	h := m.height - m.headerHeight() - m.welcomeHeight() - 1
 	if h < 1 {
 		return 1
 	}
@@ -140,7 +153,7 @@ func tabOSCBadge(t *tab) string {
 			switch p.progressState {
 			case "normal":
 				progressTag = fmt.Sprintf("%d%%", p.progressPercent)
-			case "error":
+			case statusError:
 				progressTag = fmt.Sprintf("!%d%%", p.progressPercent)
 			case "indeterminate":
 				progressTag = "⏳"
@@ -159,33 +172,46 @@ func tabOSCBadge(t *tab) string {
 	}
 }
 
-// renderStyledTabBar renders the full-width top chrome with the Umbral brand mark, styled
-// tab pills showing each tab's directory, and live connection/panel indicators.
-func (m *Model) renderStyledTabBar() string {
-	width := max(m.width, 20)
-	var left strings.Builder
-	left.WriteString(bgBar + sgrBold + fgGold + " >_ " + fgWhite + "umbral" + sgrReset + bgBar + fgMuted + " │ " + sgrReset)
+// renderStyledHeader renders the permanent fixed top chrome (1 or 2 rows depending on
+// height): row 0 shows the Umbral Code brand, clickable mode pills ([SHELL] [AGENT] [SETUP]),
+// active model, approval alert, and connection state; row 1 shows clickable shell tabs,
+// active working directory, and scroll/split/recording badges (REQ-TUI-014).
+func (m *Model) renderStyledHeader() string {
+	row0 := m.renderStyledHeaderRow0()
+	if m.headerHeight() < 2 {
+		return row0
+	}
+	return row0 + "\n" + m.renderStyledHeaderRow1()
+}
 
-	if len(m.tabs) == 0 {
-		left.WriteString(bgBar + fgMuted + "no sessions" + sgrReset)
-	} else {
-		for i, t := range m.tabs {
-			if i > 0 {
-				left.WriteString(bgBar + " " + sgrReset)
-			}
-			dir := tabDirLabel(t)
-			label := fmt.Sprintf("[%d]", i+1)
-			if dir != "" {
-				label = fmt.Sprintf("[%d] %s", i+1, truncate(dir, 18))
-			}
-			if osc := tabOSCBadge(t); osc != "" {
-				label += " " + osc
-			}
-			if i == m.current {
-				left.WriteString(bgTabAct + sgrBold + fgWhite + " " + label + " " + sgrReset)
-			} else {
-				left.WriteString(bgBar + fgMuted + " " + label + " " + sgrReset)
-			}
+// renderStyledTabBar is an alias for renderStyledHeader kept for compatibility with existing
+// tests checking top-bar OSC and recording badges.
+func (m *Model) renderStyledTabBar() string { return m.renderStyledHeader() }
+
+func (m *Model) renderStyledHeaderRow0() string {
+	width := max(m.width, 20)
+	mode := m.ActiveMode()
+
+	var left strings.Builder
+	left.WriteString(bgBar + sgrBold + fgGold + " >_ " + fgWhite + "Umbral Code" + sgrReset + bgBar + fgMuted + " │ " + sgrReset)
+
+	modeSpecs := []struct {
+		id    string
+		label string
+		bg    string
+	}{
+		{modeNameShell, modeLabelShell, bgBadgeSh},
+		{modeNameAgent, modeLabelAgent, bgBadgeAg},
+		{modeNameSetup, modeLabelSetup, bgBadgeSt},
+	}
+	for i, spec := range modeSpecs {
+		if i > 0 {
+			left.WriteString(bgBar + " " + sgrReset)
+		}
+		if spec.id == mode {
+			left.WriteString(spec.bg + sgrBold + fgWhite + " " + spec.label + " " + sgrReset)
+		} else {
+			left.WriteString(bgBar + fgMuted + " " + spec.label + " " + sgrReset)
 		}
 	}
 
@@ -193,14 +219,8 @@ func (m *Model) renderStyledTabBar() string {
 	if m.selectedModel != "" {
 		right.WriteString(bgBar + fgGold + truncate(oneLine(m.selectedModel), 28) + " " + sgrReset + bgBar + fgMuted + "│ " + sgrReset)
 	}
-	if t := m.focusedTab(); t != nil && len(t.panes) > 1 {
-		right.WriteString(bgBar + fgIndigo + fmt.Sprintf("split:%d/%d ", t.focused+1, len(t.panes)) + sgrReset)
-	}
-	if m.showBlocks {
-		right.WriteString(bgBar + fgCyan + "blocks " + sgrReset)
-	}
-	if m.agent.open {
-		right.WriteString(bgBar + fgGold + "agent " + sgrReset)
+	if n := len(m.agent.approvals); n > 0 {
+		right.WriteString(bgBadgeApr + sgrBold + fgDark + fmt.Sprintf(" ⚠ %d apr ", n) + sgrReset + bgBar + " " + sgrReset)
 	}
 	if badge := m.recordingBadgeText(); badge != "" {
 		right.WriteString(bgBar + sgrBold + fgRed + badge + " " + sgrReset)
@@ -224,14 +244,188 @@ func (m *Model) renderStyledTabBar() string {
 	return leftStr + bgBar + strings.Repeat(" ", gap) + sgrReset + rightStr
 }
 
-// renderWelcomeBanner draws the startup Umbral threshold arch card (Claude Code / agy style).
-// Auto-dismisses when the user sends their first command or opens a split/panel.
+func (m *Model) renderStyledHeaderRow1() string {
+	width := max(m.width, 20)
+	var left strings.Builder
+	left.WriteString(bgPanelHdr + " " + sgrReset)
+	if len(m.tabs) == 0 {
+		left.WriteString(bgPanelHdr + fgMuted + "no sessions" + sgrReset)
+	} else {
+		for i, t := range m.tabs {
+			if i > 0 {
+				left.WriteString(bgPanelHdr + " " + sgrReset)
+			}
+			dir := tabDirLabel(t)
+			label := fmt.Sprintf("[%d]", i+1)
+			if dir != "" {
+				label = fmt.Sprintf("[%d] %s", i+1, truncate(dir, 18))
+			}
+			if osc := tabOSCBadge(t); osc != "" {
+				label += " " + osc
+			}
+			if i == m.current {
+				left.WriteString(bgTabAct + sgrBold + fgWhite + " " + label + " " + sgrReset)
+			} else {
+				left.WriteString(bgPanelHdr + fgMuted + " " + label + " " + sgrReset)
+			}
+		}
+	}
+
+	cwd := m.sessionStartCWD()
+	if cwd != "" {
+		left.WriteString(bgPanelHdr + fgMuted + " │ " + sgrReset + bgPanelHdr + fgCyan + oneLine(cwd) + sgrReset)
+	}
+
+	var right strings.Builder
+	if off := m.focusedShellScrollOffset(); off > 0 && m.ActiveMode() == modeNameShell {
+		right.WriteString(bgPanelHdr + sgrBold + fgAmber + fmt.Sprintf("↑ %d ", off) + sgrReset)
+	}
+	if t := m.focusedTab(); t != nil && len(t.panes) > 1 {
+		right.WriteString(bgPanelHdr + fgIndigo + fmt.Sprintf("split:%d/%d ", t.focused+1, len(t.panes)) + sgrReset)
+	}
+	if m.showBlocks {
+		right.WriteString(bgPanelHdr + fgCyan + "blocks " + sgrReset)
+	}
+	if m.agent.running {
+		right.WriteString(bgPanelHdr + fgCyan + "agent:working " + sgrReset)
+	}
+	if _, _, pct, ok := m.activeThreadTokenSummary(); ok {
+		tokColor := fgGreen
+		switch {
+		case pct >= 90:
+			tokColor = fgRed
+		case pct >= 75:
+			tokColor = fgAmber
+		}
+		right.WriteString(bgPanelHdr + sgrBold + tokColor + fmt.Sprintf("%d%% tok ", pct) + sgrReset)
+	}
+
+	leftStr := left.String()
+	rightStr := right.String()
+	lw := ansi.StringWidth(leftStr)
+	rw := ansi.StringWidth(rightStr)
+
+	if lw+rw >= width {
+		avail := max(width-rw, 0)
+		return fitCellWidth(leftStr, avail, bgPanelHdr) + fitCellWidth(rightStr, width-avail, bgPanelHdr)
+	}
+	gap := width - lw - rw
+	return leftStr + bgPanelHdr + strings.Repeat(" ", gap) + sgrReset + rightStr
+}
+
+// headerClickRegions computes exact cell hitboxes for clickable mode pills and shell tabs
+// in the fixed top header (pure read-only, matching renderStyledHeader / renderTabBar).
+func (m *Model) headerClickRegions() []clickRegion {
+	var regs []clickRegion
+	if !m.richChrome {
+		col := 0
+		for i, spec := range []struct {
+			kind  clickKind
+			label string
+		}{
+			{clickModeShell, modeLabelShell},
+			{clickModeAgent, modeLabelAgent},
+			{clickModeSetup, modeLabelSetup},
+		} {
+			if i > 0 {
+				col++
+			}
+			w := len(spec.label) + 2
+			regs = append(regs, clickRegion{row: 0, x0: col, x1: col + w, kind: spec.kind})
+			col += w
+		}
+		col += 3 // " | "
+		for i := range m.tabs {
+			if i > 0 {
+				col++
+			}
+			w := len(fmt.Sprintf("[%d]", i+1))
+			regs = append(regs, clickRegion{row: 0, x0: col, x1: col + w, kind: clickShellTab, index: i})
+			col += w
+		}
+		return regs
+	}
+
+	// Row 0: " >_ Umbral Code │ " is 18 cells wide.
+	col := ansi.StringWidth(" >_ Umbral Code │ ")
+	for i, spec := range []struct {
+		kind  clickKind
+		label string
+	}{
+		{clickModeShell, "SHELL"},
+		{clickModeAgent, "AGENT"},
+		{clickModeSetup, "SETUP"},
+	} {
+		if i > 0 {
+			col++
+		}
+		w := len(spec.label) + 2
+		regs = append(regs, clickRegion{row: 0, x0: col, x1: col + w, kind: spec.kind})
+		col += w
+	}
+
+	if m.headerHeight() >= 2 {
+		col = 1 // leading space on row 1
+		for i, t := range m.tabs {
+			if i > 0 {
+				col++
+			}
+			dir := tabDirLabel(t)
+			label := fmt.Sprintf("[%d]", i+1)
+			if dir != "" {
+				label = fmt.Sprintf("[%d] %s", i+1, truncate(dir, 18))
+			}
+			if osc := tabOSCBadge(t); osc != "" {
+				label += " " + osc
+			}
+			w := ansi.StringWidth(" " + label + " ")
+			regs = append(regs, clickRegion{row: 1, x0: col, x1: col + w, kind: clickShellTab, index: i})
+			col += w
+		}
+	}
+	return regs
+}
+
+// umbralArchLogo returns the 4-row x 12-cell 24-bit TrueColor rendering of the Umbral
+// glowing threshold-arch emblem (deep indigo portal, golden-amber interior gradient,
+// bold dark-indigo ">_" prompt, and threshold sill with warm floor reflection).
+func umbralArchLogo() [4]string {
+	const (
+		fgArchTop   = "\x1b[38;2;75;70;181m"   // #4B46B5 outer arch highlight
+		fgArchMid   = "\x1b[38;2;46;41;138m"   // #2E298A upper pillar
+		fgArchDark  = "\x1b[38;2;31;27;104m"   // #1F1B68 lower pillar
+		fgSillTop   = "\x1b[38;2;91;86;196m"   // #5B56C4 sill bevel
+		fgSillGlow  = "\x1b[38;2;245;185;76m"  // #F5B94C warm floor reflection
+		fgSillEdge  = "\x1b[38;2;235;164;62m"  // #EBA43E reflection edge
+		fgGlowHi    = "\x1b[38;2;255;182;66m"  // #FFB642 upper interior glow
+		fgPromptInk = "\x1b[38;2;22;18;64m"    // #161240 dark indigo prompt ink
+		bgArchMid   = "\x1b[48;2;46;41;138m"   // #2E298A
+		bgGlowTop   = "\x1b[48;2;255;160;44m"  // #FFA02C top arch interior
+		bgGlowMid   = "\x1b[48;2;255;206;99m"  // #FFCE63 mid interior glow
+		bgGlowBot   = "\x1b[48;2;255;227;145m" // #FFE391 bright lower doorway
+		bgSillBase  = "\x1b[48;2;21;17;62m"    // #15113E deep navy sill base
+	)
+	return [4]string{
+		" " + fgArchTop + "▄" + fgArchMid + "█" + fgArchTop + bgArchMid + "▀" +
+			fgArchMid + bgGlowTop + "▀▀▀▀" +
+			fgArchTop + bgArchMid + "▀" + sgrReset + fgArchMid + "█" + fgArchTop + "▄" + sgrReset + " ",
+		" " + fgArchMid + "██" + fgGlowHi + bgGlowMid + "▀▀▀▀▀▀" + sgrReset + fgArchMid + "██" + sgrReset + " ",
+		" " + fgArchDark + "██" + bgGlowBot + sgrBold + fgPromptInk + "  >_  " + sgrReset + fgArchDark + "██" + sgrReset + " ",
+		bgSillBase + fgSillTop + "▀▀" + fgSillEdge + "▀" + fgSillGlow + "▀▀▀▀▀▀" + fgSillEdge + "▀" + fgSillTop + "▀▀" + sgrReset,
+	}
+}
+
+// renderWelcomeBanner draws the startup Umbral threshold arch card with host OS,
+// working directory, active provider/model, and key hints. Auto-dismisses on the first
+// command or mode switch while the 2-line fixed top header remains permanently anchored.
 func (m *Model) renderWelcomeBanner() []string {
 	width := max(m.width, 56)
 	inner := width - 2
-	cwd := "~"
-	if p := m.focusedPane(); p != nil && p.cwd != "" {
-		cwd = oneLine(p.cwd)
+	cwd := m.sessionStartCWD()
+	if cwd == "" {
+		cwd = "~"
+	} else {
+		cwd = oneLine(cwd)
 	}
 
 	border := func(s string) string { return fgArch + s + sgrReset }
@@ -243,12 +437,13 @@ func (m *Model) renderWelcomeBanner() []string {
 		return border("│") + fitCellWidth(content, inner, "") + border("│")
 	}
 
+	logo := umbralArchLogo()
 	r1 := row(
-		fgArch+" ╭───╮ "+sgrReset,
+		logo[0],
 		sgrBold+fgWhite+"Umbral Code"+sgrReset+fgMuted+" · local-first agentic terminal · "+sgrReset+fgIndigo+m.hostOSLabel()+sgrReset,
 	)
 	r2 := row(
-		fgArch+" │"+fgGold+sgrBold+" >_"+sgrReset+fgArch+"│ "+sgrReset,
+		logo[1],
 		fgMuted+"cwd: "+sgrReset+fgCyan+cwd+sgrReset,
 	)
 	prov, mdl := splitProviderModel(m.selectedModel)
@@ -257,11 +452,11 @@ func (m *Model) renderWelcomeBanner() []string {
 		modelDesc = fgIndigo + prov + sgrReset + fgMuted + " / " + sgrReset + sgrBold + fgGold + mdl + sgrReset
 	}
 	r3 := row(
-		fgIndigo+"━┻━━━┻━"+sgrReset,
+		logo[2],
 		fgMuted+"model: "+sgrReset+modelDesc+m.welcomeRow3Hint(),
 	)
 	r4 := row(
-		"       ",
+		logo[3],
 		m.welcomeRow4Hint(),
 	)
 	return []string{top, r1, r2, r3, r4, bot}
@@ -283,6 +478,8 @@ func (m *Model) renderStyledStatusBar() string {
 		badge = bgBadgeHld + sgrBold + fgWhite + " HELD " + sgrReset
 	case len(m.agent.approvals) > 0:
 		badge = bgBadgeApr + sgrBold + fgDark + " APPROVAL " + sgrReset
+	case m.isSetupMode():
+		badge = bgBadgeSt + sgrBold + fgWhite + " SETUP " + sgrReset
 	case m.agent.mode:
 		badge = bgBadgeAg + sgrBold + fgWhite + " AGENT " + sgrReset
 	default:
@@ -345,6 +542,17 @@ func styleAgentRows(rows []string, width int) []string {
 			out[i] = fitCellWidth(sgrBold+fgCyan+"you: "+sgrReset+fgWhite+r[len("you: "):]+sgrReset, width, "")
 		case strings.HasPrefix(r, "⚙ "):
 			out[i] = fitCellWidth(fgAmber+r+sgrReset, width, "")
+		case strings.HasPrefix(r, "⚠ Budget at "):
+			out[i] = fitCellWidth(bgPanelHdr+sgrBold+fgAmber+r+sgrReset, width, bgPanelHdr)
+		case strings.Contains(r, "⚠ ") && strings.Contains(r, "approval"):
+			out[i] = fitCellWidth(sgrBold+fgAmber+r+sgrReset, width, "")
+		case strings.HasPrefix(r, "  ↳ ") || strings.HasPrefix(r, "> ↳ "):
+			accent := fgCyan
+			if strings.HasPrefix(r, "> ") {
+				out[i] = fitCellWidth(bgPanelHdr+sgrBold+fgGold+r+sgrReset, width, bgPanelHdr)
+			} else {
+				out[i] = fitCellWidth(accent+r+sgrReset, width, "")
+			}
 		case strings.HasPrefix(r, "approve "):
 			out[i] = fitCellWidth(sgrBold+fgAmber+r+sgrReset, width, "")
 		case strings.HasPrefix(r, "> "):
@@ -383,12 +591,14 @@ func agentEmptyArt(width int, model, hostOS, hint string) []string {
 	if hint == "" {
 		hint = "alt+m models · alt+p providers · alt+t traces"
 	}
+	logo := umbralArchLogo()
+	infoW := max(width-16, 8)
 	return []string{
 		"",
-		fgArch + "  ╭───╮  " + sgrBold + fgWhite + "Umbral Code Agent" + sgrReset,
-		fgArch + "  │" + fgGold + sgrBold + " >_" + sgrReset + fgArch + "│  " + fgGold + truncate(oneLine(model), max(width-11, 8)) + sgrReset,
-		fgIndigo + " ━┻━━━┻━ " + fgMuted + truncate(oneLine(hostOS), max(width-11, 8)) + sgrReset,
-		"         " + fgCyan + hint + sgrReset,
+		" " + logo[0] + "   " + sgrBold + fgWhite + "Umbral Code Agent" + sgrReset,
+		" " + logo[1] + "   " + fgGold + truncate(oneLine(model), infoW) + sgrReset,
+		" " + logo[2] + "   " + fgMuted + truncate(oneLine(hostOS), infoW) + sgrReset,
+		" " + logo[3] + "   " + fgCyan + truncate(hint, infoW) + sgrReset,
 	}
 }
 

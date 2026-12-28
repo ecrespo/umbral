@@ -43,6 +43,14 @@ type Screen interface {
 	Close() error
 }
 
+// ScrollableScreen is an optional Screen capability backed by libghostty's scrollback
+// viewport (`ScrollViewportDelta` / `ScrollViewportBottom`, REQ-TUI-014).
+type ScrollableScreen interface {
+	ScrollViewport(delta int)
+	ScrollBottom()
+	ScrollOffset() int
+}
+
 // ScreenFactory builds a screen of a given size. `cmd/umbral-code` supplies it, so the
 // model never names an implementation and the tests can hand it a fake.
 type ScreenFactory func(size sessdomain.Size) (Screen, error)
@@ -195,11 +203,29 @@ type ModelSelector interface {
 	SetThreadModel(ctx context.Context, threadID, model string) error
 }
 
+// SessionCWDCreator is an optional Daemon capability for creating shell sessions in an
+// explicit working directory (`session.create` with `cwd`, API Spec §5.9, REQ-TUI-014).
+type SessionCWDCreator interface {
+	CreateSessionInCWD(ctx context.Context, size sessdomain.Size, cwd string) (sessdomain.Session, error)
+}
+
+// BlockGetter is an optional Daemon capability for fetching the plain text output of a
+// recorded command block (`block.get`, API Spec §5.16, REQ-TUI-014).
+type BlockGetter interface {
+	BlockOutput(ctx context.Context, blockID string) (string, error)
+}
+
 // ThreadModeController is an optional Daemon capability for creating threads with a specific
 // permission mode (`ask`, `normal`, `auto-edit`) and switching mode live (`thread.update`).
 type ThreadModeController interface {
 	CreateThreadWithOptions(ctx context.Context, cwd, workspaceID, model, mode string) (string, error)
 	SetThreadMode(ctx context.Context, threadID, mode string) error
+}
+
+// PatternApprovalResponder is an optional Daemon capability for answering an approval with
+// a daemon-validated safe command prefix pattern (`approval.respond` `pattern`, API §5.25).
+type PatternApprovalResponder interface {
+	RespondWithPattern(ctx context.Context, approvalID, decision, scope, pattern string) error
 }
 
 // ThreadBudgetController is an optional Daemon capability for extending a thread's token budget
@@ -394,6 +420,9 @@ const (
 	EventApprovalRequested
 	// EventTurnFinished is a turn's end (`thread.turn_finished`).
 	EventTurnFinished
+	// EventThreadUpdated reports live mid-turn thread metadata updates including cumulative
+	// token usage (`thread.updated`, API §6).
+	EventThreadUpdated
 	// EventNotification is a notification for the user (`notification.posted`, API Spec
 	// §5.35): Title, Text as its body, and Sound.
 	EventNotification
@@ -465,14 +494,21 @@ type Event struct {
 	// Text and Reasoning are a delta's, for EventThreadDelta.
 	Text      string
 	Reasoning bool
-	// ToolCallID, Tool and Status are a tool call's, for EventToolCall.
-	ToolCallID string
-	Tool       string
-	Status     string
+	// ToolCallID, Tool, Status, ArgSummary and ResultSummary are a tool call's, for EventToolCall.
+	ToolCallID    string
+	Tool          string
+	Status        string
+	ArgSummary    string
+	ResultSummary string
+	// InTokens / OutTokens carry per-turn token usage on EventTurnFinished.
+	InTokens  int64
+	OutTokens int64
 	// Skill is the skill a `skill_load` call names, from its args, for EventToolCall.
 	Skill string
 	// Approval is what is asked, for EventApprovalRequested.
 	Approval Approval
+	// Thread carries the updated thread snapshot for EventThreadUpdated.
+	Thread *Thread
 	// StopReason is how the turn ended, for EventTurnFinished.
 	StopReason string
 	// Title and Sound are a notification's, for EventNotification; its body is in Text.
@@ -910,6 +946,8 @@ type FullSettingsView struct {
 	MaxConcurrentTurns           int    `json:"max_concurrent_turns"`
 	DefaultBudgetTokens          int64  `json:"default_budget_tokens"`
 	CompactThresholdTokens       int64  `json:"compact_threshold_tokens"`
+	DefaultAgentProfile          string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile       string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               string `json:"harness_profile"`
 	HarnessDoomLoopThreshold     int    `json:"harness_doom_loop_threshold"`
 	HarnessDoomLoopWindow        int    `json:"harness_doom_loop_window"`
@@ -950,12 +988,13 @@ type FullSettingsView struct {
 
 // ConfigProviderView describes one configured provider without raw secrets.
 type ConfigProviderView struct {
-	ID         string `json:"id"`
-	Type       string `json:"type"`
-	BaseURL    string `json:"base_url,omitempty"`
-	Credential string `json:"credential,omitempty"`
-	Health     string `json:"health"`
-	Reason     string `json:"reason,omitempty"`
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	BaseURL    string            `json:"base_url,omitempty"`
+	Credential string            `json:"credential,omitempty"`
+	Health     string            `json:"health"`
+	Reason     string            `json:"reason,omitempty"`
+	Roles      map[string]string `json:"roles,omitempty"`
 }
 
 // ModelsConfigView is the secret-free summary of `models.toml`.
@@ -998,6 +1037,8 @@ type SettingsPatch struct {
 	MaxConcurrentTurns           *int    `json:"max_concurrent_turns,omitempty"`
 	DefaultBudgetTokens          *int64  `json:"default_budget_tokens,omitempty"`
 	CompactThresholdTokens       *int64  `json:"compact_threshold_tokens,omitempty"`
+	DefaultAgentProfile          *string `json:"default_profile,omitempty"`
+	DefaultSubagentProfile       *string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
 	HarnessDoomLoopThreshold     *int    `json:"harness_doom_loop_threshold,omitempty"`
 	HarnessDoomLoopWindow        *int    `json:"harness_doom_loop_window,omitempty"`

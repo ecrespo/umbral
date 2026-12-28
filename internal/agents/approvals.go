@@ -52,7 +52,7 @@ func (t *turnRun) awaitApproval(ctx context.Context, c domain.ToolCall, action s
 		// resumes, so it cannot follow the end of a turn that ran on at once.
 		lock := r.attentionLock(t.thread.ID)
 		lock.Lock()
-		r.publish(ports.ThreadAttentionChanged{ThreadID: t.thread.ID, AttentionState: "working"})
+		r.publish(ports.ThreadAttentionChanged{ThreadID: t.thread.ID, AttentionState: attentionWorking})
 		lock.Unlock()
 		if decided.Scope != domain.ScopeOnce {
 			// A remembered decision, allow or deny, applies to the rest of this turn too.

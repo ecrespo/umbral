@@ -213,6 +213,7 @@ func (m *Model) modelSelected(msg modelSelectedMsg) {
 		return
 	}
 	m.selectedModel = msg.model
+	m.saveRepoModel(m.sessionStartCWD(), msg.model)
 	m.closeModelsView()
 	m.status = "active model: " + msg.model
 }
@@ -265,6 +266,7 @@ func (m *Model) handleModelsKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.setThreadModelCmd(m.agent.threadID, chosen)
 		}
 		m.selectedModel = chosen
+		m.saveRepoModel(m.sessionStartCWD(), chosen)
 		m.closeModelsView()
 		m.status = "active model: " + chosen
 		return nil

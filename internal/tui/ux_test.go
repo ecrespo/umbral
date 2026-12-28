@@ -38,10 +38,11 @@ func (f *fakeDaemon) SetThreadModel(_ context.Context, _, model string) error {
 	return nil
 }
 
-// TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001 verifies that
-// launching umbral-code displays the Umbral Code threshold arch welcome banner (like Claude Code /
-// agy) inside exact window dimensions and dismisses it cleanly when the user runs a command
-// or opens the agent panel, resizing the daemon PTY to reclaim the rows.
+// TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001 verifies under
+// DD-044 (REQ-TUI-014) that umbral-code renders both the permanent 2-line fixed top header
+// and the startup 6-line Umbral Code logo card (host OS, cwd, model, shortcuts), and that
+// pressing Enter dismisses the startup card to reclaim rows while keeping the fixed 2-line
+// header permanently anchored.
 func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -50,9 +51,10 @@ func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t 
 
 	v := h.m.View()
 	plain := ansi.Strip(v.Content)
-	wantProviders, wantTraces := h.m.chordHint("p"), h.m.chordHint("t")
-	if !strings.Contains(plain, "Umbral Code") || !strings.Contains(plain, ">_") || !strings.Contains(plain, wantProviders) || !strings.Contains(plain, wantTraces) {
-		t.Fatalf("expected Umbral Code logo welcome banner on launch (want %q & %q):\n%s", wantProviders, wantTraces, plain)
+	for _, want := range []string{"Umbral Code", ">_", "SHELL", "AGENT", "SETUP", "cwd:", "model:", "▀▀▀▀"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("expected %q in startup header + welcome logo card:\n%s", want, plain)
+		}
 	}
 	rows := strings.Split(strings.TrimSuffix(v.Content, "\n"), "\n")
 	if len(rows) != h.m.height {
@@ -65,13 +67,17 @@ func TestWelcomeBannerRendersUmbralLogoAndDismissesOnFirstCommand_REQ_TUI_001(t 
 	}
 
 	rowsBefore := h.screen.size.Rows
-	// Running a command (Enter in shell) dismisses the startup welcome banner and gives rows back.
+	// Pressing Enter in shell dismisses the 6-line welcome card while keeping the fixed header.
 	h.step(keyPress(t, "enter"))
 	if h.m.showWelcome {
-		t.Fatal("welcome banner stayed open after pressing enter in shell")
+		t.Fatal("welcome logo card stayed open after pressing enter in shell")
 	}
 	if h.screen.size.Rows <= rowsBefore {
-		t.Fatalf("expected pane rows to grow after banner dismissed: before=%d after=%d", rowsBefore, h.screen.size.Rows)
+		t.Fatalf("expected pane rows to grow after welcome card dismissed: before=%d after=%d", rowsBefore, h.screen.size.Rows)
+	}
+	afterPlain := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(afterPlain, "Umbral Code") || !strings.Contains(afterPlain, "SHELL") {
+		t.Fatalf("persistent fixed header disappeared after enter:\n%s", afterPlain)
 	}
 }
 
@@ -112,22 +118,22 @@ func TestViewExposesRealCursorAndWindowTitle_REQ_TUI_001(t *testing.T) {
 	if v.Cursor == nil {
 		t.Fatal("expected non-nil View().Cursor in shell mode")
 	}
-	wantY := 1 + h.m.welcomeHeight()
+	wantY := h.m.headerHeight() + h.m.welcomeHeight()
 	if v.Cursor.Y != wantY {
-		t.Fatalf("cursor Y = %d, want %d (tab bar + welcome banner)", v.Cursor.Y, wantY)
+		t.Fatalf("cursor Y = %d, want %d (persistent header + startup welcome card)", v.Cursor.Y, wantY)
 	}
 	if !strings.Contains(v.WindowTitle, "Umbral") || !strings.Contains(v.WindowTitle, "/work") {
 		t.Fatalf("unexpected WindowTitle = %q", v.WindowTitle)
 	}
 
-	// Switching to agent mode places the cursor in the agent panel column.
+	// Switching to full-screen AGENT mode places the cursor right after "> " at column 2.
 	h.step(ctrlSpace())
 	va := h.m.View()
 	if va.Cursor == nil {
 		t.Fatal("expected non-nil View().Cursor in agent mode")
 	}
-	if va.Cursor.X < int(h.screen.size.Cols)+1 {
-		t.Fatalf("agent mode cursor X = %d, expected inside agent panel (>= %d)", va.Cursor.X, int(h.screen.size.Cols)+1)
+	if va.Cursor.X != 2 {
+		t.Fatalf("agent mode cursor X = %d, want 2 (after \"> \" prompt in full-screen agent mode)", va.Cursor.X)
 	}
 }
 
@@ -217,7 +223,8 @@ func TestModelPickerSwitchesProviderAndModel_REQ_AGT_010(t *testing.T) {
 		t.Fatalf("expected selected model in top chrome:\n%s", ansi.Strip(h.m.View().Content))
 	}
 
-	// Sending a prompt now creates the thread with gemini/gemini-2.5-pro!
+	// Switch to AGENT mode and send a prompt -> creates the thread with gemini/gemini-2.5-pro!
+	h.step(ctrlSpace())
 	h.typeText("hello gemini")
 	h.step(keyPress(t, "enter"))
 	h.daemon.mu.Lock()
@@ -256,12 +263,12 @@ func TestF2AndCtrlAtToggleAgentMode_REQ_TUI_002(t *testing.T) {
 		t.Fatal("f2 did not open agent mode from shell")
 	}
 	h.step(f2)
-	if h.m.AgentMode() || !h.m.AgentPanelOpen() {
-		t.Fatal("f2 did not return to shell while keeping panel open")
+	if h.m.AgentMode() || h.m.AgentPanelOpen() {
+		t.Fatal("f2 did not return cleanly to full-screen shell mode")
 	}
 	h.step(f2)
-	if !h.m.AgentMode() {
-		t.Fatal("f2 did not return from shell back into an already-open agent panel")
+	if !h.m.AgentMode() || !h.m.AgentPanelOpen() {
+		t.Fatal("f2 did not return from shell back into full-screen agent mode")
 	}
 	h.step(ctrlAt)
 	if h.m.AgentMode() {

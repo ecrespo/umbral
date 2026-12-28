@@ -308,6 +308,21 @@ func TestTheThreadListReadsTheSnapshotsNames_REQ_ORC_003(t *testing.T) {
 	}
 }
 
+func TestToEventDecodesThreadUpdated_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	ev, ok := toEvent(client.Notification{
+		Method: "thread.updated",
+		Params: json.RawMessage(`{"id":"thr_live","title":"CI fix","workspace_id":"w1","attention_state":"working","state":"running","mode":"auto-edit","budget_tokens":400000,"tokens_used":84200}`),
+	})
+	if !ok || ev.Kind != ports.EventThreadUpdated || ev.ThreadID != "thr_live" || ev.Thread == nil {
+		t.Fatalf("thread.updated decoded as (%+v, %v)", ev, ok)
+	}
+	if ev.Thread.TokensUsed != 84200 || ev.Thread.BudgetTokens != 400000 || ev.Thread.Mode != "auto-edit" {
+		t.Fatalf("thread.updated payload = %+v", ev.Thread)
+	}
+}
+
 // TestTheThreadListReadsAHostedThread_REQ_ACP_007: a hosted thread's `agent` and
 // `egress_visibility` reach the panel; Umbral's own thread has a null agent and `observed`.
 func TestTheThreadListReadsAHostedThread_REQ_ACP_007(t *testing.T) {

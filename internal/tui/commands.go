@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
@@ -53,15 +54,17 @@ func (m *Model) waitForEvent() tea.Cmd {
 	}
 }
 
-// openTabCmd creates the session a new tab shows.
+// openTabCmd creates the session a new tab shows, inheriting the focused pane's CWD or
+// the client's launch CWD when supported by the daemon adapter (REQ-TUI-014).
 func (m *Model) openTabCmd() tea.Cmd {
 	size := m.paneSize(1)
 	daemon := m.daemon
+	cwd := m.sessionStartCWD()
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
 
-		s, err := daemon.CreateSession(ctx, size)
+		s, err := createSession(ctx, daemon, size, cwd)
 		if err != nil {
 			return errorMsg{err: err}
 		}
@@ -69,20 +72,30 @@ func (m *Model) openTabCmd() tea.Cmd {
 	}
 }
 
-// splitCmd creates the session a second pane shows.
+// splitCmd creates the session a second pane shows, inheriting the focused pane's CWD.
 func (m *Model) splitCmd(tabIndex int) tea.Cmd {
 	size := m.paneSize(maxPanesPerTab)
 	daemon := m.daemon
+	cwd := m.sessionStartCWD()
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
 
-		s, err := daemon.CreateSession(ctx, size)
+		s, err := createSession(ctx, daemon, size, cwd)
 		if err != nil {
 			return errorMsg{err: err}
 		}
 		return paneAttachedMsg{session: s, tab: tabIndex}
 	}
+}
+
+func createSession(ctx context.Context, daemon ports.Daemon, size sessdomain.Size, cwd string) (sessdomain.Session, error) {
+	if cwd != "" {
+		if creator, ok := daemon.(ports.SessionCWDCreator); ok {
+			return creator.CreateSessionInCWD(ctx, size, cwd)
+		}
+	}
+	return daemon.CreateSession(ctx, size)
 }
 
 // subscribeCmd attaches to a session and fetches the screen as it stands.
@@ -232,13 +245,23 @@ func (m *Model) sendCmd(threadID string, out outgoing) tea.Cmd {
 }
 
 // respondCmd answers an approval.
-func (m *Model) respondCmd(apr ports.Approval, decision, scope string) tea.Cmd {
+func (m *Model) respondCmd(apr ports.Approval, decision, scope, pattern string) tea.Cmd {
 	daemon := m.daemon
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
 
-		if err := daemon.Respond(ctx, apr.ID, decision, scope); err != nil {
+		var err error
+		if pattern != "" {
+			if pr, ok := daemon.(ports.PatternApprovalResponder); ok {
+				err = pr.RespondWithPattern(ctx, apr.ID, decision, scope, pattern)
+			} else {
+				err = daemon.Respond(ctx, apr.ID, decision, scope)
+			}
+		} else {
+			err = daemon.Respond(ctx, apr.ID, decision, scope)
+		}
+		if err != nil {
 			return respondFailedMsg{approval: apr, err: err}
 		}
 		return nil

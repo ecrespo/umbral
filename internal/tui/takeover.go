@@ -69,9 +69,9 @@ func (m *Model) handBack() tea.Cmd {
 	return m.handBackCmd(threadID)
 }
 
-// heldSize is the panel's column, less the header row: the held terminal takes its place.
+// heldSize is the full-screen body less the 1-row held terminal header.
 func (m *Model) heldSize() sessdomain.Size {
-	return clampSize(m.agentPanelWidth(), m.height-3)
+	return clampSize(m.agentPanelWidth(), max(m.bodyHeight()-1, 5))
 }
 
 // heldKey sends a key to the held terminal.

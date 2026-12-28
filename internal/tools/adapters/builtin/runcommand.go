@@ -58,7 +58,7 @@ func (runCommand) Spec() domain.Spec {
 			"Set sandbox=\"on\" to require kernel confinement on demand.",
 		Risk: secdomain.RiskExec,
 		InputSchema: object([]string{fCommand}, map[string]any{
-			fCommand: nonEmpty("Single-line shell command with NO newline characters (join steps with && or ;). For multi-line Python or shell scripts, write a file with write_file first and execute it (e.g. python3 script.py)."),
+			fCommand: nonEmpty("Single-line shell command with NO newline characters (join steps with && or ;). For multi-line bodies (e.g. gh pr create, git commit), pipe printf 'line1\\nline2\\n' into --body-file - / -F - or write a file with write_file first and pass --body-file / -F."),
 			"cwd":    str("Optional working directory to execute the command in (e.g., an attached workspace repository folder)."),
 			"timeout_seconds": map[string]any{
 				kType: tInteger, kMinimum: 1, kMaximum: runMaxTimeout,
@@ -211,6 +211,9 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 	run, err := r.term.RunForThread(runCtx, env.ThreadID, cwd, cmdLine)
 	timedOut := err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
 	if err != nil && !timedOut {
+		if errors.Is(err, sessdomain.ErrValidation) && strings.ContainsAny(in.Command, "\r\n") {
+			return domain.Result{}, fmt.Errorf("%w — retry on ONE line without literal newlines: e.g. pipe printf 'line1\\nline2\\n' into `gh pr create --base <branch> --title '...' --body-file -` or `git commit -F -`, or write a temp file with write_file first", err)
+		}
 		return domain.Result{}, err
 	}
 
@@ -240,7 +243,7 @@ func (r runCommand) Run(ctx context.Context, env domain.Env, input json.RawMessa
 		summary = "ended without an exit code"
 		fmt.Fprintf(&text, "[the command ended without an exit code: %s]\n", run.Block.State)
 	}
-	return domain.Result{Summary: summary, Text: text.String()}, nil
+	return domain.Result{Summary: summary, Text: text.String(), BlockID: run.Block.ID}, nil
 }
 
 // fullAuto tells the terminal that the turn making this call decides under `full-auto`, so
