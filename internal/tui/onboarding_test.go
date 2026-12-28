@@ -37,9 +37,25 @@ func (f *fakeSettingsDaemon) SettingsUpdate(_ context.Context, sp *ports.Setting
 			f.cfg.Settings.MaxMessageBytes = *sp.MaxMessageBytes
 			live = append(live, "api.max_message_bytes")
 		}
+		if sp.MaxConcurrentTurns != nil {
+			f.cfg.Settings.MaxConcurrentTurns = *sp.MaxConcurrentTurns
+			restart = append(restart, "agents.max_concurrent_turns")
+		}
 		if sp.DefaultBudgetTokens != nil {
 			f.cfg.Settings.DefaultBudgetTokens = *sp.DefaultBudgetTokens
-			restart = append(restart, "agent.default_budget_tokens")
+			live = append(live, "agents.default_budget_tokens")
+		}
+		if sp.CompactThresholdTokens != nil {
+			f.cfg.Settings.CompactThresholdTokens = *sp.CompactThresholdTokens
+			live = append(live, "agents.compact_threshold_tokens")
+		}
+		if sp.AutoContinue != nil {
+			f.cfg.Settings.AutoContinue = *sp.AutoContinue
+			live = append(live, "agents.auto_continue")
+		}
+		if sp.AutoContinueMaxHops != nil {
+			f.cfg.Settings.AutoContinueMaxHops = *sp.AutoContinueMaxHops
+			live = append(live, "agents.auto_continue_max_hops")
 		}
 		if sp.IndexEnabled != nil {
 			f.cfg.Settings.IndexEnabled = *sp.IndexEnabled

@@ -423,6 +423,9 @@ const (
 	// EventThreadUpdated reports live mid-turn thread metadata updates including cumulative
 	// token usage (`thread.updated`, API §6).
 	EventThreadUpdated
+	// EventThreadAutoContinued reports autonomous context continuation (Auto-Fork) from a
+	// parent thread into a fresh child thread (`thread.auto_continued`, DD-046, REQ-HRN-009).
+	EventThreadAutoContinued
 	// EventNotification is a notification for the user (`notification.posted`, API Spec
 	// §5.35): Title, Text as its body, and Sound.
 	EventNotification
@@ -509,6 +512,13 @@ type Event struct {
 	Approval Approval
 	// Thread carries the updated thread snapshot for EventThreadUpdated.
 	Thread *Thread
+	// ParentThreadID, ChildThreadID, RootThreadID, Hop, and MaxHops are carried by
+	// EventThreadAutoContinued (DD-046, REQ-HRN-009).
+	ParentThreadID string
+	ChildThreadID  string
+	RootThreadID   string
+	Hop            int
+	MaxHops        int
 	// StopReason is how the turn ended, for EventTurnFinished.
 	StopReason string
 	// Title and Sound are a notification's, for EventNotification; its body is in Text.
@@ -948,6 +958,8 @@ type FullSettingsView struct {
 	CompactThresholdTokens       int64  `json:"compact_threshold_tokens"`
 	DefaultAgentProfile          string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile       string `json:"default_subagent_profile,omitempty"`
+	AutoContinue                 bool   `json:"auto_continue"`
+	AutoContinueMaxHops          int    `json:"auto_continue_max_hops"`
 	HarnessProfile               string `json:"harness_profile"`
 	HarnessDoomLoopThreshold     int    `json:"harness_doom_loop_threshold"`
 	HarnessDoomLoopWindow        int    `json:"harness_doom_loop_window"`
@@ -1039,6 +1051,8 @@ type SettingsPatch struct {
 	CompactThresholdTokens       *int64  `json:"compact_threshold_tokens,omitempty"`
 	DefaultAgentProfile          *string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile       *string `json:"default_subagent_profile,omitempty"`
+	AutoContinue                 *bool   `json:"auto_continue,omitempty"`
+	AutoContinueMaxHops          *int    `json:"auto_continue_max_hops,omitempty"`
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
 	HarnessDoomLoopThreshold     *int    `json:"harness_doom_loop_threshold,omitempty"`
 	HarnessDoomLoopWindow        *int    `json:"harness_doom_loop_window,omitempty"`

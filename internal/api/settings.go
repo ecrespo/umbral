@@ -55,6 +55,8 @@ type FullSettingsView struct {
 	CompactThresholdTokens int64  `json:"compact_threshold_tokens"`
 	DefaultAgentProfile    string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile string `json:"default_subagent_profile,omitempty"`
+	AutoContinue           bool   `json:"auto_continue"`
+	AutoContinueMaxHops    int    `json:"auto_continue_max_hops"`
 
 	// [harness]
 	HarnessProfile               string `json:"harness_profile"`

@@ -22,13 +22,13 @@ const (
 )
 
 type daemonSettingsService struct {
-	settingsPath      string
-	modelsPath        string
-	providers         *providerConfig
-	auth              *security.AuthService
-	configVer         *configver.Service
-	onProfilesChanged func(primary, subagent string)
-	logger            *slog.Logger
+	settingsPath           string
+	modelsPath             string
+	providers              *providerConfig
+	auth                   *security.AuthService
+	configVer              *configver.Service
+	onAgentSettingsChanged func(defaultBudget, compactThreshold int64, primary, subagent string, autoContinue bool, autoContinueMaxHops int)
+	logger                 *slog.Logger
 }
 
 func newDaemonSettingsService(
@@ -92,8 +92,15 @@ func (s *daemonSettingsService) Update(ctx context.Context, req api.SettingsUpda
 		if err != nil {
 			return api.SettingsUpdateResult{}, fileInvalid(s.settingsPath, err)
 		}
-		if s.onProfilesChanged != nil && (req.Settings.DefaultAgentProfile != nil || req.Settings.DefaultSubagentProfile != nil) {
-			s.onProfilesChanged(updated.DefaultAgentProfile, updated.DefaultSubagentProfile)
+		if s.onAgentSettingsChanged != nil {
+			s.onAgentSettingsChanged(
+				updated.DefaultBudgetTokens,
+				updated.CompactThresholdTokens,
+				updated.DefaultAgentProfile,
+				updated.DefaultSubagentProfile,
+				updated.AutoContinue,
+				updated.AutoContinueMaxHops,
+			)
 		}
 		for _, k := range changed {
 			if config.IsLiveSettingKey(k) {
@@ -276,6 +283,8 @@ func toFullSettingsView(s config.Settings) api.FullSettingsView {
 		CompactThresholdTokens:       s.CompactThresholdTokens,
 		DefaultAgentProfile:          s.DefaultAgentProfile,
 		DefaultSubagentProfile:       s.DefaultSubagentProfile,
+		AutoContinue:                 s.AutoContinue,
+		AutoContinueMaxHops:          s.AutoContinueMaxHops,
 		HarnessProfile:               s.Harness.Name,
 		HarnessDoomLoopThreshold:     s.Harness.DoomLoopThreshold,
 		HarnessDoomLoopWindow:        s.Harness.DoomLoopWindow,

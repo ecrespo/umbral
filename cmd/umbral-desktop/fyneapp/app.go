@@ -697,6 +697,8 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 			if tv.ActiveThreadID() == "" {
 				_ = tv.Refresh(ws.FocusedWorkspaceID())
 			}
+		case "thread.auto_continued":
+			tv.HandleAutoContinued(params)
 		case "thread.attention_changed":
 			tv.HandleAttentionChanged(params)
 			_ = av.Refresh()
@@ -789,6 +791,7 @@ func (s *Shell) MountWorkspace(w fyne.Window, bridge BridgeClient, homeDir strin
 		}()
 	})
 	setv.SetOnRunOnboarding(func() { s.OpenOnboardingModal() })
+	setv.SetOnAutoContinueChanged(tv.SetDaemonAutoContinue)
 	tv.SetOnOpenIndex(func() { s.OpenIndexModal() })
 	tv.SetOnOpenSettings(func() { s.SelectSettingsTab() })
 	tv.SetOnOpenOnboarding(func() { s.OpenOnboardingModal() })

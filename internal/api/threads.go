@@ -1062,6 +1062,15 @@ type threadArtifactCreatedPayload struct {
 	Artifact ThreadArtifact `json:"artifact"`
 }
 
+type threadAutoContinuedPayload struct {
+	ParentThreadID string `json:"parent_thread_id"`
+	ChildThreadID  string `json:"child_thread_id"`
+	RootThreadID   string `json:"root_thread_id"`
+	Hop            int    `json:"hop"`
+	MaxHops        int    `json:"max_hops"`
+	Reason         string `json:"reason"`
+}
+
 func toWireArtifact(a agentsdomain.Artifact) ThreadArtifact {
 	return ThreadArtifact{
 		ID:          a.ID,

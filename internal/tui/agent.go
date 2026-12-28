@@ -842,6 +842,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.scrollOffset = 0
 		return m.handleForkSlash(strings.TrimPrefix(text, "/fork"))
 	}
+	if text == "/autocontinue" || strings.HasPrefix(text, "/autocontinue ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleAutoContinueSlash(strings.TrimPrefix(text, "/autocontinue"))
+	}
 	if text == "/copy" || strings.HasPrefix(text, "/copy ") {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -1513,6 +1518,25 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 		}
 		return nil
 
+	case ports.EventThreadAutoContinued:
+		if ev.ChildThreadID == "" {
+			return m.loadThreadsCmd()
+		}
+		note := fmt.Sprintf("── ⟳ auto-continued (hop %d/%d · %s) → %s (fresh budget) ──",
+			ev.Hop, ev.MaxHops, nonEmptyOr(ev.Reason, "budget"), ev.ChildThreadID)
+		if a.threadID == ev.ParentThreadID || (ev.RootThreadID != "" && a.threadID == ev.RootThreadID) {
+			focusCmd := m.switchTo(ev.ChildThreadID)
+			a.entries = append(a.entries, entry{kind: entryNote, text: note})
+			a.running = true
+			a.scrollOffset = 0
+			m.status = fmt.Sprintf("auto-continued (hop %d/%d) → %s", ev.Hop, ev.MaxHops, ev.ChildThreadID)
+			return tea.Batch(focusCmd, m.loadThreadsCmd())
+		}
+		v := m.viewOf(ev.ChildThreadID)
+		v.entries = append(v.entries, entry{kind: entryNote, text: note})
+		v.running = true
+		return m.loadThreadsCmd()
+
 	case ports.EventTurnFinished:
 		// A turn that ended leaves nothing of its own to answer: a cancel expires what was
 		// waiting (API §5.25), and answering it would be a CONFLICT.
@@ -1835,9 +1859,9 @@ func (m *Model) extensionLines(width int) []string {
 	}
 	skills := make([]string, 0, len(a.skills))
 	for _, s := range a.skills {
-		state := "off"
+		state := stateOff
 		if s.Enabled {
-			state = "on"
+			state = stateOn
 		}
 		skills = append(skills, oneLine(s.Name)+" "+state)
 	}
