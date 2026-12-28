@@ -47,6 +47,7 @@ const (
 	maxStepsContinuePrompt   = "Continue seamlessly from where you left off. Do NOT repeat already completed steps; finish any remaining work and summarize the final result."
 	stopReasonEndTurn        = "end_turn"
 	stopReasonMaxSteps       = "max_steps"
+	stopReasonBudget         = "budget"
 	autoForkContinuationNote = "✦ Auto-continuing from compacted summary…"
 	labelToggleShow          = "▾ Show"
 	labelToggleHide          = "▴ Hide"
@@ -157,6 +158,7 @@ type ThreadsView struct {
 	confinement          string
 	compacting           bool
 	autoForkOnBudget     bool
+	daemonAutoContinue   bool
 	autoForking          bool
 	autoForkFinishing    bool
 	autoForkDepth        int
@@ -2035,9 +2037,10 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 			Text: "turn ended: " + SanitizeLine(p.StopReason, 64),
 		})
 	}
-	shouldAutoFork := p.StopReason == "budget" &&
+	shouldAutoFork := p.StopReason == stopReasonBudget &&
 		v.activeDetail.Agent == "" &&
 		v.autoForkOnBudget &&
+		!v.daemonAutoContinue &&
 		!v.autoForking &&
 		!v.compacting &&
 		v.autoForkDepth < maxAutoForkDepth
@@ -2063,7 +2066,7 @@ func (v *ThreadsView) HandleTurnFinished(raw json.RawMessage) {
 			v.status.SetStatus("Turn paused: step limit reached")
 		case "cancelled":
 			v.status.SetStatus("Turn stopped")
-		case "budget":
+		case stopReasonBudget:
 			v.status.SetStatus("Turn paused: token budget reached")
 		default:
 			v.status.SetStatus("Turn ended: " + SanitizeLine(p.StopReason, 64))
@@ -2411,6 +2414,55 @@ func (v *ThreadsView) CompactActiveThread(focus string) (desktop.CompactResultVi
 	}
 	v.mu.Unlock()
 	return res, nil
+}
+
+// SetDaemonAutoContinue records whether daemon-side `[agents] auto_continue` (DD-046,
+// REQ-HRN-009) is enabled so Desktop relies on `thread.auto_continued` instead of double-forking.
+func (v *ThreadsView) SetDaemonAutoContinue(enabled bool) {
+	v.mu.Lock()
+	v.daemonAutoContinue = enabled
+	v.mu.Unlock()
+}
+
+// HandleAutoContinued follows a daemon-initiated autonomous continuation hop (`thread.auto_continued`,
+// DD-046, REQ-HRN-009) whenever the user is viewing the parent or root thread.
+func (v *ThreadsView) HandleAutoContinued(raw json.RawMessage) {
+	var p struct {
+		ParentThreadID string `json:"parent_thread_id"`
+		ChildThreadID  string `json:"child_thread_id"`
+		RootThreadID   string `json:"root_thread_id"`
+		Hop            int    `json:"hop"`
+		MaxHops        int    `json:"max_hops"`
+		Reason         string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.ChildThreadID == "" {
+		return
+	}
+	v.mu.Lock()
+	v.daemonAutoContinue = true
+	v.autoForking = false
+	follow := v.activeThreadID == p.ParentThreadID || (p.RootThreadID != "" && v.activeThreadID == p.RootThreadID)
+	wsID := v.workspaceID
+	v.mu.Unlock()
+
+	reason := p.Reason
+	if reason == "" {
+		reason = stopReasonBudget
+	}
+	notice := fmt.Sprintf("⟳ Auto-continued (hop %d/%d · %s) → %s", p.Hop, p.MaxHops, SanitizeLine(reason, 32), SanitizeLine(p.ChildThreadID, 40))
+	if follow {
+		if v.status != nil {
+			v.status.SetStatus(notice)
+		}
+		go func() {
+			_ = v.Refresh(wsID)
+			_ = v.OpenThread(p.ChildThreadID)
+		}()
+		return
+	}
+	go func() {
+		_ = v.Refresh(wsID)
+	}()
 }
 
 // HandleContextCompacted appends a live status note when the daemon emits `context.compacted`

@@ -323,6 +323,22 @@ func TestToEventDecodesThreadUpdated_REQ_TUI_014(t *testing.T) {
 	}
 }
 
+func TestToEventDecodesThreadAutoContinued_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	ev, ok := toEvent(client.Notification{
+		Method: "thread.auto_continued",
+		Params: json.RawMessage(`{"parent_thread_id":"thr_p","child_thread_id":"thr_c","root_thread_id":"thr_r","hop":2,"max_hops":5,"reason":"max_steps"}`),
+	})
+	if !ok || ev.Kind != ports.EventThreadAutoContinued {
+		t.Fatalf("thread.auto_continued decoded as (%+v, %v)", ev, ok)
+	}
+	if ev.ThreadID != "thr_p" || ev.ParentThreadID != "thr_p" || ev.ChildThreadID != "thr_c" ||
+		ev.RootThreadID != "thr_r" || ev.Hop != 2 || ev.MaxHops != 5 || ev.Reason != "max_steps" {
+		t.Fatalf("unexpected decoded payload: %+v", ev)
+	}
+}
+
 // TestTheThreadListReadsAHostedThread_REQ_ACP_007: a hosted thread's `agent` and
 // `egress_visibility` reach the panel; Umbral's own thread has a null agent and `observed`.
 func TestTheThreadListReadsAHostedThread_REQ_ACP_007(t *testing.T) {

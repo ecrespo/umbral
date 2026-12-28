@@ -672,6 +672,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		compactThresholdTokens: settings.CompactThresholdTokens,
 		defaultAgentProfile:    settings.DefaultAgentProfile,
 		defaultSubagentProfile: settings.DefaultSubagentProfile,
+		autoContinue:           settings.AutoContinue,
+		autoContinueMaxHops:    settings.AutoContinueMaxHops,
 	})
 	if err != nil {
 		logger.Error("cannot build the agent runtime", slog.Any("error", err))
@@ -844,7 +846,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		Configuration: providers,
 		Settings: func() *daemonSettingsService {
 			svc := newDaemonSettingsService(settingsPath, modelsPath, providers, authSvc, configVer, logger)
-			svc.onProfilesChanged = runtime.SetDefaultProfiles
+			svc.onAgentSettingsChanged = runtime.SetLiveAgentSettings
 			return svc
 		}(),
 		Auth:             newAuthBridge(providers, authSvc, models),

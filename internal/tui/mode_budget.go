@@ -20,6 +20,8 @@ const (
 	modeAutoEdit = "auto-edit"
 	modeAsk      = "ask"
 	keyAltO      = "alt+o"
+	stateOn      = "on"
+	stateOff     = "off"
 
 	defaultThreadBudgetTokens int64 = 400_000
 	defaultBudgetStepTokens   int64 = 200_000
@@ -40,6 +42,12 @@ type (
 		parentID string
 		childID  string
 		followUp string
+		err      error
+	}
+	autoContinueUpdatedMsg struct {
+		enabled  bool
+		maxHops  int
+		readOnly bool
 		err      error
 	}
 )
@@ -267,6 +275,86 @@ func (m *Model) threadForked(msg threadForkedMsg) tea.Cmd {
 		cmds = append(cmds, m.sendCmd(msg.childID, out))
 	}
 	return tea.Batch(cmds...)
+}
+
+// handleAutoContinueSlash toggles or configures autonomous context continuation (DD-046,
+// REQ-HRN-009) live via `config.settings.update`.
+// Usage: `/autocontinue`, `/autocontinue on`, `/autocontinue off`, `/autocontinue <1..10>`.
+func (m *Model) handleAutoContinueSlash(raw string) tea.Cmd {
+	client, ok := m.daemon.(ports.SettingsClient)
+	if !ok {
+		m.status = "daemon client does not support config.settings.update"
+		return nil
+	}
+	arg := strings.ToLower(strings.TrimSpace(raw))
+	if arg == "" || arg == "status" {
+		return func() tea.Msg {
+			ctx, cancel := withTimeout()
+			defer cancel()
+			cfg, err := client.SettingsGet(ctx)
+			if err != nil {
+				return autoContinueUpdatedMsg{readOnly: true, err: err}
+			}
+			return autoContinueUpdatedMsg{
+				enabled:  cfg.Settings.AutoContinue,
+				maxHops:  cfg.Settings.AutoContinueMaxHops,
+				readOnly: true,
+			}
+		}
+	}
+	patch := &ports.SettingsPatch{}
+	switch arg {
+	case stateOn, "true", "enable", "enabled":
+		v := true
+		patch.AutoContinue = &v
+	case stateOff, "false", "disable", "disabled":
+		v := false
+		patch.AutoContinue = &v
+	default:
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 1 || n > 10 {
+			m.status = "usage: /autocontinue [on|off|1..10]"
+			return nil
+		}
+		v := true
+		patch.AutoContinue = &v
+		patch.AutoContinueMaxHops = &n
+	}
+	return func() tea.Msg {
+		ctx, cancel := withTimeout()
+		defer cancel()
+		res, err := client.SettingsUpdate(ctx, patch, nil, "umbral-code: /autocontinue "+arg)
+		if err != nil {
+			return autoContinueUpdatedMsg{err: err}
+		}
+		return autoContinueUpdatedMsg{
+			enabled: res.Settings.AutoContinue,
+			maxHops: res.Settings.AutoContinueMaxHops,
+		}
+	}
+}
+
+func (m *Model) autoContinueUpdated(msg autoContinueUpdatedMsg) {
+	if msg.err != nil {
+		m.status = "auto-continue failed: " + msg.err.Error()
+		return
+	}
+	state := stateOff
+	if msg.enabled {
+		state = stateOn
+	}
+	hops := msg.maxHops
+	if hops <= 0 {
+		hops = 3
+	}
+	var note string
+	if msg.readOnly {
+		note = fmt.Sprintf("auto-continue: %s (max_hops=%d) · use /autocontinue on|off|1..10", state, hops)
+	} else {
+		note = fmt.Sprintf("auto-continue set to %s (max_hops=%d, live)", state, hops)
+	}
+	m.status = note
+	m.agent.entries = append(m.agent.entries, entry{kind: entryNote, text: note})
 }
 
 // handleBangCommand runs `!<cmd>` typed in the agent chat prompt directly inside the focused

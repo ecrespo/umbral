@@ -441,6 +441,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case threadForkedMsg:
 		return m, m.threadForked(msg)
 
+	case autoContinueUpdatedMsg:
+		m.autoContinueUpdated(msg)
+		return m, nil
+
 	case modelsLoadedMsg:
 		m.modelsLoaded(msg)
 		return m, nil

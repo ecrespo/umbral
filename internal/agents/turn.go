@@ -206,6 +206,11 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		case budgetWrapUp:
 			wrapUpPrompt = budgetWrapUpPrompt
 		}
+		if wrapUpPrompt != "" {
+			if ac, _ := t.r.autoContinueSettings(); ac {
+				wrapUpPrompt += autoContinueHandoff
+			}
+		}
 		stepCtx, endStep := t.startSpan(ctx, "step", fmt.Sprintf("step.%d", t.stepIdx), t.stepIdx, nil)
 		calls, err := t.step(stepCtx, wrapUpPrompt)
 		if err != nil && t.unreadableCall(stepCtx, err) {
@@ -699,8 +704,9 @@ func minViableSoftWindow(req llm.Request) int64 {
 // persisted as a system_note before context.compacted is published (DD-007).
 func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 bool) (llm.Request, error) {
 	cfg := t.r.cfg
+	compactThreshold := t.r.compactThreshold()
 	modelWin := cfg.Models.Window(ctx, t.thread.ModelClass, t.thread.Model)
-	baseWin := effectiveCompactionWindow(modelWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens)
+	baseWin := effectiveCompactionWindow(modelWin, compactThreshold, t.thread.BudgetTokens)
 	sub := t.r.subagentUsage(t.thread.ID)
 	spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
 	cacheSafe := t.r.cfg.Harness != nil || t.r.cfg.HarnessProfile.Name != ""
@@ -711,7 +717,7 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 
 	// Skip when a summary already exists and post-checkpoint history is still small (<8k tokens)
 	// so follow-up turns never thrash tiny histories into amnesia.
 	shouldCompact70 := !skipProactive70 && (t.summary == "" || ctxdomain.EstimateRequest(llm.Request{Messages: req.Messages}) >= minPostSummaryRecompactTokens)
-	if cfg.CompactThresholdTokens <= 0 && t.thread.BudgetTokens > 0 && !t.compactedAt70 && shouldCompact70 &&
+	if compactThreshold <= 0 && t.thread.BudgetTokens > 0 && !t.compactedAt70 && shouldCompact70 &&
 		spent*100 >= t.thread.BudgetTokens*proactiveBudgetCompactPct && len(t.history) >= minMessagesToCompact {
 		t.compactedAt70 = true
 		if out, ok := t.forceMidTurnCheckpoint(ctx, req, modelWin, cacheSafe); ok {
@@ -722,7 +728,7 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 
 	// Cooldown: after a soft LLM compaction, avoid thrashing back-to-back for the next few steps
 	// while the request still comfortably fits the model's native window (zero-cost micro-pruning
 	// of stale large tool outputs still runs).
-	if cfg.CompactThresholdTokens <= 0 && t.lastCompactStep > 0 && t.stepIdx-t.lastCompactStep < minStepsBetweenSoftCompactions &&
+	if compactThreshold <= 0 && t.lastCompactStep > 0 && t.stepIdx-t.lastCompactStep < minStepsBetweenSoftCompactions &&
 		(modelWin <= 0 || ctxdomain.EstimateRequest(req) <= ctxdomain.NewBudget(modelWin, req.MaxOutputTokens).Available()) {
 		if ctxdomain.EstimateRequest(req) > defaultProactivePruneTokens {
 			if prunedMsgs, prunedCount := ctxdomain.MicroPruneToolOutputs(req.Messages, 8192, 6); prunedCount > 0 {
@@ -738,8 +744,8 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 
 		return out, nil
 	}
 
-	win := dynamicCompactionWindow(baseWin, cfg.CompactThresholdTokens, t.thread.BudgetTokens, spent, t.lastEstimatedTokens, t.lastActualInTokens)
-	if cfg.CompactThresholdTokens <= 0 {
+	win := dynamicCompactionWindow(baseWin, compactThreshold, t.thread.BudgetTokens, spent, t.lastEstimatedTokens, t.lastActualInTokens)
+	if compactThreshold <= 0 {
 		if floor := minViableSoftWindow(req); floor > win && (modelWin <= 0 || floor < modelWin) {
 			win = floor
 		}

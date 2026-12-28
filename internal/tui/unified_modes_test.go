@@ -704,3 +704,84 @@ func TestForkForwardsPendingAttachmentsLiveThreadUpdatedAndApprovalUX_REQ_TUI_01
 		t.Fatalf("compound command approval did not display honest once note: %+v", h.m.agent.entries)
 	}
 }
+
+func TestAutoContinueEventAndSlashAndForkDedup_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	sd := &fakeSettingsDaemon{
+		fakeDaemon: h.daemon,
+		cfg: ports.FullConfigView{
+			Settings: ports.FullSettingsView{
+				DefaultBudgetTokens:    400_000,
+				CompactThresholdTokens: 160_000,
+				AutoContinue:           false,
+				AutoContinueMaxHops:    3,
+			},
+		},
+	}
+	h.m.daemon = sd
+	h.m.agent.mode = true
+	h.m.agent.threadID = "thr_parent_ac"
+	h.m.agent.threads = []ports.Thread{{
+		ID: "thr_parent_ac", WorkspaceID: "w1", Attention: "working", State: "running",
+		BudgetTokens: 200_000, TokensUsed: 200_000, Title: "CI work",
+	}}
+
+	// 1. `/autocontinue 5` updates live settings via SettingsClient.
+	h.drain(h.m.handleAutoContinueSlash("5"), 0)
+	if !sd.cfg.Settings.AutoContinue || sd.cfg.Settings.AutoContinueMaxHops != 5 {
+		t.Fatalf("expected live update auto_continue=true max_hops=5, got %+v", sd.cfg.Settings)
+	}
+
+	// 2. `EventThreadAutoContinued` auto-switches from parent to child and appends divider.
+	h.drain(h.m.applyAgentEvent(ports.Event{
+		Kind:           ports.EventThreadAutoContinued,
+		ThreadID:       "thr_child_ac",
+		ParentThreadID: "thr_parent_ac",
+		ChildThreadID:  "thr_child_ac",
+		RootThreadID:   "thr_parent_ac",
+		Hop:            1,
+		MaxHops:        5,
+		Reason:         "budget",
+	}), 0)
+	if h.m.agent.threadID != "thr_child_ac" {
+		t.Fatalf("expected active thread to auto-switch to thr_child_ac, got %q", h.m.agent.threadID)
+	}
+	if !h.m.agent.running {
+		t.Fatalf("expected child thread to be marked running after auto-continue")
+	}
+	var sawDivider bool
+	for _, e := range h.m.agent.entries {
+		if strings.Contains(e.text, "auto-continued (hop 1/5") && strings.Contains(e.text, "thr_child_ac") {
+			sawDivider = true
+			break
+		}
+	}
+	if !sawDivider {
+		t.Fatalf("expected auto-continued divider in child transcript, got %+v", h.m.agent.entries)
+	}
+
+	// 3. `/fork` history load deduplicates a user prompt whose persisted text has appended
+	// `<attachment ...>` blocks while the local transcript recorded `prompt [🖼 clip.png]`.
+	h.m.agent.entries = []entry{
+		{kind: entryNote, text: "forked from thr_parent_ac into thr_child_ac (fresh budget)"},
+		{kind: entryUser, text: "inicia con el paso 1 [🖼 clip.png]"},
+	}
+	h.m.threadHistoryLoaded(threadHistoryLoadedMsg{
+		threadID: "thr_child_ac",
+		messages: []ports.ThreadMessage{
+			{Role: "system_note", Content: "Checkpoint summary"},
+			{Role: "user", Content: "inicia con el paso 1\n\n<attachment kind=\"image\" ref=\"/tmp/clip.png\" bytes=\"1234\" mime=\"image/png\">\n[image attached]\n</attachment>"},
+		},
+	})
+	userCount := 0
+	for _, e := range h.m.agent.entries {
+		if e.kind == entryUser {
+			userCount++
+		}
+	}
+	if userCount != 1 {
+		t.Fatalf("expected 1 deduplicated user entry after history load, got %d: %+v", userCount, h.m.agent.entries)
+	}
+}

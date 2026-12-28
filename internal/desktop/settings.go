@@ -16,6 +16,8 @@ type FullSettingsView struct {
 	MaxConcurrentTurns           int    `json:"max_concurrent_turns"`
 	DefaultBudgetTokens          int64  `json:"default_budget_tokens"`
 	CompactThresholdTokens       int64  `json:"compact_threshold_tokens"`
+	AutoContinue                 bool   `json:"auto_continue"`
+	AutoContinueMaxHops          int    `json:"auto_continue_max_hops"`
 	DefaultAgentProfile          string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile       string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               string `json:"harness_profile"`
@@ -107,6 +109,8 @@ type SettingsPatchParams struct {
 	MaxConcurrentTurns           *int    `json:"max_concurrent_turns,omitempty"`
 	DefaultBudgetTokens          *int64  `json:"default_budget_tokens,omitempty"`
 	CompactThresholdTokens       *int64  `json:"compact_threshold_tokens,omitempty"`
+	AutoContinue                 *bool   `json:"auto_continue,omitempty"`
+	AutoContinueMaxHops          *int    `json:"auto_continue_max_hops,omitempty"`
 	DefaultAgentProfile          *string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile       *string `json:"default_subagent_profile,omitempty"`
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
