@@ -1474,6 +1474,29 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 		th := p.thread()
 		return ports.Event{Kind: ports.EventThreadUpdated, ThreadID: th.ID, Thread: &th}, true
 
+	case "thread.auto_continued":
+		var p struct {
+			ParentThreadID string `json:"parent_thread_id"`
+			ChildThreadID  string `json:"child_thread_id"`
+			RootThreadID   string `json:"root_thread_id"`
+			Hop            int    `json:"hop"`
+			MaxHops        int    `json:"max_hops"`
+			Reason         string `json:"reason"`
+		}
+		if err := n.Decode(&p); err != nil {
+			return ports.Event{}, false
+		}
+		return ports.Event{
+			Kind:           ports.EventThreadAutoContinued,
+			ThreadID:       p.ParentThreadID,
+			ParentThreadID: p.ParentThreadID,
+			ChildThreadID:  p.ChildThreadID,
+			RootThreadID:   p.RootThreadID,
+			Hop:            p.Hop,
+			MaxHops:        p.MaxHops,
+			Reason:         p.Reason,
+		}, true
+
 	case "thread.turn_finished":
 		var p struct {
 			ThreadID   string `json:"thread_id"`

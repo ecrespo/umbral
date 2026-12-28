@@ -73,6 +73,10 @@ type agentDeps struct {
 	// `default_subagent_profile` (DD-045, REQ-AGP-007).
 	defaultAgentProfile    string
 	defaultSubagentProfile string
+	// autoContinue / autoContinueMaxHops are `[agents] auto_continue` and
+	// `auto_continue_max_hops` (DD-046, REQ-HRN-009).
+	autoContinue        bool
+	autoContinueMaxHops int
 	// skills is the skill store: each turn's catalog and skill_load's reader (T-F1-36).
 	skills *skills.Service
 	// worktrees is the worktree engine a thread's turns run in (T-F2-03).
@@ -162,6 +166,8 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		CompactThresholdTokens: d.compactThresholdTokens,
 		DefaultAgentProfile:    d.defaultAgentProfile,
 		DefaultSubagentProfile: d.defaultSubagentProfile,
+		AutoContinue:           d.autoContinue,
+		AutoContinueMaxHops:    d.autoContinueMaxHops,
 		Harness:                d.harness,
 		HarnessProfile:         d.harnessProfile,
 	})

@@ -1,0 +1,218 @@
+package agents
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/ecrespo/umbral/internal/agents/domain"
+	"github.com/ecrespo/umbral/internal/agents/ports"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
+)
+
+const (
+	taskCompleteMarker  = "[TASK_COMPLETE]"
+	autoHopTitlePrefix  = "auto (hop "
+	autoContinueHandoff = "\n\n[Auto-Continue Handoff]\nAuto-continue is enabled: write a concise, concrete handoff covering COMPLETED, GIT/FILES STATE, and EXACT NEXT ACTION so the next fresh-budget thread resumes immediately without repeating completed work. If the user's entire request is already 100% finished with zero remaining work, end your reply with " + taskCompleteMarker + "."
+)
+
+// maybeAutoContinue automatically forks a finished top-level native thread into a fresh
+// budget and launches its continuation turn when `[agents] auto_continue` is enabled and all
+// safety guardrails pass (DD-046, REQ-HRN-009).
+func (r *Runtime) maybeAutoContinue(threadID string, reason domain.StopReason) {
+	enabled, maxHops := r.autoContinueSettings()
+	if !enabled || maxHops <= 0 || r.isClosed() {
+		return
+	}
+	ctx := r.base
+	if ctx.Err() != nil {
+		return
+	}
+
+	src, err := r.cfg.Store.Thread(ctx, threadID)
+	if err != nil || src.Agent != "" || src.Ephemeral {
+		return
+	}
+
+	rootID, hop, chainCost := r.autoContinueChain(ctx, src)
+	if hop >= maxHops {
+		return
+	}
+	if maxCost := r.maxCost(); maxCost > 0 && chainCost >= maxCost {
+		return
+	}
+
+	msgs, err := r.cfg.Store.Messages(ctx, src.ID)
+	if err != nil {
+		return
+	}
+	calls, err := r.cfg.Store.ToolCalls(ctx, src.ID)
+	if err != nil {
+		return
+	}
+	plan, _ := r.cfg.Store.Plan(ctx, src.ID)
+	if planAllDone(plan) {
+		return
+	}
+
+	lastAssistant := latestAssistantContent(msgs)
+	if strings.Contains(lastAssistant, taskCompleteMarker) {
+		return
+	}
+
+	prevSummary, history, _ := rebuildHistory(msgs, calls)
+	handoffBody := buildAutoContinueCheckpoint(prevSummary, history, lastAssistant, plan, hop+1, maxHops, reason)
+	note := domain.Message{
+		ID:        r.cfg.NewID(prefixMessage),
+		ThreadID:  src.ID,
+		Role:      domain.RoleSystemNote,
+		Content:   handoffBody,
+		CreatedAt: r.now(),
+	}
+	if err := r.cfg.Store.AppendMessage(ctx, note); err != nil {
+		r.cfg.Logger.WarnContext(ctx, "auto_continue: failed to persist handoff checkpoint",
+			slog.String("thread", src.ID), slog.Any("error", err))
+		return
+	}
+
+	nextHop := hop + 1
+	baseTitle := stripAutoHopPrefix(src.Title)
+	if baseTitle == "" {
+		baseTitle = src.ID
+	}
+	title := fmt.Sprintf("auto (hop %d/%d): %s", nextHop, maxHops, baseTitle)
+	child, err := r.Fork(ctx, ports.ForkParams{ThreadID: src.ID, Title: title})
+	if err != nil {
+		r.cfg.Logger.WarnContext(ctx, "auto_continue: fork failed",
+			slog.String("thread", src.ID), slog.Any("error", err))
+		return
+	}
+
+	// If default_budget_tokens was raised live since the parent was created, grant the
+	// continuation child the updated budget.
+	if liveBudget := r.defaultBudget(); liveBudget > 0 && liveBudget > child.BudgetTokens {
+		b := liveBudget
+		if updated, uErr := r.cfg.Store.UpdateThread(ctx, child.ID, domain.UpdateParams{BudgetTokens: &b}, r.now()); uErr == nil {
+			child = updated
+		}
+	}
+
+	r.publish(ports.ThreadAutoContinued{
+		ParentThreadID: src.ID,
+		ChildThreadID:  child.ID,
+		RootThreadID:   rootID,
+		Hop:            nextHop,
+		MaxHops:        maxHops,
+		Reason:         string(reason),
+	})
+
+	prompt := fmt.Sprintf(
+		"Continue autonomously from the persisted handoff checkpoint (hop %d/%d after %s). Do not repeat already completed steps; execute the next pending action directly until the full request is complete.",
+		nextHop, maxHops, reason,
+	)
+	if _, err := r.Send(ctx, ports.SendParams{ThreadID: child.ID, Text: prompt}); err != nil {
+		r.cfg.Logger.WarnContext(ctx, "auto_continue: failed to start continuation turn",
+			slog.String("parent", src.ID), slog.String("child", child.ID), slog.Any("error", err))
+	}
+}
+
+func (r *Runtime) autoContinueChain(ctx context.Context, src domain.Thread) (rootID string, hop int, chainCost int64) {
+	rootID = src.ID
+	chainCost = src.CostMicroUSD
+	cur := src
+	seen := map[string]bool{src.ID: true}
+	countingHops := strings.HasPrefix(src.Title, autoHopTitlePrefix)
+	if countingHops {
+		hop = 1
+	}
+	for cur.ParentThreadID != "" {
+		if seen[cur.ParentThreadID] {
+			break
+		}
+		seen[cur.ParentThreadID] = true
+		parent, err := r.cfg.Store.Thread(ctx, cur.ParentThreadID)
+		if err != nil {
+			break
+		}
+		rootID = parent.ID
+		chainCost += parent.CostMicroUSD
+		if countingHops && strings.HasPrefix(parent.Title, autoHopTitlePrefix) {
+			hop++
+		} else {
+			countingHops = false
+		}
+		cur = parent
+	}
+	return rootID, hop, chainCost
+}
+
+func stripAutoHopPrefix(title string) string {
+	s := strings.TrimSpace(title)
+	for {
+		if strings.HasPrefix(s, autoHopTitlePrefix) {
+			if idx := strings.Index(s, "): "); idx > 0 {
+				s = strings.TrimSpace(s[idx+3:])
+				continue
+			}
+		}
+		if strings.HasPrefix(s, "fork: ") {
+			s = strings.TrimSpace(strings.TrimPrefix(s, "fork: "))
+			continue
+		}
+		break
+	}
+	return s
+}
+
+func planAllDone(plan []domain.PlanStep) bool {
+	if len(plan) == 0 {
+		return false
+	}
+	for _, s := range plan {
+		if s.Status != "done" {
+			return false
+		}
+	}
+	return true
+}
+
+func latestAssistantContent(msgs []domain.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == domain.RoleAssistant && strings.TrimSpace(msgs[i].Content) != "" {
+			return strings.TrimSpace(msgs[i].Content)
+		}
+	}
+	return ""
+}
+
+func buildAutoContinueCheckpoint(prevSummary string, history []llm.Message, lastAssistant string, plan []domain.PlanStep, nextHop, maxHops int, reason domain.StopReason) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "AUTO-CONTINUE HANDOFF (hop %d/%d · previous stop: %s)\n", nextHop, maxHops, reason)
+	if strings.TrimSpace(prevSummary) != "" {
+		b.WriteString("\nPRIOR CHECKPOINT:\n")
+		b.WriteString(strings.TrimSpace(prevSummary))
+		b.WriteString("\n")
+	}
+	if len(plan) > 0 {
+		b.WriteString("\nPLAN STATE:\n")
+		for _, s := range plan {
+			mark := "[ ]"
+			switch s.Status {
+			case "done":
+				mark = "[x]"
+			case "in_progress":
+				mark = "[~]"
+			case "blocked":
+				mark = "[!]"
+			}
+			fmt.Fprintf(&b, "- %s %s\n", mark, s.Title)
+		}
+	}
+	if strings.TrimSpace(lastAssistant) != "" {
+		b.WriteString("\nLATEST HANDOFF SUMMARY:\n")
+		b.WriteString(strings.TrimSpace(lastAssistant))
+		b.WriteString("\n")
+	}
+	return ensureSummaryPreservesGoal(b.String(), prevSummary, history)
+}

@@ -95,6 +95,11 @@ type Config struct {
 	// DefaultSubagentProfile is `[agents] default_subagent_profile`: optional declarative
 	// profile applied when `delegate_subagent` omits `agent` (DD-045, REQ-AGP-007).
 	DefaultSubagentProfile string
+	// AutoContinue enables autonomous context continuation (Auto-Fork) when a top-level
+	// native thread hits StopBudget or StopMaxSteps (DD-046, REQ-HRN-009).
+	AutoContinue bool
+	// AutoContinueMaxHops bounds consecutive auto-forks (`1..10`, default 3; DD-046, REQ-HRN-009).
+	AutoContinueMaxHops int
 	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
 	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
 	ArtifactsDir string
@@ -127,8 +132,12 @@ type Runtime struct {
 	// ends and views are guarded by mu.
 	ends                   turnEnds
 	views                  viewers
+	defaultBudgetTokens    int64
+	compactThresholdTokens int64
 	defaultPrimaryProfile  string
 	defaultSubagentProfile string
+	autoContinue           bool
+	autoContinueMaxHops    int
 	wg                     sync.WaitGroup
 }
 
@@ -236,11 +245,19 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 		cfg.MaxConcurrentTurns = DefaultMaxConcurrentTurns
 	}
 	base, stop := context.WithCancel(context.WithoutCancel(ctx))
+	maxHops := cfg.AutoContinueMaxHops
+	if maxHops <= 0 {
+		maxHops = 3
+	}
 	r := &Runtime{
 		cfg: cfg, base: base, stop: stop, slots: slots.New(cfg.MaxConcurrentTurns),
 		turns: map[string]*turn{}, waiting: map[string]chan domain.Approval{},
+		defaultBudgetTokens:    cfg.DefaultBudgetTokens,
+		compactThresholdTokens: cfg.CompactThresholdTokens,
 		defaultPrimaryProfile:  strings.TrimSpace(cfg.DefaultAgentProfile),
 		defaultSubagentProfile: strings.TrimSpace(cfg.DefaultSubagentProfile),
+		autoContinue:           cfg.AutoContinue,
+		autoContinueMaxHops:    maxHops,
 	}
 	r.wg.Add(1)
 	go r.watchStalls()
@@ -265,6 +282,55 @@ func (r *Runtime) SetDefaultProfiles(primary, subagent string) {
 	r.defaultPrimaryProfile = strings.TrimSpace(primary)
 	r.defaultSubagentProfile = strings.TrimSpace(subagent)
 	r.mu.Unlock()
+}
+
+// SetLiveAgentSettings updates live-safe `[agents]` settings without restarting `umbrald`
+// (DD-045, DD-046, REQ-AGP-007, REQ-HRN-009).
+func (r *Runtime) SetLiveAgentSettings(defaultBudget, compactThreshold int64, primary, subagent string, autoContinue bool, autoContinueMaxHops int) {
+	r.mu.Lock()
+	r.defaultBudgetTokens = defaultBudget
+	r.compactThresholdTokens = compactThreshold
+	r.defaultPrimaryProfile = strings.TrimSpace(primary)
+	r.defaultSubagentProfile = strings.TrimSpace(subagent)
+	r.autoContinue = autoContinue
+	if autoContinueMaxHops > 0 {
+		r.autoContinueMaxHops = autoContinueMaxHops
+	}
+	r.mu.Unlock()
+}
+
+func (r *Runtime) defaultBudget() int64 {
+	r.mu.Lock()
+	v := r.defaultBudgetTokens
+	r.mu.Unlock()
+	if v == 0 {
+		return r.cfg.DefaultBudgetTokens
+	}
+	return v
+}
+
+func (r *Runtime) compactThreshold() int64 {
+	r.mu.Lock()
+	v := r.compactThresholdTokens
+	r.mu.Unlock()
+	if v == 0 {
+		return r.cfg.CompactThresholdTokens
+	}
+	return v
+}
+
+func (r *Runtime) autoContinueSettings() (enabled bool, maxHops int) {
+	r.mu.Lock()
+	enabled, maxHops = r.autoContinue, r.autoContinueMaxHops
+	r.mu.Unlock()
+	return enabled, maxHops
+}
+
+func (r *Runtime) isClosed() bool {
+	r.mu.Lock()
+	c := r.closed
+	r.mu.Unlock()
+	return c
 }
 
 func (r *Runtime) defaultProfiles() (primary, subagent string) {
@@ -301,8 +367,10 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 			}
 		}
 	}
-	if p.BudgetTokens == 0 && r.cfg.DefaultBudgetTokens > 0 {
-		p.BudgetTokens = r.cfg.DefaultBudgetTokens
+	if p.BudgetTokens == 0 {
+		if defBudget := r.defaultBudget(); defBudget > 0 {
+			p.BudgetTokens = defBudget
+		}
 	}
 	p, err := p.Validate()
 	if err != nil {
@@ -893,15 +961,26 @@ func (r *Runtime) start(thread domain.Thread, msg domain.Message, images []llm.I
 	r.mu.Unlock()
 	go func() {
 		defer r.wg.Done()
-		defer close(t.done)
-		defer cancel()
-		defer slot.Release()
-		t.stop, t.ended = r.runTurn(ctx, thread, msg, images, media, slot)
-		r.mu.Lock()
-		if r.turns[thread.ID] == t {
-			delete(r.turns, thread.ID)
+		var (
+			stopReason  domain.StopReason
+			runEnded    int64
+			wasCanceled bool
+		)
+		func() {
+			defer close(t.done)
+			defer cancel()
+			defer slot.Release()
+			t.stop, t.ended = r.runTurn(ctx, thread, msg, images, media, slot)
+			stopReason, runEnded, wasCanceled = t.stop, t.ended, ctx.Err() != nil
+			r.mu.Lock()
+			if r.turns[thread.ID] == t {
+				delete(r.turns, thread.ID)
+			}
+			r.mu.Unlock()
+		}()
+		if runEnded > 0 && !wasCanceled && (stopReason == domain.StopBudget || stopReason == domain.StopMaxSteps) {
+			r.maybeAutoContinue(thread.ID, stopReason)
 		}
-		r.mu.Unlock()
 	}()
 	return true
 }

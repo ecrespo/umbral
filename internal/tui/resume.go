@@ -168,14 +168,21 @@ func (m *Model) threadHistoryLoaded(msg threadHistoryLoadedMsg) {
 	}
 	if len(loaded) > 0 {
 		// Prepend persisted messages before any live deltas that arrived while loading,
-		// deduplicating an optimistic user prompt already echoed by /fork or send.
+		// deduplicating an optimistic user prompt already echoed by /fork or send (including
+		// rendered `<attachment ...>` blocks appended by the daemon).
 		tail := v.entries
 		lastLoaded := loaded[len(loaded)-1]
 		if lastLoaded.kind == entryUser {
 			want := strings.TrimSpace(lastLoaded.text)
+			wantBase := want
+			if idx := strings.Index(wantBase, "\n\n<attachment "); idx >= 0 {
+				wantBase = strings.TrimSpace(wantBase[:idx])
+			}
 			for i, e := range tail {
 				got := strings.TrimSpace(e.text)
-				if e.kind == entryUser && (got == want || strings.HasPrefix(got, want+" [")) {
+				if e.kind == entryUser && (got == want || got == wantBase ||
+					strings.HasPrefix(got, want+" [") ||
+					(wantBase != "" && strings.HasPrefix(got, wantBase+" ["))) {
 					tail = append(append([]entry(nil), tail[:i]...), tail[i+1:]...)
 					break
 				}

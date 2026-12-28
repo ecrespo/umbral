@@ -278,7 +278,7 @@ func settingsFieldsForCategory(cat int) []settingsFieldSpec {
 	case setCatAgents:
 		return []settingsFieldSpec{
 			{
-				key: "agent.default_budget_tokens", label: "Default budget tokens", kind: setFieldKindInt64,
+				key: "agent.default_budget_tokens", label: "Default budget tokens", kind: setFieldKindInt64, live: true,
 				get: func(c *ports.FullConfigView) string { return strconv.FormatInt(c.Settings.DefaultBudgetTokens, 10) },
 				set: func(c *ports.FullConfigView, s string) error {
 					n, err := strconv.ParseInt(s, 10, 64)
@@ -302,7 +302,7 @@ func settingsFieldsForCategory(cat int) []settingsFieldSpec {
 				},
 			},
 			{
-				key: "agent.compact_threshold_tokens", label: "Auto-compact threshold", kind: setFieldKindInt64,
+				key: "agent.compact_threshold_tokens", label: "Auto-compact threshold", kind: setFieldKindInt64, live: true,
 				get: func(c *ports.FullConfigView) string { return strconv.FormatInt(c.Settings.CompactThresholdTokens, 10) },
 				set: func(c *ports.FullConfigView, s string) error {
 					n, err := strconv.ParseInt(s, 10, 64)
@@ -310,6 +310,35 @@ func settingsFieldsForCategory(cat int) []settingsFieldSpec {
 						return errors.New("compact_threshold_tokens must be >= 0")
 					}
 					c.Settings.CompactThresholdTokens = n
+					return nil
+				},
+			},
+			{
+				key: "agents.auto_continue", label: "Auto-continue (Auto-Fork)", kind: setFieldKindBool, live: true,
+				get: func(c *ports.FullConfigView) string { return strconv.FormatBool(c.Settings.AutoContinue) },
+				set: func(c *ports.FullConfigView, s string) error {
+					b, err := strconv.ParseBool(s)
+					if err != nil {
+						return errors.New("auto_continue must be true or false")
+					}
+					c.Settings.AutoContinue = b
+					return nil
+				},
+			},
+			{
+				key: "agents.auto_continue_max_hops", label: "Auto-continue max hops (1-10)", kind: setFieldKindInt, live: true,
+				get: func(c *ports.FullConfigView) string {
+					if c.Settings.AutoContinueMaxHops <= 0 {
+						return "3"
+					}
+					return strconv.Itoa(c.Settings.AutoContinueMaxHops)
+				},
+				set: func(c *ports.FullConfigView, s string) error {
+					n, err := strconv.Atoi(s)
+					if err != nil || n < 1 || n > 10 {
+						return errors.New("auto_continue_max_hops must be 1..10")
+					}
+					c.Settings.AutoContinueMaxHops = n
 					return nil
 				},
 			},
@@ -576,12 +605,18 @@ func (v *settingsOverlayView) buildCategoryPatch() (*ports.SettingsPatch, *ports
 			Classes:             m.Classes,
 		}, "tui: update Models & Routing"
 	case setCatAgents:
+		hops := s.AutoContinueMaxHops
+		if hops <= 0 {
+			hops = 3
+		}
 		return &ports.SettingsPatch{
 			DefaultBudgetTokens:          &s.DefaultBudgetTokens,
 			MaxConcurrentTurns:           &s.MaxConcurrentTurns,
 			CompactThresholdTokens:       &s.CompactThresholdTokens,
 			DefaultAgentProfile:          &s.DefaultAgentProfile,
 			DefaultSubagentProfile:       &s.DefaultSubagentProfile,
+			AutoContinue:                 &s.AutoContinue,
+			AutoContinueMaxHops:          &hops,
 			HarnessProfile:               &s.HarnessProfile,
 			HarnessDoomLoopThreshold:     &s.HarnessDoomLoopThreshold,
 			HarnessReadOnlyParallelLimit: &s.HarnessReadOnlyParallelLimit,

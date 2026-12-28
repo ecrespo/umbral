@@ -32,6 +32,8 @@ type SettingsPatch struct {
 	CompactThresholdTokens *int64  `json:"compact_threshold_tokens,omitempty"`
 	DefaultAgentProfile    *string `json:"default_profile,omitempty"`
 	DefaultSubagentProfile *string `json:"default_subagent_profile,omitempty"`
+	AutoContinue           *bool   `json:"auto_continue,omitempty"`
+	AutoContinueMaxHops    *int    `json:"auto_continue_max_hops,omitempty"`
 
 	// [harness]
 	HarnessProfile               *string `json:"harness_profile,omitempty"`
@@ -107,6 +109,11 @@ type sectionKeyValue struct {
 	rawTOML string // empty means remove the key from the section
 }
 
+const (
+	agentsDefaultBudgetKey    = "default_budget_tokens"
+	agentsCompactThresholdKey = "compact_threshold_tokens"
+)
+
 // IsLiveSettingKey reports whether a `section.key` takes effect without restarting `umbrald`.
 func IsLiveSettingKey(sectionKey string) bool {
 	sec, key, ok := strings.Cut(sectionKey, ".")
@@ -117,7 +124,12 @@ func IsLiveSettingKey(sectionKey string) bool {
 	case "api":
 		return key == "max_message_bytes"
 	case secAgents:
-		return key == "default_profile" || key == "default_subagent_profile"
+		return key == "default_profile" ||
+			key == "default_subagent_profile" ||
+			key == agentsDefaultBudgetKey ||
+			key == agentsCompactThresholdKey ||
+			key == "auto_continue" ||
+			key == "auto_continue_max_hops"
 	case desktopSection, "onboarding":
 		return true
 	default:
@@ -258,14 +270,18 @@ func ParseSettingKeyValue(sectionKey, rawVal string) (SettingsPatch, error) {
 		switch key {
 		case "max_concurrent_turns":
 			p.MaxConcurrentTurns, err = parseInt()
-		case "default_budget_tokens":
+		case agentsDefaultBudgetKey:
 			p.DefaultBudgetTokens, err = parseInt64()
-		case "compact_threshold_tokens":
+		case agentsCompactThresholdKey:
 			p.CompactThresholdTokens, err = parseInt64()
 		case "default_profile":
 			p.DefaultAgentProfile = &v
 		case "default_subagent_profile":
 			p.DefaultSubagentProfile = &v
+		case "auto_continue":
+			p.AutoContinue, err = parseBool()
+		case "auto_continue_max_hops":
+			p.AutoContinueMaxHops, err = parseInt()
 		default:
 			return SettingsPatch{}, fmt.Errorf("unknown setting key %q", k)
 		}
@@ -459,14 +475,14 @@ func (p SettingsPatch) toUpdates() ([]sectionKeyValue, error) {
 
 	addInt(secAgents, "max_concurrent_turns", p.MaxConcurrentTurns)
 	if p.DefaultBudgetTokens != nil && *p.DefaultBudgetTokens == 0 {
-		out = append(out, sectionKeyValue{section: secAgents, key: "default_budget_tokens", rawTOML: ""})
+		out = append(out, sectionKeyValue{section: secAgents, key: agentsDefaultBudgetKey, rawTOML: ""})
 	} else {
-		addInt64(secAgents, "default_budget_tokens", p.DefaultBudgetTokens)
+		addInt64(secAgents, agentsDefaultBudgetKey, p.DefaultBudgetTokens)
 	}
 	if p.CompactThresholdTokens != nil && *p.CompactThresholdTokens == 0 {
-		out = append(out, sectionKeyValue{section: secAgents, key: "compact_threshold_tokens", rawTOML: ""})
+		out = append(out, sectionKeyValue{section: secAgents, key: agentsCompactThresholdKey, rawTOML: ""})
 	} else {
-		addInt64(secAgents, "compact_threshold_tokens", p.CompactThresholdTokens)
+		addInt64(secAgents, agentsCompactThresholdKey, p.CompactThresholdTokens)
 	}
 	if err := addStr(secAgents, "default_profile", p.DefaultAgentProfile, true); err != nil {
 		return nil, err
@@ -474,6 +490,8 @@ func (p SettingsPatch) toUpdates() ([]sectionKeyValue, error) {
 	if err := addStr(secAgents, "default_subagent_profile", p.DefaultSubagentProfile, true); err != nil {
 		return nil, err
 	}
+	addBool(secAgents, "auto_continue", p.AutoContinue)
+	addInt(secAgents, "auto_continue_max_hops", p.AutoContinueMaxHops)
 
 	if err := addStr("harness", "profile", p.HarnessProfile, true); err != nil {
 		return nil, err

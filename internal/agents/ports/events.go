@@ -19,6 +19,7 @@ const (
 	KindThreadDeleted         bus.Kind = "thread.deleted"
 	KindThreadPanesChanged    bus.Kind = "thread.panes_changed"
 	KindThreadArtifactCreated bus.Kind = "thread.artifact_created"
+	KindThreadAutoContinued   bus.Kind = "thread.auto_continued"
 )
 
 // ThreadAttentionChanged is a thread's attention state after a change (REQ-AGT-016),
@@ -138,3 +139,17 @@ type ThreadArtifactCreated struct {
 
 // EventKind implements bus.Event.
 func (ThreadArtifactCreated) EventKind() bus.Kind { return KindThreadArtifactCreated }
+
+// ThreadAutoContinued announces that `[agents] auto_continue` automatically forked a thread
+// into a fresh budget and started its continuation turn (DD-046, REQ-HRN-009).
+type ThreadAutoContinued struct {
+	ParentThreadID string
+	ChildThreadID  string
+	RootThreadID   string
+	Hop            int
+	MaxHops        int
+	Reason         string
+}
+
+// EventKind implements bus.Event.
+func (ThreadAutoContinued) EventKind() bus.Kind { return KindThreadAutoContinued }

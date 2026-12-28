@@ -2081,6 +2081,7 @@ Lists persistent downloadable deliverables published on a thread via `publish_ar
 | `thread.deleted` | `{thread_id}` — emitted after `thread.delete` removes a thread (§5.65) | REQ-ORC-007 |
 | `thread.panes_changed` | `{thread_id, pane_ids}` — emitted whenever a thread's 1:N `thread_panes` binding set changes (attach, detach, pane move, or pane close, §5.65) | REQ-ORC-006 |
 | `thread.artifact_created` | `{thread_id, artifact: ThreadArtifact}` — emitted whenever an agent thread publishes a downloadable deliverable via `publish_artifact` (§5.66) | REQ-AGT-020 |
+| `thread.auto_continued` | `{parent_thread_id, child_thread_id, root_thread_id, hop, max_hops, reason}` — emitted when `[agents] auto_continue` automatically forks a thread into a fresh budget and starts its continuation turn (`DD-046`) | REQ-HRN-009 |
 
 Every notification carries `seq` in its envelope (§1): a counter that increases by one per **event
 the daemon dispatches**, scoped to **one daemon run** and shared by every connection, so the same

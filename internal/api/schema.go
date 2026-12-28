@@ -238,6 +238,7 @@ var notificationShapes = map[string]any{
 	"thread.deleted":           threadDeletedPayload{},
 	"thread.panes_changed":     threadPanesChangedPayload{},
 	"thread.artifact_created":  threadArtifactCreatedPayload{},
+	"thread.auto_continued":    threadAutoContinuedPayload{},
 	"skill.changed":            skillChangedPayload{},
 	"plugin.changed":           pluginChangedPayload{},
 	"block.suggestion":         blockSuggestionPayload{},

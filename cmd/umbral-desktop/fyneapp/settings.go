@@ -15,20 +15,21 @@ import (
 // settings inside the Settings tab with live apply and `config.toml` persistence
 // (REQ-DSK-006, REQ-DSK-007).
 type SettingsView struct {
-	mu              sync.Mutex
-	prefs           desktop.Prefs
-	bridge          BridgeClient
-	tr              *Translator
-	th              *UmbralTheme
-	status          *StatusBar
-	onApplyTheme    func()
-	onLangChange    func()
-	onRunOnboarding func()
-	savePrefs       func(desktop.Prefs) error
-	suppressCB      bool
-	fullConfig      desktop.FullConfigView
-	lastRestart     []string
-	cats            *settingsCategoryForms
+	mu                    sync.Mutex
+	prefs                 desktop.Prefs
+	bridge                BridgeClient
+	tr                    *Translator
+	th                    *UmbralTheme
+	status                *StatusBar
+	onApplyTheme          func()
+	onLangChange          func()
+	onRunOnboarding       func()
+	onAutoContinueChanged func(bool)
+	savePrefs             func(desktop.Prefs) error
+	suppressCB            bool
+	fullConfig            desktop.FullConfigView
+	lastRestart           []string
+	cats                  *settingsCategoryForms
 
 	sectionHead  *widget.Label
 	themeLabel   *widget.Label

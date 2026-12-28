@@ -31,21 +31,23 @@ type settingsCategoryForms struct {
 	classEmbEntry  *widget.Entry
 	saveModelsBtn  *widget.Button
 
-	// Agents & Harness (Requires daemon restart)
-	maxTurnsEntry        *widget.Entry
-	budgetEntry          *widget.Entry
-	compactEntry         *widget.Entry
-	defaultProfileEntry  *widget.Entry
-	defaultSubagentEntry *widget.Entry
-	doomEntry            *widget.Entry
-	parallelEntry        *widget.Entry
-	verifyCmdEntry       *widget.Entry
-	verifyTimeEntry      *widget.Entry
-	verifyRetryEntry     *widget.Entry
-	stallLocalEntry      *widget.Entry
-	stallRemoteEntry     *widget.Entry
-	wtTimeoutEntry       *widget.Entry
-	saveAgentsBtn        *widget.Button
+	// Agents & Harness (budget/compact/auto-continue/profiles apply live)
+	maxTurnsEntry         *widget.Entry
+	budgetEntry           *widget.Entry
+	compactEntry          *widget.Entry
+	autoContinueCheck     *widget.Check
+	autoContinueHopsEntry *widget.Entry
+	defaultProfileEntry   *widget.Entry
+	defaultSubagentEntry  *widget.Entry
+	doomEntry             *widget.Entry
+	parallelEntry         *widget.Entry
+	verifyCmdEntry        *widget.Entry
+	verifyTimeEntry       *widget.Entry
+	verifyRetryEntry      *widget.Entry
+	stallLocalEntry       *widget.Entry
+	stallRemoteEntry      *widget.Entry
+	wtTimeoutEntry        *widget.Entry
+	saveAgentsBtn         *widget.Button
 
 	// Semantic Index & Active AI (Requires daemon restart)
 	idxEnabledCheck     *widget.Check
@@ -106,19 +108,21 @@ func (v *SettingsView) buildCategoryAccordion() *widget.Accordion {
 		classPlanEntry: widget.NewEntry(),
 		classEmbEntry:  widget.NewEntry(),
 
-		maxTurnsEntry:        widget.NewEntry(),
-		budgetEntry:          widget.NewEntry(),
-		compactEntry:         widget.NewEntry(),
-		defaultProfileEntry:  widget.NewEntry(),
-		defaultSubagentEntry: widget.NewEntry(),
-		doomEntry:            widget.NewEntry(),
-		parallelEntry:        widget.NewEntry(),
-		verifyCmdEntry:       widget.NewEntry(),
-		verifyTimeEntry:      widget.NewEntry(),
-		verifyRetryEntry:     widget.NewEntry(),
-		stallLocalEntry:      widget.NewEntry(),
-		stallRemoteEntry:     widget.NewEntry(),
-		wtTimeoutEntry:       widget.NewEntry(),
+		maxTurnsEntry:         widget.NewEntry(),
+		budgetEntry:           widget.NewEntry(),
+		compactEntry:          widget.NewEntry(),
+		autoContinueCheck:     widget.NewCheck("Auto-continue (Auto-Fork on budget/max-steps — Applies live)", nil),
+		autoContinueHopsEntry: widget.NewEntry(),
+		defaultProfileEntry:   widget.NewEntry(),
+		defaultSubagentEntry:  widget.NewEntry(),
+		doomEntry:             widget.NewEntry(),
+		parallelEntry:         widget.NewEntry(),
+		verifyCmdEntry:        widget.NewEntry(),
+		verifyTimeEntry:       widget.NewEntry(),
+		verifyRetryEntry:      widget.NewEntry(),
+		stallLocalEntry:       widget.NewEntry(),
+		stallRemoteEntry:      widget.NewEntry(),
+		wtTimeoutEntry:        widget.NewEntry(),
 
 		idxEnabledCheck:     widget.NewCheck("Local semantic code index enabled", nil),
 		idxRemoteEmbedCheck: widget.NewCheck("Allow remote embedding providers (off by default)", nil),
@@ -195,8 +199,10 @@ func (v *SettingsView) buildCategoryAccordion() *widget.Accordion {
 
 	agentsBox := container.NewVBox(
 		widget.NewLabel("Max Concurrent Turns (1–64):"), c.maxTurnsEntry,
-		widget.NewLabel("Default Budget Tokens (0 = 400,000):"), c.budgetEntry,
-		widget.NewLabel("Compact Threshold Tokens (0 = auto):"), c.compactEntry,
+		widget.NewLabel("Default Budget Tokens (0 = 400,000 · Applies live):"), c.budgetEntry,
+		widget.NewLabel("Compact Threshold Tokens (0 = auto · Applies live):"), c.compactEntry,
+		c.autoContinueCheck,
+		widget.NewLabel("Auto-Continue Max Hops (1–10 · Applies live):"), c.autoContinueHopsEntry,
 		widget.NewLabel("Default Primary Agent (.md, e.g. orchestrator / coder):"), c.defaultProfileEntry,
 		widget.NewLabel("Default Subagent (.md, e.g. coder):"), c.defaultSubagentEntry,
 		widget.NewLabel("Harness Doom-Loop Threshold:"), c.doomEntry,
@@ -257,6 +263,14 @@ func (v *SettingsView) SetOnRunOnboarding(fn func()) {
 	v.mu.Unlock()
 }
 
+// SetOnAutoContinueChanged registers a callback notified whenever daemon-side auto_continue
+// is loaded or updated so ThreadsView can avoid client-side double-forking (DD-046).
+func (v *SettingsView) SetOnAutoContinueChanged(fn func(bool)) {
+	v.mu.Lock()
+	v.onAutoContinueChanged = fn
+	v.mu.Unlock()
+}
+
 // LastRestartRequired returns the list of restart-only keys from the last SettingsUpdate call.
 func (v *SettingsView) LastRestartRequired() []string {
 	v.mu.Lock()
@@ -282,7 +296,11 @@ func (v *SettingsView) LoadFullConfig() error {
 	}
 	v.mu.Lock()
 	v.fullConfig = full
+	cbAuto := v.onAutoContinueChanged
 	v.mu.Unlock()
+	if cbAuto != nil {
+		cbAuto(full.Settings.AutoContinue)
+	}
 
 	s := full.Settings
 	m := full.Models
@@ -304,6 +322,12 @@ func (v *SettingsView) LoadFullConfig() error {
 		c.maxTurnsEntry.SetText(strconv.Itoa(s.MaxConcurrentTurns))
 		c.budgetEntry.SetText(strconv.FormatInt(s.DefaultBudgetTokens, 10))
 		c.compactEntry.SetText(strconv.FormatInt(s.CompactThresholdTokens, 10))
+		c.autoContinueCheck.SetChecked(s.AutoContinue)
+		hops := s.AutoContinueMaxHops
+		if hops <= 0 {
+			hops = 3
+		}
+		c.autoContinueHopsEntry.SetText(strconv.Itoa(hops))
 		c.defaultProfileEntry.SetText(s.DefaultAgentProfile)
 		c.defaultSubagentEntry.SetText(s.DefaultSubagentProfile)
 		c.doomEntry.SetText(strconv.Itoa(s.HarnessDoomLoopThreshold))
@@ -387,6 +411,16 @@ func (v *SettingsView) SaveAgentsHarness() (desktop.SettingsUpdateView, error) {
 		v.setFeedback("invalid compact_threshold_tokens")
 		return desktop.SettingsUpdateView{}, err
 	}
+	autoCont := c.autoContinueCheck.Checked
+	autoHops := 3
+	if rawHops := strings.TrimSpace(c.autoContinueHopsEntry.Text); rawHops != "" {
+		parsedHops, parseErr := strconv.Atoi(rawHops)
+		if parseErr != nil || parsedHops < 1 || parsedHops > 10 {
+			v.setFeedback("invalid auto_continue_max_hops (must be 1..10)")
+			return desktop.SettingsUpdateView{}, fmt.Errorf("invalid auto_continue_max_hops: %q", rawHops)
+		}
+		autoHops = parsedHops
+	}
 	doom, err := strconv.Atoi(strings.TrimSpace(c.doomEntry.Text))
 	if err != nil {
 		v.setFeedback("invalid doom_loop_threshold")
@@ -429,6 +463,8 @@ func (v *SettingsView) SaveAgentsHarness() (desktop.SettingsUpdateView, error) {
 		MaxConcurrentTurns:           &turns,
 		DefaultBudgetTokens:          &budget,
 		CompactThresholdTokens:       &compact,
+		AutoContinue:                 &autoCont,
+		AutoContinueMaxHops:          &autoHops,
 		DefaultAgentProfile:          &defProf,
 		DefaultSubagentProfile:       &defSub,
 		HarnessDoomLoopThreshold:     &doom,
@@ -440,7 +476,16 @@ func (v *SettingsView) SaveAgentsHarness() (desktop.SettingsUpdateView, error) {
 		StallRemoteS:                 &stRem,
 		WorktreeCommitTimeoutS:       &wtSec,
 	}
-	return v.applySettingsUpdate(sp, nil, "desktop settings: update agents & harness")
+	res, err := v.applySettingsUpdate(sp, nil, "desktop settings: update agents & harness")
+	if err == nil {
+		v.mu.Lock()
+		cbAuto := v.onAutoContinueChanged
+		v.mu.Unlock()
+		if cbAuto != nil {
+			cbAuto(res.Settings.AutoContinue)
+		}
+	}
+	return res, err
 }
 
 // SaveIndexActiveAI validates and persists `[index]` and `[active_ai]`.

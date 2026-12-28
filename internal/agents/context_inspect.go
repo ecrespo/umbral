@@ -89,7 +89,8 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		workspaceTokens + skillsTokens + mcpToolsTokens + summaryTokens
 
 	modelWin := r.cfg.Models.Window(ctx, th.ModelClass, th.Model)
-	effectiveWin := effectiveCompactionWindow(modelWin, r.cfg.CompactThresholdTokens, th.BudgetTokens)
+	compactThreshold := r.compactThreshold()
+	effectiveWin := effectiveCompactionWindow(modelWin, compactThreshold, th.BudgetTokens)
 	windowTokens := modelWin
 	if windowTokens <= 0 {
 		windowTokens = effectiveWin
@@ -141,7 +142,7 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		ReserveTokens:         winBudget.Reserve,
 		AutoCompactTokens:     autoCompactTokens,
 		AutoCompactPercent:    contextPercent(autoCompactTokens, windowTokens),
-		AutoCompactConfigured: r.cfg.CompactThresholdTokens > 0,
+		AutoCompactConfigured: compactThreshold > 0,
 		ThreadBudgetTokens:    th.BudgetTokens,
 		ThreadTokensUsed:      th.TokensUsed,
 		Categories:            categories,

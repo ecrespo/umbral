@@ -73,6 +73,12 @@ type Settings struct {
 	// DefaultSubagentProfile is `[agents] default_subagent_profile`: optional declarative
 	// profile applied when `delegate_subagent` omits `agent` (DD-045, REQ-AGP-007).
 	DefaultSubagentProfile string
+	// AutoContinue enables autonomous context continuation (Auto-Fork) when a top-level
+	// native thread hits StopBudget or StopMaxSteps with pending work (DD-046, REQ-HRN-009).
+	AutoContinue bool
+	// AutoContinueMaxHops bounds how many consecutive auto-forks a task chain may perform
+	// (`1..10`, default 3; DD-046, REQ-HRN-009).
+	AutoContinueMaxHops int
 	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
 	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
 	ACP ACP
@@ -187,6 +193,13 @@ const (
 	MaxCompactThresholdTokens int64 = 10_000_000
 )
 
+// The defaults and bounds of `[agents] auto_continue_max_hops` (DD-046, REQ-HRN-009).
+const (
+	DefaultAutoContinueMaxHops = 3
+	MinAutoContinueMaxHops     = 1
+	MaxAutoContinueMaxHops     = 10
+)
+
 // DefaultWorktreeCommitTimeoutS is REQ-WT-004's default, in seconds.
 const DefaultWorktreeCommitTimeoutS = 60
 
@@ -293,7 +306,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		MaxMessageBytes: DefaultMaxMessageBytes, Retention: DefaultRetention(), NotificationsEnabled: true,
 		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
-		MaxConcurrentTurns: DefaultMaxConcurrentTurns, ACP: DefaultACP(),
+		MaxConcurrentTurns: DefaultMaxConcurrentTurns, AutoContinueMaxHops: DefaultAutoContinueMaxHops, ACP: DefaultACP(),
 		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
 		Harness:  harnessdomain.DefaultProfile(),
 		Desktop:  DefaultDesktopPrefs(),
@@ -425,6 +438,20 @@ func parseSettingsBytes(logger *slog.Logger, path string, raw []byte) (Settings,
 					ErrSettingsInvalid, path, key, value)
 			}
 			settings.DefaultSubagentProfile = value
+		case "agents.auto_continue":
+			on, err := strconv.ParseBool(value)
+			if err != nil {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want true or false",
+					ErrSettingsInvalid, path, key, value)
+			}
+			settings.AutoContinue = on
+		case "agents.auto_continue_max_hops":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < MinAutoContinueMaxHops || n > MaxAutoContinueMaxHops {
+				return Settings{}, fmt.Errorf("%w: %s: %s is %q, want a whole number from %d to %d",
+					ErrSettingsInvalid, path, key, value, MinAutoContinueMaxHops, MaxAutoContinueMaxHops)
+			}
+			settings.AutoContinueMaxHops = n
 		case "active_ai.enabled":
 			on, err := strconv.ParseBool(value)
 			if err != nil {
