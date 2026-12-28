@@ -558,6 +558,7 @@ func (t *turnRun) step(ctx context.Context, wrapUpPrompt string) ([]domain.ToolC
 			t.lastEstimatedTokens = stepEstimated
 			t.lastActualInTokens = stepInTokens
 			if t.usage.InTokens > 0 || t.usage.OutTokens > 0 {
+				t.r.setLiveUsage(t.thread.ID, t.usage)
 				live := t.thread
 				sub := t.r.subagentUsage(t.thread.ID)
 				live.State = domain.StateRunning

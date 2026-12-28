@@ -3,6 +3,7 @@ package sessions
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -88,8 +89,40 @@ func TestAbandonedUnstartedRunSendsCtrlCToRecoverPTY_REQ_AGT_007(t *testing.T) {
 
 	live.mu.RLock()
 	stillHeld := live.agent != nil
+	desynced := live.desynced
 	live.mu.RUnlock()
 	if stillHeld {
 		t.Fatal("live.agent was not released after shell prompt returned")
+	}
+	if !desynced {
+		t.Fatal("abandoned run did not mark session desynced for PTY recycle on next command")
+	}
+}
+
+// TestDesyncedThreadSessionRefusesCloseWhenTakenOver_REQ_FTU_002 ensures that marking a
+// thread PTY desynced never closes a terminal the user has taken over (REQ-FTU-002).
+func TestDesyncedThreadSessionRefusesCloseWhenTakenOver_REQ_FTU_002(t *testing.T) {
+	t.Parallel()
+
+	live := &liveSession{
+		session: domain.Session{
+			ID:            "ses_desync_taken",
+			OwnerThreadID: "thr_01TESTDESYNCTAKEN0000000",
+			State:         domain.StateAlive,
+			InputOwner:    domain.InputOwnerHuman,
+		},
+		threadCwd: shellKey("/tmp", false),
+		takenOver: true,
+		desynced:  true,
+		done:      make(chan struct{}),
+	}
+	svc := &Service{
+		cfg:  Config{Logger: slog.New(slog.DiscardHandler)},
+		live: map[string]*liveSession{live.session.ID: live},
+	}
+
+	_, err := svc.threadSession(context.Background(), live.session.OwnerThreadID, "/tmp")
+	if !errors.Is(err, domain.ErrTakenOver) {
+		t.Fatalf("threadSession on desynced taken-over PTY = %v, want ErrTakenOver", err)
 	}
 }

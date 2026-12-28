@@ -100,15 +100,15 @@ func TestProviderRoleRoutingAndHeuristics_REQ_LLM_013(t *testing.T) {
 		t.Fatalf("explicit openrouter override = %q, want openrouter/qwen/qwen3-coder", got)
 	}
 
-	// Verify remote reasoning models receive FirstTokenTimeoutLocal (120s) while standard remote
-	// models keep FirstTokenTimeoutRemote (30s) (REQ-LLM-003).
+	// Verify remote reasoning models receive FirstTokenTimeoutReasoning (180s) while standard
+	// remote models keep FirstTokenTimeoutRemote (30s) (REQ-LLM-003).
 	remoteProv := &fakeProvider{id: "gemini", local: false}
 	localProv := &fakeProvider{id: "ollama", local: true}
 	if got := r.firstTokenTimeout(candidate{
 		model:    domain.Model{ID: "gemini/gemini-4-neon", Caps: domain.Capabilities{Reasoning: true}},
 		provider: remoteProv,
-	}, domain.Request{}); got != FirstTokenTimeoutLocal {
-		t.Fatalf("remote reasoning firstTokenTimeout = %v, want %v", got, FirstTokenTimeoutLocal)
+	}, domain.Request{}); got != FirstTokenTimeoutReasoning {
+		t.Fatalf("remote reasoning firstTokenTimeout = %v, want %v", got, FirstTokenTimeoutReasoning)
 	}
 	if got := r.firstTokenTimeout(candidate{
 		model:    domain.Model{ID: "gemini/gemini-2.0-flash", Caps: domain.Capabilities{Reasoning: false}},

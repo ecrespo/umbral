@@ -148,3 +148,23 @@ func TestAutoContinueForksWithMemoryHandoffAndGuardrails_REQ_HRN_009(t *testing.
 		}
 	}
 }
+
+func TestLiveUsageVisibleInWithStallWhileTurnRunning_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t)
+	th := r.thread(t, domain.CreateParams{})
+	r.rt.mu.Lock()
+	r.rt.turns[th.ID] = &turn{id: "trn_live"}
+	r.rt.mu.Unlock()
+	r.rt.setLiveUsage(th.ID, domain.Usage{InTokens: 12_000, OutTokens: 3_500, CostMicroUSD: 420})
+
+	running := r.rt.withStall(domain.Thread{ID: th.ID, State: domain.StateRunning, TokensUsed: 1_000, CostMicroUSD: 10})
+	if running.TokensUsed != 16_500 || running.CostMicroUSD != 430 {
+		t.Fatalf("running withStall = (%d tok, %d uUSD), want (16500, 430)", running.TokensUsed, running.CostMicroUSD)
+	}
+	idle := r.rt.withStall(domain.Thread{ID: th.ID, State: domain.StateIdle, TokensUsed: 16_500, CostMicroUSD: 430})
+	if idle.TokensUsed != 16_500 || idle.CostMicroUSD != 430 {
+		t.Fatalf("idle withStall must not double-count live usage: (%d tok, %d uUSD)", idle.TokensUsed, idle.CostMicroUSD)
+	}
+}

@@ -919,3 +919,74 @@ func TestStreamProgressCancelsFirstTokenTimeout_REQ_LLM_003(t *testing.T) {
 		t.Fatalf("expected write_file tool call after progress liveness")
 	}
 }
+
+type ttftRetryProvider struct {
+	id    string
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *ttftRetryProvider) ID() string                                     { return p.id }
+func (p *ttftRetryProvider) Local() bool                                    { return false }
+func (p *ttftRetryProvider) Models(context.Context) ([]domain.Model, error) { return nil, nil }
+func (p *ttftRetryProvider) Stream(ctx context.Context, _ domain.Request) (iter.Seq2[domain.Event, error], error) {
+	p.mu.Lock()
+	p.calls++
+	n := p.calls
+	p.mu.Unlock()
+	if n == 1 {
+		return func(yield func(domain.Event, error) bool) {
+			<-ctx.Done()
+			yield(domain.Event{}, ctx.Err())
+		}, nil
+	}
+	return func(yield func(domain.Event, error) bool) {
+		yield(domain.Event{Kind: domain.EventTextDelta, Text: "recovered"}, nil)
+		yield(domain.Event{Kind: domain.EventDone, FinishReason: "stop"}, nil)
+	}, nil
+}
+
+// TestSingleCandidateRetriesOnceOnFirstTokenTimeout_REQ_LLM_003 verifies that a single
+// explicitly selected model retries once after a transient first-token timeout (0 bytes
+// emitted) and succeeds when the retry answers.
+func TestSingleCandidateRetriesOnceOnFirstTokenTimeout_REQ_LLM_003(t *testing.T) {
+	t.Parallel()
+
+	p := &ttftRetryProvider{id: "gemini"}
+	store := newMemStore()
+	m := model("gemini", "gemini-4-neon")
+	m.Health = domain.HealthOK
+	_ = store.Replace(context.Background(), p.id, []domain.Model{m})
+	cat := newCatalog(store)
+	cat.Configure(false, []Entry{{ID: p.id, Provider: p, Health: domain.HealthOK}})
+	var usage memUsage
+	router, err := NewRouter(cat, RouterConfig{
+		Classes:          map[string][]string{"plan": {"gemini/gemini-4-neon"}},
+		Redact:           func(s string) string { return s },
+		Usage:            &usage,
+		Tracer:           &memTracer{},
+		Logger:           quiet(),
+		FirstTokenRemote: 80 * time.Millisecond,
+		FirstTokenLocal:  160 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stream, err := router.Stream(t.Context(), hello("plan"))
+	if err != nil {
+		t.Fatalf("Stream setup: %v", err)
+	}
+	var got strings.Builder
+	for ev, err := range stream {
+		if err != nil {
+			t.Fatalf("expected retry to recover from transient TTFT timeout, got: %v", err)
+		}
+		if ev.Kind == domain.EventTextDelta {
+			got.WriteString(ev.Text)
+		}
+	}
+	if got.String() != "recovered" || p.calls != 2 {
+		t.Fatalf("got %q after %d calls, want \"recovered\" after 2 calls", got.String(), p.calls)
+	}
+}
