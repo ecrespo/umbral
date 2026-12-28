@@ -16,6 +16,8 @@ import (
 // they were written in, and a focus can never fall between a turn's check for viewers and its
 // write, which would leave a viewed thread `done`.
 
+const attentionWorking = "working"
+
 // view is what one viewer views, and when it started to, in the runtime's own order.
 type view struct {
 	threadID string

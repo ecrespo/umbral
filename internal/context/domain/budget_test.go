@@ -443,3 +443,26 @@ func TestCacheSafeCheckpointIsIdempotentAcrossSteps_REQ_HRN_004(t *testing.T) {
 		t.Fatalf("StripSummaryCheckpoint = %+v", stripped)
 	}
 }
+
+func TestProactiveMicroPrunePreservesActiveSourceFileReads_REQ_HRN_004(t *testing.T) {
+	// A 7 KiB source file (~209 lines) read two steps ago must NOT be wiped out by proactive
+	// micro-pruning while the request still comfortably fits the compaction window.
+	fileBody := strings.Repeat("def render_frame(idx: int) -> bytes:\n", 180) // ~6.6 KiB (< 8 KiB)
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Text: "fix session.py"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "c1", Name: "read_file", Input: `{"path":"session.py"}`}}},
+		{Role: llm.RoleTool, ToolCallID: "c1", ToolName: "read_file", Text: fileBody},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "c2", Name: "read_file", Input: `{"path":"test.py"}`}}},
+		{Role: llm.RoleTool, ToolCallID: "c2", ToolName: "read_file", Text: "def test_ok(): pass\n"},
+		{Role: llm.RoleAssistant, Text: "inspecting"},
+		{Role: llm.RoleUser, Text: "continue"},
+	}
+	b := Budget{Window: 64000, Reserve: 8192, ProactivePruneThreshold: 1000}
+	out, _, err := CompactCacheSafe(t.Context(), llm.Request{System: "SYS", Messages: msgs}, "", b, (&recorder{}).summarize)
+	if err != nil {
+		t.Fatalf("CompactCacheSafe: %v", err)
+	}
+	if strings.Contains(out.Messages[2].Text, "[pruned ") || !strings.Contains(out.Messages[2].Text, "def render_frame") {
+		t.Fatalf("active 6.6 KiB read_file was prematurely pruned: %q", out.Messages[2].Text)
+	}
+}

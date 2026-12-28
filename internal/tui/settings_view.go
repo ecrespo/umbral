@@ -314,6 +314,22 @@ func settingsFieldsForCategory(cat int) []settingsFieldSpec {
 				},
 			},
 			{
+				key: "agents.default_profile", label: "Default primary agent (.md)", kind: setFieldKindString, live: true,
+				get: func(c *ports.FullConfigView) string { return c.Settings.DefaultAgentProfile },
+				set: func(c *ports.FullConfigView, s string) error {
+					c.Settings.DefaultAgentProfile = strings.TrimSpace(s)
+					return nil
+				},
+			},
+			{
+				key: "agents.default_subagent_profile", label: "Default subagent (.md)", kind: setFieldKindString, live: true,
+				get: func(c *ports.FullConfigView) string { return c.Settings.DefaultSubagentProfile },
+				set: func(c *ports.FullConfigView, s string) error {
+					c.Settings.DefaultSubagentProfile = strings.TrimSpace(s)
+					return nil
+				},
+			},
+			{
 				key: "harness.profile", label: "Harness profile", kind: setFieldKindEnum, options: setHarnessProfiles,
 				get: func(c *ports.FullConfigView) string { return c.Settings.HarnessProfile },
 				set: func(c *ports.FullConfigView, s string) error { c.Settings.HarnessProfile = s; return nil },
@@ -564,6 +580,8 @@ func (v *settingsOverlayView) buildCategoryPatch() (*ports.SettingsPatch, *ports
 			DefaultBudgetTokens:          &s.DefaultBudgetTokens,
 			MaxConcurrentTurns:           &s.MaxConcurrentTurns,
 			CompactThresholdTokens:       &s.CompactThresholdTokens,
+			DefaultAgentProfile:          &s.DefaultAgentProfile,
+			DefaultSubagentProfile:       &s.DefaultSubagentProfile,
 			HarnessProfile:               &s.HarnessProfile,
 			HarnessDoomLoopThreshold:     &s.HarnessDoomLoopThreshold,
 			HarnessReadOnlyParallelLimit: &s.HarnessReadOnlyParallelLimit,

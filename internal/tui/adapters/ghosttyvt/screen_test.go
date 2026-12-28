@@ -1,10 +1,12 @@
 package ghosttyvt
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
+	"github.com/ecrespo/umbral/internal/tui/ports"
 )
 
 func newScreen(t *testing.T, cols, rows uint16) *Screen {
@@ -244,5 +246,42 @@ func TestLinesPreservesANSIColorsAndWideChars_REQ_TUI_001(t *testing.T) {
 	}
 	if lines[1] != "plain" {
 		t.Fatalf("plain row 1 = %q, want %q with no stray escapes", lines[1], "plain")
+	}
+}
+
+// TestScreenScrollViewportShowsHistoryAndSnapsToBottom_REQ_TUI_014 verifies that
+// ghosttyvt.Screen exposes real libghostty scrollback history via ScrollViewport and
+// returns cleanly to the live bottom via ScrollBottom.
+func TestScreenScrollViewportShowsHistoryAndSnapsToBottom_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+	s := newScreen(t, 40, 5)
+	for i := 1; i <= 20; i++ {
+		if _, err := fmt.Fprintf(s, "hist-line-%02d\r\n", i); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+	}
+	var sc ports.ScrollableScreen = s
+	sc.ScrollViewport(-10)
+	if sc.ScrollOffset() != 10 {
+		t.Fatalf("ScrollOffset = %d, want 10", sc.ScrollOffset())
+	}
+	scrolled, err := s.Lines()
+	if err != nil {
+		t.Fatalf("Lines(scrolled): %v", err)
+	}
+	joined := strings.Join(scrolled, "\n")
+	if !strings.Contains(joined, "hist-line-07") && !strings.Contains(joined, "hist-line-08") {
+		t.Fatalf("scrolled viewport did not reveal earlier history:\n%s", joined)
+	}
+	sc.ScrollBottom()
+	if sc.ScrollOffset() != 0 {
+		t.Fatalf("ScrollOffset after ScrollBottom = %d, want 0", sc.ScrollOffset())
+	}
+	bottom, err := s.Lines()
+	if err != nil {
+		t.Fatalf("Lines(bottom): %v", err)
+	}
+	if !strings.Contains(strings.Join(bottom, "\n"), "hist-line-20") {
+		t.Fatalf("bottom viewport did not return to live tail:\n%s", strings.Join(bottom, "\n"))
 	}
 }

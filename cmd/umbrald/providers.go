@@ -292,9 +292,17 @@ func (p *providerConfig) viewLocked() api.ConfigView {
 	}
 	for _, prov := range p.models.Providers {
 		r := byID[prov.ID]
+		var roles map[string]string
+		if len(prov.Roles) > 0 {
+			roles = make(map[string]string, len(prov.Roles))
+			for k, v := range prov.Roles {
+				roles[k] = v
+			}
+		}
 		view.Providers = append(view.Providers, api.ConfigProvider{
 			ID: prov.ID, Type: prov.Type, BaseURL: prov.BaseURL,
 			Credential: prov.Credential.String(), Health: string(r.Health), Reason: r.Reason,
+			Roles: roles,
 		})
 	}
 	for _, r := range p.models.Rejected {

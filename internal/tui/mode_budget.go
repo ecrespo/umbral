@@ -21,7 +21,7 @@ const (
 	modeAsk      = "ask"
 	keyAltO      = "alt+o"
 
-	defaultThreadBudgetTokens int64 = 200_000
+	defaultThreadBudgetTokens int64 = 400_000
 	defaultBudgetStepTokens   int64 = 200_000
 )
 
@@ -253,8 +253,15 @@ func (m *Model) threadForked(msg threadForkedMsg) tea.Cmd {
 	m.status = "forked to " + msg.childID
 	cmds := []tea.Cmd{focusCmd, m.loadThreadsCmd()}
 	if msg.followUp != "" {
-		out := outgoing{text: msg.followUp, attachments: parseAttachments(msg.followUp)}
-		m.agent.entries = append(m.agent.entries, entry{kind: entryUser, text: msg.followUp})
+		atts := parseAttachments(msg.followUp)
+		var queued []ports.Attachment
+		if len(m.agent.pendingAttachments) > 0 {
+			queued = append(queued, m.agent.pendingAttachments...)
+			atts = append(atts, m.agent.pendingAttachments...)
+			m.agent.pendingAttachments = nil
+		}
+		out := outgoing{text: msg.followUp, attachments: atts}
+		m.agent.entries = append(m.agent.entries, entry{kind: entryUser, text: formatUserTranscript(msg.followUp, queued)})
 		m.agent.running = true
 		m.agent.scrollOffset = 0
 		cmds = append(cmds, m.sendCmd(msg.childID, out))
@@ -357,16 +364,16 @@ func writeSystemClipboard(text string) error {
 
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
-	case "darwin":
+	case goosDarwin:
 		cmd = exec.CommandContext(ctx, "pbcopy") // #nosec G204 -- hardcoded macOS clipboard utility
-	case "windows":
+	case goosWindows:
 		cmd = exec.CommandContext(ctx, "cmd", "/c", "clip") // #nosec G204 -- hardcoded Windows clipboard utility
 	default:
 		switch {
 		case commandExists("wl-copy"):
 			cmd = exec.CommandContext(ctx, "wl-copy") // #nosec G204 -- hardcoded Wayland clipboard utility
 		case commandExists("xclip"):
-			cmd = exec.CommandContext(ctx, "xclip", "-selection", "clipboard") // #nosec G204 -- hardcoded X11 clipboard utility
+			cmd = exec.CommandContext(ctx, "xclip", "-selection", clipSelection) // #nosec G204 -- hardcoded X11 clipboard utility
 		case commandExists("xsel"):
 			cmd = exec.CommandContext(ctx, "xsel", "--clipboard", "--input") // #nosec G204 -- hardcoded X11 clipboard utility
 		default:
@@ -380,4 +387,84 @@ func writeSystemClipboard(text string) error {
 func commandExists(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+// activeThreadTokenSummary returns the selected thread's tokens used, token budget, and
+// usage percentage (0..100+) for live display in the AGENT header, top bar, and budget banner.
+func (m *Model) activeThreadTokenSummary() (used, budget int64, pct int, ok bool) {
+	if m.agent.threadID == "" {
+		return 0, 0, 0, false
+	}
+	t, found := m.listed(m.agent.threadID)
+	if !found {
+		return 0, 0, 0, false
+	}
+	budget = t.BudgetTokens
+	if budget <= 0 {
+		budget = defaultThreadBudgetTokens
+	}
+	used = max(t.TokensUsed, 0)
+	pct = int((used * 100) / budget)
+	return used, budget, pct, true
+}
+
+func formatCompactTokens(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%dk", n/1_000)
+	default:
+		return strconv.FormatInt(n, 10)
+	}
+}
+
+// handleOutputSlash fetches and displays the tail plain output of the most recently
+// executed run_command block in the active thread via `block.get` (/output or Alt+L).
+func (m *Model) handleOutputSlash() tea.Cmd {
+	blockID := m.agent.lastBlockID
+	if blockID == "" {
+		m.status = "no recorded command output yet in this thread (press ctrl+] while a command runs to watch live)"
+		return nil
+	}
+	getter, ok := m.daemon.(ports.BlockGetter)
+	if !ok {
+		m.status = "daemon client does not support block.get output inspection"
+		return nil
+	}
+	threadID := m.agent.threadID
+	m.status = "loading output for " + blockID + "…"
+	return func() tea.Msg {
+		ctx, cancel := withTimeout()
+		defer cancel()
+		out, err := getter.BlockOutput(ctx, blockID)
+		return blockOutputLoadedMsg{threadID: threadID, blockID: blockID, output: out, err: err}
+	}
+}
+
+func (m *Model) blockOutputLoaded(msg blockOutputLoadedMsg) {
+	if msg.err != nil {
+		m.status = "output load failed: " + msg.err.Error()
+		return
+	}
+	lines := strings.Split(strings.ReplaceAll(strings.TrimRight(msg.output, "\r\n"), "\r\n", "\n"), "\n")
+	const maxPreviewLines = 20
+	prefix := fmt.Sprintf("output (%s):", msg.blockID)
+	if len(lines) > maxPreviewLines {
+		prefix = fmt.Sprintf("output (%s, last %d of %d lines):", msg.blockID, maxPreviewLines, len(lines))
+		lines = lines[len(lines)-maxPreviewLines:]
+	}
+	body := strings.TrimSpace(strings.Join(lines, "\n"))
+	if body == "" {
+		body = "(empty output)"
+	}
+	note := entry{kind: entryNote, text: prefix + "\n" + body}
+	if msg.threadID == m.agent.threadID {
+		m.agent.entries = append(m.agent.entries, note)
+		m.agent.scrollOffset = 0
+		m.status = "loaded output for " + msg.blockID
+		return
+	}
+	v := m.viewOf(msg.threadID)
+	v.entries = append(v.entries, note)
 }

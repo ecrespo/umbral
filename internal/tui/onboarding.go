@@ -25,7 +25,7 @@ const (
 	onbDefaultOllamaURL   = "http://127.0.0.1:11434"
 	onbDefaultEmbedModel  = "ollama/nomic-embed-text"
 	onbPolicyLocalFirst   = "local-first"
-	onbDefaultBudget      = int64(200000)
+	onbDefaultBudget      = int64(400000)
 	onbDefaultMaxTurns    = 4
 	onbDefaultDesktopDark = "Umbral Dark"
 )

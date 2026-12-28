@@ -1,0 +1,12 @@
+# Delta `2026-12-tui-unified-modes`
+
+- **Date:** 2026-12-27
+- **Status:** Ratified (Tech Lead explicit directive during `T-REL-01` daily-driver usage)
+- **Scope:**
+  1. **Launch CWD inheritance (`cmd/umbral-code`, `internal/tui`):** Capture `os.Getwd()` (or optional `-cwd <dir>`) at `umbral-code` startup and pass `cwd` to `session.create` (API §5.9) so the initial tab, subsequent tabs/splits, and new agent threads start in the caller's working directory instead of `$HOME`.
+  2. **Unified full-screen modes (`SHELL` / `AGENT` / `SETUP`) without side-by-side agent split:** Replace the right-hand 30–72 column split agent panel with a full-width single-viewport mode switcher in the same terminal (`SHELL`, `AGENT`, `SETUP`), keeping shell sessions and agent threads alive in the background without shrinking the shell pane on mode switches. `Ctrl+Space` / `F2` (and `Ctrl+F` on macOS) toggles `SHELL` ↔ `AGENT`; `F3` / `/setup` (and direct setup shortcuts `Alt+M`, `Alt+P`, `Alt+E`, `Alt+G`, `/settings`, `/onboarding`, `/hooks`, `/index`) opens the full-width tabbed `SETUP` view (`Settings`, `Providers`, `Models`, `MCP & Skills`, `Agents`, `Hooks`, `Index`, `Onboarding`).
+  3. **Persistent fixed compact header:** Keep a permanent compact top header (`>_ umbral │ [SHELL] [AGENT] [SETUP] │ tabs │ cwd │ model │ ● live`) anchored at row 0 across all modes and commands (replacing the auto-dismissed 6-line welcome banner) with strict width/height clamping (`m.height` rows × `m.width` cells) so host terminals never line-wrap or scroll the header off-screen.
+  4. **Real shell scrollback & in-app mouse copy/paste/wheel:** Expose `libghostty` viewport scrollback (`ScrollViewport`, `ScrollBottom`, `ScrollOffset`) in `internal/tui/adapters/ghosttyvt/screen.go`; enable in-app mouse handling by default (toggleable via `/mouse`) supporting wheel scroll in `SHELL`, `AGENT`, and `SETUP`, left-click drag text selection with automatic OS clipboard + OSC 52 copy, right/middle-click paste from OS clipboard (alongside intact bracketed paste), keyboard shell scroll (`Shift+PgUp`/`Shift+PgDn`), and clickable mode pills and tabs in the fixed header.
+- **PRD:** Adds §6.28 (`REQ-TUI-014`) in `specs/prd/umbral-f2.md`.
+- **Architecture:** Adds `DD-044` and amends §5.3e in `specs/technical/umbral-architecture.md`. Zero SQLite schema migrations and zero JSON-RPC wire changes (`session.create` already accepts `cwd` in API §5.9).
+- **Tasks:** `T-UMD-01` in `specs/tasks/umbral-hardening-tasks.md`.

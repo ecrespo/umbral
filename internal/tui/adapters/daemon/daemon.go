@@ -100,8 +100,13 @@ func (d *Daemon) current() *client.Stream {
 	return d.stream
 }
 
-// CreateSession starts a shell (API Spec §5.9).
+// CreateSession starts a shell in the daemon's default directory (API Spec §5.9).
 func (d *Daemon) CreateSession(ctx context.Context, size sessdomain.Size) (sessdomain.Session, error) {
+	return d.CreateSessionInCWD(ctx, size, "")
+}
+
+// CreateSessionInCWD starts a shell in cwd when non-empty (API Spec §5.9, REQ-TUI-014).
+func (d *Daemon) CreateSessionInCWD(ctx context.Context, size sessdomain.Size, cwd string) (sessdomain.Session, error) {
 	var out struct {
 		ID          string `json:"id"`
 		Shell       string `json:"shell"`
@@ -114,6 +119,9 @@ func (d *Daemon) CreateSession(ctx context.Context, size sessdomain.Size) (sessd
 		CreatedAt   int64  `json:"created_at"`
 	}
 	params := map[string]any{"cols": size.Cols, "rows": size.Rows}
+	if dir := strings.TrimSpace(cwd); dir != "" {
+		params["cwd"] = dir
+	}
 	if err := d.current().Call(ctx, "session.create", params, &out); err != nil {
 		return sessdomain.Session{}, err
 	}
@@ -279,6 +287,24 @@ func (d *Daemon) Blocks(ctx context.Context, sessionID string, limit int) ([]ses
 	return blocks, nil
 }
 
+// BlockOutput fetches the sanitized plain-text output of blockID (`block.get`, API §5.16).
+func (d *Daemon) BlockOutput(ctx context.Context, blockID string) (string, error) {
+	var out struct {
+		OutputPlain *string `json:"output_plain"`
+	}
+	params := map[string]any{
+		"block_id": blockID,
+		"include":  "plain",
+	}
+	if err := d.current().Call(ctx, "block.get", params, &out); err != nil {
+		return "", err
+	}
+	if out.OutputPlain == nil {
+		return "", nil
+	}
+	return *out.OutputPlain, nil
+}
+
 // CreateThread starts a thread in cwd, in workspaceID unless it is "" (API Spec §5.19).
 func (d *Daemon) CreateThread(ctx context.Context, cwd, workspaceID string) (string, error) {
 	return d.CreateThreadWithModel(ctx, cwd, workspaceID, "")
@@ -407,53 +433,60 @@ func (d *Daemon) Threads(ctx context.Context) (ports.ThreadList, error) {
 	return out.list(), nil
 }
 
+// wireThread matches the daemon's wire Thread JSON in `session.snapshot` and `thread.updated`.
+type wireThread struct {
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	WorkspaceID    *string `json:"workspace_id"`
+	WorktreeID     *string `json:"worktree_id"`
+	ParentThreadID *string `json:"parent_thread_id"`
+	Plan           []struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Status string `json:"status"`
+		Notes  string `json:"notes"`
+	} `json:"plan"`
+	Attention    string  `json:"attention_state"`
+	State        string  `json:"state"`
+	Mode         string  `json:"mode"`
+	BudgetTokens int64   `json:"budget_tokens"`
+	TokensUsed   int64   `json:"tokens_used"`
+	Queued       bool    `json:"queued"`
+	Agent        *string `json:"agent"`
+	Egress       string  `json:"egress_visibility"`
+	Sandbox      *string `json:"sandbox"`
+}
+
+func (t wireThread) thread() ports.Thread {
+	var plan []ports.PlanStep
+	if len(t.Plan) > 0 {
+		plan = make([]ports.PlanStep, 0, len(t.Plan))
+		for _, s := range t.Plan {
+			plan = append(plan, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
+		}
+	}
+	return ports.Thread{
+		ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
+		ParentThreadID: deref(t.ParentThreadID), Plan: plan,
+		Attention: t.Attention, State: t.State, Mode: t.Mode,
+		BudgetTokens: t.BudgetTokens, TokensUsed: t.TokensUsed, Queued: t.Queued,
+		Agent: deref(t.Agent), EgressVisibility: t.Egress, Sandbox: deref(t.Sandbox),
+	}
+}
+
 // wireSnapshot is the part of `session.snapshot`'s result the thread list reads.
 type wireSnapshot struct {
 	Seq     uint64 `json:"seq"`
 	Focused struct {
 		WorkspaceID *string `json:"workspace_id"`
 	} `json:"focused"`
-	Threads []struct {
-		ID             string  `json:"id"`
-		Title          string  `json:"title"`
-		WorkspaceID    *string `json:"workspace_id"`
-		WorktreeID     *string `json:"worktree_id"`
-		ParentThreadID *string `json:"parent_thread_id"`
-		Plan           []struct {
-			ID     string `json:"id"`
-			Title  string `json:"title"`
-			Status string `json:"status"`
-			Notes  string `json:"notes"`
-		} `json:"plan"`
-		Attention    string  `json:"attention_state"`
-		State        string  `json:"state"`
-		Mode         string  `json:"mode"`
-		BudgetTokens int64   `json:"budget_tokens"`
-		TokensUsed   int64   `json:"tokens_used"`
-		Queued       bool    `json:"queued"`
-		Agent        *string `json:"agent"`
-		Egress       string  `json:"egress_visibility"`
-		Sandbox      *string `json:"sandbox"`
-	} `json:"threads"`
+	Threads []wireThread `json:"threads"`
 }
 
 func (w wireSnapshot) list() ports.ThreadList {
 	list := ports.ThreadList{Seq: w.Seq, WorkspaceID: deref(w.Focused.WorkspaceID)}
 	for _, t := range w.Threads {
-		var plan []ports.PlanStep
-		if len(t.Plan) > 0 {
-			plan = make([]ports.PlanStep, 0, len(t.Plan))
-			for _, s := range t.Plan {
-				plan = append(plan, ports.PlanStep{ID: s.ID, Title: s.Title, Status: s.Status, Notes: s.Notes})
-			}
-		}
-		list.Threads = append(list.Threads, ports.Thread{
-			ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
-			ParentThreadID: deref(t.ParentThreadID), Plan: plan,
-			Attention: t.Attention, State: t.State, Mode: t.Mode,
-			BudgetTokens: t.BudgetTokens, TokensUsed: t.TokensUsed, Queued: t.Queued,
-			Agent: deref(t.Agent), EgressVisibility: t.Egress, Sandbox: deref(t.Sandbox),
-		})
+		list.Threads = append(list.Threads, t.thread())
 	}
 	return list
 }
@@ -488,7 +521,15 @@ func (d *Daemon) Send(ctx context.Context, threadID, text string, attachments []
 // Respond answers an approval (API Spec §5.25). One already decided or expired is
 // ports.ErrApprovalGone, so the panel can tell it from an answer that never arrived.
 func (d *Daemon) Respond(ctx context.Context, approvalID, decision, scope string) error {
+	return d.RespondWithPattern(ctx, approvalID, decision, scope, "")
+}
+
+// RespondWithPattern answers an approval with an optional safe Exec prefix pattern (API Spec §5.25).
+func (d *Daemon) RespondWithPattern(ctx context.Context, approvalID, decision, scope, pattern string) error {
 	params := map[string]any{"approval_id": approvalID, "decision": decision, "scope": scope}
+	if strings.TrimSpace(pattern) != "" {
+		params["pattern"] = strings.TrimSpace(pattern)
+	}
 	err := d.current().Call(ctx, "approval.respond", params, nil)
 	if code := client.DomainCode(err); code == "CONFLICT" || code == "NOT_FOUND" {
 		return fmt.Errorf("%w: %w", ports.ErrApprovalGone, err)
@@ -1357,20 +1398,64 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 
 	case "thread.tool_call":
 		var p struct {
-			ID       string `json:"id"`
-			ThreadID string `json:"thread_id"`
-			Tool     string `json:"tool"`
-			Status   string `json:"status"`
-			Args     struct {
-				Name string `json:"name"`
+			ID            string  `json:"id"`
+			ThreadID      string  `json:"thread_id"`
+			Tool          string  `json:"tool"`
+			Status        string  `json:"status"`
+			ResultSummary *string `json:"result_summary"`
+			BlockID       *string `json:"block_id"`
+			Args          struct {
+				Name    string `json:"name"`
+				Agent   string `json:"agent"`
+				Title   string `json:"title"`
+				Prompt  string `json:"prompt"`
+				Command string `json:"command"`
+				Path    string `json:"path"`
+				Pattern string `json:"pattern"`
+				Query   string `json:"query"`
+				URL     string `json:"url"`
 			} `json:"args"`
 		}
 		if err := n.Decode(&p); err != nil {
 			return ports.Event{}, false
 		}
-		ev := ports.Event{Kind: ports.EventToolCall, ThreadID: p.ThreadID, ToolCallID: p.ID, Tool: p.Tool, Status: p.Status}
-		if p.Tool == "skill_load" {
+		ev := ports.Event{
+			Kind:          ports.EventToolCall,
+			ThreadID:      p.ThreadID,
+			ToolCallID:    p.ID,
+			Tool:          p.Tool,
+			Status:        p.Status,
+			ResultSummary: deref(p.ResultSummary),
+			BlockID:       deref(p.BlockID),
+		}
+		switch p.Tool {
+		case "skill_load":
 			ev.Skill = p.Args.Name
+			ev.ArgSummary = p.Args.Name
+		case "delegate_subagent":
+			head := strings.TrimSpace(p.Args.Title)
+			if head == "" {
+				head = strings.TrimSpace(p.Args.Prompt)
+			}
+			if ag := strings.TrimSpace(p.Args.Agent); ag != "" {
+				if head != "" {
+					ev.ArgSummary = "@" + ag + ": " + head
+				} else {
+					ev.ArgSummary = "@" + ag
+				}
+			} else {
+				ev.ArgSummary = head
+			}
+		case "run_command":
+			ev.ArgSummary = strings.TrimSpace(p.Args.Command)
+		case "read_file", "write_file", "edit_file", "list_dir", "publish_artifact":
+			ev.ArgSummary = strings.TrimSpace(p.Args.Path)
+		case "grep", "glob":
+			ev.ArgSummary = strings.TrimSpace(p.Args.Pattern)
+		case "semantic_search":
+			ev.ArgSummary = strings.TrimSpace(p.Args.Query)
+		case "fetch_url":
+			ev.ArgSummary = strings.TrimSpace(p.Args.URL)
 		}
 		return ev, true
 
@@ -1381,11 +1466,23 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 		}
 		return ports.Event{Kind: ports.EventApprovalRequested, ThreadID: p.ThreadID, Approval: p.approval()}, true
 
+	case "thread.updated":
+		var p wireThread
+		if err := n.Decode(&p); err != nil {
+			return ports.Event{}, false
+		}
+		th := p.thread()
+		return ports.Event{Kind: ports.EventThreadUpdated, ThreadID: th.ID, Thread: &th}, true
+
 	case "thread.turn_finished":
 		var p struct {
 			ThreadID   string `json:"thread_id"`
 			TurnID     string `json:"turn_id"`
 			StopReason string `json:"stop_reason"`
+			Usage      struct {
+				InTokens  int64 `json:"in_tokens"`
+				OutTokens int64 `json:"out_tokens"`
+			} `json:"usage"`
 		}
 		if err := n.Decode(&p); err != nil {
 			return ports.Event{}, false
@@ -1395,6 +1492,8 @@ func toEvent(n client.Notification) (ports.Event, bool) {
 			ThreadID:   p.ThreadID,
 			TurnID:     p.TurnID,
 			StopReason: p.StopReason,
+			InTokens:   p.Usage.InTokens,
+			OutTokens:  p.Usage.OutTokens,
 		}, true
 
 	case "context.compacted":

@@ -481,10 +481,13 @@ func TestThePanelFitsTheWindow(t *testing.T) {
 		Approval: ports.Approval{ID: "apr_1", ThreadID: "thr_x", Tool: "write_file", Summary: "x", Diff: diff.String()},
 	})
 	h.step(ctrlKey('e'))
-	// The pane, the block list and the panel, each column after the first behind a
-	// one-column separator, add up to the window.
-	if got := int(h.screen.size.Cols) + 1 + blockListWidth + 1 + h.m.agentPanelWidth(); got != 100 {
-		t.Errorf("the columns add up to %d in a 100-column window", got)
+	// Under DD-044 (REQ-TUI-014), SHELL and AGENT render full-width in their own modes:
+	// the shell pane + block list fit 100 columns, and the full-screen AGENT panel fits 100.
+	if got := int(h.screen.size.Cols) + 1 + blockListWidth; got != 100 {
+		t.Errorf("the shell columns add up to %d in a 100-column window, want 100", got)
+	}
+	if got := h.m.agentPanelWidth(); got != 100 {
+		t.Errorf("full-screen agent panel width = %d, want 100", got)
 	}
 	view := strings.TrimSuffix(h.m.View().Content, "\n")
 	rows := strings.Split(view, "\n")
@@ -610,22 +613,19 @@ func TestPasteGoesToTheAgentInput(t *testing.T) {
 	}
 }
 
-// TestThePanelNarrowsThePanes: opening the panel takes width from the panes, and the
-// daemon is told, so the shell's idea of its terminal matches what is drawn.
+// TestThePanelKeepsShellPanesFullWidth: under DD-044 (REQ-TUI-014), switching into
+// full-screen AGENT mode leaves the background shell pane at full width without shrinking it.
 func TestThePanelNarrowsThePanes(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.openSession()
 	before := h.screen.size.Cols
 	h.step(ctrlSpace())
-	if after := h.screen.size.Cols; after >= before {
-		t.Fatalf("the pane is %d columns with the panel open, %d without", after, before)
+	if after := h.screen.size.Cols; after != before {
+		t.Fatalf("the pane changed from %d to %d columns when switching to full-screen agent mode", before, after)
 	}
-	h.daemon.mu.Lock()
-	last := h.daemon.resizes[len(h.daemon.resizes)-1]
-	h.daemon.mu.Unlock()
-	if last.Cols != h.screen.size.Cols {
-		t.Fatalf("the daemon was told %d columns, the pane has %d", last.Cols, h.screen.size.Cols)
+	if got := h.m.agentPanelWidth(); got != h.m.width {
+		t.Fatalf("full-screen agent width = %d, want %d", got, h.m.width)
 	}
 }
 
@@ -719,22 +719,25 @@ func TestThePanelViewsItsThread_REQ_AGT_016(t *testing.T) {
 	if got := h.daemon.focusCalls(); !slices.Equal(got, []string{"thr_fake"}) {
 		t.Fatalf("after the thread was created: %q, want [thr_fake]", got)
 	}
-	// Leaving agent mode keeps the panel on screen, and so the view.
+	// Under DD-044 (REQ-TUI-014), switching back to full-screen SHELL hides the agent view
+	// and unfocuses its thread so background completions surface as `done` (REQ-AGT-016).
 	h.step(ctrlSpace())
-	if got := h.daemon.focusCalls(); len(got) != 1 {
-		t.Fatalf("leaving agent mode changed the view: %q", got)
-	}
-	h.step(ctrlSpace())
-	h.step(keyPress(t, "esc"))
 	if h.m.AgentPanelOpen() {
-		t.Fatal("esc did not close the panel")
+		t.Fatal("ctrl+space did not return to full-screen shell")
 	}
 	if got := h.daemon.focusCalls(); !slices.Equal(got, []string{"thr_fake", ""}) {
-		t.Fatalf("after the panel closed: %q, want it to end with no thread", got)
+		t.Fatalf("leaving full-screen agent mode: %q, want [thr_fake \"\"]", got)
 	}
 	h.step(ctrlSpace())
 	if got := h.daemon.focusCalls(); !slices.Equal(got, []string{"thr_fake", "", "thr_fake"}) {
-		t.Fatalf("after the panel reopened: %q", got)
+		t.Fatalf("after reopening full-screen agent mode: %q", got)
+	}
+	h.step(keyPress(t, "esc"))
+	if h.m.AgentPanelOpen() {
+		t.Fatal("esc did not close full-screen agent mode")
+	}
+	if got := h.daemon.focusCalls(); !slices.Equal(got, []string{"thr_fake", "", "thr_fake", ""}) {
+		t.Fatalf("after esc closed agent mode: %q", got)
 	}
 }
 

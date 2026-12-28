@@ -343,6 +343,14 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	if t.thread.AgentProfile != "" && cfg.Profiles != nil {
 		if prof, pErr := t.r.resolveProfile(ctx, t.thread.AgentProfile, t.cwd); pErr == nil {
 			t.profile = prof
+			if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && t.thread.Model != "" {
+				if prov := providerOfModel(t.thread.Model); prov != "" {
+					if roleModel := t.r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
+						t.thread.Model = roleModel
+						t.thread.ModelClass = prof.ModelClass
+					}
+				}
+			}
 		}
 	}
 	if err := t.loadWorkspaceContext(ctx); err != nil {
@@ -608,7 +616,7 @@ const (
 	defaultMinSoftCompactionWindow int64 = 24_000
 	defaultMaxSoftCompactionWindow int64 = 64_000
 	minDynamicCompactionWindow     int64 = 12_000
-	defaultProactivePruneTokens    int64 = 12_000
+	defaultProactivePruneTokens    int64 = 32_000
 	minStepsBetweenSoftCompactions       = 4
 )
 
@@ -716,9 +724,11 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 
 	// of stale large tool outputs still runs).
 	if cfg.CompactThresholdTokens <= 0 && t.lastCompactStep > 0 && t.stepIdx-t.lastCompactStep < minStepsBetweenSoftCompactions &&
 		(modelWin <= 0 || ctxdomain.EstimateRequest(req) <= ctxdomain.NewBudget(modelWin, req.MaxOutputTokens).Available()) {
-		if prunedMsgs, prunedCount := ctxdomain.MicroPruneToolOutputs(req.Messages, 1536, 4); prunedCount > 0 {
-			req.Messages = prunedMsgs
-			t.history = prunedMsgs
+		if ctxdomain.EstimateRequest(req) > defaultProactivePruneTokens {
+			if prunedMsgs, prunedCount := ctxdomain.MicroPruneToolOutputs(req.Messages, 8192, 6); prunedCount > 0 {
+				req.Messages = prunedMsgs
+				t.history = prunedMsgs
+			}
 		}
 		if cacheSafe {
 			out, _, _ := ctxdomain.CompactCacheSafe(ctx, req, t.summary, ctxdomain.Budget{}, nil)
@@ -736,7 +746,11 @@ func (t *turnRun) compact(ctx context.Context, req llm.Request, skipProactive70 
 	}
 	budget := ctxdomain.NewBudget(win, req.MaxOutputTokens)
 	if avail := budget.Available(); avail > 0 {
-		budget.ProactivePruneThreshold = min(defaultProactivePruneTokens, avail/2)
+		thresh := (avail * 3) / 4
+		if avail >= defaultProactivePruneTokens && thresh < defaultProactivePruneTokens {
+			thresh = defaultProactivePruneTokens
+		}
+		budget.ProactivePruneThreshold = thresh
 	}
 	if fast := cfg.Models.Window(ctx, summaryClass, ""); fast > 0 {
 		budget.SummaryInputTokens = ctxdomain.NewBudget(fast, summaryMaxTokens).Available() - ctxdomain.EstimateText(summaryPrompt)
@@ -1256,6 +1270,7 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
 				continue
 			}
+			b.call.BlockID = out.res.BlockID
 			if err := t.finishTool(ctx, b.call, domain.ToolOK, out.res.Text, out.res.Summary, out.res.Tainted); err != nil {
 				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
 				return err
@@ -1393,6 +1408,7 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 		// (T-HRD-32): the model reads the error.
 		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", toolsdomain.IsTainted(err))
 	}
+	c.BlockID = res.BlockID
 	return t.finishTool(ctx, c, domain.ToolOK, res.Text, res.Summary, res.Tainted)
 }
 
@@ -1430,6 +1446,15 @@ func (t *turnRun) finishTool(ctx context.Context, c domain.ToolCall, status doma
 	}
 	t.ended = ports.ToolTrace{Status: status, Risk: c.Risk}
 	ended := t.r.now()
+	if c.Tool == "run_command" && status == domain.ToolOK {
+		if tail := summarizeCommandOutput(result); tail != "" {
+			if summary != "" {
+				summary += " · " + tail
+			} else {
+				summary = tail
+			}
+		}
+	}
 	c.Status, c.Result, c.ResultSummary, c.Tainted, c.EndedAt = status, result, summary, tainted, &ended
 	if c.ResultSummary == "" {
 		c.ResultSummary = firstLine(result)
@@ -1452,6 +1477,33 @@ func firstLine(s string) string {
 		line = string([]rune(line)[:min(len([]rune(line)), 200)])
 	}
 	return line
+}
+
+// summarizeCommandOutput extracts the last non-empty meaningful line(s) from a run_command
+// result (ignoring the trailing `[exit N]` footer) so interactive clients display concise
+// command output inline without requiring the user to open the block viewer.
+func summarizeCommandOutput(result string) string {
+	lines := strings.Split(strings.ReplaceAll(result, "\r\n", "\n"), "\n")
+	var kept []string
+	for i := len(lines) - 1; i >= 0 && len(kept) < 2; i-- {
+		ln := strings.TrimSpace(lines[i])
+		if ln == "" || (strings.HasPrefix(ln, "[exit ") && strings.HasSuffix(ln, "]")) {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	out := strings.Join(kept, " | ")
+	rs := []rune(out)
+	if len(rs) > 180 {
+		out = string(rs[:179]) + "…"
+	}
+	return out
 }
 
 // verdictDecision is `tool_calls.decision` for the policy's verdict (REQ-ACP-007).

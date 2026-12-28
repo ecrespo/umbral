@@ -100,7 +100,7 @@ func (m *Model) buildPaletteItems() []paletteItem {
 			id: "cmd.compact", category: catSlash, title: "/compact — Compact Active Thread Context", shortcut: "/compact",
 			run: func() tea.Cmd {
 				if m.agent.threadID == "" {
-					m.status = "no active thread to compact"
+					m.status = statusNoThreadCompact
 					return nil
 				}
 				m.status = statusCompactingContext

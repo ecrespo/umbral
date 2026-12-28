@@ -425,3 +425,108 @@ func TestUmbralCodeAgentsAndHooksManagers_REQ_TUI_013(t *testing.T) {
 		}
 	}
 }
+
+type fakeAgentSettingsDaemon struct {
+	*fakeAgentsHooksDaemon
+	lastPatch *ports.SettingsPatch
+}
+
+func (f *fakeAgentSettingsDaemon) SettingsGet(_ context.Context) (ports.FullConfigView, error) {
+	return ports.FullConfigView{}, nil
+}
+
+func (f *fakeAgentSettingsDaemon) SettingsUpdate(_ context.Context, sp *ports.SettingsPatch, _ *ports.ModelsPatch, _ string) (ports.SettingsUpdateResult, error) {
+	f.lastPatch = sp
+	return ports.SettingsUpdateResult{AppliedLive: []string{"agents.default_profile"}}, nil
+}
+
+func (f *fakeAgentSettingsDaemon) OnboardingComplete(_ context.Context, _ ports.OnboardingCompleteRequest) (ports.OnboardingCompleteResult, error) {
+	return ports.OnboardingCompleteResult{}, nil
+}
+
+// TestDefaultAgentProfilesAndMarkdownMaterialization_REQ_AGP_007 verifies:
+// 1. Agents Manager shows declarative `.md` FilePath for the selected profile.
+// 2. Pressing [c] materializes a built-in profile into editable user-scope `.md`.
+// 3. Pressing [s] sets `[agents] default_profile` (or `default_subagent_profile`) live.
+// 4. `/agents init` materializes all built-in profiles into user-scope `.md` files.
+func TestDefaultAgentProfilesAndMarkdownMaterialization_REQ_AGP_007(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	base := &fakeAgentsHooksDaemon{
+		fakeDaemon: h.daemon,
+		profiles: []ports.AgentProfile{
+			{
+				ID:          "agp_builtin_orchestrator",
+				Name:        "orchestrator",
+				Scope:       "builtin",
+				FilePath:    "builtin:umbral/agents/orchestrator.md",
+				Mode:        "orchestrator",
+				Runtime:     "native",
+				ModelClass:  "plan",
+				Description: "Plans and delegates tasks",
+				Enabled:     true,
+			},
+			{
+				ID:          "agp_builtin_coder",
+				Name:        "coder",
+				Scope:       "builtin",
+				FilePath:    "builtin:umbral/agents/coder.md",
+				Mode:        "subagent",
+				Runtime:     "native",
+				ModelClass:  "code",
+				Description: "Implements code and tests",
+				Enabled:     true,
+			},
+		},
+	}
+	fd := &fakeAgentSettingsDaemon{fakeAgentsHooksDaemon: base}
+	h.m.daemon = fd
+	h.openSession()
+
+	h.m.agent.setInput("/agents")
+	if cmd := h.m.sendInput(); cmd != nil {
+		h.step(cmd())
+	}
+
+	view := strings.Join(h.m.renderAgentsManagerLines(130, 30), "\n")
+	if !strings.Contains(view, "File:") || !strings.Contains(view, "builtin:umbral/agents/orchestrator.md") {
+		t.Fatalf("Agents Manager missing FilePath readout:\n%s", view)
+	}
+
+	// [c] copies selected built-in profile to user-scope .md.
+	if cmd := h.m.handleAgentsManagerKey(tea.KeyPressMsg{Code: 'c', Text: "c"}); cmd != nil {
+		h.step(cmd())
+	}
+	if len(base.createdProfiles) != 1 || base.createdProfiles[0].Scope != "user" || base.createdProfiles[0].Name != "orchestrator" {
+		t.Fatalf("expected [c] to materialize user-scope orchestrator.md, got %+v", base.createdProfiles)
+	}
+
+	// [s] sets default_profile for orchestrator.
+	if cmd := h.m.handleAgentsManagerKey(tea.KeyPressMsg{Code: 's', Text: "s"}); cmd != nil {
+		h.step(cmd())
+	}
+	if fd.lastPatch == nil || fd.lastPatch.DefaultAgentProfile == nil || *fd.lastPatch.DefaultAgentProfile != "orchestrator" {
+		t.Fatalf("[s] did not set default_profile=orchestrator: %+v", fd.lastPatch)
+	}
+
+	// Select coder (mode=subagent) and press [s] -> sets default_subagent_profile.
+	h.m.handleAgentsManagerKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	if cmd := h.m.handleAgentsManagerKey(tea.KeyPressMsg{Code: 's', Text: "s"}); cmd != nil {
+		h.step(cmd())
+	}
+	if fd.lastPatch == nil || fd.lastPatch.DefaultSubagentProfile == nil || *fd.lastPatch.DefaultSubagentProfile != "coder" {
+		t.Fatalf("[s] on subagent did not set default_subagent_profile=coder: %+v", fd.lastPatch)
+	}
+
+	// Close manager and run `/agents init` to materialize all built-in profiles at once.
+	h.step(tea.KeyPressMsg{Code: tea.KeyEscape})
+	base.createdProfiles = nil
+	h.m.agent.setInput("/agents init")
+	if cmd := h.m.sendInput(); cmd != nil {
+		h.step(cmd())
+	}
+	if len(base.createdProfiles) != 2 {
+		t.Fatalf("/agents init created %d profiles, want 2: %+v", len(base.createdProfiles), base.createdProfiles)
+	}
+}

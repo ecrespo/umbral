@@ -36,12 +36,13 @@ type ConfigSettings struct {
 
 // ConfigProvider is one provider of models.toml and its state.
 type ConfigProvider struct {
-	ID         string `json:"id"`
-	Type       string `json:"type"`
-	BaseURL    string `json:"base_url" api:"optional"`
-	Credential string `json:"credential" api:"optional"`
-	Health     string `json:"health"`
-	Reason     string `json:"reason,omitempty"`
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	BaseURL    string            `json:"base_url" api:"optional"`
+	Credential string            `json:"credential" api:"optional"`
+	Health     string            `json:"health"`
+	Reason     string            `json:"reason,omitempty"`
+	Roles      map[string]string `json:"roles,omitempty" api:"optional"`
 }
 
 // ConfigRejection is a provider entry refused at start, which the daemon runs without.

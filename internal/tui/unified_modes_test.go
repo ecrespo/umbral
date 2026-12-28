@@ -1,0 +1,706 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
+	"github.com/ecrespo/umbral/internal/tui/ports"
+)
+
+type scrollableFakeScreen struct {
+	fakeScreen
+	offset int
+}
+
+func (s *scrollableFakeScreen) ScrollViewport(delta int) {
+	if delta < 0 {
+		s.offset += -delta
+	} else if delta >= s.offset {
+		s.offset = 0
+	} else {
+		s.offset -= delta
+	}
+}
+
+func (s *scrollableFakeScreen) ScrollBottom()     { s.offset = 0 }
+func (s *scrollableFakeScreen) ScrollOffset() int { return s.offset }
+
+type cwdRecordingDaemon struct {
+	*fakeDaemon
+	createdCWDs []string
+}
+
+func (d *cwdRecordingDaemon) CreateSessionInCWD(ctx context.Context, size sessdomain.Size, cwd string) (sessdomain.Session, error) {
+	d.mu.Lock()
+	d.createdCWDs = append(d.createdCWDs, cwd)
+	d.mu.Unlock()
+	sess, err := d.CreateSession(ctx, size)
+	if err != nil {
+		return sess, err
+	}
+	if cwd != "" {
+		sess.CWD = cwd
+	}
+	return sess, nil
+}
+
+// TestUmbralCodeUnifiedModesCWDHeaderScrollAndMouseCopyPaste_REQ_TUI_014 verifies DD-044:
+//  1. Launch CWD is passed through SessionCWDCreator into session.create and inherited by tabs.
+//  2. SHELL, AGENT, and SETUP render full-width in the same terminal without side-by-side split.
+//  3. Persistent 2-line top header remains visible and clamped to m.width x m.height across modes.
+//  4. Shell scrollback works via mouse wheel and Shift+PgUp/PgDn and snaps back on input/Esc.
+//  5. Left-drag selection copies plain text to clipboard, right/middle-click pastes, and header
+//     clicks switch between SHELL, AGENT, and SETUP directly.
+func TestUmbralCodeUnifiedModesCWDHeaderScrollAndMouseCopyPaste_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	d := &cwdRecordingDaemon{fakeDaemon: newFakeDaemon()}
+	var screens []*scrollableFakeScreen
+	m := New(d, func(size sessdomain.Size) (ports.Screen, error) {
+		sc := &scrollableFakeScreen{fakeScreen: fakeScreen{size: size}}
+		screens = append(screens, sc)
+		return sc, nil
+	})
+	m.SetRichChrome(true)
+	m.SetStartCWD("/home/ernesto/PycharmProjects/vigia-eew")
+
+	var copied string
+	m.clipboardWrite = func(s string) error {
+		copied = s
+		return nil
+	}
+	m.clipboardRead = func() (string, error) {
+		return "echo pasted-cmd", nil
+	}
+
+	drain := func(cmd tea.Cmd) {
+		var walk func(c tea.Cmd, depth int)
+		walk = func(c tea.Cmd, depth int) {
+			if c == nil || depth > 8 {
+				return
+			}
+			msg := c()
+			if msg == nil {
+				return
+			}
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, sub := range batch {
+					walk(sub, depth+1)
+				}
+				return
+			}
+			_, next := m.Update(msg)
+			walk(next, depth+1)
+		}
+		walk(cmd, 0)
+	}
+	step := func(msg tea.Msg) {
+		_, cmd := m.Update(msg)
+		drain(cmd)
+	}
+
+	step(tea.WindowSizeMsg{Width: 100, Height: 26})
+	drain(m.openTabCmd())
+
+	// 1. Launch CWD inherited by session.create and shown in the persistent fixed header.
+	d.mu.Lock()
+	cwds := append([]string(nil), d.createdCWDs...)
+	d.mu.Unlock()
+	if len(cwds) != 1 || cwds[0] != "/home/ernesto/PycharmProjects/vigia-eew" {
+		t.Fatalf("createdCWDs = %v, want [/home/ernesto/PycharmProjects/vigia-eew]", cwds)
+	}
+	if len(screens) != 1 {
+		t.Fatalf("expected 1 screen, got %d", len(screens))
+	}
+	_, _ = screens[0].Write([]byte("hello umbral scrollback line\n"))
+
+	shellView := m.View()
+	shellPlain := ansi.Strip(shellView.Content)
+	for _, want := range []string{"Umbral Code", "SHELL", "AGENT", "SETUP", "vigia-eew", "▀▀▀▀", "model:"} {
+		if !strings.Contains(shellPlain, want) {
+			t.Fatalf("startup header + welcome logo card missing %q:\n%s", want, shellPlain)
+		}
+	}
+	shellRows := strings.Split(strings.TrimSuffix(shellView.Content, "\n"), "\n")
+	if len(shellRows) != 26 {
+		t.Fatalf("shell frame height = %d, want 26", len(shellRows))
+	}
+	for i, r := range shellRows {
+		if w := ansi.StringWidth(r); w > 100 {
+			t.Errorf("shell row %d width = %d > 100: %q", i, w, r)
+		}
+	}
+
+	// 2. Full-screen SHELL <-> AGENT <-> SETUP switching without shrinking the shell pane.
+	colsBefore := screens[0].size.Cols
+	step(ctrlSpace())
+	if m.ActiveMode() != modeNameAgent {
+		t.Fatalf("ActiveMode after ctrl+space = %q, want agent", m.ActiveMode())
+	}
+	if screens[0].size.Cols != colsBefore {
+		t.Fatalf("shell pane shrank from %d to %d cols in agent mode", colsBefore, screens[0].size.Cols)
+	}
+	if m.agentPanelWidth() != 100 {
+		t.Fatalf("agentPanelWidth = %d, want full width 100", m.agentPanelWidth())
+	}
+
+	// Open SETUP mode via F3 and switch sections with Alt+2 (Providers) and header clicks.
+	step(tea.KeyPressMsg{Code: tea.KeyF3})
+	if m.ActiveMode() != modeNameSetup {
+		t.Fatalf("ActiveMode after F3 = %q, want setup", m.ActiveMode())
+	}
+	setupPlain := ansi.Strip(m.View().Content)
+	for _, want := range []string{"[1] Settings", "[2] Providers", "[3] Models", "Umbral Code"} {
+		if !strings.Contains(setupPlain, want) {
+			t.Fatalf("SETUP view missing %q:\n%s", want, setupPlain)
+		}
+	}
+	step(tea.KeyPressMsg{Code: '2', Mod: tea.ModAlt})
+	if !m.ProvidersViewOpen() {
+		t.Fatal("Alt+2 in SETUP mode did not switch to Providers tab")
+	}
+
+	// Click [SHELL] pill in Row 0 of the fixed header to return to SHELL.
+	var shellBtnX int
+	for _, reg := range m.headerClickRegions() {
+		if reg.kind == clickModeShell {
+			shellBtnX = reg.x0 + 1
+			break
+		}
+	}
+	step(tea.MouseClickMsg{X: shellBtnX, Y: 0, Button: tea.MouseLeft})
+	if m.ActiveMode() != modeNameShell {
+		t.Fatalf("clicking [SHELL] pill gave ActiveMode = %q, want shell", m.ActiveMode())
+	}
+
+	// 3. Shell scrollback via mouse wheel and Shift+PgUp, snapping back on Esc.
+	step(tea.MouseWheelMsg{X: 10, Y: 5, Button: tea.MouseWheelUp})
+	if screens[0].ScrollOffset() == 0 {
+		t.Fatal("MouseWheelUp in SHELL did not scroll shell scrollback")
+	}
+	step(keyPress(t, "esc"))
+	if screens[0].ScrollOffset() != 0 {
+		t.Fatalf("Esc while scrolled up in SHELL left offset = %d, want 0", screens[0].ScrollOffset())
+	}
+	step(tea.KeyPressMsg{Code: tea.KeyPgUp, Mod: tea.ModShift})
+	if screens[0].ScrollOffset() == 0 {
+		t.Fatal("Shift+PgUp in SHELL did not scroll shell scrollback")
+	}
+	step(tea.KeyPressMsg{Code: tea.KeyPgDown, Mod: tea.ModShift})
+	if screens[0].ScrollOffset() != 0 {
+		t.Fatalf("Shift+PgDown did not return shell scrollback to bottom: %d", screens[0].ScrollOffset())
+	}
+
+	// 4. Left-drag selection copies text to clipboard, right-click pastes into shell PTY.
+	bodyRow := m.headerHeight() // first line of body contains "hello umbral scrollback line"
+	step(tea.MouseClickMsg{X: 0, Y: bodyRow, Button: tea.MouseLeft})
+	step(tea.MouseMotionMsg{X: 11, Y: bodyRow, Button: tea.MouseLeft})
+	step(tea.MouseReleaseMsg{X: 11, Y: bodyRow, Button: tea.MouseLeft})
+	if copied != "hello umbral" {
+		t.Fatalf("drag-selected copied text = %q, want %q", copied, "hello umbral")
+	}
+
+	beforeInputs := len(d.inputs())
+	step(tea.MouseClickMsg{X: 5, Y: bodyRow, Button: tea.MouseRight})
+	inputs := d.inputs()
+	if len(inputs) <= beforeInputs || !strings.Contains(string(inputs[len(inputs)-1]), "echo pasted-cmd") {
+		t.Fatalf("right-click paste did not send clipboard text to shell: %q", inputs)
+	}
+
+	// 5. Right-click paste also works in AGENT mode (into agent input).
+	step(ctrlSpace())
+	step(tea.MouseClickMsg{X: 5, Y: bodyRow, Button: tea.MouseRight})
+	if got := m.AgentInput(); got != "echo pasted-cmd" {
+		t.Fatalf("right-click paste in AGENT mode gave input %q, want %q", got, "echo pasted-cmd")
+	}
+}
+
+// TestLiveSubagentVisibilityActivityClickAndApprovals_REQ_TUI_014 verifies that spawned
+// subagents trigger an immediate thread-list refresh, show arg summaries on delegate_subagent
+// calls, group child rows directly under their parent with live tool activity and approval
+// badges, and allow clicking any child subagent row to inspect its live transcript.
+func TestLiveSubagentVisibilityActivityClickAndApprovals_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.m.SetRichChrome(true)
+	h.openSession()
+	h.step(ctrlSpace())
+
+	h.daemon.setThreads(ports.ThreadList{
+		WorkspaceID: "w1",
+		Threads: []ports.Thread{
+			{ID: "thr_parent", WorkspaceID: "w1", Attention: "working", State: "running", Title: "Audit repo"},
+			{ID: "thr_older", WorkspaceID: "w1", Attention: "done", State: "idle", Title: "Old task"},
+			{ID: "thr_sub1", WorkspaceID: "w1", ParentThreadID: "thr_parent", Attention: "working", State: "running", Title: "@explorer: commits"},
+			{ID: "thr_sub2", WorkspaceID: "w1", ParentThreadID: "thr_parent", Attention: "blocked", State: "awaiting_approval", Title: "@security: deps"},
+		},
+	})
+
+	// Parent spawns delegate_subagent -> triggers immediate thread relist and renders ArgSummary.
+	h.step(h.m.switchTo("thr_parent"))
+	h.event(ports.Event{
+		Kind:       ports.EventToolCall,
+		ThreadID:   "thr_parent",
+		ToolCallID: "tc_1",
+		Tool:       "delegate_subagent",
+		Status:     "running",
+		ArgSummary: "@explorer: Analiza commits y estructura",
+	})
+	// Subagent 1 runs a read_file tool; Subagent 2 requests an approval.
+	h.event(ports.Event{
+		Kind:       ports.EventToolCall,
+		ThreadID:   "thr_sub1",
+		ToolCallID: "tc_sub1",
+		Tool:       "read_file",
+		Status:     "running",
+		ArgSummary: "pyproject.toml",
+	})
+	h.event(ports.Event{
+		Kind:     ports.EventApprovalRequested,
+		ThreadID: "thr_sub2",
+		Approval: ports.Approval{
+			ID:       "apr_sub2",
+			ThreadID: "thr_sub2",
+			Tool:     "run_command",
+			Risk:     "Exec",
+			Summary:  "uv pip list --outdated",
+		},
+	})
+
+	// Children must be grouped directly underneath thr_parent (before thr_older).
+	shown := h.m.shownThreads()
+	if len(shown) < 3 || shown[0].ID != "thr_parent" || shown[1].ID != "thr_sub1" || shown[2].ID != "thr_sub2" {
+		t.Fatalf("unexpected grouped thread order: %+v", shown)
+	}
+
+	view := ansi.Strip(h.m.View().Content)
+	for _, want := range []string{
+		"delegate_subagent (@explorer: Analiza commits y estructura): running",
+		"↳ thr_sub1",
+		"read_file (pyproject.toml)",
+		"↳ thr_sub2",
+		"⚠ 1 approval",
+		"approve run_command (Exec): uv pip list --outdated · thr_sub2",
+	} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("AGENT view missing %q:\n%s", want, view)
+		}
+	}
+
+	// Clicking the thr_sub1 child row switches directly into thr_sub1's live transcript.
+	startRow := h.m.headerHeight() + h.m.welcomeHeight() + 1 + len(h.m.extensionLines(h.m.agentPanelWidth()))
+	sub1RowY := startRow + 1 // row 0 is thr_parent, row 1 is thr_sub1
+	h.step(tea.MouseClickMsg{X: 5, Y: sub1RowY, Button: tea.MouseLeft})
+	if h.m.agent.threadID != "thr_sub1" {
+		t.Fatalf("clicking child subagent row selected %q, want thr_sub1", h.m.agent.threadID)
+	}
+	subView := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(subView, "read_file (pyproject.toml): running") {
+		t.Fatalf("child subagent transcript missing live tool call:\n%s", subView)
+	}
+}
+
+type blockOutputDaemon struct {
+	*fakeDaemon
+	outputs map[string]string
+}
+
+func (d *blockOutputDaemon) BlockOutput(_ context.Context, blockID string) (string, error) {
+	return d.outputs[blockID], nil
+}
+
+// TestTokenBudgetPercentageCommandOutputAndScopedApprovals_REQ_TUI_014 verifies:
+// 1. Live token/budget percentage appears in the AGENT header, top header, and proactive >=75% banner.
+// 2. run_command displays running watch hint, inline ResultSummary, and /output via BlockGetter.
+// 3. Approving an approval for another thread appends the note to that thread, not the selected idle one.
+// 4. threadHistoryLoaded deduplicates an optimistic user prompt already echoed by /fork.
+func TestTokenBudgetPercentageCommandOutputAndScopedApprovals_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	d := &blockOutputDaemon{
+		fakeDaemon: newFakeDaemon(),
+		outputs:    map[string]string{"blk_pytest": "tests/test_a.py ......\n556 passed, 28 deselected in 4.21s\n"},
+	}
+	d.setThreads(ports.ThreadList{
+		WorkspaceID: "w1",
+		Threads: []ports.Thread{
+			{ID: "thr_main", WorkspaceID: "w1", Attention: "working", State: "running", TokensUsed: 156_000, BudgetTokens: 200_000, Title: "Main"},
+			{ID: "thr_idle", WorkspaceID: "w1", Attention: "idle", State: "idle", TokensUsed: 10_000, BudgetTokens: 200_000, Title: "Idle"},
+		},
+	})
+	m := New(d, func(size sessdomain.Size) (ports.Screen, error) {
+		return &fakeScreen{size: size}, nil
+	})
+	m.SetRichChrome(true)
+	drain := func(cmd tea.Cmd) {
+		var walk func(c tea.Cmd, depth int)
+		walk = func(c tea.Cmd, depth int) {
+			if c == nil || depth > 8 {
+				return
+			}
+			msg := c()
+			if msg == nil {
+				return
+			}
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, sub := range batch {
+					walk(sub, depth+1)
+				}
+				return
+			}
+			_, next := m.Update(msg)
+			walk(next, depth+1)
+		}
+		walk(cmd, 0)
+	}
+	step := func(msg tea.Msg) {
+		_, cmd := m.Update(msg)
+		drain(cmd)
+	}
+	step(tea.WindowSizeMsg{Width: 120, Height: 30})
+	drain(m.openTabCmd())
+	drain(m.loadThreadsCmd())
+	step(ctrlSpace())
+	drain(m.switchTo("thr_main"))
+
+	// 1. Token usage & proactive >=75% compact banner visible in AGENT mode.
+	view := ansi.Strip(m.View().Content)
+	for _, want := range []string{"156k / 200k tok (78%)", "78% tok", "⚠ Budget at 78%", "/compact"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("AGENT view missing token/budget indicator %q:\n%s", want, view)
+		}
+	}
+
+	// 2. run_command running watch hint -> ok ResultSummary -> /output block inspection.
+	drain(m.applyAgentEvent(ports.Event{
+		Kind: ports.EventToolCall, ThreadID: "thr_main", ToolCallID: "tc_1",
+		Tool: "run_command", Status: "pending", ArgSummary: "uv run pytest -q",
+	}))
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "running… (ctrl+] watch live)") {
+		t.Fatalf("pending run_command missing live watch hint:\n%s", v)
+	}
+	drain(m.applyAgentEvent(ports.Event{
+		Kind: ports.EventToolCall, ThreadID: "thr_main", ToolCallID: "tc_1",
+		Tool: "run_command", Status: "ok", ArgSummary: "uv run pytest -q",
+		ResultSummary: "exit 0 · 556 passed, 28 deselected in 4.21s", BlockID: "blk_pytest",
+	}))
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "exit 0 · 556 passed, 28 deselected in 4.21s") {
+		t.Fatalf("completed run_command missing inline ResultSummary:\n%s", v)
+	}
+	for _, r := range "/output" {
+		step(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	step(keyPress(t, "enter"))
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "output (blk_pytest):") || !strings.Contains(v, "tests/test_a.py") {
+		t.Fatalf("/output did not render block output:\n%s", v)
+	}
+
+	// 3. Approving an approval for thr_main while viewing thr_idle appends the note to thr_main, not thr_idle.
+	drain(m.switchTo("thr_idle"))
+	drain(m.applyAgentEvent(ports.Event{
+		Kind: ports.EventApprovalRequested, ThreadID: "thr_main",
+		Approval: ports.Approval{ID: "apr_m", ThreadID: "thr_main", Tool: "run_command", Summary: "git status"},
+	}))
+	step(ctrlKey('y'))
+	if v := ansi.Strip(m.View().Content); strings.Contains(v, "approved run_command git status") {
+		t.Fatalf("approval for thr_main polluted unrelated thr_idle transcript:\n%s", v)
+	}
+	drain(m.switchTo("thr_main"))
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "approved run_command git status") {
+		t.Fatalf("approval note missing from owning thr_main transcript:\n%s", v)
+	}
+
+	// 4. threadHistoryLoaded deduplicates overlapping optimistic user prompt on forked thread.
+	m.agent.threadView = threadView{entries: []entry{{kind: entryUser, text: "haz commit y push"}}}
+	m.threadHistoryLoaded(threadHistoryLoadedMsg{
+		threadID: "thr_main",
+		messages: []ports.ThreadMessage{{Role: "user", Content: "haz commit y push"}},
+	})
+	count := 0
+	for _, e := range m.agent.entries {
+		if e.kind == entryUser && e.text == "haz commit y push" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("duplicate user prompt count = %d, want 1", count)
+	}
+}
+
+// TestPerRepositoryModelPreferencePersistsAcrossRestarts_REQ_TUI_014 verifies that
+// selecting a model in one repository persists in the local XDG state file (without
+// writing inside the repo), restores automatically on restart (including from a nested
+// subdirectory), and stays isolated per repository.
+func TestPerRepositoryModelPreferencePersistsAcrossRestarts_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	prefsPath := filepath.Join(tmp, "state", "tui_repo_models.json")
+	repoA := filepath.Join(tmp, "repo-a")
+	repoASub := filepath.Join(repoA, "src", "pkg")
+	repoB := filepath.Join(tmp, "repo-b")
+	for _, dir := range []string{filepath.Join(repoA, ".git"), repoASub, filepath.Join(repoB, ".git")} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// First run in repo-a selects gemini/gemini-4-hydrogen via Enter in Alt+M with NO active thread yet.
+	d1 := newFakeDaemon()
+	m1 := New(d1, func(size sessdomain.Size) (ports.Screen, error) {
+		return &fakeScreen{size: size}, nil
+	})
+	m1.SetStartCWD(repoA)
+	m1.SetRepoPrefsPath(prefsPath)
+	m1.agent.models = &modelsView{
+		providers: []string{providerFilterAll},
+		items:     []ports.ModelInfo{{ID: "gemini/gemini-4-hydrogen", Provider: "gemini"}},
+	}
+	_ = m1.handleModelsKey(keyPress(t, "enter"))
+
+	// Second run launched from a nested subdirectory of repo-a restores gemini/gemini-4-hydrogen
+	// and ignores the daemon's global defaultModelLoaded fallback.
+	m2 := New(newFakeDaemon(), func(size sessdomain.Size) (ports.Screen, error) {
+		return &fakeScreen{size: size}, nil
+	})
+	m2.SetStartCWD(repoASub)
+	m2.SetRepoPrefsPath(prefsPath)
+	m2.defaultModelLoaded(defaultModelLoadedMsg{model: "openrouter/anthropic/claude-sonnet-4.5"})
+	if got := m2.SelectedModel(); got != "gemini/gemini-4-hydrogen" {
+		t.Fatalf("restored model in repo-a subdir = %q, want gemini/gemini-4-hydrogen", got)
+	}
+
+	// Third run in repo-b (no saved preference yet) still falls back to global default.
+	m3 := New(newFakeDaemon(), func(size sessdomain.Size) (ports.Screen, error) {
+		return &fakeScreen{size: size}, nil
+	})
+	m3.SetStartCWD(repoB)
+	m3.SetRepoPrefsPath(prefsPath)
+	m3.defaultModelLoaded(defaultModelLoadedMsg{model: "openrouter/anthropic/claude-sonnet-4.5"})
+	if got := m3.SelectedModel(); got != "openrouter/anthropic/claude-sonnet-4.5" {
+		t.Fatalf("model in repo-b = %q, want global default openrouter/anthropic/claude-sonnet-4.5", got)
+	}
+}
+
+// TestScreenshotAttachmentClipboardDragAndLatest_REQ_TUI_014 verifies all 3 quick screenshot
+// attachment flows in Umbral Code: Alt+V clipboard PNG paste, drag-and-drop image path paste,
+// and /screenshot picking the newest saved screenshot.
+func TestScreenshotAttachmentClipboardDragAndLatest_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	cacheDir := filepath.Join(tmp, "cache")
+	shotsDir := filepath.Join(tmp, "Screenshots")
+	if err := os.MkdirAll(shotsDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 1}
+	dragImg := filepath.Join(tmp, "drag shot.png")
+	latestImg := filepath.Join(shotsDir, "Screenshot 2026-12-27.png")
+	if err := os.WriteFile(dragImg, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(latestImg, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newHarness(t)
+	h.m.screenshotCache = cacheDir
+	h.m.screenshotDirs = []string{shotsDir}
+	h.m.clipboardRead = func() (string, error) {
+		return "", nil
+	}
+	h.m.clipboardImageRead = func() ([]byte, string, error) {
+		return pngBytes, ".png", nil
+	}
+	h.openSession()
+	h.step(ctrlSpace())
+
+	// 1. Ctrl+V (when clipboard holds an image and trust view is closed) attaches screenshot.
+	h.step(keyPress(t, "ctrl+v"))
+	if len(h.m.agent.pendingAttachments) != 1 || h.m.agent.pendingAttachments[0].Kind != ctxPickKindImage {
+		t.Fatalf("Ctrl+V pendingAttachments = %+v, want 1 image", h.m.agent.pendingAttachments)
+	}
+	if !strings.HasPrefix(h.m.agent.pendingAttachments[0].Ref, cacheDir) {
+		t.Fatalf("clipboard screenshot saved to %q, want under %q", h.m.agent.pendingAttachments[0].Ref, cacheDir)
+	}
+
+	// 2. Dragging/pasting a quoted image path auto-attaches it without polluting prompt text.
+	h.step(tea.PasteMsg{Content: "'" + dragImg + "'"})
+	if h.m.AgentInput() != "" {
+		t.Fatalf("dragged image path polluted agent input: %q", h.m.AgentInput())
+	}
+	if len(h.m.agent.pendingAttachments) != 2 || h.m.agent.pendingAttachments[1].Ref != dragImg {
+		t.Fatalf("drag-drop pendingAttachments = %+v, want %q second", h.m.agent.pendingAttachments, dragImg)
+	}
+
+	// 3. /screenshot attaches the newest saved screenshot from screenshotDirs.
+	h.typeText("/screenshot")
+	h.step(keyPress(t, "enter"))
+	if len(h.m.agent.pendingAttachments) != 3 || h.m.agent.pendingAttachments[2].Ref != latestImg {
+		t.Fatalf("/screenshot pendingAttachments = %+v, want %q third", h.m.agent.pendingAttachments, latestImg)
+	}
+
+	// 4. Even if a clipboard/terminal paste delivers raw binary PNG bytes, paste() attaches
+	// them as an image chip instead of dumping garbage bytes into the prompt input.
+	h.step(tea.PasteMsg{Content: string(pngBytes)})
+	if h.m.AgentInput() != "" {
+		t.Fatalf("raw PNG bytes leaked into agent input: %q", h.m.AgentInput())
+	}
+	if len(h.m.agent.pendingAttachments) != 4 {
+		t.Fatalf("expected raw PNG paste to queue 4th image attachment, got %+v", h.m.agent.pendingAttachments)
+	}
+
+	// 5. Backspace on empty input and Alt+Backspace pop the last pending attachment;
+	// /unattach clears all remaining pending attachments in one command.
+	h.step(keyPress(t, "backspace"))
+	if len(h.m.agent.pendingAttachments) != 3 {
+		t.Fatalf("backspace on empty input left %d attachments, want 3", len(h.m.agent.pendingAttachments))
+	}
+	h.step(tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt})
+	if len(h.m.agent.pendingAttachments) != 2 {
+		t.Fatalf("alt+backspace left %d attachments, want 2", len(h.m.agent.pendingAttachments))
+	}
+	h.typeText("/unattach")
+	h.step(keyPress(t, "enter"))
+	if len(h.m.agent.pendingAttachments) != 0 {
+		t.Fatalf("/unattach left %d attachments, want 0", len(h.m.agent.pendingAttachments))
+	}
+}
+
+type fakePatternResponder struct {
+	*fakeDaemon
+	lastApprovalID string
+	lastDecision   string
+	lastScope      string
+	lastPattern    string
+	forkedTo       string
+}
+
+func (f *fakePatternResponder) RespondWithPattern(_ context.Context, approvalID, decision, scope, pattern string) error {
+	f.lastApprovalID, f.lastDecision, f.lastScope, f.lastPattern = approvalID, decision, scope, pattern
+	return nil
+}
+
+func (f *fakePatternResponder) SetThreadBudget(_ context.Context, _ string, _ int64) error {
+	return nil
+}
+
+func (f *fakePatternResponder) ForkThread(_ context.Context, _ string) (string, error) {
+	if f.forkedTo != "" {
+		return f.forkedTo, nil
+	}
+	return "thr_forked_att", nil
+}
+
+// TestForkForwardsPendingAttachmentsLiveThreadUpdatedAndApprovalUX_REQ_TUI_014 verifies:
+//  1. /fork <prompt> forwards queued pendingAttachments (e.g. clipboard screenshot), clears them,
+//     and displays the attachment badge in the user transcript entry.
+//  2. EventThreadUpdated updates live TokensUsed/BudgetTokens mid-turn in the header.
+//  3. Approval banner displays reason (tainted), safe prefix hint on ctrl+r, and honest scope
+//     wording for non-rememberable compound commands.
+func TestForkForwardsPendingAttachmentsLiveThreadUpdatedAndApprovalUX_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	fd := &fakePatternResponder{fakeDaemon: h.daemon, forkedTo: "thr_forked_att"}
+	h.m.daemon = fd
+	h.daemon.setThreads(ports.ThreadList{
+		Seq:         1,
+		WorkspaceID: "w1",
+		Threads: []ports.Thread{
+			{ID: "thr_parent", WorkspaceID: "w1", Attention: "idle", State: "idle", BudgetTokens: 400_000, TokensUsed: 0, Title: "Parent"},
+			{ID: "thr_forked_att", WorkspaceID: "w1", Attention: "working", State: "running", BudgetTokens: 400_000, TokensUsed: 0, Title: "Fork"},
+		},
+	})
+	h.openSession()
+	h.step(ctrlSpace())
+	h.m.agent.threadID = "thr_parent"
+
+	// 1. Queue a screenshot attachment and run /fork <prompt>.
+	shot := "/tmp/clip-20261227-shot.png"
+	h.m.agent.pendingAttachments = []ports.Attachment{{Kind: ctxPickKindImage, Ref: shot}}
+	h.typeText("/fork inspect lines 126-209")
+	h.step(keyPress(t, "enter"))
+
+	if len(h.m.agent.pendingAttachments) != 0 {
+		t.Fatalf("/fork did not clear pendingAttachments: %+v", h.m.agent.pendingAttachments)
+	}
+	if len(h.daemon.sent) == 0 {
+		t.Fatal("/fork did not send follow-up prompt")
+	}
+	lastSent := h.daemon.sent[len(h.daemon.sent)-1]
+	if lastSent.threadID != "thr_forked_att" || len(lastSent.attachments) != 1 || lastSent.attachments[0].Ref != shot {
+		t.Fatalf("/fork sent %+v, want thread=thr_forked_att with attachment %q", lastSent, shot)
+	}
+	if v := h.m.View().Content; !strings.Contains(v, "clip-20261227-shot.png") {
+		t.Fatalf("transcript did not echo attached screenshot filename:\n%s", v)
+	}
+
+	// 2. Live mid-turn thread.updated updates token counter and triggers >=75% banner.
+	h.drain(h.m.applyAgentEvent(ports.Event{
+		Kind:     ports.EventThreadUpdated,
+		ThreadID: "thr_forked_att",
+		Thread: &ports.Thread{
+			ID: "thr_forked_att", WorkspaceID: "w1", Attention: "working", State: "running",
+			BudgetTokens: 400_000, TokensUsed: 320_000, Title: "Fork",
+		},
+	}), 0)
+	vLive := h.m.View().Content
+	if !strings.Contains(vLive, "320k / 400k tok (80%)") || !strings.Contains(vLive, "Budget at 80%") {
+		t.Fatalf("EventThreadUpdated did not update live token readout/banner:\n%s", vLive)
+	}
+
+	// 3. Tainted approval shows reason and clean-thread guidance.
+	h.drain(h.m.applyAgentEvent(ports.Event{
+		Kind:     ports.EventApprovalRequested,
+		ThreadID: "thr_forked_att",
+		Approval: ports.Approval{
+			ID: "apr_taint", ThreadID: "thr_forked_att", Tool: "run_command", Risk: "Exec",
+			Reason: "tainted", Summary: "uv run pytest -q",
+		},
+	}), 0)
+	vTaint := h.m.View().Content
+	if !strings.Contains(vTaint, "approve run_command (Exec · tainted)") || !strings.Contains(vTaint, "ctrl+n starts a clean thread") {
+		t.Fatalf("tainted approval banner missing reason/hint:\n%s", vTaint)
+	}
+
+	// 4. Clean single Exec approval offers safe prefix on ctrl+r and forwards pattern.
+	h.m.agent.approvals = []ports.Approval{{
+		ID: "apr_clean", ThreadID: "thr_forked_att", Tool: "run_command", Risk: "Exec",
+		Reason: "policy", Summary: "uv run pytest -q",
+	}}
+	vClean := h.m.View().Content
+	if !strings.Contains(vClean, "ctrl+r thread (uv *)") {
+		t.Fatalf("clean Exec approval missing safe prefix hint:\n%s", vClean)
+	}
+	h.drain(h.m.answer("approve", "thread"), 0)
+	if fd.lastPattern != "uv *" || fd.lastScope != "thread" || fd.lastApprovalID != "apr_clean" {
+		t.Fatalf("ctrl+r did not forward safe prefix pattern: id=%q scope=%q pattern=%q", fd.lastApprovalID, fd.lastScope, fd.lastPattern)
+	}
+
+	// 5. Compound shell command with pipe shows honest once wording instead of "approved always".
+	h.m.agent.approvals = []ports.Approval{{
+		ID: "apr_pipe", ThreadID: "thr_forked_att", Tool: "run_command", Risk: "Exec",
+		Reason: "policy", Summary: "nl -ba foo.py | head -n 50",
+	}}
+	h.drain(h.m.answer("approve", "always"), 0)
+	var foundHonest bool
+	for _, e := range h.m.agent.entries {
+		if strings.Contains(e.text, "approved once (cannot be remembered)") && strings.Contains(e.text, "nl -ba foo.py | head -n 50") {
+			foundHonest = true
+			break
+		}
+	}
+	if !foundHonest {
+		t.Fatalf("compound command approval did not display honest once note: %+v", h.m.agent.entries)
+	}
+}

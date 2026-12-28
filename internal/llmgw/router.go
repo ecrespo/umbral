@@ -55,6 +55,9 @@ type Router struct {
 	mu      sync.RWMutex
 	classes map[string][]string
 	policy  Policy
+	// providerRoles stores each provider's adapter type and optional [providers.roles] overrides
+	// (DD-045, REQ-LLM-013). Guarded by mu.
+	providerRoles map[string]ProviderRoleConfig
 	// parallel is each provider's `max_parallel`; queues the per-provider queues, made as
 	// providers are first called (REQ-ORC-005). Both are guarded by mu.
 	parallel map[string]int
@@ -151,6 +154,21 @@ func (r *Router) limitLocked(provider string, local bool) int {
 		return 1
 	}
 	return 0
+}
+
+// firstTokenTimeout returns how long the router waits for the first stream event before
+// treating the candidate as hung (REQ-LLM-003): local providers and remote reasoning models
+// receive FirstTokenLocal (120s) while standard remote models keep FirstTokenRemote (30s).
+func (r *Router) firstTokenTimeout(c candidate, req domain.Request) time.Duration {
+	if c.provider.Local() {
+		return r.cfg.FirstTokenLocal
+	}
+	timeout := r.cfg.FirstTokenRemote
+	if (c.model.Caps.Reasoning || req.Reasoning != "") &&
+		timeout >= FirstTokenTimeoutRemote && r.cfg.FirstTokenLocal > timeout {
+		return r.cfg.FirstTokenLocal
+	}
+	return timeout
 }
 
 // queue is the provider's call queue, with the limit now in force.
@@ -445,10 +463,7 @@ func (r *Router) attempt(ctx context.Context, call Call, c candidate, req domain
 	}
 	// The timer runs before Stream is called: the adapters send the request inside it, and a
 	// server that never sends its headers — an Ollama loading a model — must time out too.
-	timeout := r.cfg.FirstTokenRemote
-	if c.provider.Local() {
-		timeout = r.cfg.FirstTokenLocal
-	}
+	timeout := r.firstTokenTimeout(c, req)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 

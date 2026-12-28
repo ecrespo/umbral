@@ -14,6 +14,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	sessdomain "github.com/ecrespo/umbral/internal/sessions/domain"
 	"github.com/ecrespo/umbral/internal/tui/ports"
@@ -59,6 +60,14 @@ type Model struct {
 	selectedModel string
 	// selectedMode holds the active thread permission mode ("normal", "auto-edit", or "ask").
 	selectedMode string
+	// startCWD is the caller's working directory captured at launch (os.Getwd() / -cwd, REQ-TUI-014).
+	startCWD string
+	// repoPrefsPath is the local state file persisting per-repository model selections.
+	repoPrefsPath string
+	// lastSetupTab remembers the last visited SETUP tab; setupReturnToAgent records whether
+	// SETUP was opened from AGENT mode so Esc/F3 returns cleanly to the prior mode.
+	lastSetupTab       setupTab
+	setupReturnToAgent bool
 	// resume / resumeSession control startup re-attachment to live daemon sessions (`--resume`).
 	resume              bool
 	resumeSession       string
@@ -94,12 +103,18 @@ type Model struct {
 	// when running on darwin; macLeader tracks the pending Ctrl+K chord state (keymap_macos.go).
 	macKeymap bool
 	macLeader bool
-	// mouseScroll opts into terminal mouse wheel capture (off by default so native terminal
-	// click-and-drag text selection + Cmd+C/Ctrl+Shift+C always work out of the box).
+	// mouseScroll enables in-app mouse handling (wheel scroll in SHELL/AGENT, left-drag
+	// selection with OS clipboard/OSC 52 copy, right/middle-click paste, and clickable
+	// header mode/tab pills). Enabled by default (REQ-TUI-014); `/mouse` toggles it.
 	mouseScroll bool
+	sel         textSelection
 
-	// clipboardWrite overrides OS clipboard writes in tests (defaults to pbcopy/wl-copy/xclip/clip).
-	clipboardWrite func(string) error
+	// clipboardWrite / clipboardRead / clipboardImageRead override OS clipboard I/O in tests.
+	clipboardWrite     func(string) error
+	clipboardRead      func() (string, error)
+	clipboardImageRead func() ([]byte, string, error)
+	screenshotCache    string
+	screenshotDirs     []string
 
 	quitting bool
 }
@@ -163,11 +178,12 @@ type suggestion struct {
 // message the model can show rather than an error before the program starts.
 func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 	return &Model{
-		daemon:    daemon,
-		screens:   screens,
-		focus:     &focusOrder{},
-		hostOS:    detectHostOS(),
-		macKeymap: runtime.GOOS == "darwin",
+		daemon:      daemon,
+		screens:     screens,
+		focus:       &focusOrder{},
+		hostOS:      detectHostOS(),
+		macKeymap:   runtime.GOOS == goosDarwin,
+		mouseScroll: true,
 		// A sensible size until the terminal reports its own, so the first session is
 		// created with something valid rather than 0x0.
 		width:  80,
@@ -175,12 +191,30 @@ func New(daemon ports.Daemon, screens ports.ScreenFactory) *Model {
 	}
 }
 
-// SetRichChrome enables or disables Umbral's styled ANSI chrome, vertical column dividers,
-// and startup threshold-arch welcome banner. cmd/umbral-code enables this by default unless
-// NO_COLOR is set.
+// SetRichChrome enables or disables Umbral's styled ANSI chrome, persistent 2-line top
+// header, and startup threshold-arch logo card. cmd/umbral-code enables this by default
+// unless NO_COLOR is set (REQ-TUI-014).
 func (m *Model) SetRichChrome(on bool) {
 	m.richChrome = on
 	m.showWelcome = on
+}
+
+// SetStartCWD sets the working directory inherited by the initial shell session (REQ-TUI-014).
+func (m *Model) SetStartCWD(cwd string) {
+	m.startCWD = strings.TrimSpace(cwd)
+	m.restoreRepoModel(m.startCWD)
+}
+
+// StartCWD reports the configured launch working directory.
+func (m *Model) StartCWD() string { return m.startCWD }
+
+// sessionStartCWD picks the directory for a new shell tab or split: the focused pane's
+// current directory when present, otherwise the client's launch CWD.
+func (m *Model) sessionStartCWD() string {
+	if p := m.focusedPane(); p != nil && strings.TrimSpace(p.cwd) != "" {
+		return p.cwd
+	}
+	return m.startCWD
 }
 
 // Init opens the first session (or resumes live ones when --resume is set) and starts
@@ -210,6 +244,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseClickMsg:
+		return m, m.handleMouseClick(msg.Mouse())
+
+	case tea.MouseMotionMsg:
+		m.handleMouseMotion(msg.Mouse())
+		return m, nil
+
+	case tea.MouseReleaseMsg:
+		return m, m.handleMouseRelease(msg.Mouse())
 
 	case tea.MouseWheelMsg:
 		m.handleMouseWheel(msg.Mouse())
@@ -262,10 +306,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case threadCompactedMsg:
 		m.threadCompacted(msg)
+		cmds := []tea.Cmd{m.loadThreadsCmd()}
 		if m.agent.contextUsage != nil && m.agent.threadID != "" && msg.err == nil {
 			m.agent.contextUsage.loading = true
-			return m, m.inspectContextCmd(m.agent.threadID)
+			cmds = append(cmds, m.inspectContextCmd(m.agent.threadID))
 		}
+		return m, tea.Batch(cmds...)
+
+	case blockOutputLoadedMsg:
+		m.blockOutputLoaded(msg)
 		return m, nil
 
 	case contextUsageLoadedMsg:
@@ -456,7 +505,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.PasteMsg:
-		if m.agent.mode {
+		m.clearSelection()
+		if m.agent.mode && m.agent.open && !m.isSetupMode() {
 			if m.agent.extensions != nil {
 				m.pasteExtensions(msg.Content)
 				return m, nil
@@ -464,7 +514,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.paste(msg.Content)
 			return m, nil
 		}
-		if msg.Content == "" {
+		if m.isSetupMode() || msg.Content == "" {
 			return m, nil
 		}
 		pasted := []byte("\x1b[200~" + msg.Content + "\x1b[201~")
@@ -472,6 +522,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.inputCmd(m.held.sessionID, pasted)
 		}
 		if p := m.focusedPane(); p != nil && !p.exited {
+			m.scrollPaneToBottom(p)
 			return m, m.inputCmd(p.sessionID, pasted)
 		}
 		return m, nil
@@ -479,8 +530,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View draws the frame: the tab bar (styled when richChrome is on), optional startup
-// welcome logo banner, panes + block list + agent panel, and the status bar.
+// View draws the frame: the persistent fixed header, the full-width active mode body
+// (SHELL, AGENT, or SETUP), and the bottom status bar — strictly bounded to m.height rows
+// and m.width columns so host emulators never line-wrap or scroll the header away (REQ-TUI-014).
 func (m *Model) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
@@ -488,7 +540,7 @@ func (m *Model) View() tea.View {
 
 	var b strings.Builder
 	if m.richChrome {
-		b.WriteString(m.renderStyledTabBar())
+		b.WriteString(m.renderStyledHeader())
 	} else {
 		b.WriteString(m.renderTabBar())
 	}
@@ -509,7 +561,7 @@ func (m *Model) View() tea.View {
 	if m.richChrome {
 		b.WriteString(m.renderStyledStatusBar())
 	} else {
-		b.WriteString(m.renderStatus())
+		b.WriteString(truncate(m.renderStatus(), max(m.width, 20)))
 	}
 
 	v := tea.NewView(b.String())
@@ -533,22 +585,7 @@ func (m *Model) dismissWelcome() tea.Cmd {
 }
 
 func (m *Model) viewCursor() *tea.Cursor {
-	topRows := 1 + m.welcomeHeight()
-	t := m.focusedTab()
-	if t == nil || len(t.panes) == 0 {
-		return nil
-	}
-	// Offset to the right of all tab panes (+ optional block list).
-	rightX := 0
-	for i, p := range t.panes {
-		if i > 0 {
-			rightX++
-		}
-		rightX += int(p.size.Cols)
-	}
-	if m.showBlocks {
-		rightX += 1 + blockListWidth
-	}
+	topRows := m.headerHeight() + m.welcomeHeight()
 	if m.held != nil {
 		if m.held.screen == nil {
 			return nil
@@ -557,15 +594,14 @@ func (m *Model) viewCursor() *tea.Cursor {
 		if err != nil {
 			return nil
 		}
-		x := rightX + 1 + clamp(int(cx), 0, max(int(m.held.size.Cols)-1, 0))
+		x := clamp(int(cx), 0, max(int(m.held.size.Cols)-1, 0))
 		y := topRows + clamp(int(cy), 0, max(int(m.held.size.Rows)-1, 0))
 		return tea.NewCursor(x, y)
 	}
 	if m.agent.mode && m.agent.open {
-		if m.agent.trust != nil || m.agent.providers != nil || m.agent.traces != nil || m.agent.models != nil || m.agent.extensions != nil || m.agent.usage != nil || m.agent.contextPicker != nil || m.agent.about != nil || m.agent.sshTarget != nil || m.agent.palette != nil || m.agent.activity != nil || m.agent.contextUsage != nil {
+		if m.isSetupMode() || m.agent.trust != nil || m.hasAgentSubOverlay() {
 			return nil
 		}
-		agentX := rightX + 1
 		pw := max(m.agentPanelWidth(), 1)
 		m.agent.clampCursor()
 		line := "> " + string(m.agent.input)
@@ -581,10 +617,14 @@ func (m *Model) viewCursor() *tea.Cursor {
 			lineCol = pw - 1
 		}
 		y := topRows + max(m.bodyHeight()-len(wrapped)+lineRow, 0)
-		return tea.NewCursor(agentX+min(lineCol, pw-1), y)
+		return tea.NewCursor(min(lineCol, pw-1), y)
+	}
+	t := m.focusedTab()
+	if t == nil || len(t.panes) == 0 {
+		return nil
 	}
 	p := m.focusedPane()
-	if p == nil || p.screen == nil || p.exited {
+	if p == nil || p.screen == nil || p.exited || m.focusedShellScrollOffset() > 0 {
 		return nil
 	}
 	paneX := 0
@@ -666,23 +706,18 @@ func (m *Model) allPanes() []*pane {
 	return out
 }
 
-// paneSize is how big one pane is, given how many share the tab and whether the block list
-// is open. The daemon is told this through `session.resize`, so what the shell believes
-// about its terminal matches what the user sees.
+// paneSize is how big one shell pane is, given how many share the tab and whether the block
+// list is open. Under DD-044 (REQ-TUI-014), AGENT and SETUP render full-screen in their own
+// modes instead of shrinking shell panes.
 func (m *Model) paneSize(paneCount int) sessdomain.Size {
-	// Each column beside the panes takes its width and the one-column separator before it.
 	width := m.width
 	if m.showBlocks {
 		width -= blockListWidth + 1
-	}
-	if m.agent.open {
-		width -= m.agentPanelWidth() + 1
 	}
 	if paneCount > 1 {
 		// One column of separator between the panes.
 		width = (width - (paneCount - 1)) / paneCount
 	}
-	// The tab bar, optional welcome banner, and status line reserve vertical rows.
 	height := m.bodyHeight()
 
 	return clampSize(width, height)
@@ -734,37 +769,85 @@ func (m *Model) resize(width, height int) tea.Cmd {
 }
 
 func (m *Model) renderTabBar() string {
-	if len(m.tabs) == 0 {
-		return "umbral · no sessions"
-	}
 	var b strings.Builder
-	for i := range m.tabs {
+	mode := m.ActiveMode()
+	for i, spec := range []struct{ id, label string }{
+		{modeNameShell, modeLabelShell},
+		{modeNameAgent, modeLabelAgent},
+		{modeNameSetup, modeLabelSetup},
+	} {
 		if i > 0 {
-			b.WriteString(" ")
+			b.WriteByte(' ')
 		}
-		label := fmt.Sprintf(" %d ", i+1)
-		if i == m.current {
-			b.WriteString("[" + strings.TrimSpace(label) + "]")
+		if spec.id == mode {
+			b.WriteString("[" + spec.label + "]")
 		} else {
-			b.WriteString(" " + strings.TrimSpace(label) + " ")
+			b.WriteString(" " + spec.label + " ")
+		}
+	}
+	b.WriteString(" | ")
+	if len(m.tabs) == 0 {
+		b.WriteString("umbral · no sessions")
+	} else {
+		for i := range m.tabs {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+			label := fmt.Sprintf(" %d ", i+1)
+			if i == m.current {
+				b.WriteString("[" + strings.TrimSpace(label) + "]")
+			} else {
+				b.WriteString(" " + strings.TrimSpace(label) + " ")
+			}
 		}
 	}
 	if m.disconnected {
 		b.WriteString("   — disconnected from umbrald —")
 	}
-	return b.String()
+	return truncate(b.String(), max(m.width, 20))
 }
 
-// renderBody puts the panes side by side, the block list and the agent panel beside them.
+// renderBody draws the active full-screen mode (SHELL, AGENT, SETUP, or held terminal),
+// applying any live mouse text selection highlight and strictly clamping to m.width × bh.
 func (m *Model) renderBody() string {
+	rows := m.renderBodyRaw()
+	if m.sel.hasRange() {
+		rows = m.applySelectionHighlight(rows)
+	}
+	width := max(m.width, 20)
+	for i, line := range rows {
+		if ansi.StringWidth(line) > width {
+			rows[i] = ansi.Truncate(line, width, "") + sgrReset
+		}
+	}
+	return strings.Join(rows, "\n") + "\n"
+}
+
+// renderBodyRaw returns exactly m.bodyHeight() lines for the active full-screen mode.
+func (m *Model) renderBodyRaw() []string {
 	bh := m.bodyHeight()
-	t := m.focusedTab()
-	if t == nil || len(t.panes) == 0 {
-		return strings.Join(padTo([]string{"starting a session…"}, bh), "\n")
+	width := max(m.width, 20)
+
+	switch {
+	case m.held != nil:
+		return padTo(m.renderHeld(), bh)
+	case m.isSetupMode():
+		return padTo(m.renderSetupBody(bh), bh)
+	case m.agent.open:
+		ap := m.renderAgentPanel(bh)
+		if m.richChrome {
+			ap = styleAgentRows(ap, width)
+		}
+		return padTo(ap, bh)
 	}
 
-	columns := make([][]string, 0, len(t.panes)+2)
-	widths := make([]int, 0, len(t.panes)+2)
+	t := m.focusedTab()
+	if t == nil || len(t.panes) == 0 {
+		return padTo([]string{"starting a session…"}, bh)
+	}
+
+	columns := make([][]string, 0, len(t.panes)+1)
+	widths := make([]int, 0, len(t.panes)+1)
 	focusCol := t.focused
 	for _, p := range t.panes {
 		columns = append(columns, m.renderPane(p))
@@ -778,27 +861,14 @@ func (m *Model) renderBody() string {
 		columns = append(columns, bl)
 		widths = append(widths, blockListWidth)
 	}
-	switch {
-	case m.held != nil:
-		focusCol = len(columns)
-		columns = append(columns, m.renderHeld())
-		widths = append(widths, m.agentPanelWidth())
-	case m.agent.open:
-		if m.agent.mode {
-			focusCol = len(columns)
-		}
-		aw := m.agentPanelWidth()
-		ap := m.renderAgentPanel(bh)
-		if m.richChrome {
-			ap = styleAgentRows(ap, aw)
-		}
-		columns = append(columns, ap)
-		widths = append(widths, aw)
-	}
+	var joined string
 	if m.richChrome {
-		return joinStyledColumns(columns, widths, bh, focusCol)
+		joined = joinStyledColumns(columns, widths, bh, focusCol)
+	} else {
+		joined = joinColumns(columns, bh)
 	}
-	return joinColumns(columns, bh)
+	rows := strings.Split(strings.TrimSuffix(joined, "\n"), "\n")
+	return padTo(rows, bh)
 }
 
 func (m *Model) renderPane(p *pane) []string {
@@ -851,8 +921,14 @@ func (m *Model) renderStatus() string {
 	if m.held != nil {
 		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
 	}
+	if m.isSetupMode() {
+		return "setup · alt+1..8 switch section · f3/esc back · click header to switch mode"
+	}
 	if m.agent.mode {
 		return m.agentStatusHint()
+	}
+	if off := m.focusedShellScrollOffset(); off > 0 {
+		return fmt.Sprintf("shell scrollback (↑ %d lines) · wheel or shift+pgup/dn · esc or type to return to live", off)
 	}
 	if len(m.agent.approvals) > 0 {
 		return m.approvalStatusHint()

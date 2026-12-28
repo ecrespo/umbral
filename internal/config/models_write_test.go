@@ -125,3 +125,47 @@ func TestSaveModelsPatchSupportsOAuthOpenRouterAndGoogle_REQ_SEC_020(t *testing.
 		t.Fatal("plaintext secret leaked into models.toml")
 	}
 }
+
+func TestSaveModelsPatchAndSettingsPersistProviderRolesAndDefaultProfiles_REQ_LLM_013(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.toml")
+	m, err := SaveModelsPatch(modelsPath, ModelsPatch{
+		UpsertProvider: &ProviderPatch{
+			ID:        "gemini",
+			Type:      "google",
+			APIKeyRef: "keyring:umbral/gemini",
+			Roles: map[string]string{
+				"plan": "gemini-4-neon",
+				"code": "gemini-4-hydrogen",
+				"fast": "gemini-3.1-flash-lite",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveModelsPatch(roles): %v", err)
+	}
+	if len(m.Providers) != 1 || m.Providers[0].Roles["plan"] != "gemini-4-neon" || m.Providers[0].Roles["code"] != "gemini-4-hydrogen" {
+		t.Fatalf("parsed provider roles = %+v", m.Providers)
+	}
+
+	settingsPath := filepath.Join(dir, "config.toml")
+	prim := "orchestrator"
+	sub := "coder"
+	s, changed, err := SaveSettingsPatch(settingsPath, SettingsPatch{
+		DefaultAgentProfile:    &prim,
+		DefaultSubagentProfile: &sub,
+	})
+	if err != nil {
+		t.Fatalf("SaveSettingsPatch(default profiles): %v", err)
+	}
+	if s.DefaultAgentProfile != "orchestrator" || s.DefaultSubagentProfile != "coder" {
+		t.Fatalf("settings default profiles = (%q, %q)", s.DefaultAgentProfile, s.DefaultSubagentProfile)
+	}
+	for _, k := range changed {
+		if !IsLiveSettingKey(k) {
+			t.Errorf("expected %q to be live-applicable without restart", k)
+		}
+	}
+}

@@ -32,18 +32,20 @@ type settingsCategoryForms struct {
 	saveModelsBtn  *widget.Button
 
 	// Agents & Harness (Requires daemon restart)
-	maxTurnsEntry    *widget.Entry
-	budgetEntry      *widget.Entry
-	compactEntry     *widget.Entry
-	doomEntry        *widget.Entry
-	parallelEntry    *widget.Entry
-	verifyCmdEntry   *widget.Entry
-	verifyTimeEntry  *widget.Entry
-	verifyRetryEntry *widget.Entry
-	stallLocalEntry  *widget.Entry
-	stallRemoteEntry *widget.Entry
-	wtTimeoutEntry   *widget.Entry
-	saveAgentsBtn    *widget.Button
+	maxTurnsEntry        *widget.Entry
+	budgetEntry          *widget.Entry
+	compactEntry         *widget.Entry
+	defaultProfileEntry  *widget.Entry
+	defaultSubagentEntry *widget.Entry
+	doomEntry            *widget.Entry
+	parallelEntry        *widget.Entry
+	verifyCmdEntry       *widget.Entry
+	verifyTimeEntry      *widget.Entry
+	verifyRetryEntry     *widget.Entry
+	stallLocalEntry      *widget.Entry
+	stallRemoteEntry     *widget.Entry
+	wtTimeoutEntry       *widget.Entry
+	saveAgentsBtn        *widget.Button
 
 	// Semantic Index & Active AI (Requires daemon restart)
 	idxEnabledCheck     *widget.Check
@@ -104,17 +106,19 @@ func (v *SettingsView) buildCategoryAccordion() *widget.Accordion {
 		classPlanEntry: widget.NewEntry(),
 		classEmbEntry:  widget.NewEntry(),
 
-		maxTurnsEntry:    widget.NewEntry(),
-		budgetEntry:      widget.NewEntry(),
-		compactEntry:     widget.NewEntry(),
-		doomEntry:        widget.NewEntry(),
-		parallelEntry:    widget.NewEntry(),
-		verifyCmdEntry:   widget.NewEntry(),
-		verifyTimeEntry:  widget.NewEntry(),
-		verifyRetryEntry: widget.NewEntry(),
-		stallLocalEntry:  widget.NewEntry(),
-		stallRemoteEntry: widget.NewEntry(),
-		wtTimeoutEntry:   widget.NewEntry(),
+		maxTurnsEntry:        widget.NewEntry(),
+		budgetEntry:          widget.NewEntry(),
+		compactEntry:         widget.NewEntry(),
+		defaultProfileEntry:  widget.NewEntry(),
+		defaultSubagentEntry: widget.NewEntry(),
+		doomEntry:            widget.NewEntry(),
+		parallelEntry:        widget.NewEntry(),
+		verifyCmdEntry:       widget.NewEntry(),
+		verifyTimeEntry:      widget.NewEntry(),
+		verifyRetryEntry:     widget.NewEntry(),
+		stallLocalEntry:      widget.NewEntry(),
+		stallRemoteEntry:     widget.NewEntry(),
+		wtTimeoutEntry:       widget.NewEntry(),
 
 		idxEnabledCheck:     widget.NewCheck("Local semantic code index enabled", nil),
 		idxRemoteEmbedCheck: widget.NewCheck("Allow remote embedding providers (off by default)", nil),
@@ -193,6 +197,8 @@ func (v *SettingsView) buildCategoryAccordion() *widget.Accordion {
 		widget.NewLabel("Max Concurrent Turns (1–64):"), c.maxTurnsEntry,
 		widget.NewLabel("Default Budget Tokens (0 = 400,000):"), c.budgetEntry,
 		widget.NewLabel("Compact Threshold Tokens (0 = auto):"), c.compactEntry,
+		widget.NewLabel("Default Primary Agent (.md, e.g. orchestrator / coder):"), c.defaultProfileEntry,
+		widget.NewLabel("Default Subagent (.md, e.g. coder):"), c.defaultSubagentEntry,
 		widget.NewLabel("Harness Doom-Loop Threshold:"), c.doomEntry,
 		widget.NewLabel("Harness ReadOnly Parallel Limit:"), c.parallelEntry,
 		widget.NewLabel("Harness Verify Command:"), c.verifyCmdEntry,
@@ -298,6 +304,8 @@ func (v *SettingsView) LoadFullConfig() error {
 		c.maxTurnsEntry.SetText(strconv.Itoa(s.MaxConcurrentTurns))
 		c.budgetEntry.SetText(strconv.FormatInt(s.DefaultBudgetTokens, 10))
 		c.compactEntry.SetText(strconv.FormatInt(s.CompactThresholdTokens, 10))
+		c.defaultProfileEntry.SetText(s.DefaultAgentProfile)
+		c.defaultSubagentEntry.SetText(s.DefaultSubagentProfile)
 		c.doomEntry.SetText(strconv.Itoa(s.HarnessDoomLoopThreshold))
 		c.parallelEntry.SetText(strconv.Itoa(s.HarnessReadOnlyParallelLimit))
 		c.verifyCmdEntry.SetText(s.HarnessVerifyCommand)
@@ -415,10 +423,14 @@ func (v *SettingsView) SaveAgentsHarness() (desktop.SettingsUpdateView, error) {
 		return desktop.SettingsUpdateView{}, err
 	}
 	verifyCmd := strings.TrimSpace(c.verifyCmdEntry.Text)
+	defProf := strings.TrimSpace(c.defaultProfileEntry.Text)
+	defSub := strings.TrimSpace(c.defaultSubagentEntry.Text)
 	sp := &desktop.SettingsPatchParams{
 		MaxConcurrentTurns:           &turns,
 		DefaultBudgetTokens:          &budget,
 		CompactThresholdTokens:       &compact,
+		DefaultAgentProfile:          &defProf,
+		DefaultSubagentProfile:       &defSub,
 		HarnessDoomLoopThreshold:     &doom,
 		HarnessReadOnlyParallelLimit: &par,
 		HarnessVerifyCommand:         &verifyCmd,

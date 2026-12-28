@@ -195,6 +195,14 @@ func (m *Model) handleContextPickerKey(msg tea.KeyPressMsg) tea.Cmd {
 		cp.inputBuf = nil
 		cp.note = ""
 		return nil
+	case "p":
+		m.attachClipboardImage()
+		cp.note = m.status
+		return nil
+	case "s":
+		m.attachLatestScreenshot()
+		cp.note = m.status
+		return nil
 	case "b":
 		cp.step = ctxStepInputPath
 		cp.inputKind = ctxPickKindBlock
@@ -359,7 +367,7 @@ func (m *Model) renderContextPickerLines(width, room int) []string {
 		return nil
 	}
 	lines := []string{
-		truncate("Add Context (ctrl+a) · f folder · a file · i image · b block · w toggle RW · d rm · esc close", width),
+		truncate("Add Context (ctrl+a) · f folder · a file · i image · p paste img · s last shot · b block · d rm · esc", width),
 	}
 	if cp.note != "" {
 		lines = append(lines, truncate("info: "+cp.note, width))
@@ -464,5 +472,9 @@ func (m *Model) contextChipLines(width int) []string {
 		}
 		parts = append(parts, fmt.Sprintf("[%s %s]", icon, oneLine(filepath.Base(att.Ref))))
 	}
-	return wrap("ctx: "+strings.Join(parts, " ")+" (ctrl+a)", width)
+	hint := " (ctrl+a)"
+	if len(a.pendingAttachments) > 0 {
+		hint = " (ctrl+a · bksp pop · /unattach)"
+	}
+	return wrap("ctx: "+strings.Join(parts, " ")+hint, width)
 }

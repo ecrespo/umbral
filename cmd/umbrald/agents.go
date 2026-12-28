@@ -69,6 +69,10 @@ type agentDeps struct {
 	// compactThresholdTokens is `[agents] compact_threshold_tokens` (REQ-CTX-004); zero uses
 	// the runtime's budget-aware automatic default.
 	compactThresholdTokens int64
+	// defaultAgentProfile / defaultSubagentProfile are `[agents] default_profile` and
+	// `default_subagent_profile` (DD-045, REQ-AGP-007).
+	defaultAgentProfile    string
+	defaultSubagentProfile string
 	// skills is the skill store: each turn's catalog and skill_load's reader (T-F1-36).
 	skills *skills.Service
 	// worktrees is the worktree engine a thread's turns run in (T-F2-03).
@@ -156,6 +160,8 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		MaxConcurrentTurns:     d.maxTurns,
 		DefaultBudgetTokens:    d.defaultBudgetTokens,
 		CompactThresholdTokens: d.compactThresholdTokens,
+		DefaultAgentProfile:    d.defaultAgentProfile,
+		DefaultSubagentProfile: d.defaultSubagentProfile,
 		Harness:                d.harness,
 		HarnessProfile:         d.harnessProfile,
 	})
@@ -340,4 +346,8 @@ func (m routerModels) Available(ctx context.Context, class, model string) bool {
 
 func (m routerModels) Local(ctx context.Context, class, model string) bool {
 	return m.router.Local(ctx, class, model)
+}
+
+func (m routerModels) ResolveProviderRole(ctx context.Context, providerID, role string) string {
+	return m.router.ResolveProviderRole(ctx, providerID, role)
 }

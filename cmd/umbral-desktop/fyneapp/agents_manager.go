@@ -415,6 +415,9 @@ func (v *AgentsView) rebuildList() {
 		if len(prof.FallbackModels) > 0 {
 			meta += "  |  Fallbacks: " + SanitizeLine(strings.Join(prof.FallbackModels, " → "), 100)
 		}
+		if prof.FilePath != "" {
+			meta += "  |  File: " + SanitizeLine(prof.FilePath, 100)
+		}
 		metaLbl := widget.NewLabel(meta)
 		metaLbl.Wrapping = fyne.TextWrapWord
 
@@ -432,7 +435,33 @@ func (v *AgentsView) rebuildList() {
 			_, _ = v.SetEnabled(prof.ID, !prof.Enabled)
 		})
 		actions := container.NewHBox(activateBtn, toggleBtn)
-		if prof.Scope != agentScopeBuiltin {
+		if prof.Scope == agentScopeBuiltin {
+			copyUserBtn := widget.NewButton("Copy to ~/.config/umbral/agents/", func() {
+				_, _ = v.CreateProfile(desktop.AgentProfileCreateParams{
+					Scope:           agentScopeUser,
+					Name:            prof.Name,
+					Mode:            prof.Mode,
+					Runtime:         prof.Runtime,
+					ACPAgent:        prof.ACPAgent,
+					Description:     prof.Description,
+					Model:           prof.Model,
+					ModelClass:      prof.ModelClass,
+					FallbackModels:  append([]string(nil), prof.FallbackModels...),
+					LocalOnly:       prof.LocalOnly,
+					ReasoningEffort: prof.ReasoningEffort,
+					PermissionMode:  prof.PermissionMode,
+					Isolation:       prof.Isolation,
+					Tools:           append([]string(nil), prof.Tools...),
+					DisallowedTools: append([]string(nil), prof.DisallowedTools...),
+					Skills:          append([]string(nil), prof.Skills...),
+					MCPServers:      append([]string(nil), prof.MCPServers...),
+					MaxSteps:        prof.MaxSteps,
+					BudgetTokens:    prof.BudgetTokens,
+					SystemPrompt:    prof.SystemPrompt,
+				})
+			})
+			actions.Add(copyUserBtn)
+		} else {
 			delBtn := widget.NewButton("Delete", func() {
 				_ = v.DeleteProfile(prof.ID)
 			})

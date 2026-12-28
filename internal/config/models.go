@@ -102,6 +102,9 @@ type Provider struct {
 	// the rest queued in arrival order (REQ-ORC-005). 0 is unset: one for a local provider,
 	// no limit for a remote one.
 	MaxParallel int
+	// Roles is optional `[providers.roles]` mapping task roles (`plan`, `code`, `fast`) to
+	// preferred models served by this provider (DD-045, REQ-LLM-013).
+	Roles map[string]string
 }
 
 // OAuthConfig is the validated `[providers.oauth]` block (REQ-SEC-020). Secrets live only in
@@ -246,7 +249,8 @@ func parseModelsBytes(path string, raw []byte) (Models, error) {
 			LibPath   string         `toml:"lib_path"`
 			ModelsDir string         `toml:"models_dir"`
 			// MaxParallel is bounded by the schema, so 0 is only ever "absent".
-			MaxParallel int `toml:"max_parallel"`
+			MaxParallel int               `toml:"max_parallel"`
+			Roles       map[string]string `toml:"roles"`
 		} `toml:"providers"`
 	}
 	if err := toml.Unmarshal(raw, &file); err != nil {
@@ -313,9 +317,19 @@ func parseModelsBytes(path string, raw []byte) (Models, error) {
 		if baseURL == "" {
 			baseURL = DefaultProviderBaseURL(p.Type)
 		}
+		var roles map[string]string
+		if len(p.Roles) > 0 {
+			roles = make(map[string]string, len(p.Roles))
+			for k, v := range p.Roles {
+				if mv := strings.TrimSpace(v); mv != "" {
+					roles[k] = mv
+				}
+			}
+		}
 		models.Providers = append(models.Providers, Provider{
 			ID: p.ID, Type: p.Type, BaseURL: baseURL, Credential: cred, OAuth: oauthCfg,
 			Options: p.Options, LibPath: p.LibPath, ModelsDir: p.ModelsDir, MaxParallel: p.MaxParallel,
+			Roles: roles,
 		})
 	}
 	return models, nil

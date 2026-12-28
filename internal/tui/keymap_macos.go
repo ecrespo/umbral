@@ -61,11 +61,13 @@ func (m *Model) handleMacLeaderKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "k", keyMacLeader, keySpace:
 		return m, m.openAgentOverlay(m.openPaletteView)
 	case "m":
-		return m, m.openAgentOverlay(func() tea.Cmd { return m.openModelsView("") })
+		return m, m.enterSetupMode(setupTabModels)
 	case "p":
-		return m, m.openAgentOverlay(m.openProvidersView)
+		return m, m.enterSetupMode(setupTabProviders)
 	case "e":
-		return m, m.openAgentOverlay(m.openExtensionsView)
+		return m, m.enterSetupMode(setupTabExtensions)
+	case ",":
+		return m, m.enterSetupMode(m.lastSetupTab)
 	case "t":
 		return m, m.openAgentOverlay(m.openTracesView)
 	case "u":
@@ -78,12 +80,17 @@ func (m *Model) handleMacLeaderKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.cyclePermissionMode()
 	case "y":
 		return m, m.handleCopySlash("cmd")
+	case "v":
+		if m.agent.mode && m.agent.open {
+			m.attachClipboardImage()
+		}
+		return m, nil
 	case "w":
 		return m, m.openAgentOverlay(m.openActivityView)
 	case "c":
 		return m, m.openAgentOverlay(m.openContextUsageView)
 	case "g":
-		return m, m.openAgentOverlay(m.openAgentsManagerView)
+		return m, m.enterSetupMode(setupTabAgents)
 	case "h":
 		return m, m.openAgentOverlay(m.openTargetSelectorView)
 	case "f":
@@ -150,15 +157,15 @@ func (m *Model) welcomeRow3Hint() string {
 func (m *Model) welcomeRow4Hint() string {
 	if m.macKeymap {
 		return fgGold + "ctrl+f" + sgrReset + fgMuted + " agent · " +
+			fgGold + "ctrl+k ," + sgrReset + fgMuted + " setup · " +
 			fgGold + "ctrl+k k" + sgrReset + fgMuted + " menu · " +
 			fgGold + "ctrl+k m" + sgrReset + fgMuted + " models · " +
 			fgGold + "ctrl+k p" + sgrReset + fgMuted + " auth · " +
-			fgGold + "ctrl+k t" + sgrReset + fgMuted + " traces · " +
 			fgGold + "ctrl+b" + sgrReset + fgMuted + " blocks" + sgrReset
 	}
 	return fgGold + "f2/ctrl+space" + sgrReset + fgMuted + " agent · " +
+		fgGold + "f3" + sgrReset + fgMuted + " setup · " +
 		fgGold + "alt+m" + sgrReset + fgMuted + " models · " +
-		fgGold + "alt+e" + sgrReset + fgMuted + " mcp/skills · " +
 		fgGold + "alt+p" + sgrReset + fgMuted + " providers · " +
 		fgGold + "alt+t" + sgrReset + fgMuted + " traces · " +
 		fgGold + "ctrl+b" + sgrReset + fgMuted + " blocks" + sgrReset
@@ -177,18 +184,18 @@ func (m *Model) macLeaderStatusHint() string {
 
 func (m *Model) shellStatusHint() string {
 	if m.macKeymap {
-		return "ctrl+f agent · ctrl+k k menu · ctrl+k m models · ctrl+k p auth · ctrl+k e mcp · ctrl+k r rec · " +
-			"ctrl+b blocks · ctrl+s split · ctrl+q quit"
+		return "ctrl+f agent · ctrl+k , setup · ctrl+k k menu · ctrl+k m models · ctrl+k p auth · " +
+			"wheel/shift+pgup scroll · ctrl+b blocks · ctrl+q quit"
 	}
-	return "f2/ctrl+space agent · alt+r rec · alt+m models · alt+u usage · alt+e mcp/skills · alt+p auth · alt+i about · " +
-		"alt+t traces · ctrl+b blocks · ctrl+s split · ctrl+q quit"
+	return "f2/ctrl+space agent · f3 setup · alt+m models · alt+p auth · alt+t traces · " +
+		"wheel/shift+pgup scroll · drag copy · rclick paste · ctrl+q quit"
 }
 
 func (m *Model) agentStatusHint() string {
 	if m.macKeymap {
-		return "ctrl+f shell · ctrl+u/d scroll · ctrl+k ↑/↓ thread · ctrl+k k menu · esc close"
+		return "ctrl+f shell · ctrl+k c context · /compact · /output · ctrl+k ↑/↓ thread · esc"
 	}
-	return "agent · ↑/↓ hist · ctrl+u/d scroll · alt+↑/↓ thread · ctrl+c stop · esc close · f2/ctrl+space"
+	return "f2/ctrl+space shell · alt+c context · /compact · alt+l output · ctrl+] watch · esc"
 }
 
 func (m *Model) approvalStatusHint() string {
