@@ -52,7 +52,7 @@ func (m *Model) buildActivityItems() []activityItem {
 		att := thr.Attention
 		if att == "" {
 			switch thr.State {
-			case "running":
+			case statusRunning:
 				att = stateWorking
 			case "awaiting_approval":
 				att = stateBlocked

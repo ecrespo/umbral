@@ -15,6 +15,7 @@ import (
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// The status line is a reply to the last thing that happened, so any key clears it.
 	m.status = ""
+	m.clearSelection()
 
 	switch msg.String() {
 	case "ctrl+q":
@@ -84,25 +85,31 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.jumpBlock(+1)
 
 	case "ctrl+space", "ctrl+@", "f2":
-		// REQ-TUI-002. A terminal sends ctrl+space as NUL, which Bubble Tea names this way.
-		// ctrl+@ covers emulators that decode NUL as ctrl+@, and f2 is an always-reachable
-		// fallback when desktop or input-method hotkeys (e.g. IBus/Wayland) swallow ctrl+space.
+		// REQ-TUI-002 / REQ-TUI-014. A terminal sends ctrl+space as NUL, which Bubble Tea
+		// names this way. ctrl+@ covers emulators that decode NUL as ctrl+@, and f2 is an
+		// always-reachable fallback when desktop or input-method hotkeys swallow ctrl+space.
 		m.showWelcome = false
 		return m, m.toggleMode()
 
+	case keyF3:
+		// REQ-TUI-014: dedicated full-screen SETUP mode toggle (Settings, Providers, Models,
+		// MCP/Skills, Agents, Hooks, Index, Onboarding).
+		m.showWelcome = false
+		return m, m.toggleSetupMode()
+
 	case keyAltE:
 		if !m.agent.mode {
-			return m, m.openAgentOverlay(m.openExtensionsView)
+			return m, m.enterSetupMode(setupTabExtensions)
 		}
 
 	case keyAltM:
 		if !m.agent.mode {
-			return m, m.openAgentOverlay(func() tea.Cmd { return m.openModelsView("") })
+			return m, m.enterSetupMode(setupTabModels)
 		}
 
 	case keyAltP:
 		if !m.agent.mode {
-			return m, m.openAgentOverlay(m.openProvidersView)
+			return m, m.enterSetupMode(setupTabProviders)
 		}
 
 	case keyAltT:
@@ -137,7 +144,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case keyAltG:
 		if !m.agent.mode {
-			return m, m.openAgentOverlay(m.openAgentsManagerView)
+			return m, m.enterSetupMode(setupTabAgents)
 		}
 
 	case keyAltF:
@@ -181,7 +188,34 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if p == nil || p.exited {
 		return m, nil
 	}
+	// Shell scrollback navigation & explicit clipboard paste (REQ-TUI-014).
+	switch msg.String() {
+	case "shift+pgup":
+		m.scrollFocusedShell(-max(m.bodyHeight()/2, 3))
+		return m, nil
+	case "shift+pgdown":
+		m.scrollFocusedShell(max(m.bodyHeight()/2, 3))
+		return m, nil
+	case "pgup":
+		if m.focusedShellScrollOffset() > 0 {
+			m.scrollFocusedShell(-max(m.bodyHeight()/2, 3))
+			return m, nil
+		}
+	case "pgdown":
+		if m.focusedShellScrollOffset() > 0 {
+			m.scrollFocusedShell(max(m.bodyHeight()/2, 3))
+			return m, nil
+		}
+	case keyEsc:
+		if m.focusedShellScrollOffset() > 0 {
+			m.scrollPaneToBottom(p)
+			return m, nil
+		}
+	case "ctrl+shift+v":
+		return m, m.pasteFromClipboard(false)
+	}
 	if data := keyBytes(msg); len(data) > 0 {
+		m.scrollPaneToBottom(p)
 		if msg.String() == keyEnter && m.showWelcome {
 			return m, tea.Batch(m.dismissWelcome(), m.inputCmd(p.sessionID, data))
 		}
@@ -438,6 +472,7 @@ func (m *Model) applyEvent(msg daemonEventMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 
 	case ports.EventThreadDelta, ports.EventToolCall, ports.EventApprovalRequested, ports.EventTurnFinished,
+		ports.EventThreadUpdated,
 		ports.EventAttentionChanged, ports.EventWorkspaceFocused, ports.EventWorkspaceContextChanged, ports.EventPlanUpdated,
 		ports.EventContextCompacted:
 		wasOpen := m.agent.open

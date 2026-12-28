@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	"github.com/ecrespo/umbral/internal/tui/ports"
 )
 
@@ -36,13 +38,6 @@ const (
 	keySpace     = "space"
 	keyEnter     = "enter"
 	keyBackspace = "backspace"
-)
-
-// Panel width bounds. A panel narrower than the minimum cannot show a diff line; one wider
-// than the maximum takes columns the shell needs more.
-const (
-	agentPanelMin = 30
-	agentPanelMax = 72
 )
 
 type entryKind int
@@ -75,6 +70,11 @@ type threadView struct {
 	turnSkills []string
 	// plan is the thread's live structured checklist (REQ-HRN-006).
 	plan []ports.PlanStep
+	// lastActivity caches a short one-line summary of the thread's latest live tool call
+	// or thinking state so parent views show what every running subagent is doing.
+	lastActivity string
+	// lastBlockID stores the most recent recorded run_command block ID for /output / Alt+L.
+	lastBlockID string
 	// scrollOffset is the number of wrapped transcript lines scrolled up from the live bottom (0 = pinned).
 	scrollOffset int
 }
@@ -185,6 +185,12 @@ type (
 		res      ports.CompactResult
 		err      error
 	}
+	blockOutputLoadedMsg struct {
+		threadID string
+		blockID  string
+		output   string
+		err      error
+	}
 	// cancelledMsg is thread.cancel's answer; stopped is false when no turn was running.
 	cancelledMsg struct {
 		threadID string
@@ -231,45 +237,49 @@ func (m *Model) PendingApprovals() []ports.Approval {
 	return append([]ports.Approval(nil), m.agent.approvals...)
 }
 
-// agentPanelWidth is the panel's column: two fifths of the window, within its bounds.
+// agentPanelWidth is the full-screen width used by AGENT, SETUP, and held views (REQ-TUI-014).
 func (m *Model) agentPanelWidth() int {
-	if !m.agent.open {
+	if !m.agent.open && m.held == nil {
 		return 0
 	}
-	return clamp(m.width*2/5, agentPanelMin, agentPanelMax)
+	return max(m.width, 20)
 }
 
-// toggleMode is ctrl+space. Entering agent mode opens the panel; leaving it keeps the panel
-// on screen, so a running turn stays visible while the user types in the shell.
+// toggleMode is ctrl+space / f2 / ctrl+f: toggles full-screen mode between SHELL and AGENT
+// in the same terminal without splitting the screen (REQ-TUI-002, REQ-TUI-014).
 func (m *Model) toggleMode() tea.Cmd {
-	m.agent.mode = !m.agent.mode
-	if m.agent.mode && !m.agent.open {
-		m.agent.open = true
-		return tea.Batch(m.resize(m.width, m.height), m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
+	if m.isSetupMode() {
+		return m.enterAgentMode()
 	}
-	return nil
+	if m.agent.mode && m.agent.open {
+		return m.enterShellMode()
+	}
+	return m.enterAgentMode()
 }
 
-// openAgentOverlay opens the agent panel directly onto an overlay (models, providers, traces)
-// from shell mode, dismissing the welcome banner and resizing panes cleanly.
+// openAgentOverlay opens an overlay (traces, usage, palette, activity, context, about, or
+// setup view) full-screen, remembering whether to return to AGENT or SHELL on close.
 func (m *Model) openAgentOverlay(openFn func() tea.Cmd) tea.Cmd {
 	m.showWelcome = false
+	m.clearSelection()
+	if !m.isSetupMode() {
+		m.setupReturnToAgent = m.agent.open && m.agent.mode
+	}
 	m.agent.mode = true
 	wasOpen := m.agent.open
 	m.agent.open = true
 	cmds := []tea.Cmd{openFn()}
 	if !wasOpen {
-		cmds = append(cmds, m.resize(m.width, m.height), m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
-	} else {
-		cmds = append(cmds, m.resize(m.width, m.height))
+		cmds = append(cmds, m.syncView(), m.loadExtensionsCmd(), m.loadThreadsCmd())
 	}
 	return tea.Batch(cmds...)
 }
 
-// closePanel hides the panel and gives the keyboard back to the shell.
+// closePanel hides the full-screen agent/setup view and gives the keyboard back to SHELL.
 func (m *Model) closePanel() tea.Cmd {
 	m.agent.open, m.agent.mode = false, false
-	return tea.Batch(m.resize(m.width, m.height), m.syncView())
+	m.setupReturnToAgent = false
+	return m.syncView()
 }
 
 // syncView tells the daemon which thread this client views, when that changed: a thread the
@@ -358,17 +368,31 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
+	if m.isSetupMode() {
+		if cmd, ok := m.handleSetupTabSwitch(key); ok {
+			return cmd
+		}
+	}
+
+	wasSetup := m.isSetupMode()
+	finishSub := func(cmd tea.Cmd) tea.Cmd {
+		if wasSetup && !m.isSetupMode() && !m.setupReturnToAgent {
+			return tea.Batch(cmd, m.closePanel())
+		}
+		return cmd
+	}
+
 	if a.providers != nil {
-		return m.handleProvidersKey(msg)
+		return finishSub(m.handleProvidersKey(msg))
 	}
 	if a.traces != nil {
 		return m.handleTracesKey(msg)
 	}
 	if a.models != nil {
-		return m.handleModelsKey(msg)
+		return finishSub(m.handleModelsKey(msg))
 	}
 	if a.extensions != nil {
-		return m.handleExtensionsKey(msg)
+		return finishSub(m.handleExtensionsKey(msg))
 	}
 	if a.usage != nil {
 		return m.handleUsageKey(msg)
@@ -392,24 +416,31 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleTargetSelectorKey(msg)
 	}
 	if a.agentsMgr != nil {
-		return m.handleAgentsManagerKey(msg)
+		return finishSub(m.handleAgentsManagerKey(msg))
 	}
 	if a.hooksMgr != nil {
-		return m.handleHooksManagerKey(msg)
+		return finishSub(m.handleHooksManagerKey(msg))
 	}
 	if a.indexView != nil {
-		return m.handleIndexViewKey(msg)
+		return finishSub(m.handleIndexViewKey(msg))
 	}
 	if a.onboarding != nil {
-		return m.handleOnboardingKey(msg)
+		return finishSub(m.handleOnboardingKey(msg))
 	}
 	if a.settingsView != nil {
-		return m.handleSettingsViewKey(msg)
+		return finishSub(m.handleSettingsViewKey(msg))
 	}
 
 	switch key {
+	case "ctrl+shift+v":
+		return m.pasteFromClipboard(false)
+	case "alt+v":
+		m.attachClipboardImage()
+		return nil
+	case "alt+l":
+		return m.handleOutputSlash()
 	case keyAltG:
-		return m.openAgentsManagerView()
+		return m.enterSetupMode(setupTabAgents)
 	case keyAltO, keyShiftTab:
 		return m.cyclePermissionMode()
 	case keyTab:
@@ -446,11 +477,15 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "ctrl+w":
 		return m.nextHeldServer()
 	case "ctrl+v":
-		// A held-down key is not a second decision.
-		if a.trust != nil && !msg.IsRepeat {
-			return m.trustShown()
+		// When the MCP trust view is open, ctrl+v trusts the shown digest (ignoring repeats);
+		// otherwise in AGENT chat, ctrl+v pastes text or a screenshot image from the clipboard.
+		if a.trust != nil {
+			if !msg.IsRepeat {
+				return m.trustShown()
+			}
+			return nil
 		}
-		return nil
+		return m.pasteFromClipboard(false)
 	case keyUp:
 		if len(a.promptHistory) > 0 {
 			m.historyStep(-1)
@@ -499,8 +534,15 @@ func (m *Model) handleAgentKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case keyEnter:
 		return m.sendInput()
+	case "alt+backspace":
+		m.popLastAttachment()
+		return nil
 	case keyBackspace:
 		a.histActive, a.histDraft = false, nil
+		if len(a.input) == 0 && len(a.pendingAttachments) > 0 {
+			m.popLastAttachment()
+			return nil
+		}
 		a.backspace()
 		return nil
 	case "delete":
@@ -621,9 +663,23 @@ func (m *Model) historyStep(delta int) {
 	a.histDraft = nil
 }
 
-// paste is text pasted in agent mode: one line of the input, without the control
-// characters a clipboard can carry.
+// paste is text pasted in agent mode: if the pasted payload is raw binary image bytes or
+// a single existing local image file path (e.g. dragged into the terminal), attach it
+// directly as an image chip; otherwise insert it as one line of the input without control
+// characters.
 func (m *Model) paste(text string) {
+	if ext, ok := detectImageExt([]byte(text)); ok {
+		m.saveAndQueueImageBytes([]byte(text), ext)
+		return
+	}
+	if strings.ContainsRune(text, '\x00') {
+		m.status = "ignored binary paste (use Alt+V or /screenshot to attach images)"
+		return
+	}
+	if abs, ok := resolveImagePath(text); ok {
+		m.queueImageAttachment(abs)
+		return
+	}
 	text = strings.ReplaceAll(sanitize(text), "\n", " ")
 	m.agent.histActive, m.agent.histDraft = false, nil
 	m.agent.insertRunes([]rune(text))
@@ -656,6 +712,44 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openContextUsageView()
 	}
+	if strings.HasPrefix(text, "/context ") {
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/context "))
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		if strings.EqualFold(arg, "compact") || strings.HasPrefix(strings.ToLower(arg), "compact ") {
+			if a.threadID == "" {
+				m.status = statusNoThreadCompact
+				return nil
+			}
+			if a.running || a.queued != nil {
+				m.status = "a turn is running: wait for it before compacting"
+				return nil
+			}
+			focus := strings.TrimSpace(strings.TrimPrefix(arg, "compact"))
+			m.status = statusCompactingContext
+			return m.compactThreadCmd(a.threadID, focus)
+		}
+		return m.openContextUsageView()
+	}
+	if text == "/output" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleOutputSlash()
+	}
+	if text == "/screenshot" || text == "/paste-image" || text == "/img" || text == "/image" ||
+		strings.HasPrefix(text, "/img ") || strings.HasPrefix(text, "/image ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		cmdName, arg, _ := strings.Cut(text, " ")
+		m.handleImageSlash(cmdName, arg)
+		return nil
+	}
+	if text == "/unattach" || text == "/clear-attachments" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		m.clearPendingAttachments()
+		return nil
+	}
 	if text == "/target" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -665,6 +759,11 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		return m.openAgentsManagerView()
+	}
+	if text == "/agents init" || strings.HasPrefix(text, "/agents init ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleAgentsInitSlash(strings.TrimPrefix(text, "/agents init"))
 	}
 	if text == "/hooks" {
 		a.clearInput()
@@ -681,25 +780,30 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.openOnboardingView()
 	}
+	if text == "/setup" {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.enterSetupMode(m.lastSetupTab)
+	}
 	if text == "/settings" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
-		return m.openSettingsView()
+		return m.enterSetupMode(setupTabSettings)
 	}
 	if text == "/models" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
-		return m.openModelsView("")
+		return m.enterSetupMode(setupTabModels)
 	}
 	if text == "/providers" || text == "/auth" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
-		return m.openProvidersView()
+		return m.enterSetupMode(setupTabProviders)
 	}
 	if text == "/mcp" || text == "/skills" || text == "/extensions" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
-		return m.openExtensionsView()
+		return m.enterSetupMode(setupTabExtensions)
 	}
 	if text == "/traces" {
 		a.clearInput()
@@ -768,7 +872,7 @@ func (m *Model) sendInput() tea.Cmd {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
 		if a.threadID == "" {
-			m.status = "no active thread to compact"
+			m.status = statusNoThreadCompact
 			return nil
 		}
 		text = expandAgentMention(text)
@@ -796,7 +900,9 @@ func (m *Model) sendInput() tea.Cmd {
 		return nil
 	}
 	atts := parseAttachments(text)
+	var queued []ports.Attachment
 	if len(a.pendingAttachments) > 0 {
+		queued = append(queued, a.pendingAttachments...)
 		atts = append(atts, a.pendingAttachments...)
 		a.pendingAttachments = nil
 	}
@@ -807,7 +913,7 @@ func (m *Model) sendInput() tea.Cmd {
 	a.histActive, a.histDraft = false, nil
 	a.scrollOffset = 0
 	a.clearInput()
-	a.entries = append(a.entries, entry{kind: entryUser, text: text})
+	a.entries = append(a.entries, entry{kind: entryUser, text: formatUserTranscript(text, queued)})
 	a.running = true
 
 	if a.threadID != "" {
@@ -821,6 +927,9 @@ func (m *Model) sendInput() tea.Cmd {
 	cwd := ""
 	if p := m.focusedPane(); p != nil {
 		cwd = p.cwd
+	}
+	if cwd == "" {
+		cwd = m.startCWD
 	}
 	if cwd == "" {
 		for _, it := range a.workspaceContext {
@@ -853,6 +962,53 @@ func (m *Model) agentFailed(err error) {
 	m.status = err.Error()
 }
 
+// formatUserTranscript appends visible badges for queued attachments (pasted screenshots,
+// picker files/blocks) that are not already written inline in the prompt text.
+func formatUserTranscript(text string, queued []ports.Attachment) string {
+	if len(queued) == 0 {
+		return text
+	}
+	labels := make([]string, 0, len(queued))
+	for _, att := range queued {
+		name := filepath.Base(att.Ref)
+		if name == "" || name == "." {
+			name = att.Ref
+		}
+		switch att.Kind {
+		case ctxPickKindImage:
+			labels = append(labels, "🖼 "+name)
+		case ctxPickKindFile, attKindDir:
+			labels = append(labels, "@"+name)
+		case ctxPickKindBlock:
+			labels = append(labels, "block:"+att.Ref)
+		default:
+			labels = append(labels, att.Kind+":"+name)
+		}
+	}
+	return text + " [" + strings.Join(labels, ", ") + "]"
+}
+
+func approvalSafePrefix(apr ports.Approval) string {
+	if apr.Risk != string(secdomain.RiskExec) ||
+		apr.Reason == secdomain.ReasonDestructive ||
+		apr.Reason == secdomain.ReasonTainted ||
+		strings.HasPrefix(apr.Summary, "[SSH:") ||
+		strings.HasPrefix(apr.Reason, "[SSH:") {
+		return ""
+	}
+	return secdomain.SafeExecApprovalPrefix(apr.Summary)
+}
+
+func approvalRememberable(apr ports.Approval) bool {
+	if strings.HasPrefix(apr.Summary, "[SSH:") ||
+		strings.HasPrefix(apr.Reason, "[SSH:") ||
+		apr.Reason == secdomain.ReasonDestructive ||
+		strings.ContainsAny(apr.Summary, "*?") {
+		return false
+	}
+	return apr.Risk != string(secdomain.RiskExec) || len(secdomain.CommandParts(apr.Summary)) == 1
+}
+
 // answer replies to the oldest pending approval.
 func (m *Model) answer(decision, scope string) tea.Cmd {
 	a := &m.agent
@@ -863,15 +1019,36 @@ func (m *Model) answer(decision, scope string) tea.Cmd {
 		a.answered = map[string]bool{}
 	}
 	a.answered[apr.ID] = true
+	pattern := ""
+	if decision == "approve" && scope == "thread" {
+		pattern = approvalSafePrefix(apr)
+	}
 	verb := map[string]string{"approve": "approved", "deny": "denied"}[decision]
 	switch scope {
 	case "always":
-		verb += " always"
+		if approvalRememberable(apr) {
+			verb += " always"
+		} else {
+			verb += " once (cannot be remembered)"
+		}
 	case "thread":
-		verb += " for this thread"
+		switch {
+		case pattern != "":
+			verb += fmt.Sprintf(" for this thread (%s)", pattern)
+		case approvalRememberable(apr):
+			verb += " for this thread"
+		default:
+			verb += " once (cannot be remembered)"
+		}
 	}
-	a.entries = append(a.entries, entry{kind: entryNote, text: fmt.Sprintf("%s %s %s", verb, apr.Tool, apr.Summary)})
-	return m.respondCmd(apr, decision, scope)
+	note := entry{kind: entryNote, text: fmt.Sprintf("%s %s %s", verb, apr.Tool, apr.Summary)}
+	if apr.ThreadID == "" || apr.ThreadID == a.threadID {
+		a.entries = append(a.entries, note)
+	} else {
+		v := m.viewOf(apr.ThreadID)
+		v.entries = append(v.entries, note)
+	}
+	return m.respondCmd(apr, decision, scope, pattern)
 }
 
 // cancelTurn is ctrl+c: it stops the turn whose approval is shown, or else the panel's own.
@@ -1021,24 +1198,60 @@ func (m *Model) threadsLoaded(msg threadsLoadedMsg) tea.Cmd {
 }
 
 // shownThreads are the threads the panel lists: the focused workspace's, or with none focused
-// those of no workspace (REQ-ORC-003), in the daemon's order, most recently updated first.
-// The selected thread is listed even when it belongs elsewhere or is not listed yet.
+// those of no workspace (REQ-ORC-003), in the daemon's order, with child subagent threads
+// grouped directly under their parent so live subagents stay immediately visible and clickable.
 func (m *Model) shownThreads() []ports.Thread {
 	a := &m.agent
-	var shown []ports.Thread
+	var filtered []ports.Thread
 	selected := false
+	shownIDs := map[string]bool{}
 	for _, t := range a.threads {
 		if t.ID == a.threadID {
 			selected = true
-			shown = append(shown, t)
+			filtered = append(filtered, t)
+			shownIDs[t.ID] = true
 			continue
 		}
 		if t.WorkspaceID == a.workspace {
-			shown = append(shown, t)
+			filtered = append(filtered, t)
+			shownIDs[t.ID] = true
+		}
+	}
+	// Also keep any child subagent thread whose parent is shown (even if workspace differs).
+	for _, t := range a.threads {
+		if t.ParentThreadID != "" && shownIDs[t.ParentThreadID] && !shownIDs[t.ID] {
+			filtered = append(filtered, t)
+			shownIDs[t.ID] = true
 		}
 	}
 	if !selected && a.threadID != "" {
-		shown = append(shown, ports.Thread{ID: a.threadID, WorkspaceID: a.workspace})
+		filtered = append(filtered, ports.Thread{ID: a.threadID, WorkspaceID: a.workspace})
+		shownIDs[a.threadID] = true
+	}
+
+	// Group child subagents directly underneath their parent while preserving daemon order.
+	childrenByParent := map[string][]ports.Thread{}
+	var roots []ports.Thread
+	for _, t := range filtered {
+		if t.ParentThreadID != "" && shownIDs[t.ParentThreadID] {
+			childrenByParent[t.ParentThreadID] = append(childrenByParent[t.ParentThreadID], t)
+			continue
+		}
+		roots = append(roots, t)
+	}
+	shown := make([]ports.Thread, 0, len(filtered))
+	var appendWithKids func(t ports.Thread, depth int)
+	appendWithKids = func(t ports.Thread, depth int) {
+		shown = append(shown, t)
+		if depth >= 4 {
+			return
+		}
+		for _, kid := range childrenByParent[t.ID] {
+			appendWithKids(kid, depth+1)
+		}
+	}
+	for _, r := range roots {
+		appendWithKids(r, 0)
 	}
 	return shown
 }
@@ -1151,9 +1364,14 @@ func (m *Model) threadLines(width int) []string {
 		switch n := pending[t.ID]; n {
 		case 0:
 		case 1:
-			parts = append(parts, "1 approval")
+			parts = append(parts, "⚠ 1 approval")
 		default:
-			parts = append(parts, fmt.Sprintf("%d approvals", n))
+			parts = append(parts, fmt.Sprintf("⚠ %d approvals", n))
+		}
+		if t.ParentThreadID != "" {
+			if act := m.threadLiveActivity(t.ID); act != "" {
+				parts = append(parts, act)
+			}
 		}
 		if title := oneLine(t.Title); title != "" {
 			parts = append(parts, title)
@@ -1168,6 +1386,44 @@ func (m *Model) threadLines(width int) []string {
 		}
 	}
 	return rows
+}
+
+func (m *Model) threadLiveActivity(threadID string) string {
+	var tv *threadView
+	if threadID == m.agent.threadID {
+		tv = &m.agent.threadView
+	} else if m.agent.views != nil {
+		tv = m.agent.views[threadID]
+	}
+	if tv == nil || !tv.running {
+		return ""
+	}
+	if tv.lastActivity != "" {
+		return truncate(oneLine(tv.lastActivity), 48)
+	}
+	if tv.thinking {
+		return "thinking…"
+	}
+	return ""
+}
+
+// threadRowHitAt returns the thread ID displayed at body row bodyY in AGENT mode so
+// clicking any parent or child subagent row jumps directly to its live transcript.
+func (m *Model) threadRowHitAt(bodyY int) (string, bool) {
+	if !m.agent.open || !m.agent.mode || m.isSetupMode() || m.hasAgentSubOverlay() || m.agent.trust != nil {
+		return "", false
+	}
+	width := m.agentPanelWidth()
+	startRow := 1 + len(m.extensionLines(width))
+	idx := bodyY - startRow
+	if idx < 0 || idx >= maxThreadRows {
+		return "", false
+	}
+	shown := m.shownThreads()
+	if idx >= len(shown) {
+		return "", false
+	}
+	return shown[idx].ID, true
 }
 
 // planLines renders the active thread's live structured checklist strip (REQ-HRN-006).
@@ -1236,6 +1492,27 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 	case ports.EventWorkspaceContextChanged:
 		return m.loadWorkspaceContextCmd()
 
+	case ports.EventThreadUpdated:
+		if ev.Thread != nil {
+			for i := range a.threads {
+				if a.threads[i].ID == ev.Thread.ID {
+					t := *ev.Thread
+					if t.BudgetTokens == 0 {
+						t.BudgetTokens = a.threads[i].BudgetTokens
+					}
+					if t.Attention == "" {
+						t.Attention = a.threads[i].Attention
+					}
+					if t.Title == "" {
+						t.Title = a.threads[i].Title
+					}
+					a.threads[i] = t
+					break
+				}
+			}
+		}
+		return nil
+
 	case ports.EventTurnFinished:
 		// A turn that ended leaves nothing of its own to answer: a cancel expires what was
 		// waiting (API §5.25), and answering it would be a CONFLICT.
@@ -1246,10 +1523,20 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 	}
 
 	// A held turn that started announces nothing but its first event: list again to drop
-	// its `queued` mark.
+	// its `queued` mark. Also relist on delegate_subagent or context compaction so live
+	// subagents and token/budget percentages stay up to date.
 	var relist tea.Cmd
-	if ev.Kind == ports.EventTurnFinished || m.listedQueued(ev.ThreadID) {
+	if ev.Kind == ports.EventTurnFinished || ev.Kind == ports.EventContextCompacted ||
+		m.listedQueued(ev.ThreadID) || (ev.Kind == ports.EventToolCall && ev.Tool == "delegate_subagent") {
 		relist = m.loadThreadsCmd()
+	}
+	if ev.Kind == ports.EventTurnFinished && (ev.InTokens > 0 || ev.OutTokens > 0) {
+		for i := range a.threads {
+			if a.threads[i].ID == ev.ThreadID {
+				a.threads[i].TokensUsed += ev.InTokens + ev.OutTokens
+				break
+			}
+		}
 	}
 	if ev.ThreadID == a.threadID {
 		a.apply(ev)
@@ -1375,7 +1662,7 @@ func (m *Model) viewOf(threadID string) *threadView {
 // listedRunning and listedQueued read the thread's last listing.
 func (m *Model) listedRunning(threadID string) bool {
 	t, ok := m.listed(threadID)
-	return ok && (t.State == "running" || t.State == "awaiting_approval")
+	return ok && (t.State == statusRunning || t.State == "awaiting_approval")
 }
 
 func (m *Model) listedQueued(threadID string) bool {
@@ -1401,6 +1688,7 @@ func (a *threadView) apply(ev ports.Event) {
 		a.running = true
 		if ev.Reasoning {
 			a.thinking = true
+			a.lastActivity = "thinking…"
 			return
 		}
 		a.thinking = false
@@ -1418,12 +1706,26 @@ func (a *threadView) apply(ev ports.Event) {
 		// skill was loaded only when skill_load succeeded. A call refused or malformed did
 		// neither, and a failed skill_load may name a skill that does not exist.
 		switch {
-		case strings.HasPrefix(ev.Tool, "mcp_") && (ev.Status == statusOK || ev.Status == "error"):
+		case strings.HasPrefix(ev.Tool, "mcp_") && (ev.Status == statusOK || ev.Status == statusError):
 			a.turnTools = appendOnce(a.turnTools, ev.Tool)
 		case ev.Tool == "skill_load" && ev.Status == statusOK && ev.Skill != "":
 			a.turnSkills = appendOnce(a.turnSkills, oneLine(ev.Skill))
 		}
-		line := ev.Tool + ": " + ev.Status
+		status := ev.Status
+		if ev.Tool == "run_command" && (status == "pending" || status == statusRunning) {
+			status = "running… (ctrl+] watch live)"
+		}
+		line := ev.Tool + ": " + status
+		if summary := oneLine(ev.ArgSummary); summary != "" {
+			line = fmt.Sprintf("%s (%s): %s", ev.Tool, truncate(summary, 96), status)
+		}
+		if res := oneLine(ev.ResultSummary); res != "" && (ev.Status == statusOK || ev.Status == statusError) {
+			line += " — " + truncate(res, 120)
+		}
+		if ev.BlockID != "" {
+			a.lastBlockID = ev.BlockID
+		}
+		a.lastActivity = "⚙ " + line
 		// A call's status changes in place, on its own row, rather than adding a row per
 		// change.
 		for i := len(a.entries) - 1; i >= 0; i-- {
@@ -1435,7 +1737,7 @@ func (a *threadView) apply(ev ports.Event) {
 		a.entries = append(a.entries, entry{kind: entryTool, id: ev.ToolCallID, text: line})
 
 	case ports.EventTurnFinished:
-		a.running, a.thinking = false, false
+		a.running, a.thinking, a.lastActivity = false, false, ""
 		if len(a.turnTools) > 0 || len(a.turnSkills) > 0 {
 			a.entries = append(a.entries, entry{kind: entryNote, text: "mcp tools: " + listOrNone(a.turnTools) + " · skills loaded: " + listOrNone(a.turnSkills)})
 		}
@@ -1500,7 +1802,12 @@ func listOrNone(list []string) string {
 }
 
 // statusOK is API §4's ToolCall status of a call that succeeded.
-const statusOK = "ok"
+const (
+	statusOK              = "ok"
+	statusError           = "error"
+	statusRunning         = "running"
+	statusNoThreadCompact = "no active thread to compact"
+)
 
 // extensionRows bounds each of the extensions view's lists, so 64 skills cannot push the
 // transcript off the panel; what does not fit is counted as `… n more`.
@@ -1594,10 +1901,12 @@ func wrapItems(label string, items []string, width int) []string {
 	return out
 }
 
+const attKindDir = "dir"
+
 // attachmentPrefixes are the input's tokens for thread.send's attachment kinds:
 // REQ-CTX-002's `@directory`, and `@dir` for short.
 var attachmentPrefixes = []struct{ prefix, kind string }{
-	{"@block:", "block"}, {"@file:", "file"}, {"@directory:", "dir"}, {"@dir:", "dir"},
+	{"@block:", ctxPickKindBlock}, {"@file:", ctxPickKindFile}, {"@directory:", attKindDir}, {"@dir:", attKindDir},
 }
 
 // inert is model text placed in the input with no attachment token of its own: a suggestion
@@ -1657,6 +1966,9 @@ func (m *Model) renderAgentPanel(height int) []string {
 	} else if m.selectedModel != "" {
 		header += " · " + oneLine(m.selectedModel)
 	}
+	if used, budget, pct, ok := m.activeThreadTokenSummary(); ok {
+		header += fmt.Sprintf(" · %s / %s tok (%d%%)", formatCompactTokens(used), formatCompactTokens(budget), pct)
+	}
 
 	var approval, diff, keys []string
 	if len(a.approvals) > 0 {
@@ -1673,17 +1985,28 @@ func (m *Model) renderAgentPanel(height int) []string {
 				prefix = apr.Reason[:idx+1] + " "
 			}
 		}
-		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, apr.Risk, summary)
+		riskLabel := apr.Risk
+		if r := strings.TrimSpace(apr.Reason); r != "" && r != secdomain.ReasonPolicy && !strings.HasPrefix(r, "[SSH:") {
+			riskLabel += " · " + r
+		}
+		line := fmt.Sprintf("%sapprove %s (%s): %s", prefix, apr.Tool, riskLabel, summary)
 		if apr.ThreadID != a.threadID {
 			line += " · " + apr.ThreadID
 		}
 		approval = append([]string{strings.Repeat("─", width)}, wrap(sanitize(line), width)...)
+		if apr.Reason == secdomain.ReasonTainted {
+			approval = append(approval, wrap("tainted thread (REQ-SEC-006): Exec always asks · ctrl+n starts a clean thread", width)...)
+		}
 		if a.showDiff && apr.Diff != "" {
 			for _, line := range strings.Split(strings.TrimSuffix(sanitize(apr.Diff), "\n"), "\n") {
 				diff = append(diff, wrap(line, width)...)
 			}
 		}
-		hint := "ctrl+y approve · ctrl+r for this thread · ctrl+l always · ctrl+x deny"
+		threadHint := "ctrl+r for this thread"
+		if pfx := approvalSafePrefix(apr); pfx != "" {
+			threadHint = fmt.Sprintf("ctrl+r thread (%s)", pfx)
+		}
+		hint := "ctrl+y approve · " + threadHint + " · ctrl+l always · ctrl+x deny"
 		if apr.Diff != "" {
 			hint += " · ctrl+e diff"
 		}
@@ -1693,6 +2016,12 @@ func (m *Model) renderAgentPanel(height int) []string {
 		keys = wrap(hint, width)
 	}
 	input := []string{strings.Repeat("─", width)}
+	if used, budget, pct, ok := m.activeThreadTokenSummary(); ok && pct >= 75 {
+		input = append(input, truncate(fmt.Sprintf(
+			"⚠ Budget at %d%% (%s / %s tok) — /compact · %s /context · /budget +200k · /fork",
+			pct, formatCompactTokens(used), formatCompactTokens(budget), m.chordHint("c"),
+		), width))
+	}
 	if badge := m.ExecutionTargetBadge(); badge != "" {
 		input = append(input, truncate("target: "+badge+" · "+m.chordHint("h")+" switch", width))
 	}
@@ -1807,24 +2136,6 @@ func (m *Model) renderAgentPanel(height int) []string {
 	return rows
 }
 
-func (m *Model) agentPanelStartX() int {
-	t := m.focusedTab()
-	if t == nil {
-		return 0
-	}
-	x := 0
-	for i, p := range t.panes {
-		if i > 0 {
-			x++
-		}
-		x += int(p.size.Cols)
-	}
-	if m.showBlocks {
-		x += 1 + blockListWidth
-	}
-	return x + 1
-}
-
 func (m *Model) agentMaxScrollOffset() int {
 	a := &m.agent
 	width := m.agentPanelWidth()
@@ -1850,10 +2161,19 @@ func (m *Model) scrollAgent(delta int) {
 }
 
 func (m *Model) handleMouseWheel(mouse tea.Mouse) {
-	if !m.agent.open || m.held != nil || m.agent.trust != nil || m.hasAgentSubOverlay() {
+	if m.held != nil {
 		return
 	}
-	if mouse.X < m.agentPanelStartX() && !m.agent.mode {
+	if m.ActiveMode() == modeNameShell {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.scrollFocusedShell(-3)
+		case tea.MouseWheelDown:
+			m.scrollFocusedShell(3)
+		}
+		return
+	}
+	if !m.agent.open || m.isSetupMode() || m.agent.trust != nil || m.hasAgentSubOverlay() {
 		return
 	}
 	switch mouse.Button {

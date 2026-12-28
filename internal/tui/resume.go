@@ -167,8 +167,21 @@ func (m *Model) threadHistoryLoaded(msg threadHistoryLoadedMsg) {
 		}
 	}
 	if len(loaded) > 0 {
-		// Prepend persisted messages before any live deltas that arrived while loading.
-		v.entries = append(loaded, v.entries...)
+		// Prepend persisted messages before any live deltas that arrived while loading,
+		// deduplicating an optimistic user prompt already echoed by /fork or send.
+		tail := v.entries
+		lastLoaded := loaded[len(loaded)-1]
+		if lastLoaded.kind == entryUser {
+			want := strings.TrimSpace(lastLoaded.text)
+			for i, e := range tail {
+				got := strings.TrimSpace(e.text)
+				if e.kind == entryUser && (got == want || strings.HasPrefix(got, want+" [")) {
+					tail = append(append([]entry(nil), tail[:i]...), tail[i+1:]...)
+					break
+				}
+			}
+		}
+		v.entries = append(loaded, tail...)
 	}
 	if msg.threadID == m.agent.threadID && len(userPrompts) > 0 {
 		m.seedPromptHistory(userPrompts)

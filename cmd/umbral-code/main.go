@@ -14,7 +14,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 
 	tea "charm.land/bubbletea/v2"
@@ -56,6 +58,7 @@ func run(args []string, stderr *os.File) int {
 	sessionID := fs.String("session", "", "re-attach to a specific live daemon session id")
 	noOnboarding := fs.Bool("no-onboarding", false, "suppress automatic first-run Onboarding Wizard")
 	mode := fs.String("mode", "", "initial permission mode for agent threads (ask, normal, auto-edit, or auto)")
+	cwdFlag := fs.String("cwd", "", "initial working directory for shell sessions (defaults to current directory)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return exitFailure
@@ -69,6 +72,11 @@ func run(args []string, stderr *os.File) int {
 			report(stderr, "umbral-code: invalid -mode %q (expected ask, normal, auto-edit, or auto)\n", *mode)
 			return exitFailure
 		}
+	}
+	startCWD, err := resolveStartCWD(*cwdFlag, fs.Args())
+	if err != nil {
+		report(stderr, "umbral-code: %v\n", err)
+		return exitFailure
 	}
 
 	client.Version = buildVersion()
@@ -129,6 +137,12 @@ func run(args []string, stderr *os.File) int {
 	if *mode != "" {
 		model.SetDefaultMode(*mode)
 	}
+	if startCWD != "" {
+		model.SetStartCWD(startCWD)
+	}
+	if prefsPath := defaultRepoPrefsPath(); prefsPath != "" {
+		model.SetRepoPrefsPath(prefsPath)
+	}
 
 	p := tea.NewProgram(model, tea.WithContext(ctx))
 	if _, err := p.Run(); err != nil {
@@ -154,4 +168,49 @@ func buildVersion() string {
 		}
 	}
 	return version
+}
+
+// resolveStartCWD picks the directory for the initial shell session: explicit -cwd,
+// optional positional directory argument, or the caller's os.Getwd() (REQ-TUI-014).
+func resolveStartCWD(flagCWD string, posArgs []string) (string, error) {
+	if raw := strings.TrimSpace(flagCWD); raw != "" {
+		abs, err := filepath.Abs(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid -cwd %q: %w", raw, err)
+		}
+		info, err := os.Stat(abs)
+		if err != nil || !info.IsDir() {
+			return "", fmt.Errorf("invalid -cwd %q: must be an existing directory", raw)
+		}
+		return abs, nil
+	}
+	if len(posArgs) > 0 {
+		if raw := strings.TrimSpace(posArgs[0]); raw != "" {
+			if abs, err := filepath.Abs(raw); err == nil {
+				if info, err := os.Stat(abs); err == nil && info.IsDir() {
+					return abs, nil
+				}
+			}
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", nil //nolint:nilerr // falling back to daemon default directory if getwd fails
+	}
+	return wd, nil
+}
+
+// defaultRepoPrefsPath returns $XDG_STATE_HOME/umbral/tui_repo_models.json (or OS state/config
+// fallback) for persisting per-repository model preferences across umbral-code restarts.
+func defaultRepoPrefsPath() string {
+	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
+		return filepath.Join(base, "umbral", "tui_repo_models.json")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", "umbral", "tui_repo_models.json")
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "umbral", "tui_repo_models.json")
+	}
+	return ""
 }

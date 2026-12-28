@@ -17,7 +17,7 @@ SSH, 6-target/22-package Multi-Arch Packaging), and `DD-034`–`DD-043` (Umbral 
 Activity Mode, `/context`, Multi-Agents & SHA-256 Hooks, Local Semantic Index, Full Settings &
 Onboarding, Desktop Multi-Tabs/Splits/1:N Bindings, and Rich Chat Media/Voice Notes/Artifacts).
 Only **`T-REL-01`** (the 7-day `umbral-code` daily-driver soak in `docs/qa/rel-01-tui-week.md`,
-currently 2/7 days logged) remains open before tagging `v0.1.0`. See "Known status" below for the
+currently 3/7 days logged) remains open before tagging `v0.1.0`. See "Known status" below for the
 full running record.
 
 ## Mandatory reading order

@@ -42,12 +42,13 @@ const (
 // because the type is exported and because the day someone renders from a second
 // goroutine, the failure would be memory corruption rather than a test failure.
 type Screen struct {
-	mu    sync.Mutex
-	term  *libghostty.Terminal
-	state *libghostty.RenderState
-	rows  *libghostty.RenderStateRowIterator
-	cells *libghostty.RenderStateRowCells
-	size  sessdomain.Size
+	mu           sync.Mutex
+	term         *libghostty.Terminal
+	state        *libghostty.RenderState
+	rows         *libghostty.RenderStateRowIterator
+	cells        *libghostty.RenderStateRowCells
+	size         sessdomain.Size
+	scrollOffset int
 }
 
 // New builds a screen of the given size. It satisfies ports.ScreenFactory.
@@ -97,6 +98,52 @@ func (s *Screen) Write(p []byte) (int, error) {
 	}
 	s.term.VTWrite(p)
 	return len(p), nil
+}
+
+// ScrollViewport moves the viewport through libghostty scrollback history (negative scrolls
+// up into history, positive scrolls down toward the live bottom) (REQ-TUI-014).
+func (s *Screen) ScrollViewport(delta int) {
+	if delta == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.term == nil {
+		return
+	}
+	if delta < 0 {
+		s.scrollOffset += -delta
+		if s.scrollOffset > scrollbackLines {
+			s.scrollOffset = scrollbackLines
+		}
+		s.term.ScrollViewportDelta(delta)
+		return
+	}
+	if delta >= s.scrollOffset {
+		s.scrollOffset = 0
+		s.term.ScrollViewportBottom()
+		return
+	}
+	s.scrollOffset -= delta
+	s.term.ScrollViewportDelta(delta)
+}
+
+// ScrollBottom snaps the viewport back to the active bottom of the terminal (REQ-TUI-014).
+func (s *Screen) ScrollBottom() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.term == nil {
+		return
+	}
+	s.scrollOffset = 0
+	s.term.ScrollViewportBottom()
+}
+
+// ScrollOffset reports the number of lines currently scrolled up from live bottom (0 = live).
+func (s *Screen) ScrollOffset() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scrollOffset
 }
 
 // Resize changes what the client draws. Telling the daemon is the caller's job.
@@ -325,6 +372,7 @@ func (s *Screen) Reset() error {
 	}
 	s.term.Close()
 	s.term = fresh
+	s.scrollOffset = 0
 	return nil
 }
 

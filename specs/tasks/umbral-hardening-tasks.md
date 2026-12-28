@@ -1883,6 +1883,20 @@ its matrix lists commands.
 - **Depends on:** T-RCM-01 … T-RCM-09
 - **Done:** Full CI green across all gates.
 
+### [x] 2026-12-27 T-UMD-01 · Umbral Code launch CWD inheritance, full-screen `SHELL`/`AGENT`/`SETUP` modes, persistent fixed header & shell scrollback/mouse copy-paste
+- **What:** Folded from `changes/_archive/2026-12-tui-unified-modes/delta.md` (`DD-044`): pass caller CWD (`os.Getwd()` / `-cwd`) from `cmd/umbral-code` through `tui/ports` and `daemon` adapter into `session.create`, replace the side-by-side agent column with full-screen `SHELL` / `AGENT` / tabbed `SETUP` modes in the same terminal, anchor a permanent viewport-clamped compact top header across all modes, wire `libghostty` viewport scrollback in `internal/tui/adapters/ghosttyvt/screen.go`, and add in-app mouse wheel scrolling, left-drag selection/clipboard copy, right/middle-click paste, and clickable header mode/tab navigation.
+- **REQ:** REQ-TUI-014
+- **Files:** `cmd/umbral-code/main.go`, `internal/tui/ports/ports.go`, `internal/tui/adapters/daemon/daemon.go`, `internal/tui/adapters/ghosttyvt/screen.go`, `internal/tui/{model.go,commands.go,update.go,agent.go,style.go,setup_mode.go,mouse.go,unified_modes_test.go}`
+- **Depends on:** Delta `2026-12-tui-unified-modes` approval
+- **Done:** `TestUmbralCodeUnifiedModesCWDHeaderScrollAndMouseCopyPaste_REQ_TUI_014` passes under `-race` along with full `internal/tui` suite, `task specs`, `task lint`, and `task arch`.
+
+### [x] 2026-12-27 T-UMD-02 · Per-provider role routing (`plan`/`code`/`fast`) & declarative agent `.md` defaults/materialization
+- **What:** Folded from `changes/_archive/2026-12-provider-role-routing-and-agent-files/delta.md` (`DD-045`): add `[providers.roles]` (`plan`, `code`, `fast`) to `models.toml` + `llmgw.Router.ResolveProviderRole` with provider-family catalog heuristics (`google`, `anthropic`, `openai`, `xai`, `openrouter`, `ollama`), add `[agents] default_profile` & `default_subagent_profile` to `config.toml` + `internal/agents` provider-scoped role resolution across primary threads and `delegate_subagent`, and expose file paths, default-profile selection, and built-in `.md` materialization in `umbral-code` and `umbral-desktop`.
+- **REQ:** REQ-LLM-013, REQ-AGP-007
+- **Files:** `internal/config/{models.schema.json,models.go,models_write.go,settings.go,settings_write.go}`, `internal/llmgw/{roles.go,router.go}`, `internal/agents/{profiles.go,runtime.go,subagent.go,ports/ports.go}`, `cmd/umbrald/{gateway.go,agents.go,settings.go,main.go}`, `internal/api/settings.go`, `internal/tui/{agents_manager.go,settings_view.go,agent.go,ports/ports.go,adapters/daemon/settings.go}`, `internal/desktop/{agents_view.go,settings_view.go}`
+- **Depends on:** Delta `2026-12-provider-role-routing-and-agent-files` approval
+- **Done:** `TestProviderRoleRoutingAndHeuristics_REQ_LLM_013`, `TestSubagentUsesProviderCodeModelWhileOrchestratorUsesPlan_REQ_LLM_013`, and `TestDefaultAgentProfilesAndMarkdownMaterialization_REQ_AGP_007` pass under `-race`, plus `task specs`, `task lint`, and `task arch`.
+
 ## Traceability matrix (hardening)
 
 | REQ | Tasks | Verification |
@@ -2073,6 +2087,9 @@ its matrix lists commands.
 | REQ-AGT-020 | T-RCM-07, T-RCM-09 | `TestPublishArtifactConfinementPersistenceAndCascade_REQ_AGT_020`, `TestPublishArtifactBuiltInTool_REQ_AGT_020`, `TestRichMediaAndThreadArtifactsEndToEnd_REQ_AGT_020` |
 | REQ-DSK-024 | T-RCM-08 | `TestDesktopArtifactCardsOpenAndSaveAs_REQ_DSK_024` |
 | REQ-CLI-014 | T-RCM-08 | `TestUmbThreadArtifactsAndMediaCLI_REQ_CLI_014` |
+| REQ-TUI-014 | T-UMD-01 | `TestUmbralCodeUnifiedModesCWDHeaderScrollAndMouseCopyPaste_REQ_TUI_014` |
+| REQ-LLM-013 | T-UMD-02 | `TestProviderRoleRoutingAndHeuristics_REQ_LLM_013`, `TestSubagentUsesProviderCodeModelWhileOrchestratorUsesPlan_REQ_LLM_013` |
+| REQ-AGP-007 | T-UMD-02 | `TestDefaultAgentProfilesAndMarkdownMaterialization_REQ_AGP_007` |
 
 ## Execution log
 

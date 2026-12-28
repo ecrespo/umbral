@@ -227,6 +227,8 @@ func newHarness(t *testing.T) *harness {
 		h.screen = &fakeScreen{size: size}
 		return h.screen, nil
 	})
+	h.m.clipboardRead = func() (string, error) { return "", nil }
+	h.m.clipboardImageRead = func() ([]byte, string, error) { return nil, "", nil }
 	return h
 }
 

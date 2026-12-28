@@ -67,6 +67,7 @@ func (e Env) IsRemote() bool {
 type Result struct {
 	Summary string
 	Text    string
+	BlockID string
 	Tainted bool
 }
 

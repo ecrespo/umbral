@@ -844,6 +844,16 @@ flowchart LR
 - **Rationale:** Delivers a modern rich-media chat and deliverable workflow (presentations, reports, diagrams, voice notes, video clips) across Linux, macOS, and Windows while introducing zero new CGo dependencies and preserving Art. 4 offline confinement and Art. 5 path isolation.
 - **Consequence:** All packaging pipelines (Debian 12, ARM64, macOS Intel/ARM64, Windows amd64/arm64, Flatpak, Snap, AppImage) remain unaffected, while agents can publish durable downloadable artifacts that survive branch switches and worktree cleanups.
 
+#### DD-044 · Umbral Code Unified Full-Screen Modes, Launch CWD Inheritance, Fixed Header & Mouse Copy/Paste (`2026-12-tui-unified-modes`)
+- **Decision:** Pass the caller's working directory (`os.Getwd()`, overridable via `-cwd`) from `cmd/umbral-code` through `tui/ports` (`SessionCWDCreator`) into `session.create`'s `cwd` parameter, and inherit the focused pane's `cwd` when opening new tabs or splits. Replace the side-by-side 30–72 column agent column in `internal/tui` with full-width single-viewport modes (`SHELL`, `AGENT`, `SETUP`) rendered inside the same terminal while keeping shell sessions and agent turns alive in the background without shrinking shell panes. Render a permanent compact top header (`>_ umbral │ [SHELL] [AGENT] [SETUP] │ tabs │ cwd │ model │ ● live`) strictly clamped to `m.height` rows × `m.width` cells so host emulators never wrap or push the header off-screen. Expose `libghostty` viewport scrollback (`ScrollViewport`, `ScrollBottom`, `ScrollOffset`) in `internal/tui/adapters/ghosttyvt/screen.go`, and enable in-app mouse handling by default (toggleable via `/mouse`) for wheel scrolling in `SHELL`/`AGENT`/`SETUP`, left-drag text selection with OS clipboard + OSC 52 copy, right/middle-click OS clipboard paste, and clickable mode/tab headers (`REQ-TUI-014`).
+- **Rationale:** Real daily-driver sessions in Wave/iTerm2/Ghostty showed that starting in `$HOME` forced manual `cd` on every launch, splitting the terminal horizontally cramped both the shell prompt and agent diffs/settings, the auto-dismissed welcome banner and unclipped lines displaced the header, and `SHELL` mode lacked scrollback and mouse copy/paste ergonomics.
+- **Consequence:** Zero SQLite migrations, zero JSON-RPC API changes, and zero new CGo dependencies; `umbral-code` behaves like a cohesive modal terminal workspace with full-width readability and intact native copy/paste/scroll ergonomics.
+
+#### DD-045 · Per-Provider Role Routing & Declarative Agent File Materialization (`2026-12-provider-role-routing-and-agent-files`)
+- **Decision:** Extend `models.toml` (`models.schema.json`, `config.Provider.Roles`, `config.ProviderPatch.Roles`) with an optional `[providers.roles]` map (`plan`, `code`, `fast`) per provider, wired into `llmgw.Router.SetProviderRoles(...)` and `llmgw.Router.ResolveProviderRole(ctx, providerID, role)`. When resolving a role for a specific provider `P` (covering `google`, `anthropic`, `openai`, `xai`, `openrouter`, `ollama`, and `openai-compat`), check in order: (1) explicit `[providers.roles].<role>` for `P`, (2) provider-family catalog heuristics matching `P`'s discovered non-down models (e.g. `google`: `plan` → Neon/Pro, `code` → Hydrogen/Flash; `anthropic`: `plan` → Opus, `code` → Sonnet; `openai`: `plan` → Pro/o3, `code` → Codex/GPT; `xai`: `plan` → Grok-4/Reasoning, `code` → Grok-Code; `openrouter`: flagship planner vs coder models; `ollama`: reasoning/general planner vs coder models). In `internal/agents`, apply `[agents] default_profile` and `[agents] default_subagent_profile` from `config.toml`; when a thread or delegated subagent has a profile `model_class` (`plan`, `code`, `fast`) without an explicit `model:` override and a known provider context (the selected/parent model's provider), resolve the role model within that provider first before falling back to global `[classes]` or the parent model (`REQ-LLM-013`, `REQ-AGP-007`). Expose `.md` file paths, default profile switching, and one-key materialization of built-in profiles into `~/.config/umbral/agents/<name>.md` or `.umbral/agents/<name>.md` in both `umbral-code` (`SETUP → Agents`, `/agents init`) and `umbral-desktop` (`Agents` view).
+- **Rationale:** Implementing provider-role routing inside the daemon (`umbrald`) guarantees identical planner-vs-coder specialization across `umbral-code`, `umbral-desktop`, and `umb`, keeps users on their chosen provider without accidental cross-provider jumps, and makes declarative `.md` agent files discoverable and customizable without hand-writing YAML frontmatter.
+- **Consequence:** Backward-compatible schema additions in `models.toml` and `config.toml`; zero SQLite migrations; existing explicit `model:` overrides on profiles and global `[classes]` chains continue to work unchanged.
+
 ## 5. Patterns and Conventions
 
 ### 5.1 Code Structure
@@ -1591,23 +1601,38 @@ gatherer — and publishes through a `Publisher`; `cmd/umbrald` wires them. Delt
   the daemon's run, one per thread. The wait engine subscribes to the event, so a wait for `idle`
   settles on a focus.
 
-### 5.3e The TUI's agent panel (T-F1-20)
+### 5.3e The TUI's agent panel and unified modes (T-F1-20, DD-044)
 
-The agent panel is part of the TUI model (`internal/tui/agent.go`), not a package of its own. It
-shares the model's layout, key routing and event loop. It is a column beside the panes, two
-fifths of the window within 30–72 columns. The panes, and `session.resize`, give up its width
-and the column that separates it, and do the same for the block list.
+The agent view and setup console are part of the TUI model (`internal/tui/agent.go`,
+`internal/tui/setup_mode.go`), not packages of their own. They share the model's layout, key
+routing, persistent top header, and event loop. Under `DD-044` (`REQ-TUI-014`), `SHELL`,
+`AGENT`, and `SETUP` each render full-width (`m.width` columns) in the same terminal viewport
+without splitting the shell beside the agent, while shell sessions stay alive at full width in
+the background (`session.resize` only reflects terminal window size, shell splits, or the block
+list). A permanent compact header sits at the top of every frame (`>_ umbral`, mode tabs
+`SHELL` / `AGENT` / `SETUP`, shell tabs, active working directory, model, and status badges),
+and every frame is strictly bounded to `m.height` rows × `m.width` cells.
 
-- **Keys.**
-  - ctrl+space toggles input between the focused shell and the panel (REQ-TUI-002). The key is
-    fixed in F1. Leaving agent mode keeps the panel on screen.
+- **Keys & Mouse.**
+  - `ctrl+space` / `f2` (and `ctrl+f` on macOS) toggles full-screen mode between `SHELL` and
+    `AGENT` (REQ-TUI-002, REQ-TUI-014). `f3` (or `/setup`) enters/exits full-screen tabbed
+    `SETUP` (`Settings`, `Providers`, `Models`, `MCP & Skills`, `Agents`, `Hooks`, `Index`,
+    `Onboarding`); direct shortcuts (`alt+m`, `alt+p`, `alt+e`, `alt+g`, `/settings`, etc.)
+    jump straight to the matching `SETUP` tab.
   - alt+a attaches the selected block (REQ-TUI-003), and acts only while the block list is
     open. Otherwise it reaches the shell as ESC a.
-  - esc clears the input, or closes the panel when the input is empty.
+  - esc snaps back to live bottom when scrolled up, closes a sub-overlay/SETUP view back to
+    the prior mode, clears the input, or returns from `AGENT` to `SHELL` when the input is
+    empty.
   - In agent mode, ctrl+c stops a turn and never reaches the shell. It stops the turn whose
     approval is shown, else the panel's own. It takes back a message still waiting for
     `thread.create`, and clears the input when there is nothing to stop.
-  - Text pasted in agent mode goes into the input.
+  - Text pasted via bracketed paste (`tea.PasteMsg`) or right/middle mouse click goes into the
+    active mode (agent input in `AGENT`, focused shell PTY in `SHELL`).
+  - Left-click drag selects visible text in `SHELL` or `AGENT` and copies it to the OS
+    clipboard (plus OSC 52); wheel scroll drives `libghostty` scrollback in `SHELL` and
+    transcript scrolling in `AGENT`; clicking mode pills or shell tabs in the top header
+    switches immediately (`/mouse` toggles mouse capture when host-native mouse is desired).
 - **Approvals.**
   - Approvals are every thread's: `approval.list` at start, then `approval.requested`,
     deduplicated by id. The TUI is the client that answers them (API §2).

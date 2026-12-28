@@ -171,32 +171,64 @@ func TestAReloadKeepsTheLocalDefault_REQ_ORC_005(t *testing.T) {
 func TestOnlyAWaitingCallSaysItIsQueued_REQ_ORC_005(t *testing.T) {
 	t.Parallel()
 
-	local := &streamProvider{id: "ollama", local: true, scripts: map[string]script{
-		"m": {delay: 60 * time.Millisecond, events: answer},
-	}}
-	r := newRig(t, false, map[string][]string{"code": {"ollama/m"}},
-		[]*streamProvider{local}, []domain.Model{model("ollama", "m")})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseA()
 
-	first := func() []domain.EventKind {
-		stream, err := r.router.Stream(t.Context(), hello("code"))
+	local := &streamProvider{id: "ollama", local: true, scripts: map[string]script{
+		"busy": {events: answer, release: release},
+		"m":    {events: answer},
+	}}
+	r := newRig(t, false, map[string][]string{"busy": {"ollama/busy"}, "code": {"ollama/m"}},
+		[]*streamProvider{local}, []domain.Model{model("ollama", "busy"), model("ollama", "m")})
+
+	started := make(chan struct{})
+	a := make(chan []domain.EventKind, 1)
+	go func() {
+		stream, err := r.router.Stream(t.Context(), hello("busy"))
 		if err != nil {
 			t.Error(err)
-			return nil
+			close(started)
+			a <- nil
+			return
 		}
 		var kinds []domain.EventKind
+		signaled := false
 		for ev, err := range stream {
 			if err != nil {
 				t.Error(err)
-				return kinds
+				break
 			}
 			kinds = append(kinds, ev.Kind)
+			if !signaled {
+				signaled = true
+				close(started)
+			}
 		}
-		return kinds
+		if !signaled {
+			close(started)
+		}
+		a <- kinds
+	}()
+
+	// Wait until call a deterministically holds the provider's single slot before starting b.
+	<-started
+
+	streamB, err := r.router.Stream(t.Context(), hello("code"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	a := make(chan []domain.EventKind)
-	go func() { a <- first() }()
-	time.Sleep(20 * time.Millisecond)
-	b := first()
+	var b []domain.EventKind
+	for ev, err := range streamB {
+		if err != nil {
+			t.Fatalf("waiting call error: %v", err)
+		}
+		b = append(b, ev.Kind)
+		if ev.Kind == domain.EventQueued {
+			releaseA()
+		}
+	}
 	ka := <-a
 	if len(ka) == 0 || ka[0] == domain.EventQueued {
 		t.Fatalf("a call with a free place began %v", ka)

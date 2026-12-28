@@ -89,6 +89,12 @@ type Config struct {
 	// CompactThresholdTokens is `[agents] compact_threshold_tokens`: optional soft compaction
 	// window in tokens (REQ-CTX-004). Zero uses the budget-aware automatic threshold.
 	CompactThresholdTokens int64
+	// DefaultAgentProfile is `[agents] default_profile`: optional declarative agent profile
+	// applied to new native threads that omit `agent_profile` (DD-045, REQ-AGP-007).
+	DefaultAgentProfile string
+	// DefaultSubagentProfile is `[agents] default_subagent_profile`: optional declarative
+	// profile applied when `delegate_subagent` omits `agent` (DD-045, REQ-AGP-007).
+	DefaultSubagentProfile string
 	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
 	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
 	ArtifactsDir string
@@ -119,9 +125,11 @@ type Runtime struct {
 	// waiting are the turns paused on an approval, by approval id.
 	waiting map[string]chan domain.Approval
 	// ends and views are guarded by mu.
-	ends  turnEnds
-	views viewers
-	wg    sync.WaitGroup
+	ends                   turnEnds
+	views                  viewers
+	defaultPrimaryProfile  string
+	defaultSubagentProfile string
+	wg                     sync.WaitGroup
 }
 
 var (
@@ -231,6 +239,8 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	r := &Runtime{
 		cfg: cfg, base: base, stop: stop, slots: slots.New(cfg.MaxConcurrentTurns),
 		turns: map[string]*turn{}, waiting: map[string]chan domain.Approval{},
+		defaultPrimaryProfile:  strings.TrimSpace(cfg.DefaultAgentProfile),
+		defaultSubagentProfile: strings.TrimSpace(cfg.DefaultSubagentProfile),
 	}
 	r.wg.Add(1)
 	go r.watchStalls()
@@ -248,14 +258,48 @@ func (r *Runtime) Close() {
 
 func (r *Runtime) now() int64 { return r.cfg.Now().UnixMilli() }
 
+// SetDefaultProfiles updates the default primary and subagent declarative profiles live
+// without restarting the daemon (DD-045, REQ-AGP-007).
+func (r *Runtime) SetDefaultProfiles(primary, subagent string) {
+	r.mu.Lock()
+	r.defaultPrimaryProfile = strings.TrimSpace(primary)
+	r.defaultSubagentProfile = strings.TrimSpace(subagent)
+	r.mu.Unlock()
+}
+
+func (r *Runtime) defaultProfiles() (primary, subagent string) {
+	r.mu.Lock()
+	primary, subagent = r.defaultPrimaryProfile, r.defaultSubagentProfile
+	r.mu.Unlock()
+	return primary, subagent
+}
+
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
+	if p.AgentProfile == "" && p.Agent == "" && p.ParentThreadID == "" && r.cfg.Profiles != nil {
+		if defPrimary, _ := r.defaultProfiles(); defPrimary != "" {
+			if _, err := r.resolveProfile(ctx, defPrimary, p.Cwd); err == nil {
+				p.AgentProfile = defPrimary
+			}
+		}
+	}
 	if p.AgentProfile != "" && r.cfg.Profiles != nil {
 		prof, err := r.resolveProfile(ctx, p.AgentProfile, p.Cwd)
 		if err != nil {
 			return domain.Thread{}, err
 		}
 		p = applyProfileDefaults(p, prof)
+		// When the thread selects a provider via p.Model and the active profile declares a
+		// planning role (`plan`) without pinning a specific model, route to that provider's
+		// planning model (DD-045, REQ-LLM-013).
+		if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && p.Model != "" {
+			if prov := providerOfModel(p.Model); prov != "" {
+				if roleModel := r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
+					p.Model = roleModel
+					p.ModelClass = prof.ModelClass
+				}
+			}
+		}
 	}
 	if p.BudgetTokens == 0 && r.cfg.DefaultBudgetTokens > 0 {
 		p.BudgetTokens = r.cfg.DefaultBudgetTokens

@@ -237,6 +237,21 @@ func (m *Model) handleAgentsManagerKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		return nil
+	case "c":
+		if v.selected >= 0 && v.selected < len(v.profiles) {
+			return m.materializeAgentProfileCmd(v.profiles[v.selected], scopeUser)
+		}
+		return nil
+	case "p":
+		if v.selected >= 0 && v.selected < len(v.profiles) {
+			return m.materializeAgentProfileCmd(v.profiles[v.selected], scopeProject)
+		}
+		return nil
+	case "s":
+		if v.selected >= 0 && v.selected < len(v.profiles) {
+			return m.setDefaultAgentProfileCmd(v.profiles[v.selected])
+		}
+		return nil
 	case "d":
 		if v.selected >= 0 && v.selected < len(v.profiles) {
 			prof := v.profiles[v.selected]
@@ -533,6 +548,9 @@ func (m *Model) renderAgentsManagerLines(width, height int) []string {
 			p := v.profiles[v.selected]
 			lines = append(lines, "", "  ── Selected: "+oneLine(p.Name)+" ──")
 			lines = append(lines, "  Description: "+oneLine(p.Description))
+			if p.FilePath != "" {
+				lines = append(lines, "  File:        "+oneLine(p.FilePath))
+			}
 			if len(p.FallbackModels) > 0 {
 				lines = append(lines, "  Fallbacks:   "+oneLine(strings.Join(p.FallbackModels, " → ")))
 			}
@@ -541,8 +559,128 @@ func (m *Model) renderAgentsManagerLines(width, height int) []string {
 			}
 		}
 	}
-	lines = append(lines, "", "  [Enter] Activate   [n] New   [e] Enable/Disable   [d] Delete   [i] Import   [r] Refresh   [Esc] Close")
+	lines = append(lines, "", "  [Enter] Activate  [s] Set default  [c] Copy user .md  [p] Copy project .md  [n] New  [e] Toggle  [d] Delete  [i] Import  [Esc] Close")
 	return fitLines(lines, height)
+}
+
+func (m *Model) materializeAgentProfileCmd(prof ports.AgentProfile, scope string) tea.Cmd {
+	cli, ok := m.daemon.(ports.AgentProfileClient)
+	if !ok {
+		return nil
+	}
+	repo := m.activeRepoRoot()
+	req := ports.AgentProfileCreate{
+		Scope:          scope,
+		RepoRoot:       repo,
+		Name:           prof.Name,
+		Mode:           prof.Mode,
+		Runtime:        prof.Runtime,
+		ACPAgent:       prof.ACPAgent,
+		Description:    prof.Description,
+		Model:          prof.Model,
+		ModelClass:     prof.ModelClass,
+		FallbackModels: append([]string(nil), prof.FallbackModels...),
+		LocalOnly:      prof.LocalOnly,
+		PermissionMode: prof.PermissionMode,
+		Isolation:      prof.Isolation,
+		Tools:          append([]string(nil), prof.Tools...),
+		SystemPrompt:   prof.SystemPrompt,
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		created, err := cli.CreateAgentProfile(ctx, req)
+		if err != nil {
+			return agentProfileActionMsg{err: err}
+		}
+		target := created.FilePath
+		if target == "" {
+			target = scope + "/" + created.Name + ".md"
+		}
+		return agentProfileActionMsg{notice: fmt.Sprintf("saved editable .md: %s", target), reload: true}
+	}
+}
+
+func (m *Model) setDefaultAgentProfileCmd(prof ports.AgentProfile) tea.Cmd {
+	cli, ok := m.daemon.(ports.SettingsClient)
+	if !ok {
+		return func() tea.Msg {
+			return agentProfileActionMsg{err: errors.New("daemon client does not support config.settings.update")}
+		}
+	}
+	name := prof.Name
+	patch := &ports.SettingsPatch{}
+	roleLabel := "default_profile"
+	if prof.Mode == modeSubagent {
+		patch.DefaultSubagentProfile = &name
+		roleLabel = "default_subagent_profile"
+	} else {
+		patch.DefaultAgentProfile = &name
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := cli.SettingsUpdate(ctx, patch, nil, "tui: set "+roleLabel+"="+name); err != nil {
+			return agentProfileActionMsg{err: err}
+		}
+		return agentProfileActionMsg{notice: fmt.Sprintf("set [agents] %s = %q (live)", roleLabel, name), reload: false}
+	}
+}
+
+func (m *Model) handleAgentsInitSlash(arg string) tea.Cmd {
+	cli, ok := m.daemon.(ports.AgentProfileClient)
+	if !ok {
+		m.status = "daemon client does not support agent.profile.*"
+		return nil
+	}
+	scope := scopeUser
+	if strings.EqualFold(strings.TrimSpace(arg), scopeProject) {
+		scope = scopeProject
+	}
+	repo := m.activeRepoRoot()
+	m.status = fmt.Sprintf("materializing built-in agent .md files to %s scope…", scope)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		list, err := cli.ListAgentProfiles(ctx, repo, true)
+		if err != nil {
+			return agentProfileActionMsg{err: err}
+		}
+		created := 0
+		for _, prof := range list {
+			if prof.Scope != scopeBuiltin {
+				continue
+			}
+			_, cerr := cli.CreateAgentProfile(ctx, ports.AgentProfileCreate{
+				Scope:          scope,
+				RepoRoot:       repo,
+				Name:           prof.Name,
+				Mode:           prof.Mode,
+				Runtime:        prof.Runtime,
+				ACPAgent:       prof.ACPAgent,
+				Description:    prof.Description,
+				Model:          prof.Model,
+				ModelClass:     prof.ModelClass,
+				FallbackModels: append([]string(nil), prof.FallbackModels...),
+				LocalOnly:      prof.LocalOnly,
+				PermissionMode: prof.PermissionMode,
+				Isolation:      prof.Isolation,
+				Tools:          append([]string(nil), prof.Tools...),
+				SystemPrompt:   prof.SystemPrompt,
+			})
+			if cerr == nil {
+				created++
+			}
+		}
+		dest := "~/.config/umbral/agents/"
+		if scope == scopeProject {
+			dest = ".umbral/agents/"
+		}
+		return agentProfileActionMsg{
+			notice: fmt.Sprintf("materialized %d built-in agent .md file(s) in %s", created, dest),
+			reload: true,
+		}
+	}
 }
 
 func nonEmptyOr(s, fallback string) string {

@@ -62,9 +62,13 @@ func TestTheExtensionsViewMarksHeldTools_REQ_TUI_004(t *testing.T) {
 	if !strings.Contains(view, "jira connected") || strings.Contains(view, "jira connected,") {
 		t.Errorf("a server with nothing held is drawn otherwise:\n%s", view)
 	}
-	h.step(ctrlSpace()) // the keyboard back to the shell, the panel still open
-	if view := h.m.View().Content; !strings.Contains(view, "3 tools held (ctrl+space, ctrl+w)") {
-		t.Errorf("outside agent mode the row names a key the shell receives:\n%s", view)
+	h.step(ctrlSpace()) // full-screen back to SHELL
+	if h.m.ActiveMode() != modeNameShell {
+		t.Fatalf("ActiveMode = %q, want shell", h.m.ActiveMode())
+	}
+	h.step(ctrlSpace()) // full-screen back to AGENT still marks held tools
+	if view := h.m.View().Content; !strings.Contains(view, "gitlab connected, 3 tools held (ctrl+w)") {
+		t.Errorf("re-entering agent mode lost held-tool marker:\n%s", view)
 	}
 }
 
@@ -157,8 +161,8 @@ func TestTheTuiTrustsTheDigestItShowed_REQ_SEC_006(t *testing.T) {
 	}
 
 	// A description of wide characters fills twice its runes in cells: what the renderer
-	// clips past the panel's edge was not shown.
-	wide := ports.McpListing{Digest: "sha256:ddd", Tools: []ports.McpTool{{Name: "t", Description: strings.Repeat("漢", 60) + " hidden"}}}
+	// clips past the full-screen panel's edge (200 cols) was not shown.
+	wide := ports.McpListing{Digest: "sha256:ddd", Tools: []ports.McpTool{{Name: "t", Description: strings.Repeat("漢", 120) + " hidden"}}}
 	h.daemon.setListing(wide, "sha256:ddd")
 	h.step(keyPress(t, keyEsc))
 	h.step(keyPress(t, "ctrl+w"))

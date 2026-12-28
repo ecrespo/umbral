@@ -50,9 +50,24 @@ func (m *Model) renderAboutLines(width, room int) []string {
 	lines := []string{
 		truncate("About Umbral Code  (esc / q close)", width),
 		"",
-		truncate("   ╭───╮", width),
-		truncate("   │ ▓ │   "+info.Name+" "+info.Version, width),
-		truncate("  ═╧═══╧═  "+info.Tagline, width),
+	}
+	if m.richChrome {
+		logo := umbralArchLogo()
+		infoW := max(width-16, 8)
+		lines = append(lines,
+			" "+logo[0]+"   "+sgrBold+fgWhite+truncate(info.Name+" "+info.Version, infoW)+sgrReset,
+			" "+logo[1]+"   "+fgMuted+truncate(info.Tagline, infoW)+sgrReset,
+			" "+logo[2]+"   "+fgCyan+truncate(info.RepositoryURL, infoW)+sgrReset,
+			" "+logo[3],
+		)
+	} else {
+		lines = append(lines,
+			truncate("   ╭───╮", width),
+			truncate("   │ ▓ │   "+info.Name+" "+info.Version, width),
+			truncate("  ═╧═══╧═  "+info.Tagline, width),
+		)
+	}
+	lines = append(lines,
 		"",
 		truncate("Copyright:   "+info.Copyright, width),
 		truncate(fmt.Sprintf("License:     %s (%s)", info.License, info.LicenseURL), width),
@@ -61,7 +76,7 @@ func (m *Model) renderAboutLines(width, room int) []string {
 		truncate("Repository:  "+info.RepositoryURL, width),
 		truncate("Issues:      "+info.IssuesURL, width),
 		truncate(fmt.Sprintf("Runtime:     %s (%s/%s)", info.GoVersion, info.OS, info.Arch), width),
-	}
+	)
 	if info.Commit != "" {
 		lines = append(lines, truncate("Commit:      "+info.Commit, width))
 	}

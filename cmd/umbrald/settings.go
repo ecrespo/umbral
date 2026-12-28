@@ -22,12 +22,13 @@ const (
 )
 
 type daemonSettingsService struct {
-	settingsPath string
-	modelsPath   string
-	providers    *providerConfig
-	auth         *security.AuthService
-	configVer    *configver.Service
-	logger       *slog.Logger
+	settingsPath      string
+	modelsPath        string
+	providers         *providerConfig
+	auth              *security.AuthService
+	configVer         *configver.Service
+	onProfilesChanged func(primary, subagent string)
+	logger            *slog.Logger
 }
 
 func newDaemonSettingsService(
@@ -87,9 +88,12 @@ func (s *daemonSettingsService) Update(ctx context.Context, req api.SettingsUpda
 	var appliedLive, restartRequired []string
 
 	if req.Settings != nil {
-		_, changed, err := config.SaveSettingsPatch(s.settingsPath, *req.Settings)
+		updated, changed, err := config.SaveSettingsPatch(s.settingsPath, *req.Settings)
 		if err != nil {
 			return api.SettingsUpdateResult{}, fileInvalid(s.settingsPath, err)
+		}
+		if s.onProfilesChanged != nil && (req.Settings.DefaultAgentProfile != nil || req.Settings.DefaultSubagentProfile != nil) {
+			s.onProfilesChanged(updated.DefaultAgentProfile, updated.DefaultSubagentProfile)
 		}
 		for _, k := range changed {
 			if config.IsLiveSettingKey(k) {
@@ -270,6 +274,8 @@ func toFullSettingsView(s config.Settings) api.FullSettingsView {
 		MaxConcurrentTurns:           s.MaxConcurrentTurns,
 		DefaultBudgetTokens:          s.DefaultBudgetTokens,
 		CompactThresholdTokens:       s.CompactThresholdTokens,
+		DefaultAgentProfile:          s.DefaultAgentProfile,
+		DefaultSubagentProfile:       s.DefaultSubagentProfile,
 		HarnessProfile:               s.Harness.Name,
 		HarnessDoomLoopThreshold:     s.Harness.DoomLoopThreshold,
 		HarnessDoomLoopWindow:        s.Harness.DoomLoopWindow,
@@ -320,12 +326,20 @@ func toModelsConfigView(m config.Models, liveProviders []api.ConfigProvider) api
 	if len(provs) == 0 && len(m.Providers) > 0 {
 		provs = make([]api.ConfigProvider, 0, len(m.Providers))
 		for _, p := range m.Providers {
+			var roles map[string]string
+			if len(p.Roles) > 0 {
+				roles = make(map[string]string, len(p.Roles))
+				for k, v := range p.Roles {
+					roles[k] = v
+				}
+			}
 			provs = append(provs, api.ConfigProvider{
 				ID:         p.ID,
 				Type:       p.Type,
 				BaseURL:    p.BaseURL,
 				Credential: p.Credential.String(),
 				Health:     "ok",
+				Roles:      roles,
 			})
 		}
 	}

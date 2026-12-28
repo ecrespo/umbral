@@ -70,7 +70,7 @@ func (r *Runtime) observe(e bus.Event) {
 		r.mu.Unlock()
 	case ports.ThreadAttentionChanged:
 		// `working` again while awaiting is the approval answered: the clock restarts.
-		if e.AttentionState == "working" {
+		if e.AttentionState == attentionWorking {
 			r.touch(e.ThreadID, activityApproval, true)
 		}
 	}

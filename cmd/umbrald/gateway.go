@@ -56,12 +56,15 @@ func (g *gateway) configure(models config.Models, resolved []secdomain.ResolvedC
 	// a reload removed.
 	g.router.Configure(models.Classes)
 	parallel := map[string]int{}
+	roles := make(map[string]llmgw.ProviderRoleConfig, len(models.Providers))
 	for _, p := range models.Providers {
 		if p.MaxParallel > 0 {
 			parallel[p.ID] = p.MaxParallel
 		}
+		roles[p.ID] = llmgw.ProviderRoleConfig{Type: p.Type, Roles: p.Roles}
 	}
 	g.router.SetParallel(parallel)
+	g.router.SetProviderRoles(roles)
 	g.router.SetPolicy(llmgw.Policy{
 		Order:           models.Router.Policy,
 		BreakerFailures: models.Router.BreakerFailures,

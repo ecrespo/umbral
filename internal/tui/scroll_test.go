@@ -22,22 +22,22 @@ func TestAgentPanelTranscriptScrollingKeyboardAndWheel_REQ_TUI_001(t *testing.T)
 	h.m.SetMacKeymap(true)
 	h.openSession()
 
-	// Default MouseMode must be None so native terminal click-and-drag text selection and
-	// Cmd+C / Ctrl+Shift+C copy always work out of the box; /mouse opts into wheel capture.
-	if got := h.m.View().MouseMode; got != tea.MouseModeNone {
-		t.Fatalf("default View().MouseMode = %v, want MouseModeNone for native text selection", got)
+	// Under DD-044 (REQ-TUI-014), MouseMode defaults to CellMotion for in-app wheel scroll,
+	// drag-to-copy, right/middle-click paste, and clickable headers; /mouse toggles it OFF/ON.
+	if got := h.m.View().MouseMode; got != tea.MouseModeCellMotion {
+		t.Fatalf("default View().MouseMode = %v, want MouseModeCellMotion", got)
 	}
 
 	h.step(ctrlKey('f'))
 	h.typeText("/mouse")
 	h.step(keyPress(t, "enter"))
-	if got := h.m.View().MouseMode; got != tea.MouseModeCellMotion {
-		t.Fatalf("after /mouse ON View().MouseMode = %v, want MouseModeCellMotion", got)
+	if got := h.m.View().MouseMode; got != tea.MouseModeNone {
+		t.Fatalf("after /mouse OFF View().MouseMode = %v, want MouseModeNone", got)
 	}
 	h.typeText("/mouse")
 	h.step(keyPress(t, "enter"))
-	if got := h.m.View().MouseMode; got != tea.MouseModeNone {
-		t.Fatalf("after /mouse OFF View().MouseMode = %v, want MouseModeNone", got)
+	if got := h.m.View().MouseMode; got != tea.MouseModeCellMotion {
+		t.Fatalf("after /mouse ON View().MouseMode = %v, want MouseModeCellMotion", got)
 	}
 	h.typeText("explain gatekeeper")
 	h.step(keyPress(t, "enter"))

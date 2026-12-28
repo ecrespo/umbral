@@ -31,12 +31,13 @@ type OAuthPatch struct {
 // or a reference (`keyring:<path>` or `env:<VAR>`); plaintext credentials are strictly
 // refused (Art. 4, REQ-SEC-004). APIKeyRef and OAuth are mutually exclusive.
 type ProviderPatch struct {
-	ID          string      `json:"id"`
-	Type        string      `json:"type"`
-	BaseURL     string      `json:"base_url,omitempty"`
-	APIKeyRef   string      `json:"api_key_ref,omitempty"`
-	OAuth       *OAuthPatch `json:"oauth,omitempty"`
-	MaxParallel int         `json:"max_parallel,omitempty"`
+	ID          string            `json:"id"`
+	Type        string            `json:"type"`
+	BaseURL     string            `json:"base_url,omitempty"`
+	APIKeyRef   string            `json:"api_key_ref,omitempty"`
+	OAuth       *OAuthPatch       `json:"oauth,omitempty"`
+	MaxParallel int               `json:"max_parallel,omitempty"`
+	Roles       map[string]string `json:"roles,omitempty"`
 }
 
 // ModelsPatch carries optional updates for `models.toml` (`[router]`, `[classes]`, `[[providers]]`).
@@ -275,6 +276,21 @@ func applyProviderPatch(dst map[string]any, id, typ string, up *ProviderPatch) {
 	}
 	if up.MaxParallel > 0 {
 		dst["max_parallel"] = up.MaxParallel
+	}
+	if up.Roles != nil {
+		cleaned := map[string]any{}
+		for role, model := range up.Roles {
+			r := strings.ToLower(strings.TrimSpace(role))
+			m := strings.TrimSpace(model)
+			if r != "" && m != "" {
+				cleaned[r] = m
+			}
+		}
+		if len(cleaned) == 0 {
+			delete(dst, "roles")
+		} else {
+			dst["roles"] = cleaned
+		}
 	}
 }
 
