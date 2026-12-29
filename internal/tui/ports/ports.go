@@ -271,6 +271,7 @@ type PlanStep struct {
 type Thread struct {
 	ID          string
 	Title       string
+	CWD         string
 	WorkspaceID string
 	WorktreeID  string
 	// ParentThreadID links a subagent or forked child thread to its parent (REQ-HRN-007/008).

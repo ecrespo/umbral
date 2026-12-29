@@ -168,6 +168,8 @@ func (m *Model) exitSetupMode() tea.Cmd {
 }
 
 func (m *Model) openSetupTabCmd(tab setupTab) tea.Cmd {
+	m.closeProvidersView()
+	m.closeAllAgentOverlays()
 	m.lastSetupTab = tab
 	switch tab {
 	case setupTabSettings:
@@ -191,8 +193,34 @@ func (m *Model) openSetupTabCmd(tab setupTab) tea.Cmd {
 	}
 }
 
-// handleSetupTabSwitch handles Alt+1..8 and Alt+Left/Alt+Right while in SETUP mode so
-// users can switch between setup sections without interfering with text inputs inside forms.
+// setupEditingText reports whether the active SETUP section currently holds a focused text
+// input so bare keys like `1`..`8` or `[`/`]` are forwarded to the input instead of switching tabs.
+func (m *Model) setupEditingText() bool {
+	a := &m.agent
+	switch {
+	case a.settingsView != nil:
+		return a.settingsView.editing
+	case a.providers != nil:
+		return a.providers.keyMode
+	case a.extensions != nil:
+		return a.extensions.subMode != extModeList
+	case a.agentsMgr != nil:
+		return a.agentsMgr.creating || a.agentsMgr.importing
+	case a.hooksMgr != nil:
+		return a.hooksMgr.creating
+	case a.indexView != nil:
+		return a.indexView.inputMode
+	case a.onboarding != nil:
+		return a.onboarding.editing
+	default:
+		return false
+	}
+}
+
+// handleSetupTabSwitch handles section switching in SETUP mode:
+//   - always: Alt+1..8 and Alt+Left/Alt+Right;
+//   - when not editing a text field: bare 1..8 and `[` / `]` (avoids Linux/macOS terminal
+//     emulators that hijack Alt+1..9 for terminal tabs).
 func (m *Model) handleSetupTabSwitch(key string) (tea.Cmd, bool) {
 	cur, ok := m.activeSetupTab()
 	if !ok {
@@ -219,6 +247,33 @@ func (m *Model) handleSetupTabSwitch(key string) (tea.Cmd, bool) {
 		next := (cur - 1 + setupTabCount) % setupTabCount
 		return m.openSetupTabCmd(next), true
 	case "alt+right":
+		next := (cur + 1) % setupTabCount
+		return m.openSetupTabCmd(next), true
+	}
+	if m.setupEditingText() {
+		return nil, false
+	}
+	switch key {
+	case "1":
+		return m.openSetupTabCmd(setupTabSettings), true
+	case "2":
+		return m.openSetupTabCmd(setupTabProviders), true
+	case "3":
+		return m.openSetupTabCmd(setupTabModels), true
+	case "4":
+		return m.openSetupTabCmd(setupTabExtensions), true
+	case "5":
+		return m.openSetupTabCmd(setupTabAgents), true
+	case "6":
+		return m.openSetupTabCmd(setupTabHooks), true
+	case "7":
+		return m.openSetupTabCmd(setupTabIndex), true
+	case "8":
+		return m.openSetupTabCmd(setupTabOnboarding), true
+	case "[":
+		next := (cur - 1 + setupTabCount) % setupTabCount
+		return m.openSetupTabCmd(next), true
+	case "]":
 		next := (cur + 1) % setupTabCount
 		return m.openSetupTabCmd(next), true
 	}
@@ -302,7 +357,7 @@ func (m *Model) renderSetupTabBar(width int, active setupTab) string {
 		}
 	}
 	if m.richChrome {
-		hint := bgPanelHdr + fgMuted + "  alt+1..8 · f3/esc close" + sgrReset
+		hint := bgPanelHdr + fgMuted + "  1..8 · [/] · click · f3/esc close" + sgrReset
 		row := b.String()
 		if ansi.StringWidth(row)+ansi.StringWidth(hint) <= width {
 			row += hint

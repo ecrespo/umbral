@@ -885,3 +885,116 @@ func TestDay4SoakFixesLiveTokensHonestBannerAnchoredThreadsAndForkOrder_REQ_TUI_
 		t.Fatalf("expected fork divider before user prompt, got: %+v", h.m.agent.entries)
 	}
 }
+
+func TestProjectThreadScopingAndSetupNumberKeys_REQ_TUI_014(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.m.startCWD = "/work/reflex-app"
+	h.m.agent.open = true
+	h.m.agent.mode = true
+	h.m.agent.workspace = "w1"
+	h.m.agent.threads = []ports.Thread{
+		{ID: "thr_framedown", WorkspaceID: "w1", CWD: "/work/framedown", Title: "Old framedown CI"},
+		{ID: "thr_home", WorkspaceID: "w1", CWD: "/work", Title: "Parent dir thread"},
+		{ID: "thr_reflex", WorkspaceID: "w1", CWD: "/work/reflex-app", Title: "Reflex task"},
+		{ID: "thr_reflex_sub", WorkspaceID: "w1", CWD: "/work/reflex-app/web", Title: "Reflex subpkg"},
+		{ID: "thr_reflex_kid", WorkspaceID: "w1", ParentThreadID: "thr_reflex", CWD: "/tmp/wt_1", Title: "Subagent"},
+	}
+
+	// 1. Default project scoping shows only current project's threads + their subagents.
+	shown := h.m.shownThreads()
+	if len(shown) != 3 {
+		t.Fatalf("expected 3 project-scoped threads, got %d: %+v", len(shown), shown)
+	}
+	for _, th := range shown {
+		if th.ID == "thr_framedown" || th.ID == "thr_home" {
+			t.Fatalf("foreign project thread leaked into project-scoped list: %+v", th)
+		}
+	}
+
+	// 2. `/threads all` reveals all workspace threads; `/threads project` re-scopes.
+	h.m.handleThreadsSlash("all")
+	if got := len(h.m.shownThreads()); got != 5 {
+		t.Fatalf("expected 5 threads after /threads all, got %d", got)
+	}
+	h.m.handleThreadsSlash("project")
+	if got := len(h.m.shownThreads()); got != 3 {
+		t.Fatalf("expected 3 threads after /threads project, got %d", got)
+	}
+
+	// 3. Bare 1..8 and `[`/`]` switch SETUP tabs when not editing text.
+	h.drain(h.m.enterSetupMode(setupTabSettings), 0)
+	if tab, ok := h.m.activeSetupTab(); !ok || tab != setupTabSettings {
+		t.Fatalf("expected Settings tab active, got (%v, %v)", tab, ok)
+	}
+	cmd, handled := h.m.handleSetupTabSwitch("2")
+	if !handled {
+		t.Fatal("expected bare '2' to switch to Providers tab")
+	}
+	h.drain(cmd, 0)
+	if tab, _ := h.m.activeSetupTab(); tab != setupTabProviders {
+		t.Fatalf("expected Providers tab after '2', got %v", tab)
+	}
+	cmd, handled = h.m.handleSetupTabSwitch("]")
+	if !handled {
+		t.Fatal("expected ']' to advance SETUP tab")
+	}
+	h.drain(cmd, 0)
+	if tab, _ := h.m.activeSetupTab(); tab != setupTabModels {
+		t.Fatalf("expected Models tab after ']', got %v", tab)
+	}
+	cmd, handled = h.m.handleSetupTabSwitch("[")
+	if !handled {
+		t.Fatal("expected '[' to go to previous SETUP tab")
+	}
+	h.drain(cmd, 0)
+	if tab, _ := h.m.activeSetupTab(); tab != setupTabProviders {
+		t.Fatalf("expected Providers tab after '[', got %v", tab)
+	}
+
+	// 4. While editing text inside Settings, bare '2' must NOT steal input from the editor.
+	h.drain(h.m.openSetupTabCmd(setupTabSettings), 0)
+	h.m.agent.settingsView.editing = true
+	if _, handled := h.m.handleSetupTabSwitch("2"); handled {
+		t.Fatal("bare '2' must not switch SETUP tabs while editing a text field")
+	}
+	if _, handled := h.m.handleSetupTabSwitch("["); handled {
+		t.Fatal("bare '[' must not switch SETUP tabs while editing a text field")
+	}
+
+	// 5. Deep fork chains (>4 levels) remain visible in shownThreads (no depth>=4 drop).
+	h.m.closeAllAgentOverlays()
+	h.m.agent.threads = []ports.Thread{
+		{ID: "thr_d0", WorkspaceID: "w1", CWD: "/work/reflex-app", Title: "root"},
+		{ID: "thr_d1", WorkspaceID: "w1", ParentThreadID: "thr_d0", CWD: "/work/reflex-app", Title: "fork 1"},
+		{ID: "thr_d2", WorkspaceID: "w1", ParentThreadID: "thr_d1", CWD: "/work/reflex-app", Title: "hop 1/3"},
+		{ID: "thr_d3", WorkspaceID: "w1", ParentThreadID: "thr_d2", CWD: "/work/reflex-app", Title: "hop 2/3"},
+		{ID: "thr_d4", WorkspaceID: "w1", ParentThreadID: "thr_d3", CWD: "/work/reflex-app", Title: "hop 3/3"},
+		{ID: "thr_d5", WorkspaceID: "w1", ParentThreadID: "thr_d4", CWD: "/work/reflex-app", Title: "manual fork depth 5"},
+	}
+	h.m.agent.threadID = "thr_d5"
+	deepShown := h.m.shownThreads()
+	if len(deepShown) != 6 || deepShown[5].ID != "thr_d5" {
+		t.Fatalf("deep fork at depth 5 disappeared from shownThreads: %+v", deepShown)
+	}
+
+	// 6. `/help` works even while a turn is running.
+	h.m.agent.running = true
+	h.m.agent.setInput("/help")
+	_ = h.m.sendInput()
+	if len(h.m.agent.entries) == 0 || !strings.Contains(h.m.agent.entries[len(h.m.agent.entries)-1].text, "/autocontinue") {
+		t.Fatalf("/help did not print command reference while running: %+v", h.m.agent.entries)
+	}
+
+	// 7. Compound Exec approval displays why `always` is omitted.
+	h.m.width, h.m.height = 120, 40
+	h.m.agent.approvals = []ports.Approval{{
+		ID: "apr_compound", ThreadID: "thr_d5", Tool: "run_command", Risk: "Exec",
+		Reason: "policy", Summary: "uv lock --dry-run 2>&1 | head -n 40",
+	}}
+	vComp := h.m.View().Content
+	if !strings.Contains(vComp, "compound command (&& / |): cannot be saved as always") {
+		t.Fatalf("compound approval missing transparent explanation:\n%s", vComp)
+	}
+}
