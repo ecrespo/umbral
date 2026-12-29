@@ -168,3 +168,33 @@ func TestLiveUsageVisibleInWithStallWhileTurnRunning_REQ_TUI_014(t *testing.T) {
 		t.Fatalf("idle withStall must not double-count live usage: (%d tok, %d uUSD)", idle.TokensUsed, idle.CostMicroUSD)
 	}
 }
+
+func TestAutoContinueResetsHopCountAfterHumanPrompt_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t)
+	root := r.thread(t, domain.CreateParams{Title: "Main task"})
+	hop1, err := r.rt.Fork(t.Context(), ports.ForkParams{ThreadID: root.ID, Title: "auto (hop 1/1): Main task"})
+	if err != nil {
+		t.Fatalf("fork hop1: %v", err)
+	}
+	// First: if hop1's latest user message is an auto-continue prompt, hop count is 1 (at cap).
+	_ = r.store.AppendMessage(t.Context(), domain.Message{
+		ID: "msg_auto_1", ThreadID: hop1.ID, Role: domain.RoleUser,
+		Content: autoContinuePromptPrefix + "hop 1/1 after budget). Continue.",
+	})
+	_, hopsBefore, _ := r.rt.autoContinueChain(t.Context(), hop1)
+	if hopsBefore != 1 {
+		t.Fatalf("expected consecutive auto hop count 1 before human prompt, got %d", hopsBefore)
+	}
+
+	// Second: when the user sends a fresh human prompt on hop1, consecutive hops reset to 0.
+	_ = r.store.AppendMessage(t.Context(), domain.Message{
+		ID: "msg_human_2", ThreadID: hop1.ID, Role: domain.RoleUser,
+		Content: "Ahora revisa el CI y prepara el release v0.1.1",
+	})
+	_, hopsAfter, _ := r.rt.autoContinueChain(t.Context(), hop1)
+	if hopsAfter != 0 {
+		t.Fatalf("expected consecutive auto hop count to reset to 0 after human prompt, got %d", hopsAfter)
+	}
+}

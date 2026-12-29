@@ -437,6 +437,7 @@ func (d *Daemon) Threads(ctx context.Context) (ports.ThreadList, error) {
 type wireThread struct {
 	ID             string  `json:"id"`
 	Title          string  `json:"title"`
+	CWD            string  `json:"cwd"`
 	WorkspaceID    *string `json:"workspace_id"`
 	WorktreeID     *string `json:"worktree_id"`
 	ParentThreadID *string `json:"parent_thread_id"`
@@ -466,7 +467,7 @@ func (t wireThread) thread() ports.Thread {
 		}
 	}
 	return ports.Thread{
-		ID: t.ID, Title: t.Title, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
+		ID: t.ID, Title: t.Title, CWD: t.CWD, WorkspaceID: deref(t.WorkspaceID), WorktreeID: deref(t.WorktreeID),
 		ParentThreadID: deref(t.ParentThreadID), Plan: plan,
 		Attention: t.Attention, State: t.State, Mode: t.Mode,
 		BudgetTokens: t.BudgetTokens, TokensUsed: t.TokensUsed, Queued: t.Queued,

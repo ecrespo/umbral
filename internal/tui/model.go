@@ -926,7 +926,7 @@ func (m *Model) renderStatus() string {
 		return "the agent's terminal is yours · every key goes to it · ctrl+] hand it back · ctrl+q quit"
 	}
 	if m.isSetupMode() {
-		return "setup · alt+1..8 switch section · f3/esc back · click header to switch mode"
+		return "setup · 1..8 or [/] switch section · f3/esc back · click header to switch mode"
 	}
 	if m.agent.mode {
 		return m.agentStatusHint()
