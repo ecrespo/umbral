@@ -57,7 +57,7 @@ func run(args []string, stderr *os.File) int {
 	resume := fs.Bool("resume", false, "re-attach to live daemon shell sessions and restore the latest thread")
 	sessionID := fs.String("session", "", "re-attach to a specific live daemon session id")
 	noOnboarding := fs.Bool("no-onboarding", false, "suppress automatic first-run Onboarding Wizard")
-	mode := fs.String("mode", "", "initial permission mode for agent threads (ask, normal, auto-edit, or auto)")
+	mode := fs.String("mode", "auto-edit", "initial permission mode for agent threads (ask, normal, auto-edit, or auto)")
 	cwdFlag := fs.String("cwd", "", "initial working directory for shell sessions (defaults to current directory)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {

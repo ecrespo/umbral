@@ -998,3 +998,117 @@ func TestProjectThreadScopingAndSetupNumberKeys_REQ_TUI_014(t *testing.T) {
 		t.Fatalf("compound approval missing transparent explanation:\n%s", vComp)
 	}
 }
+
+type fakeProjectModelsDaemon struct {
+	*fakeDaemon
+	view    ports.ProjectModelsView
+	lastReq ports.ProjectModelsUpdate
+}
+
+func (f *fakeProjectModelsDaemon) ProjectModelsGet(_ context.Context, cwd string) (ports.ProjectModelsView, error) {
+	v := f.view
+	if v.Root == "" {
+		v.Root = cwd
+	}
+	return v, nil
+}
+
+func (f *fakeProjectModelsDaemon) ProjectModelsUpdate(_ context.Context, req ports.ProjectModelsUpdate) (ports.ProjectModelsView, error) {
+	f.lastReq = req
+	if req.Reset {
+		f.view = ports.ProjectModelsView{Root: req.CWD, HasOverride: false}
+		return f.view, nil
+	}
+	f.view = ports.ProjectModelsView{
+		Root:           req.CWD,
+		SourcePath:     filepath.Join(req.CWD, ".umbral", "models.local.toml"),
+		HasOverride:    true,
+		Classes:        req.Classes,
+		EffectiveModel: *req.DefaultModel,
+	}
+	return f.view, nil
+}
+
+// TestProjectModelsSlashAndStartupOverride_REQ_CFG_008 verifies that launching Umbral Code
+// inside a project with `.umbral/models(.local).toml` activates the project's EffectiveModel
+// and that `/project show|init|reset` inspect and mutate project routing cleanly.
+func TestProjectModelsSlashAndStartupOverride_REQ_CFG_008(t *testing.T) {
+	t.Parallel()
+
+	fd := &fakeProjectModelsDaemon{
+		fakeDaemon: newFakeDaemon(),
+		view: ports.ProjectModelsView{
+			Root:           "/work/chatbot",
+			SourcePath:     "/work/chatbot/.umbral/models.local.toml",
+			HasOverride:    true,
+			Policy:         "quality",
+			EffectiveModel: "openrouter/moonshotai/kimi-k3.1-pro",
+			Classes: map[string][]string{
+				"plan": {"openrouter/moonshotai/kimi-k3.1-pro"},
+				"code": {"openrouter/xiaomi/mimo-v2.6-pro"},
+			},
+		},
+	}
+	m := New(fd, func(size sessdomain.Size) (ports.Screen, error) {
+		return &fakeScreen{size: size}, nil
+	})
+	m.SetStartCWD("/work/chatbot")
+	m.defaultModelLoaded(defaultModelLoadedMsg{model: "gemini/gemini-4-neon"})
+
+	// Startup project override supersedes the global default.
+	msg := m.loadProjectModelsCmd(false)()
+	m.projectModelsLoaded(msg.(projectModelsLoadedMsg))
+	if got := m.SelectedModel(); got != "openrouter/moonshotai/kimi-k3.1-pro" {
+		t.Fatalf("selected model = %q, want openrouter/moonshotai/kimi-k3.1-pro", got)
+	}
+
+	// `/project show` prints the active project override into the transcript.
+	m.agent.open, m.agent.mode = true, true
+	m.agent.setInput("/project show")
+	cmd := m.sendInput()
+	if cmd == nil {
+		t.Fatal("expected /project show to return a cmd")
+	}
+	m.projectModelsLoaded(cmd().(projectModelsLoadedMsg))
+	if len(m.agent.entries) == 0 || !strings.Contains(m.agent.entries[len(m.agent.entries)-1].text, "models.local.toml") {
+		t.Fatalf("/project show output missing source file: %+v", m.agent.entries)
+	}
+
+	// `/project reset` removes the override.
+	m.agent.setInput("/project reset")
+	cmd = m.sendInput()
+	m.projectModelsLoaded(cmd().(projectModelsLoadedMsg))
+	if !fd.lastReq.Reset || m.projectModels.HasOverride {
+		t.Fatalf("expected reset to clear override, req=%+v view=%+v", fd.lastReq, m.projectModels)
+	}
+
+	// `/project init` saves a new project model override.
+	m.agent.setInput("/project init ollama/qwen4:35b-a3b")
+	cmd = m.sendInput()
+	m.projectModelsLoaded(cmd().(projectModelsLoadedMsg))
+	if !m.projectModels.HasOverride || m.SelectedModel() != "ollama/qwen4:35b-a3b" {
+		t.Fatalf("expected init to apply ollama/qwen4:35b-a3b, got model=%q view=%+v", m.SelectedModel(), m.projectModels)
+	}
+
+	// Unknown bare `/slash` typo is caught locally with a suggestion (never sent to the LLM).
+	m.agent.setInput("/autoontinue 6")
+	if cmd := m.sendInput(); cmd != nil {
+		t.Fatalf("expected unknown slash typo to stay local (nil cmd), got non-nil cmd")
+	}
+	if len(m.agent.entries) == 0 || !strings.Contains(m.agent.entries[len(m.agent.entries)-1].text, "/autocontinue") {
+		t.Fatalf("expected /autocontinue suggestion in note: %+v", m.agent.entries)
+	}
+	// Normal absolute filesystem paths starting with `/` are NOT intercepted as slash typos.
+	if _, blocked := unknownSlashCommand("/home/ernesto/app.py review this"); blocked {
+		t.Fatal("absolute path must not be treated as an unknown slash command")
+	}
+
+	// `/new` detaches from a spent thread into a fresh blank thread ready for a new prompt.
+	m.agent.threadID = "thr_spent"
+	m.agent.entries = []entry{{kind: entryNote, text: "old spent transcript"}}
+	m.agent.setInput("/new")
+	_ = m.sendInput()
+	if m.agent.threadID != "" || len(m.agent.entries) != 0 {
+		t.Fatalf("/new did not reset to a fresh thread: threadID=%q entries=%d", m.agent.threadID, len(m.agent.entries))
+	}
+}

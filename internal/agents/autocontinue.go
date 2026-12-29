@@ -40,7 +40,13 @@ func (r *Runtime) maybeAutoContinue(threadID string, reason domain.StopReason) {
 	if hop >= maxHops {
 		return
 	}
-	if maxCost := r.maxCost(); maxCost > 0 && chainCost >= maxCost {
+	maxCost := r.maxCost()
+	if pr := r.projectRouting(src.Cwd); pr != nil && pr.MaxCostMicroUSD != nil && *pr.MaxCostMicroUSD > 0 {
+		if maxCost == 0 || *pr.MaxCostMicroUSD < maxCost {
+			maxCost = *pr.MaxCostMicroUSD
+		}
+	}
+	if maxCost > 0 && chainCost >= maxCost {
 		return
 	}
 
@@ -79,6 +85,11 @@ func (r *Runtime) maybeAutoContinue(threadID string, reason domain.StopReason) {
 
 	nextHop := hop + 1
 	baseTitle := stripAutoHopPrefix(src.Title)
+	if baseTitle == "" || strings.HasPrefix(baseTitle, "/") {
+		if goal := latestHumanGoal(history); goal != "" {
+			baseTitle = truncateGoalRunes(goal, 60)
+		}
+	}
 	if baseTitle == "" {
 		baseTitle = src.ID
 	}
@@ -231,5 +242,63 @@ func buildAutoContinueCheckpoint(prevSummary string, history []llm.Message, last
 		b.WriteString(strings.TrimSpace(lastAssistant))
 		b.WriteString("\n")
 	}
+	if toolResults := trailingToolResults(history); len(toolResults) > 0 {
+		b.WriteString("\nCOMPLETED TOOL & SUBAGENT RESULTS (DO NOT RE-RUN):\n")
+		const maxPerToolRunes = 3000
+		const maxTotalRunes = 12000
+		total := 0
+		for _, tr := range toolResults {
+			if total >= maxTotalRunes {
+				break
+			}
+			body := truncateGoalRunes(strings.TrimSpace(tr.text), min(maxPerToolRunes, maxTotalRunes-total))
+			if body == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "- [%s]: %s\n", tr.name, body)
+			total += len([]rune(body))
+		}
+	}
 	return ensureSummaryPreservesGoal(b.String(), prevSummary, history)
+}
+
+type handoffToolResult struct {
+	name string
+	text string
+}
+
+// trailingToolResults extracts tool outputs (especially completed `delegate_subagent` reports)
+// recorded after the last assistant message so an auto-continue fork triggered right after a
+// tool batch never loses completed subagent work and never re-runs the same phase.
+func trailingToolResults(history []llm.Message) []handoffToolResult {
+	lastAssistantIdx := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Role == llm.RoleAssistant {
+			lastAssistantIdx = i
+			break
+		}
+	}
+	if lastAssistantIdx < 0 || lastAssistantIdx >= len(history)-1 {
+		return nil
+	}
+	callNames := make(map[string]string, len(history[lastAssistantIdx].ToolCalls))
+	for _, tc := range history[lastAssistantIdx].ToolCalls {
+		callNames[tc.ID] = tc.Name
+	}
+	var out []handoffToolResult
+	for i := lastAssistantIdx + 1; i < len(history); i++ {
+		if history[i].Role != llm.RoleTool {
+			continue
+		}
+		text := strings.TrimSpace(history[i].Text)
+		if text == "" {
+			continue
+		}
+		name := callNames[history[i].ToolCallID]
+		if name == "" {
+			name = "tool_call"
+		}
+		out = append(out, handoffToolResult{name: name, text: text})
+	}
+	return out
 }

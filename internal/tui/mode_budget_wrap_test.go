@@ -90,7 +90,7 @@ func TestThreadPermissionModeSwitchingAndAutoEdit_REQ_TUI_002(t *testing.T) {
 	h.m.SetMacKeymap(true)
 	h.openSession()
 
-	// 1. Default mode starts as "normal".
+	// 1. Default tui.New() library mode starts as "normal" (Art. 5); cmd/umbral-code passes -mode auto-edit.
 	if got := h.m.SelectedMode(); got != "normal" {
 		t.Fatalf("initial mode = %q, want normal", got)
 	}

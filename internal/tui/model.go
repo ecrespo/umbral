@@ -58,6 +58,10 @@ type Model struct {
 	hostOS string
 	// selectedModel holds the active provider/model (e.g. "ollama/gpt-oss:20b").
 	selectedModel string
+	// modelUserSelected records whether the user explicitly picked a model via Alt+M in this session.
+	modelUserSelected bool
+	// projectModels caches the loaded per-project `.umbral/models(.local).toml` summary (DD-047).
+	projectModels *ports.ProjectModelsView
 	// selectedMode holds the active thread permission mode ("normal", "auto-edit", or "ask").
 	selectedMode string
 	// startCWD is the caller's working directory captured at launch (os.Getwd() / -cwd, REQ-TUI-014).
@@ -232,6 +236,7 @@ func (m *Model) Init() tea.Cmd {
 		m.loadThreadsCmd(),
 		m.loadPluginKeysCmd(),
 		m.loadDefaultModelCmd(),
+		m.loadProjectModelsCmd(false),
 		m.checkOnboardingCmd(),
 	)
 }
@@ -451,6 +456,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case defaultModelLoadedMsg:
 		m.defaultModelLoaded(msg)
+		return m, nil
+
+	case projectModelsLoadedMsg:
+		m.projectModelsLoaded(msg)
 		return m, nil
 
 	case modelSelectedMsg:

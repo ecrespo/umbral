@@ -202,7 +202,7 @@ type candidate struct {
 // Available reports whether a call of this class, or naming this model, has a candidate
 // known to the catalog and not down; capability filters are the call's and not checked here.
 func (r *Router) Available(ctx context.Context, class, model string) bool {
-	ids, err := r.candidateIDs(class, model)
+	ids, err := r.candidateIDs(ctx, class, model)
 	if err != nil {
 		return false
 	}
@@ -210,10 +210,15 @@ func (r *Router) Available(ctx context.Context, class, model string) bool {
 	if err != nil {
 		return false
 	}
+	pr := domain.ProjectRoutingOf(ctx)
+	projectOffline := pr != nil && pr.Offline != nil && *pr.Offline
 	for _, m := range listed {
 		for _, id := range ids {
 			if m.ID == id && m.Health != domain.HealthDown {
-				if _, ok := r.catalog.Provider(m.Provider); ok {
+				if p, ok := r.catalog.Provider(m.Provider); ok {
+					if projectOffline && !p.Local() {
+						continue
+					}
 					return true
 				}
 			}
@@ -226,7 +231,7 @@ func (r *Router) Available(ctx context.Context, class, model string) bool {
 // served by a local provider: the agent gives such a turn the longer stall window
 // (REQ-AUT-008, delta `2026-10-wait-monitoring`).
 func (r *Router) Local(ctx context.Context, class, model string) bool {
-	ids, err := r.candidateIDs(class, model)
+	ids, err := r.candidateIDs(ctx, class, model)
 	if err != nil {
 		return false
 	}
@@ -245,10 +250,16 @@ func (r *Router) Local(ctx context.Context, class, model string) bool {
 	return false
 }
 
-// candidateIDs are the catalog ids a call may go to, in order.
-func (r *Router) candidateIDs(class, model string) ([]string, error) {
+// candidateIDs are the catalog ids a call may go to, in order, preferring any per-project
+// `[classes]` override attached to ctx (DD-047, REQ-CFG-008).
+func (r *Router) candidateIDs(ctx context.Context, class, model string) ([]string, error) {
 	if model != "" {
 		return []string{model}, nil
+	}
+	if pr := domain.ProjectRoutingOf(ctx); pr != nil {
+		if ids, ok := pr.Classes[class]; ok && len(ids) > 0 {
+			return ids, nil
+		}
 	}
 	r.mu.RLock()
 	ids, ok := r.classes[class]
@@ -264,7 +275,7 @@ func (r *Router) candidateIDs(class, model string) ([]string, error) {
 // model is compacted for rather than skipped (delta `2026-09-context-budget`). A candidate
 // that is down or does not say its window does not count; 0 means none is known.
 func (r *Router) Window(ctx context.Context, class, model string) int64 {
-	ids, err := r.candidateIDs(class, model)
+	ids, err := r.candidateIDs(ctx, class, model)
 	if err != nil {
 		return 0
 	}
@@ -369,9 +380,11 @@ func (r *Router) Stream(ctx context.Context, call Call) (iter.Seq2[domain.Event,
 	if err != nil {
 		return nil, err
 	}
+	pr := domain.ProjectRoutingOf(ctx)
+	localOnly := call.LocalOnly || (pr != nil && pr.Offline != nil && *pr.Offline)
 	var cands []candidate
 	for _, p := range plan {
-		if p.Kept && (!call.LocalOnly || p.provider.Local()) {
+		if p.Kept && (!localOnly || p.provider.Local()) {
 			cands = append(cands, p.candidate)
 		}
 	}
