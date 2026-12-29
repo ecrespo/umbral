@@ -100,6 +100,9 @@ type Config struct {
 	AutoContinue bool
 	// AutoContinueMaxHops bounds consecutive auto-forks (`1..10`, default 3; DD-046, REQ-HRN-009).
 	AutoContinueMaxHops int
+	// ProjectRouting loads optional per-project `.umbral/models(.local).toml` routing
+	// overrides for a thread's working directory (DD-047, REQ-CFG-008). Nil disables overrides.
+	ProjectRouting func(cwd string) *llm.ProjectRouting
 	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
 	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
 	ArtifactsDir string
@@ -186,9 +189,11 @@ type turn struct {
 	ended int64
 	// live is the turn's activity clock, guarded by Runtime.mu (REQ-AUT-008).
 	live liveness
-	// liveUsage and subUsage track in-flight usage and child subagent spend, guarded by Runtime.mu (REQ-HRN-007).
-	liveUsage domain.Usage
-	subUsage  domain.Usage
+	// liveUsage, subUsage, and subReserved track in-flight usage and child subagent spend/budget
+	// reservations, guarded by Runtime.mu (REQ-HRN-007).
+	liveUsage   domain.Usage
+	subUsage    domain.Usage
+	subReserved int64
 }
 
 // ID prefixes (Art. 6; API §3).
@@ -247,7 +252,7 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	base, stop := context.WithCancel(context.WithoutCancel(ctx))
 	maxHops := cfg.AutoContinueMaxHops
 	if maxHops <= 0 {
-		maxHops = 3
+		maxHops = 6
 	}
 	r := &Runtime{
 		cfg: cfg, base: base, stop: stop, slots: slots.New(cfg.MaxConcurrentTurns),
@@ -340,14 +345,36 @@ func (r *Runtime) defaultProfiles() (primary, subagent string) {
 	return primary, subagent
 }
 
+func (r *Runtime) projectRouting(cwd string) *llm.ProjectRouting {
+	if r.cfg.ProjectRouting == nil || strings.TrimSpace(cwd) == "" {
+		return nil
+	}
+	return r.cfg.ProjectRouting(cwd)
+}
+
+func (r *Runtime) withProjectCtx(ctx context.Context, cwd string) context.Context {
+	return llm.WithProjectRouting(ctx, r.projectRouting(cwd))
+}
+
+const modelClassPlan = "plan"
+
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
+	pr := r.projectRouting(p.Cwd)
+	ctx = llm.WithProjectRouting(ctx, pr)
 	if p.AgentProfile == "" && p.Agent == "" && p.ParentThreadID == "" && r.cfg.Profiles != nil {
-		if defPrimary, _ := r.defaultProfiles(); defPrimary != "" {
+		defPrimary, _ := r.defaultProfiles()
+		if pr != nil && pr.DefaultProfile != "" {
+			defPrimary = pr.DefaultProfile
+		}
+		if defPrimary != "" {
 			if _, err := r.resolveProfile(ctx, defPrimary, p.Cwd); err == nil {
 				p.AgentProfile = defPrimary
 			}
 		}
+	}
+	if p.Agent == "" && p.Model == "" && p.ModelClass == "" && pr != nil && pr.DefaultModel != "" {
+		p.Model = pr.DefaultModel
 	}
 	if p.AgentProfile != "" && r.cfg.Profiles != nil {
 		prof, err := r.resolveProfile(ctx, p.AgentProfile, p.Cwd)
@@ -355,16 +382,31 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 			return domain.Thread{}, err
 		}
 		p = applyProfileDefaults(p, prof)
-		// When the thread selects a provider via p.Model and the active profile declares a
-		// planning role (`plan`) without pinning a specific model, route to that provider's
-		// planning model (DD-045, REQ-LLM-013).
-		if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && p.Model != "" {
+		// When the project declares an explicit [classes] list for the profile's model_class
+		// (e.g. `.umbral/models.local.toml` `[classes] plan = [...]`) and the thread only
+		// carried the project's default display model (or none), route via the class so the
+		// router honors the project's full ordered fallback chain & policy (DD-047, REQ-CFG-008).
+		if prof != nil && prof.Model == "" && prof.ModelClass != "" &&
+			pr != nil && len(pr.Classes[prof.ModelClass]) > 0 &&
+			(p.Model == "" || p.Model == pr.EffectiveModel()) {
+			p.Model = ""
+			p.ModelClass = prof.ModelClass
+		} else if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && p.Model != "" {
+			// When the thread selects a provider via p.Model and the active profile declares a
+			// planning role (`plan`) without pinning a specific model, route to that provider's
+			// planning model (DD-045, REQ-LLM-013).
 			if prov := providerOfModel(p.Model); prov != "" {
 				if roleModel := r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
 					p.Model = roleModel
 					p.ModelClass = prof.ModelClass
 				}
 			}
+		}
+		// If a profile requests class "plan" with no pinned model and models.toml only
+		// defines "code", gracefully fall back to "code" instead of failing PROVIDER_UNAVAILABLE.
+		if p.Model == "" && p.ModelClass == modelClassPlan && r.cfg.Models != nil &&
+			!r.cfg.Models.Available(ctx, modelClassPlan, "") && r.cfg.Models.Available(ctx, domain.DefaultModelClass, "") {
+			p.ModelClass = domain.DefaultModelClass
 		}
 	}
 	if p.BudgetTokens == 0 {

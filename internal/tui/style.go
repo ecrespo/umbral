@@ -451,6 +451,9 @@ func (m *Model) renderWelcomeBanner() []string {
 	if prov != "" && mdl != "" {
 		modelDesc = fgIndigo + prov + sgrReset + fgMuted + " / " + sgrReset + sgrBold + fgGold + mdl + sgrReset
 	}
+	if m.projectModels != nil && m.projectModels.HasOverride {
+		modelDesc += " " + fgGreen + "[project]" + sgrReset
+	}
 	r3 := row(
 		logo[2],
 		fgMuted+"model: "+sgrReset+modelDesc+m.welcomeRow3Hint(),

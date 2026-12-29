@@ -79,6 +79,7 @@ func (r *Runtime) Compact(ctx context.Context, p ports.CompactParams) (ports.Com
 	if focus != "" {
 		sysPrompt += "\nFocus especially on preserving: " + focus
 	}
+	ctx = r.withProjectCtx(ctx, th.Cwd)
 	win := r.cfg.Models.Window(ctx, summaryClass, "")
 	if win <= 0 {
 		win = r.cfg.Models.Window(ctx, th.ModelClass, th.Model)

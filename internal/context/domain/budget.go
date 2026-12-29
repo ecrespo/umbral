@@ -249,12 +249,25 @@ func SummaryInput(msgs []llm.Message, previous string, limit int64) string {
 }
 
 // MicroPruneToolOutputs shrinks stale large tool results (all except the most recent
-// keepRecent messages) to compact markers before invoking LLM summarization (REQ-HRN-004).
+// keepRecent messages, and NEVER pruning fresh tool results produced after the last assistant
+// message that the model has not read yet) to compact markers before invoking LLM
+// summarization (REQ-HRN-004).
 func MicroPruneToolOutputs(msgs []llm.Message, maxBytes, keepRecent int) ([]llm.Message, int) {
 	if maxBytes <= 0 || len(msgs) <= keepRecent {
 		return msgs, 0
 	}
 	cutoff := len(msgs) - keepRecent
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleAssistant {
+			if i < cutoff {
+				cutoff = i
+			}
+			break
+		}
+	}
+	if cutoff <= 0 {
+		return msgs, 0
+	}
 	out := append([]llm.Message(nil), msgs...)
 	pruned := 0
 	for i := range cutoff {

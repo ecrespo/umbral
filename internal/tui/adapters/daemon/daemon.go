@@ -360,6 +360,72 @@ func (d *Daemon) SetThreadBudget(ctx context.Context, threadID string, budgetTok
 	return d.current().Call(ctx, "thread.update", params, &out)
 }
 
+type wireProjectModelsView struct {
+	Root                   string                       `json:"root"`
+	SourcePath             string                       `json:"source_path"`
+	HasOverride            bool                         `json:"has_override"`
+	Policy                 string                       `json:"policy"`
+	Offline                *bool                        `json:"offline"`
+	MaxCostUSDPerThread    *float64                     `json:"max_cost_usd_per_thread"`
+	Classes                map[string][]string          `json:"classes"`
+	Roles                  map[string]map[string]string `json:"roles"`
+	DefaultModel           string                       `json:"default_model"`
+	DefaultProfile         string                       `json:"default_profile"`
+	DefaultSubagentProfile string                       `json:"default_subagent_profile"`
+	EffectiveModel         string                       `json:"effective_model"`
+}
+
+func (w wireProjectModelsView) toPort() ports.ProjectModelsView {
+	return ports.ProjectModelsView{
+		Root:                   w.Root,
+		SourcePath:             w.SourcePath,
+		HasOverride:            w.HasOverride,
+		Policy:                 w.Policy,
+		Offline:                w.Offline,
+		MaxCostUSDPerThread:    w.MaxCostUSDPerThread,
+		Classes:                w.Classes,
+		Roles:                  w.Roles,
+		DefaultModel:           w.DefaultModel,
+		DefaultProfile:         w.DefaultProfile,
+		DefaultSubagentProfile: w.DefaultSubagentProfile,
+		EffectiveModel:         w.EffectiveModel,
+	}
+}
+
+// ProjectModelsGet reads `<repo>/.umbral/models(.local).toml` via `config.project.get` (API §5.67).
+func (d *Daemon) ProjectModelsGet(ctx context.Context, cwd string) (ports.ProjectModelsView, error) {
+	var out wireProjectModelsView
+	if err := d.current().Call(ctx, "config.project.get", map[string]any{paramCWD: cwd}, &out); err != nil {
+		return ports.ProjectModelsView{}, err
+	}
+	return out.toPort(), nil
+}
+
+// ProjectModelsUpdate writes or resets `<repo>/.umbral/models(.local).toml` via `config.project.update` (API §5.67).
+func (d *Daemon) ProjectModelsUpdate(ctx context.Context, req ports.ProjectModelsUpdate) (ports.ProjectModelsView, error) {
+	params := map[string]any{paramCWD: req.CWD}
+	if req.Scope != "" {
+		params["scope"] = req.Scope
+	}
+	if req.Policy != nil {
+		params["policy"] = *req.Policy
+	}
+	if req.DefaultModel != nil {
+		params["default_model"] = *req.DefaultModel
+	}
+	if len(req.Classes) > 0 {
+		params["classes"] = req.Classes
+	}
+	if req.Reset {
+		params["reset"] = true
+	}
+	var out wireProjectModelsView
+	if err := d.current().Call(ctx, "config.project.update", params, &out); err != nil {
+		return ports.ProjectModelsView{}, err
+	}
+	return out.toPort(), nil
+}
+
 // ForkThread creates a child thread copying the conversation history with a fresh token
 // budget (`thread.fork`, API Spec §5.54).
 func (d *Daemon) ForkThread(ctx context.Context, threadID string) (string, error) {
@@ -1775,7 +1841,10 @@ func (d *Daemon) WorkspaceContextSetWriteApproved(ctx context.Context, workspace
 	return out.Item.toPort(), nil
 }
 
-const paramMode = "mode"
+const (
+	paramMode = "mode"
+	paramCWD  = "cwd"
+)
 
 func extractSpanError(attrsJSON string) string {
 	if strings.TrimSpace(attrsJSON) == "" {

@@ -106,6 +106,7 @@ func (r *Runtime) runTurn(ctx context.Context, thread domain.Thread, msg domain.
 }
 
 func (r *Runtime) runTurnDetailed(ctx context.Context, thread domain.Thread, msg domain.Message, images []llm.ImagePart, media []llm.MediaPart, slot *slots.Ticket) (domain.StopReason, int64, domain.Usage, bool, string) {
+	ctx = r.withProjectCtx(ctx, thread.Cwd)
 	turnID := msg.TurnID
 	// The turn's span holds everything below: model calls, tools and log lines (REQ-OBS-001).
 	ctx, endSpan := r.cfg.Tracer.Turn(ctx, thread.ID, turnID)
@@ -179,16 +180,25 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			t.system = t.htc.SystemPrompt
 		}
 	}
+	var lastStepHadTools, didBudgetWrapUp bool
+	emptyAnswerRetries := 0
+	const maxEmptyAnswerRetries = 2
 	for step := 0; ; step++ {
 		if step >= t.thread.MaxSteps {
 			return domain.StopMaxSteps
 		}
-		sub := t.r.subagentUsage(t.thread.ID)
-		spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
-		if spent >= t.thread.BudgetTokens {
+		if t.overCostCap() {
 			return domain.StopBudget
 		}
-		if t.overCostCap() {
+		sub := t.r.subagentUsage(t.thread.ID)
+		spent := t.thread.TokensUsed + t.usage.InTokens + t.usage.OutTokens + sub.InTokens + sub.OutTokens
+		maxStepsWrapUp := step > 0 && step == t.thread.MaxSteps-1
+		// If a tool/subagent batch just pushed spent past BudgetTokens, allow one final
+		// tool-free synthesis step (unless overCostCap) so the orchestrator can summarize
+		// completed subagent reports before stopping and auto-forking.
+		budgetWrapUp := !maxStepsWrapUp && !didBudgetWrapUp && step > 0 && ((t.thread.BudgetTokens >= minWrapUpBudgetTokens && spent*100 >= t.thread.BudgetTokens*budgetWrapUpPct) ||
+			(spent >= t.thread.BudgetTokens && lastStepHadTools && t.thread.BudgetTokens >= minWrapUpBudgetTokens))
+		if spent >= t.thread.BudgetTokens && !budgetWrapUp {
 			return domain.StopBudget
 		}
 		t.stepIdx = step + 1
@@ -196,14 +206,12 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		if t.htc != nil {
 			t.htc.StepIndex = t.stepIdx
 		}
-		maxStepsWrapUp := step > 0 && step == t.thread.MaxSteps-1
-		budgetWrapUp := !maxStepsWrapUp && step > 0 && t.thread.BudgetTokens >= minWrapUpBudgetTokens &&
-			spent*100 >= t.thread.BudgetTokens*budgetWrapUpPct
 		wrapUpPrompt := ""
 		switch {
 		case maxStepsWrapUp:
 			wrapUpPrompt = maxStepsWrapUpPrompt
 		case budgetWrapUp:
+			didBudgetWrapUp = true
 			wrapUpPrompt = budgetWrapUpPrompt
 		}
 		if wrapUpPrompt != "" {
@@ -230,6 +238,15 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 			return domain.StopBudget
 		}
 		if len(calls) == 0 {
+			if strings.TrimSpace(t.lastAnswer) == "" && step > 0 && emptyAnswerRetries < maxEmptyAnswerRetries {
+				emptyAnswerRetries++
+				endStep("ok", map[string]any{spanAttrToolCalls: 0, "empty_retry": emptyAnswerRetries})
+				t.history = append(t.history, llm.Message{
+					Role: llm.RoleUser,
+					Text: "Your previous step produced an empty response with no tool calls after tool execution. Continue immediately with the next pending action or deliver your final summary.",
+				})
+				continue
+			}
 			if t.r.cfg.Harness != nil && t.htc != nil {
 				vCtx, endVerify := t.startSpan(stepCtx, "verify", "harness.before_stop", t.stepIdx, nil)
 				verdict, vErr := t.r.cfg.Harness.BeforeStop(vCtx, t.htc, t.lastAnswer)
@@ -253,6 +270,7 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		}
 		t.invalid = false
 		t.abortReason = ""
+		lastStepHadTools = len(calls) > 0
 		if err := t.runToolBatch(stepCtx, calls); err != nil {
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
@@ -303,6 +321,11 @@ var errBudget = errors.New("agents: the thread's cost cap is reached")
 // by one call at most: a stream cannot be priced until it ends.
 func (t *turnRun) overCostCap() bool {
 	limit := t.r.maxCost()
+	if pr := t.r.projectRouting(t.thread.Cwd); pr != nil && pr.MaxCostMicroUSD != nil && *pr.MaxCostMicroUSD > 0 {
+		if limit == 0 || *pr.MaxCostMicroUSD < limit {
+			limit = *pr.MaxCostMicroUSD
+		}
+	}
 	sub := t.r.subagentUsage(t.thread.ID)
 	return limit > 0 && t.thread.CostMicroUSD+t.usage.CostMicroUSD+sub.CostMicroUSD >= limit
 }
@@ -348,7 +371,13 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	if t.thread.AgentProfile != "" && cfg.Profiles != nil {
 		if prof, pErr := t.r.resolveProfile(ctx, t.thread.AgentProfile, t.cwd); pErr == nil {
 			t.profile = prof
-			if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && t.thread.Model != "" {
+			pr := llm.ProjectRoutingOf(ctx)
+			if prof != nil && prof.Model == "" && prof.ModelClass != "" &&
+				pr != nil && len(pr.Classes[prof.ModelClass]) > 0 &&
+				(t.thread.Model == "" || t.thread.Model == pr.EffectiveModel()) {
+				t.thread.Model = ""
+				t.thread.ModelClass = prof.ModelClass
+			} else if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && t.thread.Model != "" {
 				if prov := providerOfModel(t.thread.Model); prov != "" {
 					if roleModel := t.r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
 						t.thread.Model = roleModel
@@ -857,23 +886,41 @@ func ensureSummaryPreservesGoal(summary, prevSummary string, msgs []llm.Message)
 		return trimmed
 	}
 	goal := extractPrevSummaryGoal(prevSummary)
-	if goal == "" {
-		for _, m := range msgs {
-			if m.Role != llm.RoleUser {
-				continue
-			}
-			flat := strings.Join(strings.Fields(m.Text), " ")
-			if flat == "" {
-				continue
-			}
-			goal = truncateGoalRunes(flat, 140)
-			break
+	if goal == "" || strings.HasPrefix(goal, "/") {
+		if fresh := latestHumanGoal(msgs); fresh != "" {
+			goal = truncateGoalRunes(fresh, 140)
 		}
 	}
 	if goal == "" {
 		return trimmed
 	}
 	return "USER GOAL: " + goal + "\n" + trimmed
+}
+
+// latestHumanGoal returns the most recent substantive human prompt in msgs, skipping
+// synthetic auto-continue prompts and accidental single-token `/slash` typos.
+func latestHumanGoal(msgs []llm.Message) string {
+	var fallback string
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != llm.RoleUser {
+			continue
+		}
+		flat := strings.Join(strings.Fields(m.Text), " ")
+		if flat == "" || strings.HasPrefix(flat, autoContinuePromptPrefix) {
+			continue
+		}
+		if fallback == "" {
+			fallback = flat
+		}
+		if strings.HasPrefix(flat, "/") {
+			continue
+		}
+		if len([]rune(flat)) >= 24 {
+			return flat
+		}
+	}
+	return fallback
 }
 
 func extractPrevSummaryGoal(prev string) string {
@@ -904,7 +951,7 @@ func (t *turnRun) forceMidTurnCheckpoint(ctx context.Context, req llm.Request, m
 	if t.summary != "" {
 		beforeTokens += ctxdomain.EstimateText(ctxdomain.SummaryHeader() + t.summary)
 	}
-	pruned, _ := ctxdomain.MicroPruneToolOutputs(req.Messages, 2048, 4)
+	pruned, _ := ctxdomain.MicroPruneToolOutputs(req.Messages, 2048, 8)
 	win := cfg.Models.Window(ctx, summaryClass, "")
 	if win <= 0 {
 		win = modelWin

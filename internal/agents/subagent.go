@@ -11,6 +11,7 @@ import (
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
 	hooksdomain "github.com/ecrespo/umbral/internal/hooks/domain"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 	toolsports "github.com/ecrespo/umbral/internal/tools/ports"
 )
@@ -47,6 +48,8 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	if err != nil {
 		return toolsports.SubagentResult{}, err
 	}
+	pr := r.projectRouting(parent.Cwd)
+	ctx = llm.WithProjectRouting(ctx, pr)
 	childDepth := parentDepth + 1
 	if childDepth > maxDepth {
 		return toolsports.SubagentResult{}, fmt.Errorf("%w: subagent recursion depth limit (%d) reached", domain.ErrValidation, maxDepth)
@@ -66,7 +69,11 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 			return toolsports.SubagentResult{}, fmt.Errorf("%w: agent profile %q has mode=primary and cannot be delegated as a subagent", domain.ErrValidation, prof.Name)
 		}
 	} else if r.cfg.Profiles != nil {
-		if _, defSub := r.defaultProfiles(); defSub != "" {
+		_, defSub := r.defaultProfiles()
+		if pr != nil && pr.DefaultSubagentProfile != "" {
+			defSub = pr.DefaultSubagentProfile
+		}
+		if defSub != "" {
 			if p, pErr := r.resolveProfile(ctx, defSub, parent.Cwd); pErr == nil && p != nil && p.Mode != agentdefsdomain.ModePrimary {
 				prof = p
 			}
@@ -79,24 +86,19 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		return toolsports.SubagentResult{}, err
 	}
 
-	// Enforce bounded sub-budget deducted from the parent's remaining token budget.
-	activeParentUsage := r.activeTurnUsage(parent.ID)
-	remaining := parent.BudgetTokens - parent.TokensUsed - activeParentUsage.InTokens - activeParentUsage.OutTokens
-	if remaining <= 0 {
+	// Enforce bounded sub-budget deducted from the parent's remaining token budget, reserving
+	// concurrent sibling subagent slices and synthesis headroom so a parallel fan-out cannot
+	// exhaust 100% of the parent before it synthesizes their reports (REQ-HRN-007).
+	profBudget := int64(0)
+	if prof != nil && prof.BudgetTokens > 0 {
+		profBudget = prof.BudgetTokens
+	}
+	budget, reserved, ok := r.reserveSubagentBudget(parent.ID, parent.BudgetTokens, parent.TokensUsed, req.BudgetTokens, profBudget)
+	if !ok {
 		return toolsports.SubagentResult{}, fmt.Errorf("%w: parent thread %s has no remaining token budget", domain.ErrValidation, parent.ID)
 	}
-	budget := req.BudgetTokens
-	if budget <= 0 && prof != nil && prof.BudgetTokens > 0 {
-		budget = prof.BudgetTokens
-	}
-	if budget <= 0 {
-		budget = remaining / 2
-		if budget <= 0 {
-			budget = remaining
-		}
-	}
-	if budget > remaining {
-		budget = remaining
+	if reserved > 0 {
+		defer r.releaseSubagentBudget(parent.ID, reserved)
 	}
 
 	maxSteps := req.MaxSteps
@@ -127,11 +129,18 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 	if childACP == "" && childModel == "" {
-		if parentProv := providerOfModel(parent.Model); parentProv != "" {
-			targetRole := childModelClass
-			if targetRole == "" {
-				targetRole = domain.DefaultModelClass // "code"
-			}
+		targetRole := childModelClass
+		if targetRole == "" {
+			targetRole = domain.DefaultModelClass // "code"
+		}
+		parentProv := providerOfModel(parent.Model)
+		hasProjectRole := pr != nil && parentProv != "" && strings.TrimSpace(pr.Roles[parentProv][targetRole]) != ""
+		if pr != nil && !hasProjectRole && len(pr.Classes[targetRole]) > 0 {
+			// Project `.umbral/models(.local).toml` explicitly declares `[classes.<role>]`:
+			// route through the project's full ordered class fallback chain (DD-047, REQ-CFG-008)
+			// instead of pinning a single provider-family heuristic model.
+			childModelClass = targetRole
+		} else if parentProv != "" {
 			if roleModel := r.resolveProviderRole(ctx, parentProv, targetRole); roleModel != "" {
 				childModel = roleModel
 				childModelClass = targetRole
@@ -170,6 +179,10 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		} else {
 			title = "subagent: " + firstLine(prompt)
 		}
+	}
+	// Subagent titles must never mimic fork/auto-continue prefixes used by subagentDepth.
+	if isForkTitle(title) {
+		title = "subagent: " + title
 	}
 
 	childCwd, err := r.resolveSubagentCwd(ctx, parent, req.Cwd)
@@ -359,14 +372,31 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 	}, nil
 }
 
+// isForkTitle identifies continuation/branch threads created by Runtime.Fork (manual `/fork`
+// or auto-continue hops). They share the parent's lineage via ParentThreadID for UI grouping
+// and cost tracking, but are peer continuations — not nested subagent recursions.
+func isForkTitle(title string) bool {
+	s := strings.TrimSpace(title)
+	return strings.HasPrefix(s, autoHopTitlePrefix) ||
+		strings.HasPrefix(s, "fork: ") ||
+		strings.HasPrefix(s, "fork (step ")
+}
+
 func (r *Runtime) subagentDepth(ctx context.Context, th domain.Thread, maxWalk int) (int, error) {
 	depth := 0
 	curr := th
+	seen := map[string]bool{th.ID: true}
 	for curr.ParentThreadID != "" {
-		depth++
-		if depth >= maxWalk {
+		if !isForkTitle(curr.Title) {
+			depth++
+			if depth >= maxWalk {
+				return depth, nil
+			}
+		}
+		if seen[curr.ParentThreadID] {
 			return depth, nil
 		}
+		seen[curr.ParentThreadID] = true
 		parent, err := r.cfg.Store.Thread(ctx, curr.ParentThreadID)
 		if err != nil {
 			return depth, err
@@ -436,19 +466,57 @@ func resolveSubagentMode(parent domain.Thread, prof *agentdefsdomain.Profile, re
 }
 
 func (r *Runtime) distillChildSummary(ctx context.Context, childID string, stop domain.StopReason) string {
-	msgs, err := r.cfg.Store.Messages(ctx, childID)
-	if err == nil {
+	var text string
+	if msgs, err := r.cfg.Store.Messages(ctx, childID); err == nil {
 		for i := len(msgs) - 1; i >= 0; i-- {
 			if msgs[i].Role == domain.RoleAssistant && strings.TrimSpace(msgs[i].Content) != "" {
-				text := strings.TrimSpace(msgs[i].Content)
-				if len(text) > maxDistilledSummaryChars {
-					text = string([]rune(text)[:min(len([]rune(text)), maxDistilledSummaryChars)]) + "\n...[truncated]"
-				}
-				return text
+				text = strings.TrimSpace(msgs[i].Content)
+				break
 			}
 		}
 	}
-	return fmt.Sprintf("subagent %s finished with stop_reason=%s (no assistant text)", childID, stop)
+	// When a subagent stops early (e.g. StopBudget) or emits no assistant text, append a
+	// concise ledger of the tool actions it actually executed so the orchestrator knows
+	// which files were edited or commands ran instead of guessing blind.
+	if stop != domain.StopEndTurn || text == "" {
+		if ledger := r.childToolLedger(ctx, childID); ledger != "" {
+			if text == "" {
+				text = fmt.Sprintf("subagent %s finished with stop_reason=%s (no final summary)\n%s", childID, stop, ledger)
+			} else {
+				text = fmt.Sprintf("%s\n\n[subagent stopped early (%s); executed actions:]\n%s", text, stop, ledger)
+			}
+		}
+	}
+	if text == "" {
+		return fmt.Sprintf("subagent %s finished with stop_reason=%s (no assistant text)", childID, stop)
+	}
+	if len([]rune(text)) > maxDistilledSummaryChars {
+		runes := []rune(text)
+		text = string(runes[:min(len(runes), maxDistilledSummaryChars)]) + "\n...[truncated]"
+	}
+	return text
+}
+
+func (r *Runtime) childToolLedger(ctx context.Context, childID string) string {
+	calls, err := r.cfg.Store.ToolCalls(ctx, childID)
+	if err != nil || len(calls) == 0 {
+		return ""
+	}
+	const maxListed = 12
+	start := 0
+	if len(calls) > maxListed {
+		start = len(calls) - maxListed
+	}
+	var b strings.Builder
+	for _, c := range calls[start:] {
+		status := string(c.Status)
+		args := strings.Join(strings.Fields(string(c.Args)), " ")
+		if len([]rune(args)) > 120 {
+			args = string([]rune(args)[:119]) + "…"
+		}
+		fmt.Fprintf(&b, "- %s (%s): %s\n", c.Tool, status, args)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func (r *Runtime) addSubagentUsage(parentThreadID string, u domain.Usage) bool {
@@ -493,6 +561,68 @@ func (r *Runtime) activeTurnUsage(threadID string) domain.Usage {
 		InTokens:     tr.liveUsage.InTokens + tr.subUsage.InTokens,
 		OutTokens:    tr.liveUsage.OutTokens + tr.subUsage.OutTokens,
 		CostMicroUSD: tr.liveUsage.CostMicroUSD + tr.subUsage.CostMicroUSD,
+	}
+}
+
+func (r *Runtime) reserveSubagentBudget(parentID string, parentBudget, parentTokensUsed, requested, profBudget int64) (budget, reserved int64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tr := r.turns[parentID]
+	var activeUsed, activeReserved int64
+	if tr != nil {
+		activeUsed = tr.liveUsage.InTokens + tr.liveUsage.OutTokens + tr.subUsage.InTokens + tr.subUsage.OutTokens
+		activeReserved = tr.subReserved
+	}
+	remaining := parentBudget - parentTokensUsed - activeUsed - activeReserved
+	if remaining <= 0 {
+		return 0, 0, false
+	}
+
+	// Inside a live parent turn, keep a bounded synthesis headroom (min(12.5%, 80k)) on the
+	// parent so concurrent fan-out subagents cannot consume 100% of the parent budget before
+	// it reads their reports, while still giving coder subagents ample room to finish.
+	pool := remaining
+	if tr != nil && parentBudget > 0 {
+		headroom := min(parentBudget/8, 80_000)
+		if remaining > headroom {
+			pool = remaining - headroom
+		} else {
+			pool = max(remaining/2, 1)
+		}
+	}
+
+	switch {
+	case requested > 0:
+		budget = min(requested, remaining)
+	case profBudget > 0:
+		budget = min(profBudget, pool)
+	default:
+		budget = pool / 2
+		if budget <= 0 {
+			budget = pool
+		}
+	}
+	if budget > remaining {
+		budget = remaining
+	}
+	if tr != nil {
+		tr.subReserved += budget
+		reserved = budget
+	}
+	return budget, reserved, true
+}
+
+func (r *Runtime) releaseSubagentBudget(parentID string, reserved int64) {
+	if reserved <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if tr := r.turns[parentID]; tr != nil {
+		tr.subReserved -= reserved
+		if tr.subReserved < 0 {
+			tr.subReserved = 0
+		}
 	}
 }
 
