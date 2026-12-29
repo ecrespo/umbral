@@ -836,6 +836,17 @@ func (m *Model) sendInput() tea.Cmd {
 		a.histActive, a.histDraft = false, nil
 		return m.handleThreadsSlash(strings.TrimPrefix(text, "/threads"))
 	}
+	if text == "/project" || strings.HasPrefix(text, "/project ") {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleProjectSlash(strings.TrimPrefix(text, "/project"))
+	}
+	if text == "/new" || strings.HasPrefix(text, "/new ") {
+		rest := strings.TrimSpace(strings.TrimPrefix(text, "/new"))
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		return m.handleNewThreadSlash(rest)
+	}
 	if text == "/help" || text == "/?" {
 		a.clearInput()
 		a.histActive, a.histDraft = false, nil
@@ -909,6 +920,18 @@ func (m *Model) sendInput() tea.Cmd {
 				text = fmt.Sprintf("Load skill `%s` via `skill_load` and summarize how to use it for this workspace.", parts[0])
 			}
 		}
+	} else if cmdTok, isSlash := unknownSlashCommand(text); isSlash {
+		a.clearInput()
+		a.histActive, a.histDraft = false, nil
+		hint := "type /help for commands"
+		if sug := suggestSlashCommand(cmdTok); sug != "" {
+			hint = fmt.Sprintf("did you mean %s? (type /help)", sug)
+		}
+		note := fmt.Sprintf("unknown slash command %q — %s", cmdTok, hint)
+		a.entries = append(a.entries, entry{kind: entryNote, text: note})
+		a.scrollOffset = 0
+		m.status = note
+		return nil
 	}
 	text = expandAgentMention(text)
 	if a.running || a.queued != nil {
@@ -1256,12 +1279,14 @@ func (m *Model) handleHelpSlash() tea.Cmd {
 	help := strings.Join([]string{
 		"umbral-code slash commands:",
 		"  /autocontinue [on|off|1..10]  toggle or set auto-fork hop cap (live)",
+		"  /new [prompt]                 start a fresh top-level thread",
 		"  /fork [prompt]                fork thread with fresh token budget",
 		"  /budget [+200k|500k]          extend active thread token budget",
 		"  /compact [focus]              compact thread context now",
 		"  /context                      inspect context window & loaded rules/skills",
 		"  /mode [normal|auto-edit|ask]  switch permission mode (/auto = auto-edit)",
 		"  /threads [project|all]        filter thread list by current project or all",
+		"  /project [show|init|reset]    inspect or save per-project model overrides",
 		"  /output  (alt+l)              show last run_command block output",
 		"  /copy [cmd]                   copy last response (or fenced code block)",
 		"  /setup /settings /models /providers /agents /hooks /index /traces /usage",
@@ -1271,6 +1296,97 @@ func (m *Model) handleHelpSlash() tea.Cmd {
 	m.agent.scrollOffset = 0
 	m.status = "slash commands listed above"
 	return nil
+}
+
+var knownSlashCommandNames = strings.Fields(
+	"activity agent agents auth auto autocontinue budget clear-attachments compact context copy extensions " +
+		"fork help hooks image img index mcp mode models mouse new onboarding output palette paste-image " +
+		"project providers record screenshot settings setup skill skills target threads traces unattach usage",
+)
+
+// handleNewThreadSlash detaches the active thread view and prepares a fresh top-level thread
+// (optionally sending prompt immediately).
+func (m *Model) handleNewThreadSlash(prompt string) tea.Cmd {
+	a := &m.agent
+	if a.creating {
+		m.status = "a thread is being created: wait for it"
+		return nil
+	}
+	if a.threadID != "" {
+		kept := a.threadView
+		if a.views == nil {
+			a.views = map[string]*threadView{}
+		}
+		a.views[a.threadID] = &kept
+	}
+	a.threadView, a.threadID, a.queued = threadView{}, "", nil
+	a.scrollOffset = 0
+	if prompt != "" {
+		a.setInput(prompt)
+		return m.sendInput()
+	}
+	m.status = "fresh thread ready — type your prompt"
+	return m.syncView()
+}
+
+// unknownSlashCommand reports whether text starts with a bare unrecognized `/command`
+// token (e.g. `/autoontinue 6`), while allowing absolute file paths like `/home/user/file.py`.
+func unknownSlashCommand(text string) (string, bool) {
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) == 0 {
+		return "", false
+	}
+	tok := fields[0]
+	if len(tok) < 2 || tok[0] != '/' {
+		return "", false
+	}
+	// Paths like /home/user/... or /tmp/foo.txt contain a second slash or dot extension.
+	if strings.Contains(tok[1:], "/") || strings.Contains(tok[1:], ".") {
+		return "", false
+	}
+	for _, r := range tok[1:] {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
+			return "", false
+		}
+	}
+	return tok, true
+}
+
+func suggestSlashCommand(typo string) string {
+	low := strings.TrimPrefix(strings.ToLower(typo), "/")
+	best, bestDist := "", 4
+	for _, cand := range knownSlashCommandNames {
+		d := editDistance(low, cand)
+		if d < bestDist {
+			bestDist = d
+			best = cand
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return "/" + best
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			curr[j] = min(prev[j]+1, min(curr[j-1]+1, prev[j-1]+cost))
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rb)]
 }
 
 // activeProjectDir returns the current project directory for scoping AGENT threads:
@@ -2190,7 +2306,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	input := []string{strings.Repeat("─", width)}
 	if used, budget, pct, ok := m.activeThreadTokenSummary(); ok && pct >= 75 {
 		input = append(input, truncate(fmt.Sprintf(
-			"⚠ Budget at %d%% (%s / %s tok) — /compact · %s /context · /budget +200k · /fork",
+			"⚠ Budget at %d%% (%s / %s tok) — /compact · %s /context · /budget +200k · /fork · /new",
 			pct, formatCompactTokens(used), formatCompactTokens(budget), m.chordHint("c"),
 		), width))
 	}

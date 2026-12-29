@@ -170,6 +170,16 @@ func newRuntime(ctx context.Context, d agentDeps) (*agents.Runtime, *registry.Re
 		AutoContinueMaxHops:    d.autoContinueMaxHops,
 		Harness:                d.harness,
 		HarnessProfile:         d.harnessProfile,
+		ProjectRouting: func(cwd string) *llmdomain.ProjectRouting {
+			pr, loadErr := config.LoadProjectModels(cwd)
+			if loadErr != nil {
+				if d.logger != nil {
+					d.logger.Warn("project models config invalid; using global routing", "cwd", cwd, "error", loadErr)
+				}
+				return nil
+			}
+			return pr
+		},
 	})
 	if err == nil {
 		rtRef.Store(rt)

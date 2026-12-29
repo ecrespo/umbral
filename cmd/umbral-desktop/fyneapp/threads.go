@@ -1057,12 +1057,13 @@ func (v *ThreadsView) ActiveModel() string {
 	return v.activeModel
 }
 
-// ActiveMode returns the currently selected permission mode (defaulting to "normal").
+// ActiveMode returns the currently selected permission mode (defaulting to "auto-edit" so
+// in-repo edits flow smoothly while Exec/Network still ask).
 func (v *ThreadsView) ActiveMode() string {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	if v.activeMode == "" {
-		return defaultMode
+		return modeAutoEdit
 	}
 	return v.activeMode
 }

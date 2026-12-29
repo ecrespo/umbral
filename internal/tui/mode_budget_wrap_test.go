@@ -90,13 +90,18 @@ func TestThreadPermissionModeSwitchingAndAutoEdit_REQ_TUI_002(t *testing.T) {
 	h.m.SetMacKeymap(true)
 	h.openSession()
 
-	// 1. Default mode starts as "normal".
-	if got := h.m.SelectedMode(); got != "normal" {
-		t.Fatalf("initial mode = %q, want normal", got)
+	// 1. Default interactive mode starts as "auto-edit" (in-repo WriteFS allowed, Exec/Network still ask).
+	if got := h.m.SelectedMode(); got != "auto-edit" {
+		t.Fatalf("initial mode = %q, want auto-edit", got)
 	}
 
-	// 2. /auto in agent chat switches to auto-edit without sending a message to the model.
+	// 2. /mode normal switches to normal and /auto switches back to auto-edit without sending to the model.
 	h.step(ctrlKey('f'))
+	h.typeText("/mode normal")
+	h.step(keyPress(t, "enter"))
+	if got := h.m.SelectedMode(); got != "normal" {
+		t.Fatalf("after /mode normal mode = %q, want normal", got)
+	}
 	h.typeText("/auto")
 	h.step(keyPress(t, "enter"))
 	if got := h.m.SelectedMode(); got != "auto-edit" {

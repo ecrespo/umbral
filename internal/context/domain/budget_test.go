@@ -466,3 +466,40 @@ func TestProactiveMicroPrunePreservesActiveSourceFileReads_REQ_HRN_004(t *testin
 		t.Fatalf("active 6.6 KiB read_file was prematurely pruned: %q", out.Messages[2].Text)
 	}
 }
+
+func TestMicroPruneNeverCutsUnreadCurrentToolBatch_REQ_HRN_004(t *testing.T) {
+	big := strings.Repeat("line of source code\n", 200) // ~4 KiB (> 2048)
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Text: "audit repo"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "old", Name: "read_file"}}},
+		{Role: llm.RoleTool, ToolCallID: "old", ToolName: "read_file", Text: big},
+		{
+			Role: llm.RoleAssistant,
+			Text: "reading 5 files in parallel",
+			ToolCalls: []llm.ToolCall{
+				{ID: "f1", Name: "read_file"},
+				{ID: "f2", Name: "read_file"},
+				{ID: "f3", Name: "read_file"},
+				{ID: "f4", Name: "read_file"},
+				{ID: "f5", Name: "read_file"},
+			},
+		},
+		{Role: llm.RoleTool, ToolCallID: "f1", ToolName: "read_file", Text: big},
+		{Role: llm.RoleTool, ToolCallID: "f2", ToolName: "read_file", Text: big},
+		{Role: llm.RoleTool, ToolCallID: "f3", ToolName: "read_file", Text: big},
+		{Role: llm.RoleTool, ToolCallID: "f4", ToolName: "read_file", Text: big},
+		{Role: llm.RoleTool, ToolCallID: "f5", ToolName: "read_file", Text: big},
+	}
+	out, pruned := MicroPruneToolOutputs(msgs, 2048, 4)
+	if pruned != 1 {
+		t.Fatalf("pruned = %d, want 1 (only the stale pre-assistant tool output)", pruned)
+	}
+	if !strings.Contains(out[2].Text, "[pruned ") {
+		t.Fatalf("expected stale pre-assistant tool output to be pruned, got %q", out[2].Text[:40])
+	}
+	for idx := 4; idx < len(out); idx++ {
+		if strings.Contains(out[idx].Text, "[pruned ") {
+			t.Fatalf("fresh unread tool output at idx %d was wrongly pruned: %q", idx, out[idx].Text)
+		}
+	}
+}

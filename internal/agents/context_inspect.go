@@ -88,6 +88,7 @@ func (r *Runtime) InspectContext(ctx context.Context, threadID string) (ports.Co
 		systemPromptTokens + systemToolsTokens + rulesTokens +
 		workspaceTokens + skillsTokens + mcpToolsTokens + summaryTokens
 
+	ctx = r.withProjectCtx(ctx, cwd)
 	modelWin := r.cfg.Models.Window(ctx, th.ModelClass, th.Model)
 	compactThreshold := r.compactThreshold()
 	effectiveWin := effectiveCompactionWindow(modelWin, compactThreshold, th.BudgetTokens)

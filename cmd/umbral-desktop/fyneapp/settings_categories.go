@@ -325,7 +325,7 @@ func (v *SettingsView) LoadFullConfig() error {
 		c.autoContinueCheck.SetChecked(s.AutoContinue)
 		hops := s.AutoContinueMaxHops
 		if hops <= 0 {
-			hops = 3
+			hops = 6
 		}
 		c.autoContinueHopsEntry.SetText(strconv.Itoa(hops))
 		c.defaultProfileEntry.SetText(s.DefaultAgentProfile)

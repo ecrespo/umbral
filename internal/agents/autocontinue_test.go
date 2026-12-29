@@ -7,6 +7,7 @@ import (
 
 	"github.com/ecrespo/umbral/internal/agents/domain"
 	"github.com/ecrespo/umbral/internal/agents/ports"
+	llm "github.com/ecrespo/umbral/internal/llmgw/domain"
 )
 
 // TestAutoContinueForksWithMemoryHandoffAndGuardrails_REQ_HRN_009 verifies DD-046:
@@ -196,5 +197,125 @@ func TestAutoContinueResetsHopCountAfterHumanPrompt_REQ_HRN_009(t *testing.T) {
 	_, hopsAfter, _ := r.rt.autoContinueChain(t.Context(), hop1)
 	if hopsAfter != 0 {
 		t.Fatalf("expected consecutive auto hop count to reset to 0 after human prompt, got %d", hopsAfter)
+	}
+}
+
+// TestAutoContinuePreservesToolResultsGoalAndAllowsSubagentsAfterForks_REQ_HRN_009 verifies:
+//  1. Fork/auto-continue hops (`auto (hop N/M): ...`, `fork: ...`) do not count against
+//     subagent recursion depth (`subagentDepth == 0` even after 3 hops), while real nested
+//     subagents still obey `DefaultMaxSubagentDepth`.
+//  2. `buildAutoContinueCheckpoint` preserves completed trailing `delegate_subagent` tool
+//     results and extracts the substantive human prompt instead of an earlier `/slash` typo.
+//  3. Concurrent `reserveSubagentBudget` slices respect sibling reservations and keep 20%
+//     parent synthesis headroom.
+func TestAutoContinuePreservesToolResultsGoalAndAllowsSubagentsAfterForks_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t)
+	root := r.thread(t, domain.CreateParams{Title: "/autoontinue 6"})
+	hop1, err := r.rt.Fork(t.Context(), ports.ForkParams{ThreadID: root.ID, Title: "auto (hop 1/6): audit chatbot"})
+	if err != nil {
+		t.Fatalf("fork hop1: %v", err)
+	}
+	hop2, err := r.rt.Fork(t.Context(), ports.ForkParams{ThreadID: hop1.ID, Title: "auto (hop 2/6): audit chatbot"})
+	if err != nil {
+		t.Fatalf("fork hop2: %v", err)
+	}
+	hop3, err := r.rt.Fork(t.Context(), ports.ForkParams{ThreadID: hop2.ID, Title: "fork: audit chatbot"})
+	if err != nil {
+		t.Fatalf("fork hop3: %v", err)
+	}
+	depth, err := r.rt.subagentDepth(t.Context(), hop3, 5)
+	if err != nil {
+		t.Fatalf("subagentDepth: %v", err)
+	}
+	if depth != 0 {
+		t.Fatalf("expected 3 chained fork/auto-continue hops to have subagentDepth=0, got %d", depth)
+	}
+
+	// Build a handoff checkpoint where a slash typo arrived before the real prompt, and 2
+	// delegate_subagent tool results arrived after the last assistant message.
+	history := []llm.Message{
+		{Role: llm.RoleUser, Text: "/autoontinue 6"},
+		{Role: llm.RoleAssistant, Text: "Unknown command received."},
+		{Role: llm.RoleUser, Text: "Act as primary orchestrator for chatbot: audit security, upgrade packages, and publish to PyPI."},
+		{
+			Role: llm.RoleAssistant,
+			Text: "Starting Phase 1 audits in parallel.",
+			ToolCalls: []llm.ToolCall{
+				{ID: "tc_1", Name: "delegate_subagent"},
+				{ID: "tc_2", Name: "delegate_subagent"},
+			},
+		},
+		{Role: llm.RoleTool, ToolCallID: "tc_1", Text: "AUDIT_FINDING_TOOLS: tools.py nested exponent DoS"},
+		{Role: llm.RoleTool, ToolCallID: "tc_2", Text: "AUDIT_FINDING_DEPS: httpx missing in pyproject.toml"},
+	}
+	cp := buildAutoContinueCheckpoint("", history, "Starting Phase 1 audits in parallel.", nil, 1, 6, domain.StopBudget)
+	if !strings.Contains(cp, "USER GOAL: Act as primary orchestrator for chatbot") {
+		t.Fatalf("checkpoint lost substantive user goal:\n%s", cp)
+	}
+	if !strings.Contains(cp, "COMPLETED TOOL & SUBAGENT RESULTS") ||
+		!strings.Contains(cp, "AUDIT_FINDING_TOOLS") ||
+		!strings.Contains(cp, "AUDIT_FINDING_DEPS") {
+		t.Fatalf("checkpoint dropped trailing subagent results:\n%s", cp)
+	}
+
+	// Verify concurrent subagent budget reservation accounts for siblings and reserves 20% headroom.
+	r.rt.mu.Lock()
+	r.rt.turns[root.ID] = &turn{id: "trn_parent"}
+	r.rt.mu.Unlock()
+	b1, res1, ok1 := r.rt.reserveSubagentBudget(root.ID, 800_000, 14_000, 0, 300_000)
+	b2, res2, ok2 := r.rt.reserveSubagentBudget(root.ID, 800_000, 14_000, 0, 300_000)
+	b3, res3, ok3 := r.rt.reserveSubagentBudget(root.ID, 800_000, 14_000, 0, 300_000)
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("expected all 3 reservations to succeed: ok=%v,%v,%v", ok1, ok2, ok3)
+	}
+	if sum := b1 + b2 + b3; sum > 720_000 {
+		t.Fatalf("3 parallel subagent reservations (%d+%d+%d=%d) left insufficient headroom out of 800k", b1, b2, b3, sum)
+	}
+	r.rt.releaseSubagentBudget(root.ID, res1)
+	r.rt.releaseSubagentBudget(root.ID, res2)
+	r.rt.releaseSubagentBudget(root.ID, res3)
+
+	// Verify distillChildSummary appends an executed-actions ledger when a subagent stops on budget.
+	child := r.thread(t, domain.CreateParams{ParentThreadID: root.ID, Title: "@coder: bump 0.1.2"})
+	_ = r.store.SaveToolCall(t.Context(), domain.ToolCall{
+		ID: "tc_bump", ThreadID: child.ID, MessageID: "msg_1", Tool: "run_command",
+		Args: []byte(`{"command":"make bump VERSION=0.1.2"}`), Status: domain.ToolOK,
+	})
+	summary := r.rt.distillChildSummary(t.Context(), child.ID, domain.StopBudget)
+	if !strings.Contains(summary, "make bump VERSION=0.1.2") || !strings.Contains(summary, "run_command (ok)") {
+		t.Fatalf("distillChildSummary missing executed-actions ledger:\n%s", summary)
+	}
+}
+
+// TestEmptyResponseAfterToolsRetriesInsteadOfSilentEndTurn_REQ_HRN_009 verifies that if a
+// model emits an empty response with zero tool calls right after executing tools (e.g. after
+// mid-turn compaction), Runtime nudges and retries instead of ending the turn silently.
+func TestEmptyResponseAfterToolsRetriesInsteadOfSilentEndTurn_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t,
+		// Step 0: invoke a read-only tool.
+		callTool("echo", `{"text":"bump ok"}`),
+		// Step 1: simulate a silent empty completion right after tool execution.
+		[]llm.Event{{Kind: llm.EventDone, Usage: llm.Usage{InputTokens: 120, OutputTokens: 0}}},
+		// Step 2: after the nudge retry, model produces the real continuation response.
+		answer("Bump verified and ready for PR."),
+	)
+	th := r.thread(t, domain.CreateParams{BudgetTokens: 100_000})
+	_, end := r.send(t, th.ID, "continue release", "")
+	if end.StopReason != domain.StopEndTurn {
+		t.Fatalf("stop_reason = %q, want end_turn", end.StopReason)
+	}
+	if len(r.models.requests()) != 3 {
+		t.Fatalf("model calls = %d, want 3 (tool step + empty step + nudged retry)", len(r.models.requests()))
+	}
+	msgs, err := r.store.Messages(t.Context(), th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := latestAssistantContent(msgs); !strings.Contains(got, "Bump verified and ready for PR.") {
+		t.Fatalf("latest assistant content = %q, want recovered reply after empty retry", got)
 	}
 }

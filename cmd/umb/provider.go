@@ -251,9 +251,9 @@ func cmdModelRoute(ctx context.Context, args []string, stdout, stderr *printer) 
 	return exitOK
 }
 
-// cmdConfig dispatches `umb config reload|log|diff|snapshot|rollback` (REQ-CLI-010, REQ-CFG-002).
+// cmdConfig dispatches `umb config show|set|project|reload|log|diff|snapshot|rollback` (REQ-CLI-010, REQ-CFG-002, REQ-CFG-008).
 func cmdConfig(ctx context.Context, args []string, stdout, stderr *printer) int {
-	const usageText = "umb config: show | set KEY VALUE | reload | log [--limit N] | diff [--from H] [--to H] | snapshot [--message MSG] | rollback <hash>"
+	const usageText = "umb config: show | set KEY VALUE | project show|init|reset | reload | log [--limit N] | diff [--from H] [--to H] | snapshot [--message MSG] | rollback <hash>"
 	if len(args) == 0 {
 		stderr.println(usageText)
 		return exitFailure
@@ -263,6 +263,8 @@ func cmdConfig(ctx context.Context, args []string, stdout, stderr *printer) int 
 		return cmdConfigShow(ctx, args[1:], stdout, stderr)
 	case "set":
 		return cmdConfigSet(ctx, args[1:], stdout, stderr)
+	case "project":
+		return cmdConfigProject(ctx, args[1:], stdout, stderr)
 	case "reload":
 		return cmdConfigReload(ctx, args[1:], stdout, stderr)
 	case "log", "history":

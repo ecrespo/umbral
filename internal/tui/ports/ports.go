@@ -235,6 +235,40 @@ type ThreadBudgetController interface {
 	ForkThread(ctx context.Context, threadID string) (string, error)
 }
 
+// ProjectModelsView describes the active per-project model routing override returned by
+// `config.project.get` / `config.project.update` (API §5.67, DD-047, REQ-CFG-008).
+type ProjectModelsView struct {
+	Root                   string
+	SourcePath             string
+	HasOverride            bool
+	Policy                 string
+	Offline                *bool
+	MaxCostUSDPerThread    *float64
+	Classes                map[string][]string
+	Roles                  map[string]map[string]string
+	DefaultModel           string
+	DefaultProfile         string
+	DefaultSubagentProfile string
+	EffectiveModel         string
+}
+
+// ProjectModelsUpdate carries optional fields for `config.project.update` (API §5.67).
+type ProjectModelsUpdate struct {
+	CWD          string
+	Scope        string
+	Policy       *string
+	DefaultModel *string
+	Classes      map[string][]string
+	Reset        bool
+}
+
+// ProjectModelsClient is an optional Daemon capability for reading and writing per-project
+// `.umbral/models(.local).toml` routing overrides (DD-047, REQ-CFG-008).
+type ProjectModelsClient interface {
+	ProjectModelsGet(ctx context.Context, cwd string) (ProjectModelsView, error)
+	ProjectModelsUpdate(ctx context.Context, req ProjectModelsUpdate) (ProjectModelsView, error)
+}
+
 // OAuthFlow is the live state of a daemon-owned OAuth 2.0 login flow (`auth.oauth.*`).
 type OAuthFlow struct {
 	FlowID          string

@@ -161,7 +161,7 @@ func (m *Model) resizeSessionCmd(sessionID string, size sessdomain.Size) tea.Cmd
 func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 	daemon := m.daemon
 	model := m.selectedModel
-	mode := m.selectedMode
+	mode := m.SelectedMode()
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()
@@ -170,7 +170,7 @@ func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 			id  string
 			err error
 		)
-		if mode != "" && mode != modeNormal {
+		if mode != "" {
 			if ctrl, ok := daemon.(ports.ThreadModeController); ok {
 				id, err = ctrl.CreateThreadWithOptions(ctx, cwd, workspaceID, model, mode)
 			} else if model != "" {

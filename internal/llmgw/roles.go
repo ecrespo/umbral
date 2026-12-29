@@ -82,6 +82,16 @@ func (r *Router) ResolveProviderRole(ctx context.Context, providerID, role strin
 		}
 	}
 
+	// 0. Per-project [roles.<provider>] override (DD-047, REQ-CFG-008).
+	if pr := domain.ProjectRoutingOf(ctx); pr != nil {
+		if raw := strings.TrimSpace(pr.Roles[providerID][role]); raw != "" {
+			qualified := qualifyProviderModel(providerID, raw)
+			if m, known := liveByID[qualified]; !known || m.Health != domain.HealthDown {
+				return qualified
+			}
+		}
+	}
+
 	// 1. Explicit per-provider [providers.roles] override.
 	if hasCfg {
 		if raw := strings.TrimSpace(pcfg.Roles[role]); raw != "" {

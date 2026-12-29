@@ -77,7 +77,7 @@ type Settings struct {
 	// native thread hits StopBudget or StopMaxSteps with pending work (DD-046, REQ-HRN-009).
 	AutoContinue bool
 	// AutoContinueMaxHops bounds how many consecutive auto-forks a task chain may perform
-	// (`1..10`, default 3; DD-046, REQ-HRN-009).
+	// (`1..10`, default 6; DD-046, REQ-HRN-009).
 	AutoContinueMaxHops int
 	// ACP is `[acp]` and `[[acp.agents]]`: the third-party agents Umbral hosts and their
 	// limits (REQ-ACP-001, REQ-ACP-005, REQ-ACP-006). Read at start.
@@ -193,11 +193,14 @@ const (
 	MaxCompactThresholdTokens int64 = 10_000_000
 )
 
-// The defaults and bounds of `[agents] auto_continue_max_hops` (DD-046, REQ-HRN-009).
+// The defaults and bounds of `[agents]` orchestration and auto-continue (DD-045, DD-046, REQ-HRN-009).
 const (
-	DefaultAutoContinueMaxHops = 3
-	MinAutoContinueMaxHops     = 1
-	MaxAutoContinueMaxHops     = 10
+	DefaultPrimaryAgentProfile  = "orchestrator"
+	DefaultSubagentAgentProfile = "coder"
+	DefaultAutoContinue         = true
+	DefaultAutoContinueMaxHops  = 6
+	MinAutoContinueMaxHops      = 1
+	MaxAutoContinueMaxHops      = 10
 )
 
 // DefaultWorktreeCommitTimeoutS is REQ-WT-004's default, in seconds.
@@ -306,11 +309,16 @@ func DefaultSettings() Settings {
 	return Settings{
 		MaxMessageBytes: DefaultMaxMessageBytes, Retention: DefaultRetention(), NotificationsEnabled: true,
 		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
-		MaxConcurrentTurns: DefaultMaxConcurrentTurns, AutoContinueMaxHops: DefaultAutoContinueMaxHops, ACP: DefaultACP(),
-		ActiveAI: ActiveAI{PerMinute: DefaultActiveAIPerMinute},
-		Harness:  harnessdomain.DefaultProfile(),
-		Desktop:  DefaultDesktopPrefs(),
-		Index:    DefaultSemanticIndex(),
+		MaxConcurrentTurns:     DefaultMaxConcurrentTurns,
+		DefaultAgentProfile:    DefaultPrimaryAgentProfile,
+		DefaultSubagentProfile: DefaultSubagentAgentProfile,
+		AutoContinue:           DefaultAutoContinue,
+		AutoContinueMaxHops:    DefaultAutoContinueMaxHops,
+		ACP:                    DefaultACP(),
+		ActiveAI:               ActiveAI{PerMinute: DefaultActiveAIPerMinute},
+		Harness:                harnessdomain.DefaultProfile(),
+		Desktop:                DefaultDesktopPrefs(),
+		Index:                  DefaultSemanticIndex(),
 	}
 }
 

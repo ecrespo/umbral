@@ -329,7 +329,7 @@ func settingsFieldsForCategory(cat int) []settingsFieldSpec {
 				key: "agents.auto_continue_max_hops", label: "Auto-continue max hops (1-10)", kind: setFieldKindInt, live: true,
 				get: func(c *ports.FullConfigView) string {
 					if c.Settings.AutoContinueMaxHops <= 0 {
-						return "3"
+						return "6"
 					}
 					return strconv.Itoa(c.Settings.AutoContinueMaxHops)
 				},

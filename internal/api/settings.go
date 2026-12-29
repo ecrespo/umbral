@@ -33,6 +33,8 @@ func settingsMethods() map[string]method {
 		"config.settings.get":        {handle: handleConfigSettingsGet, kinds: treeClients, params: emptyResult{}, result: FullConfigResult{}},
 		"config.settings.update":     {handle: handleConfigSettingsUpdate, userOnly: true, kinds: treeClients, params: SettingsUpdateParams{}, result: SettingsUpdateResult{}},
 		"config.onboarding.complete": {handle: handleConfigOnboardingComplete, userOnly: true, kinds: treeClients, params: OnboardingCompleteParams{}, result: OnboardingCompleteResult{}},
+		"config.project.get":         {handle: handleConfigProjectGet, kinds: treeClients, params: ProjectModelsGetParams{}, result: ProjectModelsView{}},
+		"config.project.update":      {handle: handleConfigProjectUpdate, userOnly: true, kinds: treeClients, params: ProjectModelsUpdateParams{}, result: ProjectModelsView{}},
 	}
 }
 

@@ -100,6 +100,9 @@ type Config struct {
 	AutoContinue bool
 	// AutoContinueMaxHops bounds consecutive auto-forks (`1..10`, default 3; DD-046, REQ-HRN-009).
 	AutoContinueMaxHops int
+	// ProjectRouting loads optional per-project `.umbral/models(.local).toml` routing
+	// overrides for a thread's working directory (DD-047, REQ-CFG-008). Nil disables overrides.
+	ProjectRouting func(cwd string) *llm.ProjectRouting
 	// ArtifactsDir is where `publish_artifact` copies immutable downloadable deliverables
 	// (`$XDG_DATA_HOME/umbral/artifacts`, DD-043, REQ-AGT-020).
 	ArtifactsDir string
@@ -186,9 +189,11 @@ type turn struct {
 	ended int64
 	// live is the turn's activity clock, guarded by Runtime.mu (REQ-AUT-008).
 	live liveness
-	// liveUsage and subUsage track in-flight usage and child subagent spend, guarded by Runtime.mu (REQ-HRN-007).
-	liveUsage domain.Usage
-	subUsage  domain.Usage
+	// liveUsage, subUsage, and subReserved track in-flight usage and child subagent spend/budget
+	// reservations, guarded by Runtime.mu (REQ-HRN-007).
+	liveUsage   domain.Usage
+	subUsage    domain.Usage
+	subReserved int64
 }
 
 // ID prefixes (Art. 6; API §3).
@@ -247,7 +252,7 @@ func New(ctx context.Context, cfg Config) (*Runtime, error) {
 	base, stop := context.WithCancel(context.WithoutCancel(ctx))
 	maxHops := cfg.AutoContinueMaxHops
 	if maxHops <= 0 {
-		maxHops = 3
+		maxHops = 6
 	}
 	r := &Runtime{
 		cfg: cfg, base: base, stop: stop, slots: slots.New(cfg.MaxConcurrentTurns),
@@ -340,14 +345,34 @@ func (r *Runtime) defaultProfiles() (primary, subagent string) {
 	return primary, subagent
 }
 
+func (r *Runtime) projectRouting(cwd string) *llm.ProjectRouting {
+	if r.cfg.ProjectRouting == nil || strings.TrimSpace(cwd) == "" {
+		return nil
+	}
+	return r.cfg.ProjectRouting(cwd)
+}
+
+func (r *Runtime) withProjectCtx(ctx context.Context, cwd string) context.Context {
+	return llm.WithProjectRouting(ctx, r.projectRouting(cwd))
+}
+
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
+	pr := r.projectRouting(p.Cwd)
+	ctx = llm.WithProjectRouting(ctx, pr)
 	if p.AgentProfile == "" && p.Agent == "" && p.ParentThreadID == "" && r.cfg.Profiles != nil {
-		if defPrimary, _ := r.defaultProfiles(); defPrimary != "" {
+		defPrimary, _ := r.defaultProfiles()
+		if pr != nil && pr.DefaultProfile != "" {
+			defPrimary = pr.DefaultProfile
+		}
+		if defPrimary != "" {
 			if _, err := r.resolveProfile(ctx, defPrimary, p.Cwd); err == nil {
 				p.AgentProfile = defPrimary
 			}
 		}
+	}
+	if p.Agent == "" && p.Model == "" && p.ModelClass == "" && pr != nil && pr.DefaultModel != "" {
+		p.Model = pr.DefaultModel
 	}
 	if p.AgentProfile != "" && r.cfg.Profiles != nil {
 		prof, err := r.resolveProfile(ctx, p.AgentProfile, p.Cwd)

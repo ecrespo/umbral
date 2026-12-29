@@ -150,7 +150,7 @@ func (r *Router) PolicyOrder() string {
 // kept or dropped with its reason, in the order a call with that shape would try them now. It
 // sends nothing and takes no breaker's probe.
 func (r *Router) Route(ctx context.Context, q RouteQuery) (Route, error) {
-	policy := r.PolicyOrder()
+	policy := r.effectivePolicy(ctx)
 	planned, err := r.plan(ctx, q)
 	if err != nil {
 		return Route{}, err
@@ -162,6 +162,13 @@ func (r *Router) Route(ctx context.Context, q RouteQuery) (Route, error) {
 	return out, nil
 }
 
+func (r *Router) effectivePolicy(ctx context.Context) string {
+	if pr := domain.ProjectRoutingOf(ctx); pr != nil && pr.Policy != "" {
+		return pr.Policy
+	}
+	return r.PolicyOrder()
+}
+
 // planned is a route candidate with what a call needs to make it.
 type planned struct {
 	RouteCandidate
@@ -171,7 +178,7 @@ type planned struct {
 // plan applies DD-004's filters and REQ-RTR-002's breakers to the class and orders what is left
 // by the policy: the kept candidates in call order, then the dropped ones in declared order.
 func (r *Router) plan(ctx context.Context, q RouteQuery) ([]planned, error) {
-	ids, err := r.candidateIDs(q.Class, q.Model)
+	ids, err := r.candidateIDs(ctx, q.Class, q.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +190,8 @@ func (r *Router) plan(ctx context.Context, q RouteQuery) ([]planned, error) {
 	for _, m := range listed {
 		models[m.ID] = m
 	}
+	pr := domain.ProjectRoutingOf(ctx)
+	projectOffline := pr != nil && pr.Offline != nil && *pr.Offline
 	out := make([]planned, 0, len(ids))
 	for i, id := range ids {
 		pc := planned{RouteCandidate: RouteCandidate{ModelID: id, DeclaredIndex: i, Reason: ReasonEligible}}
@@ -200,7 +209,7 @@ func (r *Router) plan(ctx context.Context, q RouteQuery) ([]planned, error) {
 			pc.Local = p.Local()
 		}
 		switch {
-		case m.Health == domain.HealthDown || !callable:
+		case m.Health == domain.HealthDown || !callable || (projectOffline && !pc.Local):
 			pc.Reason = ReasonDown
 		case q.Needs.missing(m.Caps) != "":
 			pc.Reason = q.Needs.missing(m.Caps)
@@ -214,7 +223,7 @@ func (r *Router) plan(ctx context.Context, q RouteQuery) ([]planned, error) {
 	}
 	kept := slices.DeleteFunc(slices.Clone(out), func(p planned) bool { return !p.Kept })
 	if q.Model == "" {
-		policy := r.PolicyOrder()
+		policy := r.effectivePolicy(ctx)
 		slices.SortStableFunc(kept, func(a, b planned) int { return compareBy(policy, a.RouteCandidate, b.RouteCandidate) })
 	}
 	return append(kept, slices.DeleteFunc(out, func(p planned) bool { return p.Kept })...), nil
