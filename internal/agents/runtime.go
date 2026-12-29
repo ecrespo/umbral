@@ -382,10 +382,19 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 			return domain.Thread{}, err
 		}
 		p = applyProfileDefaults(p, prof)
-		// When the thread selects a provider via p.Model and the active profile declares a
-		// planning role (`plan`) without pinning a specific model, route to that provider's
-		// planning model (DD-045, REQ-LLM-013).
-		if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && p.Model != "" {
+		// When the project declares an explicit [classes] list for the profile's model_class
+		// (e.g. `.umbral/models.local.toml` `[classes] plan = [...]`) and the thread only
+		// carried the project's default display model (or none), route via the class so the
+		// router honors the project's full ordered fallback chain & policy (DD-047, REQ-CFG-008).
+		if prof != nil && prof.Model == "" && prof.ModelClass != "" &&
+			pr != nil && len(pr.Classes[prof.ModelClass]) > 0 &&
+			(p.Model == "" || p.Model == pr.EffectiveModel()) {
+			p.Model = ""
+			p.ModelClass = prof.ModelClass
+		} else if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && p.Model != "" {
+			// When the thread selects a provider via p.Model and the active profile declares a
+			// planning role (`plan`) without pinning a specific model, route to that provider's
+			// planning model (DD-045, REQ-LLM-013).
 			if prov := providerOfModel(p.Model); prov != "" {
 				if roleModel := r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
 					p.Model = roleModel

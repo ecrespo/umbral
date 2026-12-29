@@ -95,4 +95,36 @@ func TestRouterAndAgentsUseIsolatedProjectModels_REQ_CFG_008(t *testing.T) {
 	if rOffline.router.Available(ctxTryOnline, "plan", "") {
 		t.Fatal("project offline=false must never bypass global offline=true")
 	}
+
+	// 5. Project [classes] MUST beat OpenRouter's Claude Opus/Sonnet heuristics in ResolveProviderRole
+	// even when [roles.openrouter] is omitted (preventing silent billing to Claude Opus/Sonnet).
+	rClasses := newRig(t, false,
+		map[string][]string{"code": {"openrouter/anthropic/claude-sonnet-5.6"}},
+		[]*streamProvider{pLocal, pRemote},
+		[]domain.Model{
+			model("openrouter", "anthropic/claude-opus-5.6"),
+			model("openrouter", "anthropic/claude-sonnet-5.6"),
+			model("openrouter", "moonshotai/kimi-k3.1-pro"),
+			model("openrouter", "xiaomi/mimo-v2.6-pro"),
+			model("openrouter", "deepseek/deepseek-v4.1-flash-1214"),
+			model("ollama", "qwen4:35b-a3b"),
+		},
+	)
+	projClassesCtx := domain.WithProjectRouting(t.Context(), &domain.ProjectRouting{
+		Policy: "quality",
+		Classes: map[string][]string{
+			"plan": {"openrouter/moonshotai/kimi-k3.1-pro", "ollama/qwen4:35b-a3b"},
+			"code": {"openrouter/xiaomi/mimo-v2.6-pro", "openrouter/deepseek/deepseek-v4.1-flash-1214"},
+			"fast": {"openrouter/deepseek/deepseek-v4.1-flash-1214"},
+		},
+	})
+	if got := rClasses.router.ResolveProviderRole(projClassesCtx, "openrouter", "plan"); got != "openrouter/moonshotai/kimi-k3.1-pro" {
+		t.Fatalf("ResolveProviderRole(plan) = %q, want openrouter/moonshotai/kimi-k3.1-pro (must not fall back to claude-opus)", got)
+	}
+	if got := rClasses.router.ResolveProviderRole(projClassesCtx, "openrouter", "code"); got != "openrouter/xiaomi/mimo-v2.6-pro" {
+		t.Fatalf("ResolveProviderRole(code) = %q, want openrouter/xiaomi/mimo-v2.6-pro (must not fall back to claude-sonnet)", got)
+	}
+	if got := rClasses.router.ResolveProviderRole(projClassesCtx, "openrouter", "fast"); got != "openrouter/deepseek/deepseek-v4.1-flash-1214" {
+		t.Fatalf("ResolveProviderRole(fast) = %q, want openrouter/deepseek/deepseek-v4.1-flash-1214", got)
+	}
 }

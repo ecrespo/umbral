@@ -67,22 +67,20 @@ func (r *Router) ResolveProviderRole(ctx context.Context, providerID, role strin
 
 	r.mu.RLock()
 	pcfg, hasCfg := r.providerRoles[providerID]
+	globalClassIDs := append([]string(nil), r.classes[role]...)
 	r.mu.RUnlock()
 
 	listed, _ := r.catalog.List(ctx, false)
 	live := make([]domain.Model, 0, len(listed))
 	liveByID := make(map[string]domain.Model, len(listed))
 	for _, m := range listed {
-		if m.Provider != providerID {
-			continue
-		}
 		liveByID[m.ID] = m
-		if m.Health != domain.HealthDown {
+		if m.Provider == providerID && m.Health != domain.HealthDown {
 			live = append(live, m)
 		}
 	}
 
-	// 0. Per-project [roles.<provider>] override (DD-047, REQ-CFG-008).
+	// 0a. Per-project explicit [roles.<provider>].<role> override (DD-047, REQ-CFG-008).
 	if pr := domain.ProjectRoutingOf(ctx); pr != nil {
 		if raw := strings.TrimSpace(pr.Roles[providerID][role]); raw != "" {
 			qualified := qualifyProviderModel(providerID, raw)
@@ -90,15 +88,31 @@ func (r *Router) ResolveProviderRole(ctx context.Context, providerID, role strin
 				return qualified
 			}
 		}
+		// 0b. Per-project explicit [classes.<role>] list: honor the project's declared class
+		// candidates (same provider first, then any live declared fallback) instead of
+		// jumping to provider-family heuristics (e.g. Claude Opus/Sonnet on OpenRouter).
+		if classIDs := pr.Classes[role]; len(classIDs) > 0 {
+			if picked := pickClassCandidateForProvider(classIDs, providerID, liveByID, true); picked != "" {
+				return picked
+			}
+		}
 	}
 
-	// 1. Explicit per-provider [providers.roles] override.
+	// 1a. Global explicit per-provider [providers.roles] override.
 	if hasCfg {
 		if raw := strings.TrimSpace(pcfg.Roles[role]); raw != "" {
 			qualified := qualifyProviderModel(providerID, raw)
 			if m, known := liveByID[qualified]; !known || m.Health != domain.HealthDown {
 				return qualified
 			}
+		}
+	}
+
+	// 1b. Global [classes.<role>] candidate on the same provider: respect explicit class
+	// assignments from ~/.config/umbral/models.toml before falling back to heuristics.
+	if len(globalClassIDs) > 0 {
+		if picked := pickClassCandidateForProvider(globalClassIDs, providerID, liveByID, false); picked != "" {
+			return picked
 		}
 	}
 
@@ -111,6 +125,27 @@ func (r *Router) ResolveProviderRole(ctx context.Context, providerID, role strin
 		family = inferProviderFamily(providerID)
 	}
 	return pickProviderRoleModel(family, role, live)
+}
+
+func pickClassCandidateForProvider(ids []string, providerID string, byID map[string]domain.Model, allowCrossProviderFallback bool) string {
+	prefix := providerID + "/"
+	var crossFallback string
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if m, known := byID[id]; known && m.Health == domain.HealthDown {
+			continue
+		}
+		if strings.HasPrefix(id, prefix) {
+			return id
+		}
+		if allowCrossProviderFallback && crossFallback == "" {
+			crossFallback = id
+		}
+	}
+	return crossFallback
 }
 
 func qualifyProviderModel(providerID, model string) string {

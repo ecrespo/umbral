@@ -129,11 +129,18 @@ func (r *Runtime) DelegateSubagent(ctx context.Context, req toolsports.SubagentR
 		}
 	}
 	if childACP == "" && childModel == "" {
-		if parentProv := providerOfModel(parent.Model); parentProv != "" {
-			targetRole := childModelClass
-			if targetRole == "" {
-				targetRole = domain.DefaultModelClass // "code"
-			}
+		targetRole := childModelClass
+		if targetRole == "" {
+			targetRole = domain.DefaultModelClass // "code"
+		}
+		parentProv := providerOfModel(parent.Model)
+		hasProjectRole := pr != nil && parentProv != "" && strings.TrimSpace(pr.Roles[parentProv][targetRole]) != ""
+		if pr != nil && !hasProjectRole && len(pr.Classes[targetRole]) > 0 {
+			// Project `.umbral/models(.local).toml` explicitly declares `[classes.<role>]`:
+			// route through the project's full ordered class fallback chain (DD-047, REQ-CFG-008)
+			// instead of pinning a single provider-family heuristic model.
+			childModelClass = targetRole
+		} else if parentProv != "" {
 			if roleModel := r.resolveProviderRole(ctx, parentProv, targetRole); roleModel != "" {
 				childModel = roleModel
 				childModelClass = targetRole
