@@ -371,7 +371,7 @@ func (t *turnRun) prepare(ctx context.Context) error {
 	if t.thread.AgentProfile != "" && cfg.Profiles != nil {
 		if prof, pErr := t.r.resolveProfile(ctx, t.thread.AgentProfile, t.cwd); pErr == nil {
 			t.profile = prof
-			if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && t.thread.Model != "" {
+			if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && t.thread.Model != "" {
 				if prov := providerOfModel(t.thread.Model); prov != "" {
 					if roleModel := t.r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
 						t.thread.Model = roleModel

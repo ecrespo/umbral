@@ -356,6 +356,8 @@ func (r *Runtime) withProjectCtx(ctx context.Context, cwd string) context.Contex
 	return llm.WithProjectRouting(ctx, r.projectRouting(cwd))
 }
 
+const modelClassPlan = "plan"
+
 // Create makes a thread (API §5.19).
 func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thread, error) {
 	pr := r.projectRouting(p.Cwd)
@@ -383,13 +385,19 @@ func (r *Runtime) Create(ctx context.Context, p domain.CreateParams) (domain.Thr
 		// When the thread selects a provider via p.Model and the active profile declares a
 		// planning role (`plan`) without pinning a specific model, route to that provider's
 		// planning model (DD-045, REQ-LLM-013).
-		if prof != nil && prof.Model == "" && prof.ModelClass == "plan" && p.Model != "" {
+		if prof != nil && prof.Model == "" && prof.ModelClass == modelClassPlan && p.Model != "" {
 			if prov := providerOfModel(p.Model); prov != "" {
 				if roleModel := r.resolveProviderRole(ctx, prov, prof.ModelClass); roleModel != "" {
 					p.Model = roleModel
 					p.ModelClass = prof.ModelClass
 				}
 			}
+		}
+		// If a profile requests class "plan" with no pinned model and models.toml only
+		// defines "code", gracefully fall back to "code" instead of failing PROVIDER_UNAVAILABLE.
+		if p.Model == "" && p.ModelClass == modelClassPlan && r.cfg.Models != nil &&
+			!r.cfg.Models.Available(ctx, modelClassPlan, "") && r.cfg.Models.Available(ctx, domain.DefaultModelClass, "") {
+			p.ModelClass = domain.DefaultModelClass
 		}
 	}
 	if p.BudgetTokens == 0 {

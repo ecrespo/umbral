@@ -263,11 +263,6 @@ func (r *Router) candidateIDs(ctx context.Context, class, model string) ([]strin
 	}
 	r.mu.RLock()
 	ids, ok := r.classes[class]
-	if (!ok || len(ids) == 0) && class == "plan" {
-		if codeIDs, hasCode := r.classes["code"]; hasCode && len(codeIDs) > 0 {
-			ids, ok = codeIDs, true
-		}
-	}
 	r.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", domain.ErrUnknownClass, class)
