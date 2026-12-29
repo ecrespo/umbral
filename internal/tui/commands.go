@@ -161,7 +161,7 @@ func (m *Model) resizeSessionCmd(sessionID string, size sessdomain.Size) tea.Cmd
 func (m *Model) createThreadCmd(cwd, workspaceID string) tea.Cmd {
 	daemon := m.daemon
 	model := m.selectedModel
-	mode := m.SelectedMode()
+	mode := m.selectedMode
 	return func() tea.Msg {
 		ctx, cancel := withTimeout()
 		defer cancel()

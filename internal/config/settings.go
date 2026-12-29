@@ -305,12 +305,14 @@ func LoadSettings(logger *slog.Logger, path string) (Settings, error) {
 }
 
 // DefaultSettings returns Umbral's baseline daemon configuration when `config.toml` is absent.
+// Note: DefaultAgentProfile stays empty at the raw daemon layer so headless clients (`umb ai`)
+// and zero-config setups without `[classes] plan` work directly; interactive onboarding sets
+// `default_profile = "orchestrator"` for Umbral Code and Umbral Desktop.
 func DefaultSettings() Settings {
 	return Settings{
 		MaxMessageBytes: DefaultMaxMessageBytes, Retention: DefaultRetention(), NotificationsEnabled: true,
 		RulesURL: DefaultRulesURL, Stall: DefaultStall(), WorktreeCommitTimeoutS: DefaultWorktreeCommitTimeoutS,
 		MaxConcurrentTurns:     DefaultMaxConcurrentTurns,
-		DefaultAgentProfile:    DefaultPrimaryAgentProfile,
 		DefaultSubagentProfile: DefaultSubagentAgentProfile,
 		AutoContinue:           DefaultAutoContinue,
 		AutoContinueMaxHops:    DefaultAutoContinueMaxHops,

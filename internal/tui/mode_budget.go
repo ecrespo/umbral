@@ -67,11 +67,10 @@ func NormalizeThreadMode(raw string) (string, bool) {
 	}
 }
 
-// SelectedMode returns the active permission mode for the current or next thread
-// (defaulting to auto-edit so in-repo edits flow smoothly while Exec/Network still ask).
+// SelectedMode returns the active permission mode for the current or next thread.
 func (m *Model) SelectedMode() string {
 	if m.selectedMode == "" {
-		return modeAutoEdit
+		return modeNormal
 	}
 	return m.selectedMode
 }
@@ -85,9 +84,9 @@ func (m *Model) SetDefaultMode(mode string) {
 
 func nextPermissionMode(cur string) string {
 	switch cur {
-	case modeNormal:
+	case modeNormal, "":
 		return modeAutoEdit
-	case modeAutoEdit, "":
+	case modeAutoEdit:
 		return modeAsk
 	default:
 		return modeNormal

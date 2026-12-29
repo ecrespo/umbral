@@ -179,6 +179,26 @@ func (s *daemonSettingsService) CompleteOnboarding(ctx context.Context, req api.
 	if req.Settings != nil {
 		sp = *req.Settings
 	}
+	if !req.Skip {
+		// Seed interactive orchestrator + coder subagent workflow and auto-continue defaults
+		// for both Umbral Code and Umbral Desktop unless explicitly overridden (DD-045, DD-046).
+		if sp.DefaultAgentProfile == nil {
+			p := config.DefaultPrimaryAgentProfile
+			sp.DefaultAgentProfile = &p
+		}
+		if sp.DefaultSubagentProfile == nil {
+			sub := config.DefaultSubagentAgentProfile
+			sp.DefaultSubagentProfile = &sub
+		}
+		if sp.AutoContinue == nil {
+			on := config.DefaultAutoContinue
+			sp.AutoContinue = &on
+		}
+		if sp.AutoContinueMaxHops == nil {
+			hops := config.DefaultAutoContinueMaxHops
+			sp.AutoContinueMaxHops = &hops
+		}
+	}
 	if lang := strings.TrimSpace(req.Language); lang != "" {
 		sp.DesktopLanguage = &lang
 	}
@@ -192,9 +212,19 @@ func (s *daemonSettingsService) CompleteOnboarding(ctx context.Context, req api.
 	sp.OnboardingVersion = &ver
 	sp.OnboardingCompletedAt = &now
 
-	_, changed, err := config.SaveSettingsPatch(s.settingsPath, sp)
+	updated, changed, err := config.SaveSettingsPatch(s.settingsPath, sp)
 	if err != nil {
 		return api.OnboardingCompleteResult{}, fileInvalid(s.settingsPath, err)
+	}
+	if s.onAgentSettingsChanged != nil {
+		s.onAgentSettingsChanged(
+			updated.DefaultBudgetTokens,
+			updated.CompactThresholdTokens,
+			updated.DefaultAgentProfile,
+			updated.DefaultSubagentProfile,
+			updated.AutoContinue,
+			updated.AutoContinueMaxHops,
+		)
 	}
 	var restartRequired []string
 	for _, k := range changed {
