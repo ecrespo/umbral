@@ -154,5 +154,32 @@ func (t tool) Run(ctx context.Context, env domain.Env, input json.RawMessage) (d
 		text = "[the server reported that the call failed]\n" + text
 	}
 	summary, _, _ := strings.Cut(text, "\n")
-	return domain.Result{Summary: summary, Text: text, Tainted: t.tainted}, nil
+	var images []llmdomain.ImagePart
+	if len(res.Images) > 0 {
+		images = make([]llmdomain.ImagePart, 0, len(res.Images))
+		for i, img := range res.Images {
+			ext := imageExt(img.MediaType)
+			images = append(images, llmdomain.ImagePart{
+				Filename:  fmt.Sprintf("%s_%d%s", t.spec.Name, i+1, ext),
+				MediaType: img.MediaType,
+				Data:      img.Data,
+			})
+		}
+	}
+	return domain.Result{Summary: summary, Text: text, Tainted: t.tainted, Images: images}, nil
+}
+
+func imageExt(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".img"
+	}
 }

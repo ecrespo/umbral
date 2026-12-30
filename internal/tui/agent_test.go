@@ -1512,4 +1512,18 @@ func TestFyneAndTUIRenderLivePlanAndSubagentChildren_REQ_HRN_006(t *testing.T) {
 	if !strings.Contains(childRow, "↳") {
 		t.Fatalf("expected child subagent row to carry ↳ indicator, got %q", childRow)
 	}
+
+	// Live streaming activity on a subagent must display "working" instead of stale "idle"
+	// from the last thread.list snapshot.
+	h.event(ports.Event{
+		Kind:       ports.EventToolCall,
+		ThreadID:   "thr_sub",
+		ToolCallID: "tc_sub_1",
+		Tool:       "read_file",
+		Status:     "pending",
+	})
+	childRow = threadRow(h.m.View().Content, "thr_sub")
+	if strings.Contains(childRow, " · idle · ") || !strings.Contains(childRow, " · working · ") {
+		t.Fatalf("running subagent row should show working instead of stale idle, got %q", childRow)
+	}
 }

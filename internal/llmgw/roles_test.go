@@ -122,4 +122,16 @@ func TestProviderRoleRoutingAndHeuristics_REQ_LLM_013(t *testing.T) {
 	}, domain.Request{}); got != FirstTokenTimeoutLocal {
 		t.Fatalf("local firstTokenTimeout = %v, want %v", got, FirstTokenTimeoutLocal)
 	}
+	if got := r.firstTokenTimeout(candidate{
+		model:    domain.Model{ID: "ollama/qwen4:35b-a3b", Caps: domain.Capabilities{Reasoning: true}},
+		provider: localProv,
+	}, domain.Request{}); got != FirstTokenTimeoutReasoning {
+		t.Fatalf("local reasoning firstTokenTimeout = %v, want %v", got, FirstTokenTimeoutReasoning)
+	}
+	if got := r.firstTokenTimeout(candidate{
+		model:    domain.Model{ID: "ollama/qwen4:35b-a3b", Caps: domain.Capabilities{Reasoning: true}},
+		provider: localProv,
+	}, domain.Request{Reasoning: "off"}); got != FirstTokenTimeoutLocal {
+		t.Fatalf("local reasoning=off firstTokenTimeout = %v, want %v", got, FirstTokenTimeoutLocal)
+	}
 }

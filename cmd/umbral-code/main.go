@@ -130,6 +130,8 @@ func run(args []string, stderr *os.File) int {
 	}
 	if *resume || *sessionID != "" {
 		model.SetResume(*resume, *sessionID)
+	} else {
+		model.SetFreshSession(true)
 	}
 	if tui.ShouldSuppressOnboarding(*noOnboarding, os.Getenv) {
 		model.SetNoOnboarding(true)

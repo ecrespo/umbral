@@ -11,7 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/ecrespo/umbral/actions/workflows/ci.yml"><img src="https://github.com/ecrespo/umbral/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-release--candidate%20(332%2F333%20tasks)-brightgreen" alt="status">
+  <a href="https://ecrespo.github.io/umbral/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-5A53B8" alt="Documentation"></a>
+  <img src="https://img.shields.io/badge/release-v0.1.0%20(337%2F337%20tasks)-brightgreen" alt="status">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license">
   <img src="https://img.shields.io/badge/Go-%E2%89%A51.27-00ADD8" alt="Go">
 </p>
@@ -20,20 +21,55 @@
 
 ---
 
+## Quick Install
+
+📖 **Full Documentation & Guides:** **[https://ecrespo.github.io/umbral/](https://ecrespo.github.io/umbral/)**
+
+Every official release ships **22 Sigstore-attested packages** across Linux, macOS, and Windows (`amd64` + `arm64`) with `SHA256SUMS` and a CycloneDX SBOM.
+
+### Linux & macOS (and Windows Git Bash / MSYS2)
+
+```bash
+# Install Umbral Code (TUI) + umb (CLI) + umbrald (daemon) with SHA-256 verification
+curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash
+
+# Also install Umbral Desktop (AppImage on Linux, Umbral.app on macOS)
+curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash -s -- --desktop
+```
+
+### Windows (PowerShell 5.1 / 7+)
+
+```powershell
+# Installs umbrald, umb, umbral-code, and Umbral Desktop per-user with SHA-256 verification
+irm https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.ps1 | iex
+```
+
+Native `.deb` (Debian/Ubuntu), `.rpm` (Fedora), `.flatpak`, `.snap`, `.AppImage`, `.dmg` (`Umbral.app`), and Windows `.exe` installers are also available on the [GitHub Releases](https://github.com/ecrespo/umbral/releases) page — see [`docs/user/installation.md`](docs/user/installation.md) or the [online installation guide](https://ecrespo.github.io/umbral/#install).
+
+```bash
+umbral-code       # launch Umbral Code (unified SHELL / AGENT / SETUP terminal)
+umbral-desktop    # launch Umbral Desktop (pure-Go Fyne v2 GUI)
+umb status        # inspect daemon, sessions, models, MCP, and OS sandbox
+```
+
+---
+
 ## Status
 
-🚧 **Release candidate (332 of 333 tasks complete — 99.7%). F0, F1, F2 (all slices F2a–F2f,
-including macOS Liquid Glass `T-PKG-05`), H1–H4, F3, Post-Quantum Crypto, Security Audit Pass 1 & 2,
-UX/i18n, Multi-Root/Multimodal Context, Stage 4a–4e (About, Base Skills, Session Recording, Direct
-SSH & 6-target Multi-Arch Packaging), Umbral Code rebrand, OSC 7501/9;4 & Command Palettes,
-Activity Mode & SSH Port Forwarding, Context Inspector, Multi-Agent Profiles & SHA-256 Hooks,
-Local Hybrid Semantic Index, Full Settings & 5-Step Onboarding, Desktop Multi-Tabs/Splits/1:N
-Bindings, and Rich Chat Media/Voice Notes/Downloadable Artifacts (`DD-034`–`DD-043`) are
-closed/complete and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`).** Only the
-manual 7-day `umbral-code` daily-driver soak (`T-REL-01`, 1/7 days logged) remains before tagging
-`v0.1.0`. The full SDD package (constitution, PRD with EARS, API v1.84, technical design, data
-model with 23 migrations, plan, tasks and Analyze — 345/345 MUST REQs, 149 archived deltas, 0 open)
-stays the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed status.
+✅ **Release `v0.1.0` ready — 337 of 337 tracked tasks complete (100%).** F0, F1, F2 (all slices
+F2a–F2f, including macOS Liquid Glass `T-PKG-05`), H1–H4, F3, Post-Quantum Crypto, Security Audit
+Pass 1 & 2, UX/i18n, Multi-Root/Multimodal Context, Stage 4a–4e (About, Base Skills, Session
+Recording, Direct SSH & 6-target Multi-Arch Packaging), `DD-034`–`DD-047` (Umbral Code, OSC
+7501/9;4, Activity Mode, `/context`, Multi-Agents & SHA-256 Hooks, Local Hybrid Semantic Index,
+Full Settings & Onboarding, Desktop Multi-Tabs/Splits/1:N Bindings, Rich Chat Media/Voice
+Notes/Artifacts, Unified Modes, Per-Provider Role Routing, Autonomous Context Continuation
+Auto-Fork, and Per-Project Model Overrides), native TUI Markdown rendering, multimodal MCP
+`ImageContent` + built-in `@web-qa` Playwright profile, and the 7-day daily-driver soak
+(`T-REL-01`, **7/7 days PASS** across Gemini, OpenRouter, and 100% local Ollama) are all
+closed and CI-verified across Linux, macOS, and Windows (`amd64` + `arm64`). The full SDD package
+(constitution, PRD with EARS, API v1.85, technical design, data model with 23 migrations, plan,
+tasks and Analyze — 350/350 MUST REQs, 0 open deltas) stays the current truth, and
+[`AGENTS.md`](AGENTS.md) carries the detailed status.
 
 **What is built** — verified against a running daemon, phase by phase:
 
@@ -206,18 +242,23 @@ stays the current truth, and [`AGENTS.md`](AGENTS.md) carries the detailed statu
   for macOS ≤ 15), verified by `TestMacOSBundleIncludesAssetsCarAndIconName_REQ_PKG_007`,
   `packaging/macos/check_dmg.sh`, 8/8 mutants in `check_selftest.sh`, and live Apple Silicon QA
   covering Dock/Spotlight rendering, Keychain, Seatbelt, `launchd`, and voice notes ([docs/qa/f2-desktop-macos.md](docs/qa/f2-desktop-macos.md)).
+- **Unified Modes, Provider Role Routing, Auto-Continue & Per-Project Models (`DD-044`–`DD-047`, done 2026-12-27…29).**
+  Full-screen `SHELL`/`AGENT`/`SETUP` unified TUI modes with launch CWD inheritance and native
+  zero-dependency ANSI Markdown rendering (aligned Unicode GFM tables, fenced code blocks,
+  headings, inline formatting); per-provider `plan`/`code`/`fast` role routing with `.md` profile
+  materialization; autonomous context continuation (`auto_continue = true`, `6` hops) with
+  structured handoff checkpoints; per-project `<repo>/.umbral/models(.local).toml` routing
+  overrides (`config.project.*`, `/project`, `umb config project`) refusing credential keys;
+  multimodal MCP `ImageContent` screenshot propagation + built-in `@web-qa` Playwright subagent;
+  and 7/7-day daily-driver soak verified across Google Gemini, OpenRouter, and 100% local Ollama
+  (`T-REL-01`, [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md)).
 - **Gates, not prose.** Three of the four performance NFRs fail CI on a regression, and CI runs
   25 checks across 6 native OS×Arch runners (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`,
   `macos-15-intel`, `windows-latest`, `windows-11-arm`).
 
-**What is open** — only **1 of 333 tracked tasks** remains open across the repository (all 149
-deltas are archived in `changes/_archive/`, 0 open; F0, F1, F2, H1–H4, F3, and every implementation
-delta through `DD-043` are closed — see [docs/checkpoints/2026-12-24-pre-release-status.md](docs/checkpoints/2026-12-24-pre-release-status.md)):
-
-- **Release 0.1 gate (maintainer's manual soak):** 7 consecutive days of `umbral-code` as the main
-  terminal (`T-REL-01` in [docs/qa/rel-01-tui-week.md](docs/qa/rel-01-tui-week.md), currently Day 1/7 logged).
-- **Release cut:** tagging `v0.1.0` on `main` (triggering `.github/workflows/release.yml` for all
-  22 Sigstore-attested packages) and attaching the signed `rules.json` + `rules.json.sig` bundle (`T-HRD-01`).
+**Release 0.1.0 status:** **337 of 337 tracked tasks (100%) are closed** (0 open tasks, 0 open
+deltas; `T-REL-01` 7/7 soak PASS on 2026-12-29). Pushing tag `v0.1.0` builds, verifies, and
+Sigstore-attests all 22 release packages via `.github/workflows/release.yml`.
 
 ## What Umbral is
 
@@ -315,7 +356,7 @@ flowchart LR
 | F2d Handoff and remote | live PTY handoff, remote daemons over ssh | ✅ closed 2026-12-08 (3/3 tasks) |
 | F2e Windows | Windows 11 `amd64` + `arm64` (ConPTY, named pipe, Credential Manager, Inno Setup `.exe`) | ✅ closed 2026-12-08 (1/1 task, CI-verified on both arches) |
 | F2f Plugins | declarative plugins, pane graphics | ✅ closed 2026-12-08 (2/2 tasks) |
-| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), OS sandbox + Model Relay, multi-provider & OAuth 2.0, Audit Pass 1 & 2, 22 multi-arch packages, `DD-034`–`DD-043` | ⏳ 197/198 done (`T-REL-01` 7-day soak open) |
+| Hardening → release 0.1 | signed releases (`T-REL-03`), rule-signing key (`T-HRD-01`), F1 QA walk (`T-REL-02`), 7-day soak (`T-REL-01`), OS sandbox + Model Relay, multi-provider & OAuth 2.0, Audit Pass 1 & 2, 22 multi-arch packages, `DD-034`–`DD-047` | ✅ closed (337/337 tasks, 2026-12-29) |
 | H3 Traces & `agentevals` (Loop 4) | local SQLite trace store, `trace.*`/`eval.*` RPCs, pure-Go `agentevals` matchers, state graders, opt-in LLM judge, Desktop tab & TUI `alt+t` | ✅ done (2026-12-04) |
 | H1 Harness Core (Loop 1 & 2) | composable `internal/harness` middleware pipeline, doom-loop breaker, sliding-window repair, parallel `ReadOnly` fan-out, offload + cache-safe compaction, `BeforeStop` verification gate | ✅ done (2026-12-04) |
 | H2 Planning, Subagents & Fork | `plan_update` checklists (`thread.plan.get`), scoped `delegate_subagent` (depth/policy/budget/taint), `thread.fork` (`umb thread fork --step N`), Fyne & TUI live plan strip | ✅ done (2026-12-05) |
@@ -330,6 +371,7 @@ flowchart LR
 | Full Settings & Onboarding (`DD-041`) | lossless `config.toml`/`models.toml` patchers, OAuth 2.0 PKCE (OpenRouter/Google), OS Keyring-only keys, categorized `/settings` & 5-step `/onboarding` across Desktop, Code & CLI (`T-CFG-04..12`) | ✅ done (9/9, 2026-12-12…24) |
 | Desktop Multi-Tabs, Splits & 1:N Bindings (`DD-042`) | horizontal terminal tab bar, compact Workspaces rail, H/V splits (`pane.resize`), 1:N `thread_panes` + `read_pane`, Live Agent Terminal split, chronological/Pinned threads & auto-titles (`T-MTB-01..10`, migration `0022`) | ✅ done (10/10, 2026-12-13) |
 | Rich Chat Media, Voice Notes & Artifacts (`DD-043`) | Markdown chat rendering, inline image thumbnails + lightbox, audio/video `MediaPart`, cross-OS vector mic & playable waveform audio bubble, video posters, `publish_artifact` + `Artifacts (N)` tray & CLI (`T-RCM-01..10`, PR #212, migration `0023`) | ✅ done (10/10, 2026-12-13…24) |
+| Unified Modes, Role Routing, Auto-Continue & Project Models (`DD-044`–`DD-047`) | full-screen `SHELL`/`AGENT`/`SETUP` TUI + ANSI Markdown rendering, per-provider role routing, autonomous `auto_continue` fork, `<repo>/.umbral/models(.local).toml`, MCP `ImageContent` + `@web-qa` profile, `T-REL-01` 7/7 soak PASS | ✅ done (2026-12-27…29) |
 
 ## Documentation
 

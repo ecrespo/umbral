@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	"github.com/ecrespo/umbral/internal/mcp/adapters/sdk/sdktest"
@@ -206,5 +209,45 @@ func TestTruncateKeepsRunesWhole_REQ_MCP_001(t *testing.T) {
 	got := truncate("aé", 2)
 	if got != "a\n[truncated]" {
 		t.Fatalf("truncate = %q", got)
+	}
+}
+
+// TestExtractImagesPropagatesValidRasterImageContent_REQ_MCP_001 verifies that *mcp.ImageContent
+// blocks are preserved both as readable text placeholders and as validated binary CallImages
+// capped by MaxResultImages and MaxResultImageBytes.
+func TestExtractImagesPropagatesValidRasterImageContent_REQ_MCP_001(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	oversized := make([]byte, domain.MaxResultImageBytes+1)
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: "Screenshot captured"},
+			&mcp.ImageContent{MIMEType: "IMAGE/PNG; charset=binary", Data: pngBytes},
+			&mcp.ImageContent{MIMEType: "image/svg+xml", Data: []byte("<svg/>")},
+			&mcp.ImageContent{MIMEType: "image/png", Data: oversized},
+			&mcp.ImageContent{MIMEType: "image/jpg", Data: []byte{0xff, 0xd8, 0xff}},
+		},
+	}
+
+	gotText := text(res)
+	if !strings.Contains(gotText, "Screenshot captured") || !strings.Contains(gotText, "[image IMAGE/PNG; charset=binary, 8 bytes]") {
+		t.Fatalf("text(res) = %q", gotText)
+	}
+	gotImgs := extractImages(res)
+	if len(gotImgs) != 2 {
+		t.Fatalf("extractImages len = %d, want 2 (png + jpeg, skipping svg and oversized): %+v", len(gotImgs), gotImgs)
+	}
+	if gotImgs[0].MediaType != "image/png" || !bytes.Equal(gotImgs[0].Data, pngBytes) {
+		t.Fatalf("img[0] = %+v", gotImgs[0])
+	}
+	if gotImgs[1].MediaType != "image/jpeg" {
+		t.Fatalf("img[1].MediaType = %q, want image/jpeg", gotImgs[1].MediaType)
+	}
+
+	many := make([]mcp.Content, 0, domain.MaxResultImages+3)
+	for range domain.MaxResultImages + 3 {
+		many = append(many, &mcp.ImageContent{MIMEType: "image/png", Data: pngBytes})
+	}
+	if capped := extractImages(&mcp.CallToolResult{Content: many}); len(capped) != domain.MaxResultImages {
+		t.Fatalf("capped len = %d, want %d", len(capped), domain.MaxResultImages)
 	}
 }

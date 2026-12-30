@@ -15,7 +15,7 @@ const (
 	taskCompleteMarker       = "[TASK_COMPLETE]"
 	autoHopTitlePrefix       = "auto (hop "
 	autoContinuePromptPrefix = "Continue autonomously from the persisted handoff checkpoint ("
-	autoContinueHandoff      = "\n\n[Auto-Continue Handoff]\nAuto-continue is enabled: write a concise, concrete handoff covering COMPLETED, GIT/FILES STATE, and EXACT NEXT ACTION so the next fresh-budget thread resumes immediately without repeating completed work. If the user's entire request is already 100% finished with zero remaining work, end your reply with " + taskCompleteMarker + "."
+	autoContinueHandoff      = "\n\n[Auto-Continue Handoff]\nAuto-continue is enabled: write a concise, concrete handoff covering COMPLETED, GIT/FILES STATE, and EXACT NEXT ACTION so the next fresh-budget thread resumes immediately without repeating completed work. Do NOT mention " + taskCompleteMarker + " in handoff notes while work remains; only end your final line with " + taskCompleteMarker + " when the user's entire request is already 100% finished with zero remaining work."
 )
 
 // maybeAutoContinue automatically forks a finished top-level native thread into a fresh
@@ -64,7 +64,7 @@ func (r *Runtime) maybeAutoContinue(threadID string, reason domain.StopReason) {
 	}
 
 	lastAssistant := latestAssistantContent(msgs)
-	if strings.Contains(lastAssistant, taskCompleteMarker) {
+	if hasTaskCompleteMarker(lastAssistant) {
 		return
 	}
 
@@ -301,4 +301,26 @@ func trailingToolResults(history []llm.Message) []handoffToolResult {
 		out = append(out, handoffToolResult{name: name, text: text})
 	}
 	return out
+}
+
+// hasTaskCompleteMarker reports whether the assistant ended its reply with the standalone
+// [TASK_COMPLETE] sentinel. Inline mentions inside prose or backticks (e.g.
+// "- **NO emitir `[TASK_COMPLETE]`** hasta PR a `develop` en verde.") do NOT suppress
+// auto-continue.
+func hasTaskCompleteMarker(reply string) bool {
+	trimmed := strings.TrimSpace(reply)
+	if trimmed == "" {
+		return false
+	}
+	// Strip optional trailing sentence punctuation and bold/italic emphasis, never backticks.
+	cleaned := strings.TrimRight(trimmed, " \t\r\n.!*;")
+	if !strings.HasSuffix(cleaned, taskCompleteMarker) {
+		return false
+	}
+	before := cleaned[:len(cleaned)-len(taskCompleteMarker)]
+	if before == "" {
+		return true
+	}
+	last := before[len(before)-1]
+	return last == ' ' || last == '\t' || last == '\n' || last == '\r' || last == '*'
 }

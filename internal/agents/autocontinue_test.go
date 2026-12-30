@@ -319,3 +319,30 @@ func TestEmptyResponseAfterToolsRetriesInsteadOfSilentEndTurn_REQ_HRN_009(t *tes
 		t.Fatalf("latest assistant content = %q, want recovered reply after empty retry", got)
 	}
 }
+
+// TestAutoContinueIgnoresNegatedOrQuotedTaskCompleteMention_REQ_HRN_009 verifies that a
+// handoff mentioning `[TASK_COMPLETE]` inside backticks or mid-sentence (such as
+// "- **NO emitir `[TASK_COMPLETE]`** hasta PR a `develop` en verde.") does NOT suppress
+// auto-continue, while an actual trailing [TASK_COMPLETE] sentinel still stops it.
+func TestAutoContinueIgnoresNegatedOrQuotedTaskCompleteMention_REQ_HRN_009(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		reply string
+		want  bool
+	}{
+		{"standalone final line", "All done.\n[TASK_COMPLETE]", true},
+		{"trailing sentence token", "Everything requested is finished. [TASK_COMPLETE]", true},
+		{"bold trailing sentinel", "PR merged and verified.\n**[TASK_COMPLETE]**", true},
+		{"backticked negation in handoff", "- **NO emitir `[TASK_COMPLETE]`** hasta PR a `develop` en verde.\n\n### EXACT NEXT ACTION\n1. Finish CI.", false},
+		{"backticked at end of line", "Do not emit `[TASK_COMPLETE]`", false},
+		{"inline mid-sentence mention", "Wait before emitting [TASK_COMPLETE] until tests pass.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasTaskCompleteMarker(tc.reply); got != tc.want {
+				t.Fatalf("hasTaskCompleteMarker(%q) = %v, want %v", tc.reply, got, tc.want)
+			}
+		})
+	}
+}
