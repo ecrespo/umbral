@@ -160,21 +160,17 @@ func profileAllowsTool(prof *agentdefsdomain.Profile, toolName string) bool {
 	if matchesAnyToolPattern(toolName, prof.DisallowedTools) {
 		return false
 	}
-	if len(prof.Tools) > 0 && !matchesAnyToolPattern(toolName, prof.Tools) {
-		return false
-	}
-	if len(prof.MCPServers) > 0 && strings.HasPrefix(toolName, "mcp_") {
-		allowed := false
+	if strings.HasPrefix(toolName, "mcp_") && len(prof.MCPServers) > 0 {
 		for _, srv := range prof.MCPServers {
 			srv = strings.TrimSpace(srv)
 			if srv == "*" || strings.HasPrefix(toolName, "mcp_"+srv+"_") {
-				allowed = true
-				break
+				return true
 			}
 		}
-		if !allowed {
-			return false
-		}
+		return false
+	}
+	if len(prof.Tools) > 0 && !matchesAnyToolPattern(toolName, prof.Tools) {
+		return false
 	}
 	return true
 }

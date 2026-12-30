@@ -283,10 +283,41 @@ func ToolsDigest(tools []ToolInfo) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// CallResult is what a call returned: its text, and whether the server reported the call as
-// failed (`isError`).
+// Bounds for multimodal image payloads returned by MCP tool calls (e.g. Playwright screenshots).
+const (
+	MaxResultImages     = 4
+	MaxResultImageBytes = 5 * 1024 * 1024
+)
+
+// CallImage is one validated raster image returned by an MCP tool call.
+type CallImage struct {
+	MediaType string
+	Data      []byte
+}
+
+// NormalizeImageMIME validates and normalizes an MCP image MIME type to a supported raster
+// image type (`image/png`, `image/jpeg`, `image/webp`, `image/gif`).
+func NormalizeImageMIME(mime string) (string, bool) {
+	base, _, _ := strings.Cut(mime, ";")
+	switch strings.ToLower(strings.TrimSpace(base)) {
+	case "image/png":
+		return "image/png", true
+	case "image/jpeg", "image/jpg":
+		return "image/jpeg", true
+	case "image/webp":
+		return "image/webp", true
+	case "image/gif":
+		return "image/gif", true
+	default:
+		return "", false
+	}
+}
+
+// CallResult is what a call returned: its text, any validated raster images, and whether the
+// server reported the call as failed (`isError`).
 type CallResult struct {
 	Text    string
+	Images  []CallImage
 	IsError bool
 }
 

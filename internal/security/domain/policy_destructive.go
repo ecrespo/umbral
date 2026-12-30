@@ -814,12 +814,22 @@ var flockArgOptions = set("-w", "--timeout", "-E", "--conflict-exit-code")
 // interpreters run a program given inline (`python -c`, `perl -e`, an awk program). The
 // program is not shell, so the separator split from before the parser reads it for commands
 // it might hand to a shell (`os.system("rm -rf /")`).
+const (
+	progNode   = "node"
+	progNodeJS = "nodejs"
+	progBun    = "bun"
+	progDeno   = "deno"
+	progPHP    = "php"
+	progPerl   = "perl"
+	progRuby   = "ruby"
+)
+
 func interpreter(prog string) bool {
 	if strings.HasPrefix(prog, "python") {
 		return true
 	}
 	switch prog {
-	case "perl", "ruby", "node", "nodejs", "bun", "deno", "php", "lua", "luajit", "awk", "gawk", "mawk", "nawk",
+	case progPerl, progRuby, progNode, progNodeJS, progBun, progDeno, progPHP, "lua", "luajit", "awk", "gawk", "mawk", "nawk",
 		"Rscript", "tclsh", "osascript", pwshProgram, powershellProgram:
 		return true
 	}
@@ -828,10 +838,14 @@ func interpreter(prog string) bool {
 
 // readsProgramFromStdin reports an interpreter given no inline program, no module and no
 // script file, or `-` or a stdin path as its script: it reads its program from stdin. awk's
-// program is always an argument.
+// program is always an argument. Standalone read-only info flags (`node --version`,
+// `python3 --version`, etc.) print and exit without reading stdin.
 func readsProgramFromStdin(words []string) bool {
 	prog := words[0]
 	if strings.HasSuffix(prog, "awk") {
+		return false
+	}
+	if len(words) == 2 && isInterpreterInfoOnlyFlag(prog, words[1]) {
 		return false
 	}
 	if powershell(prog) {
@@ -862,6 +876,43 @@ func readsProgramFromStdin(words []string) bool {
 	}
 	return true
 }
+
+const (
+	flagVersion = "--version"
+	flagHelp    = "--help"
+)
+
+// isInterpreterInfoOnlyFlag reports a standalone flag that causes prog to print version or
+// help text and exit immediately without reading a program from stdin. Flags that still read
+// stdin (e.g. `python3 -v` verbose mode, `ruby -v`) are deliberately excluded.
+func isInterpreterInfoOnlyFlag(prog, flag string) bool {
+	if strings.HasPrefix(prog, "python") {
+		return flag == flagVersion || flag == "-V" || flag == flagHelp || flag == "-h"
+	}
+	flags, ok := interpreterInfoFlags[prog]
+	return ok && flags[flag]
+}
+
+var (
+	infoVersionShortV = map[string]bool{flagVersion: true, "-v": true, flagHelp: true, "-h": true}
+	infoVersionUpperV = map[string]bool{flagVersion: true, "-V": true, flagHelp: true, "-h": true}
+	infoVersionLong   = map[string]bool{flagVersion: true, flagHelp: true, "-h": true}
+	infoShortVOnly    = map[string]bool{"-v": true}
+	infoLongOnly      = map[string]bool{flagVersion: true, flagHelp: true}
+
+	interpreterInfoFlags = map[string]map[string]bool{
+		progNode:   infoVersionShortV,
+		progNodeJS: infoVersionShortV,
+		progBun:    infoVersionShortV,
+		progDeno:   infoVersionUpperV,
+		progPHP:    infoVersionShortV,
+		progPerl:   infoVersionShortV,
+		progRuby:   infoVersionLong,
+		"lua":      infoShortVOnly,
+		"luajit":   infoShortVOnly,
+		"Rscript":  infoLongOnly,
+	}
+)
 
 // PowerShell takes its program inline, from a file or base64-encoded.
 const (
@@ -902,16 +953,16 @@ func inlineProgramFlag(prog, w string) bool {
 	switch {
 	case strings.HasPrefix(prog, "python"):
 		return cluster && strings.Contains(w, "c")
-	case prog == "perl" || prog == "ruby":
+	case prog == progPerl || prog == progRuby:
 		return cluster && strings.ContainsAny(w, "eE")
-	case prog == "node" || prog == "nodejs" || prog == "bun":
+	case prog == progNode || prog == progNodeJS || prog == progBun:
 		return w == "-e" || w == "-p" || strings.HasPrefix(w, "--eval") || strings.HasPrefix(w, "--print")
-	case prog == "deno":
+	case prog == progDeno:
 		return w == "eval" || w == "run" || w == "task"
 	case powershell(prog):
 		p, ok := powershellParameter(w)
 		return ok && (strings.HasPrefix("command", p) || strings.HasPrefix("file", p) || strings.HasPrefix(p, "e") && !strings.HasPrefix(p, "ex"))
-	case prog == "php":
+	case prog == progPHP:
 		return w == "-r"
 	default: // lua, Rscript, osascript
 		return w == "-e"

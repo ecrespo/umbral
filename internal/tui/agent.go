@@ -93,9 +93,11 @@ type agentPanel struct {
 	views map[string]*threadView
 	// workspace is the daemon's focused workspace, "" for none, and threads every thread it
 	// listed with it; the panel lists those of that workspace.
-	workspace      string
-	threads        []ports.Thread
-	showAllThreads bool
+	workspace          string
+	threads            []ports.Thread
+	showAllThreads     bool
+	sessionOnlyThreads bool
+	sessionThreads     map[string]bool
 	// listedSeq is the snapshot `seq` of the listing applied; an older one arriving later is
 	// stale and dropped. conn counts the connections this client has had: a seq is only
 	// comparable within one daemon's run, so a listing asked on an earlier connection is
@@ -985,6 +987,7 @@ func (m *Model) sendInput() tea.Cmd {
 func (m *Model) threadCreated(msg threadCreatedMsg) tea.Cmd {
 	a := &m.agent
 	a.threadID, a.creating = msg.threadID, false
+	a.markSessionThread(msg.threadID)
 	view := tea.Batch(m.syncView(), m.loadThreadsCmd())
 	if a.queued == nil {
 		return view
@@ -1249,25 +1252,42 @@ func (m *Model) threadsLoaded(msg threadsLoadedMsg) tea.Cmd {
 	return nil
 }
 
-// handleThreadsSlash switches the AGENT thread list between current-project scoping
-// (default, matching the focused shell's CWD) and all projects (`/threads all`).
+// handleThreadsSlash switches the AGENT thread list between current-session isolation
+// (`session`, clean fresh start), current-project history (`project`), and all projects (`all`).
 func (m *Model) handleThreadsSlash(raw string) tea.Cmd {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
-		m.agent.showAllThreads = !m.agent.showAllThreads
+		switch {
+		case m.agent.sessionOnlyThreads && !m.agent.showAllThreads:
+			m.agent.sessionOnlyThreads = false
+			m.agent.showAllThreads = false
+		case !m.agent.showAllThreads:
+			m.agent.showAllThreads = true
+		default:
+			m.agent.sessionOnlyThreads = false
+			m.agent.showAllThreads = false
+		}
+	case "session", "fresh", "clean":
+		m.agent.sessionOnlyThreads = true
+		m.agent.showAllThreads = false
 	case providerFilterAll:
+		m.agent.sessionOnlyThreads = false
 		m.agent.showAllThreads = true
 	case "project", "local", "cwd":
+		m.agent.sessionOnlyThreads = false
 		m.agent.showAllThreads = false
 	default:
-		m.status = "usage: /threads [project|all]"
+		m.status = "usage: /threads [session|project|all]"
 		return nil
 	}
-	if m.agent.showAllThreads {
-		m.status = "threads: showing all projects (/threads project to filter)"
-	} else if dir := m.activeProjectDir(); dir != "" {
-		m.status = "threads: scoped to " + filepath.Base(dir) + " (/threads all for all)"
-	} else {
+	switch {
+	case m.agent.showAllThreads:
+		m.status = "threads: showing all projects (/threads project or /threads session to filter)"
+	case m.agent.sessionOnlyThreads:
+		m.status = "threads: current session only (/threads project to show history)"
+	case m.activeProjectDir() != "":
+		m.status = "threads: scoped to " + filepath.Base(m.activeProjectDir()) + " (/threads all for all)"
+	default:
 		m.status = "threads: scoped to current project"
 	}
 	return nil
@@ -1285,7 +1305,7 @@ func (m *Model) handleHelpSlash() tea.Cmd {
 		"  /compact [focus]              compact thread context now",
 		"  /context                      inspect context window & loaded rules/skills",
 		"  /mode [normal|auto-edit|ask]  switch permission mode (/auto = auto-edit)",
-		"  /threads [project|all]        filter thread list by current project or all",
+		"  /threads [session|project|all] filter thread list (this session, project, or all)",
 		"  /project [show|init|reset]    inspect or save per-project model overrides",
 		"  /output  (alt+l)              show last run_command block output",
 		"  /copy [cmd]                   copy last response (or fenced code block)",
@@ -1321,12 +1341,25 @@ func (m *Model) handleNewThreadSlash(prompt string) tea.Cmd {
 	}
 	a.threadView, a.threadID, a.queued = threadView{}, "", nil
 	a.scrollOffset = 0
+	a.sessionOnlyThreads = true
+	a.showAllThreads = false
+	a.sessionThreads = map[string]bool{}
 	if prompt != "" {
 		a.setInput(prompt)
 		return m.sendInput()
 	}
-	m.status = "fresh thread ready — type your prompt"
+	m.status = "fresh thread ready — chat & forks clean (/threads project for history)"
 	return m.syncView()
+}
+
+func (a *agentPanel) markSessionThread(id string) {
+	if id == "" {
+		return
+	}
+	if a.sessionThreads == nil {
+		a.sessionThreads = map[string]bool{}
+	}
+	a.sessionThreads[id] = true
 }
 
 // unknownSlashCommand reports whether text starts with a bare unrecognized `/command`
@@ -1431,6 +1464,13 @@ func (m *Model) shownThreads() []ports.Thread {
 			selected = true
 			filtered = append(filtered, t)
 			shownIDs[t.ID] = true
+			continue
+		}
+		if a.sessionOnlyThreads && !a.showAllThreads {
+			if a.sessionThreads[t.ID] {
+				filtered = append(filtered, t)
+				shownIDs[t.ID] = true
+			}
 			continue
 		}
 		if t.WorkspaceID == a.workspace && threadMatchesProject(t.CWD, projectDir) {
@@ -1590,6 +1630,11 @@ func (m *Model) threadLines(width int) []string {
 		if attention == "" {
 			attention = "unknown"
 		}
+		if pending[t.ID] > 0 {
+			attention = stateBlocked
+		} else if (attention == stateIdle || attention == "unknown") && m.threadViewRunning(t.ID) {
+			attention = "working"
+		}
 		parts := []string{t.ID, attention}
 		if n := children[t.ID]; n > 0 {
 			parts = append(parts, fmt.Sprintf("subagents:%d", n))
@@ -1641,6 +1686,18 @@ func (m *Model) threadLines(width int) []string {
 		}
 	}
 	return rows
+}
+
+func (m *Model) threadViewRunning(threadID string) bool {
+	if threadID == m.agent.threadID {
+		return m.agent.running
+	}
+	if m.agent.views != nil {
+		if tv := m.agent.views[threadID]; tv != nil {
+			return tv.running
+		}
+	}
+	return false
 }
 
 func (m *Model) threadLiveActivity(threadID string) string {
@@ -1771,6 +1828,11 @@ func (m *Model) applyAgentEvent(ev ports.Event) tea.Cmd {
 	case ports.EventThreadAutoContinued:
 		if ev.ChildThreadID == "" {
 			return m.loadThreadsCmd()
+		}
+		if !a.sessionOnlyThreads || a.threadID == ev.ParentThreadID ||
+			(ev.RootThreadID != "" && a.threadID == ev.RootThreadID) ||
+			a.sessionThreads[ev.ParentThreadID] || (ev.RootThreadID != "" && a.sessionThreads[ev.RootThreadID]) {
+			a.markSessionThread(ev.ChildThreadID)
 		}
 		note := fmt.Sprintf("── ⟳ auto-continued (hop %d/%d · %s) → %s (fresh budget) ──",
 			ev.Hop, ev.MaxHops, nonEmptyOr(ev.Reason, "budget"), ev.ChildThreadID)
@@ -2222,7 +2284,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 	a := &m.agent
 	width := m.agentPanelWidth()
 
-	state := "idle"
+	state := stateIdle
 	switch {
 	case len(a.approvals) > 0:
 		state = "waiting for you"
@@ -2347,10 +2409,7 @@ func (m *Model) renderAgentPanel(height int) []string {
 
 	var body []string
 	for _, e := range a.entries {
-		prefix := map[entryKind]string{entryUser: "you: ", entryAgent: "", entryTool: "⚙ ", entryNote: "— "}[e.kind]
-		for _, line := range strings.Split(sanitize(prefix+e.text), "\n") {
-			body = append(body, wrap(line, width)...)
-		}
+		body = append(body, m.agentEntryLines(e, width)...)
 	}
 	top := append(append([]string{truncate(header, width)}, m.extensionLines(width)...), m.threadLines(width)...)
 	top = append(top, m.planLines(width)...)
@@ -2424,15 +2483,24 @@ func (m *Model) renderAgentPanel(height int) []string {
 	return rows
 }
 
+func (m *Model) agentEntryLines(e entry, width int) []string {
+	if e.kind == entryAgent {
+		return renderMarkdown(e.text, width, m.richChrome)
+	}
+	prefix := map[entryKind]string{entryUser: "you: ", entryTool: "⚙ ", entryNote: "— "}[e.kind]
+	var out []string
+	for _, line := range strings.Split(sanitize(prefix+e.text), "\n") {
+		out = append(out, wrap(line, width)...)
+	}
+	return out
+}
+
 func (m *Model) agentMaxScrollOffset() int {
 	a := &m.agent
 	width := m.agentPanelWidth()
 	var total int
 	for _, e := range a.entries {
-		prefix := map[entryKind]string{entryUser: "you: ", entryAgent: "", entryTool: "⚙ ", entryNote: "— "}[e.kind]
-		for _, line := range strings.Split(sanitize(prefix+e.text), "\n") {
-			total += len(wrap(line, width))
-		}
+		total += len(m.agentEntryLines(e, width))
 	}
 	topLen := 1 + len(m.extensionLines(width)) + len(m.threadLines(width)) + len(m.planLines(width))
 	bottomLen := 2 // divider + input line minimum

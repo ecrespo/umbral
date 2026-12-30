@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	llmdomain "github.com/ecrespo/umbral/internal/llmgw/domain"
 	secdomain "github.com/ecrespo/umbral/internal/security/domain"
 )
 
@@ -69,6 +70,9 @@ type Result struct {
 	Text    string
 	BlockID string
 	Tainted bool
+	// Images carries validated raster images returned by multimodal tools (such as MCP
+	// `ImageContent` screenshots) for vision-capable LLM turns.
+	Images []llmdomain.ImagePart
 }
 
 // TaintedError is a failure whose text came from outside the user's machine and control — a

@@ -218,3 +218,31 @@ func TestAServerErrorKeepsItsTaint_REQ_MCP_003(t *testing.T) {
 		t.Fatalf("a cancelled call: %v", err)
 	}
 }
+
+// TestMCPToolPropagatesImageContentWithTaint_REQ_MCP_001 verifies that validated raster
+// images returned by an MCP server (e.g. Playwright screenshots) are forwarded on
+// domain.Result.Images with clean filenames while preserving server taint.
+func TestMCPToolPropagatesImageContentWithTaint_REQ_MCP_001(t *testing.T) {
+	c, reg, caller := rig(t)
+	c.Sync(gitlab, []mcpdomain.ToolInfo{{Name: "screenshot", Description: "Capture page.", InputSchema: map[string]any{"type": "object"}}})
+	call := domain.Call{Tool: "mcp_gitlab_screenshot", Input: json.RawMessage(`{}`)}
+	e := env(t)
+	a, _ := reg.Action(e, call)
+	grant := domain.Grant{Action: a, Decision: secdomain.Decision{Verdict: secdomain.VerdictAllow}}
+
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	caller.result = mcpdomain.CallResult{
+		Text:   "[image image/png, 8 bytes]",
+		Images: []mcpdomain.CallImage{{MediaType: "image/png", Data: png}},
+	}
+	res, err := reg.Invoke(t.Context(), e, call, grant)
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if !res.Tainted || len(res.Images) != 1 {
+		t.Fatalf("res = %+v, want tainted with 1 image", res)
+	}
+	if res.Images[0].MediaType != "image/png" || res.Images[0].Filename != "mcp_gitlab_screenshot_1.png" || len(res.Images[0].Data) != len(png) {
+		t.Fatalf("res.Images[0] = %+v", res.Images[0])
+	}
+}

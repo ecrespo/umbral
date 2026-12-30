@@ -163,15 +163,20 @@ const FirstTokenTimeoutReasoning = 3 * time.Minute
 var errFirstTokenTimeout = errors.New("first token timeout")
 
 // firstTokenTimeout returns how long the router waits for the first stream event before
-// treating the candidate as hung (REQ-LLM-003): local providers receive FirstTokenLocal (120s),
-// remote reasoning models receive FirstTokenTimeoutReasoning (180s), and standard remote
-// models keep FirstTokenRemote (30s).
+// treating the candidate as hung (REQ-LLM-003): reasoning models (local or remote, unless
+// reasoning is explicitly disabled with "off") receive FirstTokenTimeoutReasoning (180s),
+// standard local models receive FirstTokenLocal (120s), and standard remote models keep
+// FirstTokenRemote (30s).
 func (r *Router) firstTokenTimeout(c candidate, req domain.Request) time.Duration {
+	reasoning := (c.model.Caps.Reasoning || req.Reasoning != "") && req.Reasoning != "off"
 	if c.provider.Local() {
+		if reasoning && r.cfg.FirstTokenLocal >= FirstTokenTimeoutLocal {
+			return max(r.cfg.FirstTokenLocal, FirstTokenTimeoutReasoning)
+		}
 		return r.cfg.FirstTokenLocal
 	}
 	timeout := r.cfg.FirstTokenRemote
-	if (c.model.Caps.Reasoning || req.Reasoning != "") && timeout >= FirstTokenTimeoutRemote {
+	if reasoning && timeout >= FirstTokenTimeoutRemote {
 		return max(timeout, r.cfg.FirstTokenLocal, FirstTokenTimeoutReasoning)
 	}
 	return timeout
@@ -244,6 +249,29 @@ func (r *Router) Local(ctx context.Context, class, model string) bool {
 			continue
 		}
 		if p, ok := r.catalog.Provider(m.Provider); ok && p.Local() {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsVision reports whether any non-down candidate for class or model accepts raster
+// image inputs. Used by the agent runtime before attaching multimodal tool output (e.g. MCP
+// ImageContent screenshots) so text-only pinned models fall back cleanly to the text summary.
+func (r *Router) SupportsVision(ctx context.Context, class, model string) bool {
+	ids, err := r.candidateIDs(ctx, class, model)
+	if err != nil {
+		return false
+	}
+	listed, err := r.catalog.List(ctx, false)
+	if err != nil {
+		return false
+	}
+	for _, m := range listed {
+		if !slices.Contains(ids, m.ID) || m.Health == domain.HealthDown {
+			continue
+		}
+		if m.Caps.Vision {
 			return true
 		}
 	}

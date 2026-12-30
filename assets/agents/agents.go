@@ -7,7 +7,7 @@ import "embed"
 
 // FS holds every built-in Umbral agent profile (`<name>.md`).
 //
-//go:embed orchestrator.md coder.md explorer.md reviewer.md security-auditor.md
+//go:embed orchestrator.md coder.md explorer.md reviewer.md security-auditor.md web-qa.md
 var FS embed.FS
 
 // Names lists the embedded first-party Umbral agent profiles in deterministic order.
@@ -17,4 +17,5 @@ var Names = []string{
 	"explorer",
 	"reviewer",
 	"security-auditor",
+	"web-qa",
 }

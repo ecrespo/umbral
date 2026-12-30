@@ -776,3 +776,53 @@ func TestFullAutoStillAsksWhenTainted_REQ_ORC_004(t *testing.T) {
 		{"a write inside is allowed", write("x.go"), ModeFullAuto, nil, true, VerdictAllow, "", StepMode},
 	})
 }
+
+// TestInterpreterVersionFlagsNotDestructive_REQ_SEC_005 verifies that read-only version/help
+// queries on interpreters (`node --version`, `python3 --version`, etc.) are NOT falsely
+// classified as reading an inline program from stdin (destructive), while stdin-reading
+// invocations (`python3 -v`, `ruby -v`, `node`, `node -`, `node -e ...`) remain destructive.
+func TestInterpreterVersionFlagsNotDestructive_REQ_SEC_005(t *testing.T) {
+	t.Parallel()
+
+	for _, cmd := range []string{
+		"node --version",
+		"node -v",
+		"node --help",
+		"python3 --version",
+		"python3 -V",
+		"python --version",
+		"bun --version",
+		"bun -v",
+		"deno --version",
+		"deno -V",
+		"php --version",
+		"php -v",
+		"perl --version",
+		"perl -v",
+		"ruby --version",
+		"lua -v",
+		"Rscript --version",
+	} {
+		d := Decide(exec(cmd), ModeNormal, nil, false)
+		if d.Reason == ReasonDestructive || !d.AllowAlways {
+			t.Errorf("%q classified as %s/%s (AllowAlways=%v), want non-destructive policy ask with AllowAlways=true",
+				cmd, d.Verdict, d.Reason, d.AllowAlways)
+		}
+	}
+
+	// Security floor: flags that still read stdin or combine with other args MUST stay destructive.
+	for _, cmd := range []string{
+		"node",
+		"node -",
+		"node --version -",
+		"python3 -v",
+		"ruby -v",
+		`node -e "require('child_process').execSync('rm -rf /')"`,
+	} {
+		d := Decide(exec(cmd), ModeFullAuto, nil, false)
+		if d.Verdict != VerdictAsk || d.Reason != ReasonDestructive || d.AllowAlways {
+			t.Errorf("%q in full-auto = %s/%s (AllowAlways=%v), want ask/destructive AllowAlways=false",
+				cmd, d.Verdict, d.Reason, d.AllowAlways)
+		}
+	}
+}

@@ -529,6 +529,10 @@ func styleBlockRows(rows []string, width int) []string {
 func styleAgentRows(rows []string, width int) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
+		if strings.Contains(r, "\x1b[") {
+			out[i] = fitCellWidth(r, width, "")
+			continue
+		}
 		switch {
 		case i == 0 && strings.HasPrefix(r, "agent · "):
 			accent := fgGreen
