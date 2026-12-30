@@ -212,6 +212,12 @@ type Models interface {
 	Local(ctx context.Context, class, model string) bool
 }
 
+// VisionModels is optionally implemented by Models to report whether any available candidate
+// for a class or pinned model accepts raster image inputs (e.g. MCP ImageContent screenshots).
+type VisionModels interface {
+	SupportsVision(ctx context.Context, class, model string) bool
+}
+
 // ProviderRoleResolver is optionally implemented by Models to resolve a task role (`plan`,
 // `code`, `fast`) within a specific provider first before falling back to global `[classes]`
 // (DD-045, REQ-LLM-013).

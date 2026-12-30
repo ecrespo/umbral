@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,20 +81,22 @@ type turnRun struct {
 
 	// system is the base prompt; summary is the one compaction left (delta
 	// `2026-09-context-budget`, decision 5); history is what the model reads after them.
-	system              string
-	summary             string
-	history             []llm.Message
-	lastEstimatedTokens int64
-	lastActualInTokens  int64
-	compactedAt70       bool
-	lastCompactStep     int
-	turnImages          []llm.ImagePart
-	turnMedia           []llm.MediaPart
-	vision              bool
-	lastAnswer          string
-	htc                 *harnessdomain.TurnContext
-	abortReason         domain.StopReason
-	profile             *agentdefsdomain.Profile
+	system                  string
+	summary                 string
+	history                 []llm.Message
+	lastEstimatedTokens     int64
+	lastActualInTokens      int64
+	compactedAt70           bool
+	lastCompactStep         int
+	turnImages              []llm.ImagePart
+	turnMedia               []llm.MediaPart
+	pendingToolImages       []llm.ImagePart
+	pendingToolImageSources []string
+	vision                  bool
+	lastAnswer              string
+	htc                     *harnessdomain.TurnContext
+	abortReason             domain.StopReason
+	profile                 *agentdefsdomain.Profile
 }
 
 // runTurn is the turn's loop: a model call, then the tools it asked for, until the model
@@ -272,9 +275,12 @@ func (t *turnRun) run(ctx context.Context) domain.StopReason {
 		t.abortReason = ""
 		lastStepHadTools = len(calls) > 0
 		if err := t.runToolBatch(stepCtx, calls); err != nil {
+			t.pendingToolImages = nil
+			t.pendingToolImageSources = nil
 			endStep(spanStatusError, map[string]any{spanStatusError: err.Error()})
 			return t.stopFor(ctx, err)
 		}
+		t.flushPendingToolImages(stepCtx)
 		if t.abortReason != "" {
 			endStep(spanStatusError, map[string]any{"stop_reason": string(t.abortReason)})
 			return t.abortReason
@@ -865,6 +871,7 @@ const (
 	summaryClass                  = "fast"
 	summaryMaxTokens              = 8192
 	fastSummaryTimeout            = 25 * time.Second
+	localSummaryTimeout           = 90 * time.Second
 	proactiveBudgetCompactPct     = int64(70)
 	minPostSummaryRecompactTokens = int64(8_000)
 	summaryPrompt                 = "Produce a concise, structured continuation state for the assistant resuming this task in progress. " +
@@ -1061,12 +1068,18 @@ func (r *Runtime) summarizeTranscript(
 	if streamFn == nil {
 		streamFn = r.cfg.Models.Stream
 	}
-	req := llm.Request{
+	baseReq := llm.Request{
 		System:          sysPrompt,
 		MaxOutputTokens: summaryMaxTokens,
 		Messages:        []llm.Message{{Role: llm.RoleUser, Text: transcript}},
 	}
 	tryCall := func(callCtx context.Context, class, model string) (string, domain.Usage, error) {
+		req := baseReq
+		if r.cfg.Models.Local(callCtx, class, model) {
+			// Local Ollama reasoning models (e.g. qwen3.5/qwen4) otherwise burn 15-20s
+			// emitting thinking tokens before writing a compaction summary.
+			req.Reasoning = "off"
+		}
 		stream, err := streamFn(callCtx, ports.ModelCall{
 			ThreadID: thread.ID, TurnID: turnID, Class: class, Model: model, Request: req,
 		})
@@ -1103,7 +1116,11 @@ func (r *Runtime) summarizeTranscript(
 		fastCtx := ctx
 		var cancelFast context.CancelFunc
 		if hasFallback {
-			fastCtx, cancelFast = context.WithTimeout(ctx, fastSummaryTimeout)
+			timeout := fastSummaryTimeout
+			if r.cfg.Models.Local(ctx, summaryClass, "") {
+				timeout = localSummaryTimeout
+			}
+			fastCtx, cancelFast = context.WithTimeout(ctx, timeout)
 		}
 		text, usage, err := tryCall(fastCtx, summaryClass, "")
 		if cancelFast != nil {
@@ -1329,6 +1346,7 @@ func (t *turnRun) runToolBatch(ctx context.Context, calls []domain.ToolCall) err
 				out.endSpan(ports.ToolTrace{Status: domain.ToolError, Risk: b.call.Risk})
 				return err
 			}
+			t.recordToolImages(b.call.Tool, out.res.Images)
 			out.endSpan(ports.ToolTrace{Status: domain.ToolOK, Risk: b.call.Risk})
 		}
 		i = j
@@ -1463,7 +1481,65 @@ func (t *turnRun) callTool(ctx context.Context, c domain.ToolCall) error {
 		return t.finishTool(ctx, c, domain.ToolError, "error: "+err.Error(), "", toolsdomain.IsTainted(err))
 	}
 	c.BlockID = res.BlockID
-	return t.finishTool(ctx, c, domain.ToolOK, res.Text, res.Summary, res.Tainted)
+	if err := t.finishTool(ctx, c, domain.ToolOK, res.Text, res.Summary, res.Tainted); err != nil {
+		return err
+	}
+	t.recordToolImages(c.Tool, res.Images)
+	return nil
+}
+
+const maxStepToolImages = 4
+
+func (t *turnRun) recordToolImages(toolName string, imgs []llm.ImagePart) {
+	if len(imgs) == 0 {
+		return
+	}
+	remaining := maxStepToolImages - len(t.pendingToolImages)
+	if remaining <= 0 {
+		return
+	}
+	if len(imgs) > remaining {
+		imgs = imgs[:remaining]
+	}
+	t.pendingToolImages = append(t.pendingToolImages, imgs...)
+	if toolName != "" && !slices.Contains(t.pendingToolImageSources, toolName) {
+		t.pendingToolImageSources = append(t.pendingToolImageSources, toolName)
+	}
+}
+
+func (t *turnRun) canUseVision(ctx context.Context) bool {
+	if vc, ok := t.r.cfg.Models.(ports.VisionModels); ok {
+		return vc.SupportsVision(ctx, t.thread.ModelClass, t.thread.Model)
+	}
+	return true
+}
+
+// flushPendingToolImages appends one synthetic RoleUser message carrying multimodal images
+// returned by tools during this step (such as MCP ImageContent screenshots) AFTER all
+// RoleTool messages have been appended, preserving strict provider tool-call ordering.
+// When the thread's configured model/class lacks vision support, binary images are skipped
+// so text-only pinned models still succeed using the `[image ...]` text placeholder.
+func (t *turnRun) flushPendingToolImages(ctx context.Context) {
+	if len(t.pendingToolImages) == 0 {
+		return
+	}
+	imgs := t.pendingToolImages
+	sources := t.pendingToolImageSources
+	t.pendingToolImages = nil
+	t.pendingToolImageSources = nil
+	if !t.canUseVision(ctx) {
+		return
+	}
+	label := "tool output"
+	if len(sources) > 0 {
+		label = strings.Join(sources, ", ")
+	}
+	t.history = append(t.history, llm.Message{
+		Role:   llm.RoleUser,
+		Text:   fmt.Sprintf("[Visual output attached from %s]", label),
+		Images: imgs,
+	})
+	t.vision = true
 }
 
 // finishTool records a call's outcome, publishes it, and adds its result to the history.

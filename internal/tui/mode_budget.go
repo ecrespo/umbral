@@ -252,6 +252,7 @@ func (m *Model) threadForked(msg threadForkedMsg) tea.Cmd {
 	if msg.childID == "" {
 		return nil
 	}
+	m.agent.markSessionThread(msg.childID)
 	focusCmd := m.switchTo(msg.childID)
 	note := fmt.Sprintf("forked from %s into %s (fresh budget)", msg.parentID, msg.childID)
 	if msg.followUp == "" {

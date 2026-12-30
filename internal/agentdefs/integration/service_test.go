@@ -247,11 +247,15 @@ func TestBuiltinAgentProfilesEmbeddedAndOverridable_REQ_AGP_005(t *testing.T) {
 	for _, p := range list {
 		byName[p.Name] = p
 	}
-	for _, name := range []string{"orchestrator", "coder", "explorer", "reviewer", "security-auditor"} {
+	for _, name := range []string{"orchestrator", "coder", "explorer", "reviewer", "security-auditor", "web-qa"} {
 		p, ok := byName[name]
 		if !ok || p.Scope != domain.ScopeBuiltin || !p.Enabled {
 			t.Fatalf("missing or invalid builtin profile %q: %+v", name, p)
 		}
+	}
+	webQA := byName["web-qa"]
+	if webQA.Mode != domain.ModeSubagent || len(webQA.MCPServers) != 1 || webQA.MCPServers[0] != "playwright" {
+		t.Fatalf("web-qa profile = %+v, want subagent with mcp_servers=[playwright]", webQA)
 	}
 
 	// Built-in profiles cannot be deleted or edited directly, but CAN be disabled.

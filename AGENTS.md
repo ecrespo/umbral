@@ -8,17 +8,18 @@ Umbral is a local-first agentic terminal in Go. It consists of:
 - `umbrald`: a daemon with PTY, VT (libghostty), blocks, agent, model gateway and MCP;
 - thin clients: `umbral-code` (Bubble Tea v2 TUI), `umb` CLI, and `umbral-desktop` (pure-Go Fyne v2 desktop app, `ADR-0003`).
 
-The specification package is complete and **332 of 333 tracked tasks (99.7%) are closed** as of
-**2026-12-24**: F0 (2026-09-26), F1 (2026-10-22), F2 (all slices F2a–F2f, including `T-PKG-05`
+The specification package is complete and **337 of 337 tracked tasks (100%) are closed** as of
+**2026-12-29**: F0 (2026-09-26), F1 (2026-10-22), F2 (all slices F2a–F2f, including `T-PKG-05`
 macOS Liquid Glass icons on 2026-12-20), H1–H4 (Loop Harness, Traces & `agentevals`, Planning &
 Subagents, Event Triggers), F3 (Background Agents, MCP/ACP Server, pure-Go `wazero` WASM plugins),
 Post-Quantum Crypto, Security Audit Pass 1 & 2, Stage 4a–4e (About, Base Skills, Recording, Direct
-SSH, 6-target/22-package Multi-Arch Packaging), and `DD-034`–`DD-043` (Umbral Code, OSC 7501/9;4,
+SSH, 6-target/22-package Multi-Arch Packaging), `DD-034`–`DD-047` (Umbral Code, OSC 7501/9;4,
 Activity Mode, `/context`, Multi-Agents & SHA-256 Hooks, Local Semantic Index, Full Settings &
-Onboarding, Desktop Multi-Tabs/Splits/1:N Bindings, and Rich Chat Media/Voice Notes/Artifacts).
-Only **`T-REL-01`** (the 7-day `umbral-code` daily-driver soak in `docs/qa/rel-01-tui-week.md`,
-currently 3/7 days logged) remains open before tagging `v0.1.0`. See "Known status" below for the
-full running record.
+Onboarding, Desktop Multi-Tabs/Splits/1:N Bindings, Rich Chat Media/Voice Notes/Artifacts,
+Unified Modes, Per-Provider Role Routing, Autonomous Context Continuation Auto-Fork, and
+Per-Project Model Routing Overrides), plus **`T-REL-01`** (7/7 days of `umbral-code` daily-driver
+soak in `docs/qa/rel-01-tui-week.md`, PASS on 2026-12-29). All release gates are cleared for
+`v0.1.0`. See "Known status" below for the full running record.
 
 ## Mandatory reading order
 1. `specs/constitution.md`: 9 non-negotiable articles. A violation blocks the merge.

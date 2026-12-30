@@ -195,7 +195,35 @@ func (s *session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	if err != nil {
 		return domain.CallResult{}, err
 	}
-	return domain.CallResult{Text: text(res), IsError: res.IsError}, nil
+	return domain.CallResult{Text: text(res), Images: extractImages(res), IsError: res.IsError}, nil
+}
+
+// extractImages collects up to MaxResultImages validated raster *mcp.ImageContent payloads
+// (within MaxResultImageBytes each) so vision-capable LLM turns can inspect MCP screenshots
+// directly while keeping the textual `[image ...]` placeholder in Text for logs and
+// text-only models.
+func extractImages(res *mcp.CallToolResult) []domain.CallImage {
+	if res == nil {
+		return nil
+	}
+	var out []domain.CallImage
+	for _, c := range res.Content {
+		if len(out) >= domain.MaxResultImages {
+			break
+		}
+		img, ok := c.(*mcp.ImageContent)
+		if !ok || len(img.Data) == 0 || len(img.Data) > domain.MaxResultImageBytes {
+			continue
+		}
+		mime, valid := domain.NormalizeImageMIME(img.MIMEType)
+		if !valid {
+			continue
+		}
+		cp := make([]byte, len(img.Data))
+		copy(cp, img.Data)
+		out = append(out, domain.CallImage{MediaType: mime, Data: cp})
+	}
+	return out
 }
 
 // text is what a result says, as the model reads it: its text blocks, a placeholder for any

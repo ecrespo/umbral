@@ -148,3 +148,74 @@ func TestSelectingThreadLoadsVisibleHistoryFromDaemon_REQ_TUI_002(t *testing.T) 
 		t.Fatalf("switching to thr_old did not render its persisted history:\n%s", view)
 	}
 }
+
+// TestFreshSessionStartsWithCleanChatAndForkListWhileResumeRestoresAll_REQ_TERM_003 verifies:
+//  1. A fresh session (no `--resume`, SetFreshSession(true)) hides historical threads and
+//     forks from previous runs so chat and thread/fork lists open completely clean.
+//  2. Creating, forking, or spawning subagents during the fresh session shows ONLY this
+//     session's threads and descendants.
+//  3. `/threads project` reveals historical threads/forks on demand, and `/new` cleans the
+//     chat and fork list again.
+//  4. `--resume` (`SetResume(true, "")`) restores the full historical thread/fork list.
+func TestFreshSessionStartsWithCleanChatAndForkListWhileResumeRestoresAll_REQ_TERM_003(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.m.SetFreshSession(true)
+	h.daemon.setThreads(ports.ThreadList{
+		WorkspaceID: "w1",
+		Threads: []ports.Thread{
+			{ID: "thr_hist_root", WorkspaceID: "w1", Attention: "idle", State: "idle", Title: "Old session"},
+			{ID: "thr_hist_fork", WorkspaceID: "w1", ParentThreadID: "thr_hist_root", Attention: "idle", State: "idle", Title: "fork: Old session"},
+		},
+	})
+
+	h.openSession()
+	h.step(ctrlSpace())
+
+	// Fresh launch: zero historical threads or forks shown.
+	if got := h.m.shownThreads(); len(got) != 0 {
+		t.Fatalf("fresh session shownThreads = %+v, want 0 historical threads", got)
+	}
+
+	// Send a prompt in this fresh session -> creates thr_fake; simulate a subagent + fork.
+	h.typeText("start new task")
+	h.step(keyPress(t, "enter"))
+	updated := ports.ThreadList{
+		Seq:         2,
+		WorkspaceID: "w1",
+		Threads: []ports.Thread{
+			{ID: "thr_hist_root", WorkspaceID: "w1", Attention: "idle", State: "idle", Title: "Old session"},
+			{ID: "thr_hist_fork", WorkspaceID: "w1", ParentThreadID: "thr_hist_root", Attention: "idle", State: "idle", Title: "fork: Old session"},
+			{ID: "thr_fake", WorkspaceID: "w1", Attention: "working", State: "running", Title: "start new task"},
+			{ID: "thr_sub_new", WorkspaceID: "w1", ParentThreadID: "thr_fake", Attention: "working", State: "running", Title: "@coder: work"},
+		},
+	}
+	h.daemon.setThreads(updated)
+	h.step(threadsLoadedMsg{conn: h.m.agent.conn, list: updated})
+
+	shown := h.m.shownThreads()
+	if len(shown) != 2 || shown[0].ID != "thr_fake" || shown[1].ID != "thr_sub_new" {
+		t.Fatalf("fresh session shownThreads after send = %+v, want [thr_fake, thr_sub_new]", shown)
+	}
+
+	// `/threads project` reveals historical threads & forks on demand.
+	h.m.handleThreadsSlash("project")
+	if got := len(h.m.shownThreads()); got != 4 {
+		t.Fatalf("after /threads project: got %d threads, want 4", got)
+	}
+
+	// `/new` resets back to a clean chat + clean thread/fork list.
+	h.m.handleNewThreadSlash("")
+	if got := len(h.m.shownThreads()); got != 0 {
+		t.Fatalf("after /new: got %d threads, want 0", got)
+	}
+	if h.m.agent.threadID != "" || len(h.m.agent.entries) != 0 {
+		t.Fatalf("after /new: threadID=%q entries=%d, want clean empty chat", h.m.agent.threadID, len(h.m.agent.entries))
+	}
+
+	// SetResume(true, "") disables session-only filtering so all historical threads appear.
+	h.m.SetResume(true, "")
+	if got := len(h.m.shownThreads()); got != 4 {
+		t.Fatalf("after SetResume(true): got %d threads, want 4 historical+session threads", got)
+	}
+}

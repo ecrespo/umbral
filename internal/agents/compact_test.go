@@ -155,3 +155,37 @@ func TestManualCompactFoldsPostCheckpointMessagesEvenBelowFour_REQ_CTX_004(t *te
 		t.Fatalf("expected post-checkpoint message to be folded into updated summary, got %+v", res)
 	}
 }
+
+// TestCompactDisablesReasoningAndExtendsTimeoutForLocalModels_REQ_CTX_004 verifies that
+// compaction requests disable thinking (`Reasoning: "off"`) so local Ollama reasoning models
+// do not spend their timeout thinking, and grant local models a longer summary timeout than
+// the 25s remote fast budget.
+func TestCompactDisablesReasoningAndExtendsTimeoutForLocalModels_REQ_CTX_004(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t, answer("USER GOAL: upgrade repo\nCOMPLETED: phase 1\nNEXT ACTION: phase 2"))
+	r.models.local = true
+	th := r.thread(t, domain.CreateParams{Model: "ollama/qwen4:35b-a3b"})
+	r.store.mu.Lock()
+	for range 4 {
+		r.store.messages = append(r.store.messages,
+			domain.Message{ID: newID("msg"), ThreadID: th.ID, TurnID: "trn_1", Role: domain.RoleUser, Content: strings.Repeat("audit ", 80)},
+			domain.Message{ID: newID("msg"), ThreadID: th.ID, TurnID: "trn_1", Role: domain.RoleAssistant, Content: strings.Repeat("found ", 80)},
+		)
+	}
+	r.store.mu.Unlock()
+
+	if _, err := r.rt.Compact(t.Context(), ports.CompactParams{ThreadID: th.ID}); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	reqs := r.models.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %d, want 1", len(reqs))
+	}
+	if reqs[0].Request.Reasoning != "off" {
+		t.Fatalf("compaction Reasoning = %q, want %q", reqs[0].Request.Reasoning, "off")
+	}
+	if localSummaryTimeout <= fastSummaryTimeout {
+		t.Fatalf("localSummaryTimeout (%v) must exceed fastSummaryTimeout (%v)", localSummaryTimeout, fastSummaryTimeout)
+	}
+}

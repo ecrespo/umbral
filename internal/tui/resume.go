@@ -35,6 +35,20 @@ func (m *Model) SetResume(resume bool, sessionID string) {
 	m.resume = resume
 	m.resumeSession = strings.TrimSpace(sessionID)
 	m.resumeThreadPending = resume || m.resumeSession != ""
+	if m.resumeThreadPending {
+		m.agent.sessionOnlyThreads = false
+	}
+}
+
+// SetFreshSession configures a clean-slate startup (no `--resume`): the chat and thread/fork
+// list start empty until the user creates threads in this session or explicitly requests
+// historical threads via `/threads project` or `/threads all`.
+func (m *Model) SetFreshSession(fresh bool) {
+	m.agent.sessionOnlyThreads = fresh
+	if fresh {
+		m.agent.showAllThreads = false
+		m.agent.sessionThreads = map[string]bool{}
+	}
 }
 
 func (m *Model) resumeSessionsCmd() tea.Cmd {

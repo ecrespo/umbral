@@ -18,6 +18,7 @@ const (
 	catOverlay       = "Overlay"
 	kindThread       = "Thread"
 	stateBlocked     = "blocked"
+	stateIdle        = "idle"
 	stateWorking     = "working"
 	stateDone        = "done"
 	progressStateOff = "none"
@@ -204,7 +205,7 @@ func (m *Model) buildPaletteItems() []paletteItem {
 		if title == "" {
 			title = thrID
 		}
-		if thr.Attention != "" && thr.Attention != "idle" {
+		if thr.Attention != "" && thr.Attention != stateIdle {
 			title += " [" + oneLine(thr.Attention) + "]"
 		}
 		items = append(items, paletteItem{

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Umbral — Local-First Agentic Terminal (Umbral Code &amp; Umbral Desktop)</title>
+  <meta name="description" content="Official installation and usage documentation for Umbral: Umbral Code (TUI), Umbral Desktop (pure-Go Fyne v2 GUI), umb CLI, and umbrald daemon.">
+  <link rel="icon" type="image/png" href="assets/umbral-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top">
+      <img src="assets/umbral-icon.png" alt="Umbral logo">
+      <span>Umbral</span>
+      <span class="brand-badge">v0.1.0</span>
+    </a>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="btn" type="button">☀️ Light</button>
+      <a class="btn" href="https://github.com/ecrespo/umbral/releases">Releases</a>
+      <a class="btn btn-primary" href="https://github.com/ecrespo/umbral">GitHub</a>
+    </div>
+  </header>
+
+  <div class="layout" id="top">
+    <aside class="sidebar" aria-label="Documentation navigation">
+      <h3>Getting Started</h3>
+      <ul>
+        <li><a href="#overview" class="active">Overview</a></li>
+        <li><a href="#install">Quick Install</a></li>
+        <li><a href="#packages">Native Packages &amp; Verify</a></li>
+        <li><a href="#quickstart">First-Run Setup</a></li>
+      </ul>
+      <h3>Clients</h3>
+      <ul>
+        <li><a href="#umbral-code">Umbral Code (TUI)</a></li>
+        <li><a href="#umbral-desktop">Umbral Desktop (GUI)</a></li>
+        <li><a href="#cli">umb CLI &amp; Daemon</a></li>
+      </ul>
+      <h3>AI &amp; Extensibility</h3>
+      <ul>
+        <li><a href="#models">Providers &amp; Project Models</a></li>
+        <li><a href="#agents">Multi-Agents &amp; @web-qa</a></li>
+        <li><a href="#mcp-skills">MCP, Playwright &amp; Skills</a></li>
+      </ul>
+      <h3>Security &amp; Links</h3>
+      <ul>
+        <li><a href="#security">Security &amp; Sandbox</a></li>
+        <li><a href="#references">Full Docs &amp; Specs</a></li>
+      </ul>
+    </aside>
+
+    <main class="content">
+      <section class="hero" id="overview">
+        <div class="hero-header">
+          <img src="assets/umbral-icon.png" alt="Umbral">
+          <div>
+            <h1>Umbral</h1>
+            <p class="tagline">A local-first agentic terminal in Go — durable PTY blocks, explicit permissions, OS sandboxing, and native local &amp; cloud models.</p>
+          </div>
+        </div>
+        <div class="hero-pills">
+          <span class="pill pill-gold">Umbral Code (TUI)</span>
+          <span class="pill pill-gold">Umbral Desktop (Fyne v2 · Zero WebView)</span>
+          <span class="pill">libghostty VT</span>
+          <span class="pill">Ollama · Gemini · OpenRouter · Anthropic · OpenAI · xAI</span>
+          <span class="pill">MCP + ACP + WASM</span>
+          <span class="pill">Linux · macOS · Windows (amd64 &amp; arm64)</span>
+        </div>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#install">Install Umbral</a>
+          <a class="btn" href="#umbral-code">Umbral Code Guide</a>
+          <a class="btn" href="#umbral-desktop">Umbral Desktop Guide</a>
+        </div>
+      </section>
+
+      <div class="grid-3">
+        <div class="card">
+          <h4>Umbral Code (<code>umbral-code</code>)</h4>
+          <p>Full-screen Bubble Tea v2 terminal &amp; coding agent with unified <code>SHELL</code>, <code>AGENT</code>, and <code>SETUP</code> modes, aligned ANSI Markdown tables, slash commands, and clean fresh sessions.</p>
+        </div>
+        <div class="card">
+          <h4>Umbral Desktop (<code>umbral-desktop</code>)</h4>
+          <p>100% pure-Go Fyne v2 native desktop app (no Electron, no WebKitGTK, no WebView2) with multi-tabs, H/V splits, 1:N bound terminals, inline hunk diff review, rich Markdown, voice notes, and artifacts.</p>
+        </div>
+        <div class="card">
+          <h4>Daemon &amp; CLI (<code>umbrald</code> + <code>umb</code>)</h4>
+          <p>Durable PTY sessions with command blocks (~56 MiB RSS), SQLite WAL + FTS5 search, local hybrid semantic index, git worktrees, OS sandboxing, and scriptable JSON-RPC automation.</p>
+        </div>
+      </div>
+
+      <!-- INSTALLATION -->
+      <section id="install">
+        <h2>Quick Install</h2>
+        <p>Use the cross-platform installer scripts to download the latest official release for your OS &amp; CPU architecture (<code>amd64</code> or <code>arm64</code>) with automatic <code>SHA256SUMS</code> verification.</p>
+
+        <div data-tabs>
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" type="button" data-tab="unix">Linux &amp; macOS (bash)</button>
+            <button class="tab-btn" type="button" data-tab="win-ps">Windows (PowerShell)</button>
+            <button class="tab-btn" type="button" data-tab="win-bash">Windows (Git Bash / MSYS2)</button>
+          </div>
+
+          <div class="tab-panel active" data-panel="unix">
+            <p>Install <strong>Umbral Code</strong> (<code>umbral-code</code>, <code>umb</code>, <code>umbrald</code>) into <code>~/.local/bin</code>:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash</code></pre>
+            <p>Install both <strong>Umbral Code</strong> and <strong>Umbral Desktop</strong> (AppImage on Linux, <code>Umbral.app</code> on macOS):</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash -s -- --desktop</code></pre>
+            <p>Pin a specific release or custom prefix:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash -s -- --version v0.1.0 --prefix "$HOME/.local"</code></pre>
+          </div>
+
+          <div class="tab-panel" data-panel="win-ps">
+            <p>Downloads and verifies the per-user Windows 11 installer (includes <code>umbrald.exe</code>, <code>umb.exe</code>, <code>umbral-code.exe</code>, <code>umbral-desktop.exe</code>, and <code>ghostty-vt.dll</code> — zero WebView2):</p>
+<pre><code>irm https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.ps1 | iex</code></pre>
+            <p>Silent unattended install of a pinned version:</p>
+<pre><code>&amp; ([scriptblock]::Create((irm https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.ps1))) -Version v0.1.0 -Silent</code></pre>
+          </div>
+
+          <div class="tab-panel" data-panel="win-bash">
+            <p>The same bash installer automatically detects Windows Git Bash / MSYS2 / Cygwin and runs the verified per-user <code>setup.exe</code>:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/ecrespo/umbral/main/scripts/install.sh | bash -s -- --yes</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- NATIVE PACKAGES -->
+      <section id="packages">
+        <h2>Native Packages &amp; Cryptographic Verification</h2>
+        <p>Every GitHub Release ships <strong>22 Sigstore-attested packages</strong> across 6 native OS×Arch runners:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Format</th>
+                <th>Architectures</th>
+                <th>Install command</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Debian 12/13 &amp; Ubuntu 24.04/26.04</td>
+                <td>Split <code>.deb</code></td>
+                <td><code>amd64</code>, <code>arm64</code></td>
+                <td><code>sudo apt install ./umbral_&lt;ver&gt;_amd64.deb ./umbral-desktop_&lt;ver&gt;_amd64.deb</code></td>
+              </tr>
+              <tr>
+                <td>Fedora 40+</td>
+                <td>Split <code>.rpm</code></td>
+                <td><code>x86_64</code>, <code>aarch64</code></td>
+                <td><code>sudo dnf install ./umbral-&lt;ver&gt;-1.x86_64.rpm ./umbral-desktop-&lt;ver&gt;-1.x86_64.rpm</code></td>
+              </tr>
+              <tr>
+                <td>Any Linux (Flatpak)</td>
+                <td><code>.flatpak</code></td>
+                <td><code>x86_64</code>, <code>aarch64</code></td>
+                <td><code>flatpak install --user ./io.github.ecrespo.Umbral-&lt;ver&gt;-x86_64.flatpak</code></td>
+              </tr>
+              <tr>
+                <td>Ubuntu / Snap Linux</td>
+                <td><code>.snap</code> (classic)</td>
+                <td><code>amd64</code>, <code>arm64</code></td>
+                <td><code>sudo snap install --classic --dangerous ./umbral_&lt;ver&gt;_amd64.snap</code></td>
+              </tr>
+              <tr>
+                <td>Portable Linux</td>
+                <td><code>.AppImage</code></td>
+                <td><code>x86_64</code>, <code>aarch64</code></td>
+                <td><code>chmod +x Umbral-&lt;ver&gt;-x86_64.AppImage &amp;&amp; ./Umbral-&lt;ver&gt;-x86_64.AppImage</code></td>
+              </tr>
+              <tr>
+                <td>macOS 13+</td>
+                <td><code>.dmg</code> + <code>.tar.gz</code></td>
+                <td><code>arm64</code>, <code>amd64</code></td>
+                <td>Open <code>Umbral-&lt;ver&gt;-darwin-arm64.dmg</code> and drag <code>Umbral.app</code> to <code>/Applications</code></td>
+              </tr>
+              <tr>
+                <td>Windows 11</td>
+                <td><code>setup.exe</code></td>
+                <td><code>amd64</code>, <code>arm64</code></td>
+                <td>Run <code>Umbral-&lt;ver&gt;-windows-amd64-setup.exe</code> (per-user, no admin required)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Verify SHA-256 &amp; Sigstore Attestations</h3>
+<pre><code>sha256sum -c --strict SHA256SUMS
+gh attestation verify &lt;package-file&gt; --repo ecrespo/umbral
+gh attestation verify &lt;package-file&gt; --repo ecrespo/umbral --predicate-type https://cyclonedx.org/bom</code></pre>
+      </section>
+
+      <!-- FIRST-RUN SETUP -->
+      <section id="quickstart">
+        <h2>First-Run Setup</h2>
+        <p>Launch Umbral Code from any project directory — it automatically inherits your current working directory and starts <code>umbrald</code> on demand:</p>
+<pre><code>cd ~/projects/my-app
+umbral-code</code></pre>
+        <p>On first run, the <strong>5-step Onboarding Wizard</strong> (also available anytime via <code>/onboarding</code> or <code>F3</code> Setup) lets you:</p>
+        <ol>
+          <li>Probe local <strong>Ollama</strong> automatically (<code>http://127.0.0.1:11434</code>) or connect cloud providers via <strong>OAuth 2.0 PKCE</strong> (Google Gemini, OpenRouter) or OS Keyring API keys (Anthropic, OpenAI, xAI).</li>
+          <li>Assign role-based models (<code>plan</code> for orchestrator/planning, <code>code</code> for coder subagents, <code>fast</code> for compaction &amp; exploration, <code>embed</code> for local semantic search).</li>
+          <li>Seed ergonomic defaults: <code>orchestrator</code> primary profile, <code>coder</code> default subagent, <code>auto-edit</code> mode, and <code>auto_continue = true</code> (6 autonomous hops).</li>
+        </ol>
+      </section>
+
+      <!-- UMBRAL CODE -->
+      <section id="umbral-code">
+        <h2>Umbral Code (<code>umbral-code</code> TUI)</h2>
+        <p>Umbral Code uses a unified full-screen terminal interface with three instant modes displayed in the persistent top header: <strong><code>SHELL</code></strong>, <strong><code>AGENT</code></strong>, and <strong><code>SETUP</code></strong>.</p>
+
+        <div class="callout callout-info">
+          <strong>Clean sessions vs. Resume:</strong> Running <code>umbral-code</code> starts with a <strong>clean chat and clean thread/fork list</strong> for the current session. Run <code>umbral-code --resume</code> (or type <code>/threads project</code> inside Agent mode) whenever you want to restore live shell tabs and browse previous threads &amp; forks from that repository.
+        </div>
+
+        <h3>Key Shortcuts</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Shortcut</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>F2</code> or <code>Ctrl+Space</code></td><td>Toggle between <code>SHELL</code> and <code>AGENT</code> mode in place</td></tr>
+              <tr><td><code>F3</code></td><td>Open unified <code>SETUP</code> mode (switch tabs with <code>1..8</code> or <code>[</code> / <code>]</code>)</td></tr>
+              <tr><td><code>Alt+M</code> / <code>Alt+P</code></td><td>Switch active model (persisted per repository) / Manage providers &amp; OAuth</td></tr>
+              <tr><td><code>Alt+C</code></td><td>Inspect context window, token spend, loaded rules, skills, and subagents</td></tr>
+              <tr><td><code>Alt+L</code> / <code>Alt+T</code></td><td>View last <code>run_command</code> output block / Open Trace Inspector</td></tr>
+              <tr><td><code>Ctrl+Y</code> / <code>Ctrl+R</code> / <code>Ctrl+L</code> / <code>Ctrl+X</code></td><td>Approve once / Approve for thread / Approve always / Deny tool call</td></tr>
+              <tr><td><code>Ctrl+U</code> / <code>Ctrl+D</code> / <code>PgUp</code> / Wheel</td><td>Scroll agent transcript or shell scrollback (<code>Esc</code> snaps back to live)</td></tr>
+              <tr><td><code>Ctrl+V</code> / <code>/img &lt;path&gt;</code></td><td>Attach a clipboard screenshot or image file to your prompt</td></tr>
+              <tr><td><code>Ctrl+C</code></td><td>Cancel an active agent turn cleanly</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Essential Slash Commands (in <code>AGENT</code> mode)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Command</th><th>Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>/new [prompt]</code></td><td>Start a brand-new thread with a clean chat and clean fork list</td></tr>
+              <tr><td><code>/fork [prompt]</code></td><td>Fork the current thread into a fresh token budget carrying the handoff context</td></tr>
+              <tr><td><code>/compact [focus]</code></td><td>Summarize and compact conversation context immediately</td></tr>
+              <tr><td><code>/context</code></td><td>Visual breakdown of token budget, active model, rules, skills, and MCP servers</td></tr>
+              <tr><td><code>/autocontinue [on|off|1..10]</code></td><td>Configure autonomous multi-hop context continuation live</td></tr>
+              <tr><td><code>/project [show|init|reset]</code></td><td>Inspect or create isolated per-project <code>.umbral/models.local.toml</code> routing</td></tr>
+              <tr><td><code>/threads [session|project|all]</code></td><td>Filter visible threads (current session only, current project history, or all)</td></tr>
+              <tr><td><code>/mode [ask|normal|auto-edit]</code></td><td>Switch permission mode (<code>/auto</code> is a shorthand for <code>auto-edit</code>)</td></tr>
+              <tr><td><code>/budget [+200k|500k]</code></td><td>Extend the active thread's token budget live</td></tr>
+              <tr><td><code>/copy [cmd]</code></td><td>Copy the raw Markdown of the last answer (or last fenced code block)</td></tr>
+              <tr><td><code>!&lt;command&gt;</code></td><td>Run a shell command directly in the focused terminal pane</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- UMBRAL DESKTOP -->
+      <section id="umbral-desktop">
+        <h2>Umbral Desktop (<code>umbral-desktop</code> GUI)</h2>
+        <p><strong>Umbral Desktop</strong> is a native pure-Go Fyne v2 desktop client with zero browser engine overhead, connecting to the exact same <code>umbrald</code> daemon as <code>umbral-code</code> and <code>umb</code>.</p>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Multi-Tabs, Splits &amp; 1:N Bindings</h4>
+            <p>Horizontal terminal tab bar (<code>Ctrl+Shift+T/W</code>, <code>Alt+1..9</code>), persisted horizontal/vertical split dividers, compact Workspaces rail, and 1:N thread-to-terminal bindings with a Live Agent Terminal split (<code>Take Over</code> / <code>Hand Back</code>).</p>
+          </div>
+          <div class="card">
+            <h4>Inline Diff Review &amp; File Tree</h4>
+            <p>Inspect and approve or reject individual diff hunks before writes land, review git worktree changes safely, and edit files directly in the integrated workspace tree.</p>
+          </div>
+          <div class="card">
+            <h4>Rich Multimodal Chat &amp; Artifacts</h4>
+            <p>Rendered Markdown with raw Copy, inline image thumbnails with lightbox &amp; clipboard paste, cross-OS voice note recording with waveform playback, video poster cards, and a downloadable <code>Artifacts (N)</code> tray.</p>
+          </div>
+          <div class="card">
+            <h4>Full Settings, Onboarding &amp; Observability</h4>
+            <p>Categorized Settings UI with live vs. restart badges, Providers &amp; OAuth PKCE manager, Agents &amp; SHA-256 Hooks manager, Semantic Index panel, MCP trust pinning, Token Usage dashboard, and Traces &amp; Evals inspector.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLI & DAEMON -->
+      <section id="cli">
+        <h2><code>umb</code> CLI &amp; <code>umbrald</code> Daemon</h2>
+        <p>Everything in Umbral is also scriptable through <code>umb</code> over the daemon's 0600 JSON-RPC 2.0 socket:</p>
+<pre><code>umb status                       # daemon health, memory, OS sandbox, models, MCP
+umb auth login gemini            # OAuth 2.0 PKCE login (stored in OS Keyring)
+umb config project init          # scaffold .umbral/models.local.toml for current repo
+umb mcp add playwright --stdio -- npx -y @playwright/mcp@latest --headless
+umb mcp trust playwright         # inspect tools &amp; pin SHA-256 digest
+umb index build                  # build local hybrid semantic code index
+umb thread list                  # inspect threads across workspaces
+umb mcp serve                    # expose Umbral itself as an MCP server (stdio)</code></pre>
+      </section>
+
+      <!-- MODELS & PROJECT ROUTING -->
+      <section id="models">
+        <h2>Providers &amp; Per-Project Model Routing</h2>
+        <p>Umbral resolves model routing in strict precedence order: <strong><code>&lt;repo&gt;/.umbral/models.local.toml</code></strong> (gitignored, <code>0600</code>) &gt; <strong><code>&lt;repo&gt;/.umbral/models.toml</code></strong> (team-shared) &gt; <strong><code>~/.config/umbral/models.toml</code></strong> (global). Credential keys and provider endpoints are strictly refused in project files — only routing classes, roles, and cost caps are allowed.</p>
+
+        <h3>Example: 100% Offline Local Ollama Project (<code>.umbral/models.local.toml</code>)</h3>
+<pre><code>[router]
+offline = true
+
+[classes]
+plan  = ["ollama/qwen4:35b-a3b", "ollama/qwen3.5:27b"]
+code  = ["ollama/qwen4:35b-a3b", "ollama/devstral:24b"]
+fast  = ["ollama/qwen4:35b-a3b", "ollama/qwen3.5:9b"]
+embed = ["ollama/qwen3-embedding:8b"]
+
+[defaults]
+profile = "orchestrator"
+subagent_profile = "coder"</code></pre>
+
+        <h3>Example: OpenRouter Project (<code>.umbral/models.local.toml</code>)</h3>
+<pre><code>[classes]
+plan = ["openrouter/moonshotai/kimi-k3.1-pro"]
+code = ["openrouter/xiaomi/mimo-v2.6-pro", "openrouter/moonshotai/kimi-k3.1-pro"]
+fast = ["openrouter/deepseek/deepseek-v4.1-flash-1214"]
+
+[defaults]
+profile = "orchestrator"
+subagent_profile = "coder"</code></pre>
+      </section>
+
+      <!-- MULTI-AGENTS -->
+      <section id="agents">
+        <h2>Built-In Multi-Agent Orchestration &amp; <code>@web-qa</code></h2>
+        <p>Umbral ships six curated built-in agent profiles (overridable in <code>.umbral/agents/*.md</code>) with heterogeneous model routing and per-agent tool/MCP allowlists:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Profile</th><th>Role / Class</th><th>Capabilities</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>orchestrator</code></td><td><code>plan</code></td><td>Breaks complex tasks into structured plans (<code>plan_update</code>) and delegates slices to subagents (read-only on files, never edits directly).</td></tr>
+              <tr><td><code>coder</code></td><td><code>code</code></td><td>Full implementation, TDD tests, linters, builds, and git/PR workflows (<code>isolation: inherit</code> or <code>worktree</code>).</td></tr>
+              <tr><td><code>explorer</code></td><td><code>fast</code></td><td>Read-only codebase exploration, search, and repository mapping.</td></tr>
+              <tr><td><code>reviewer</code></td><td><code>code</code></td><td>Read-only diff review for regressions, edge cases, and architectural compliance.</td></tr>
+              <tr><td><code>security-auditor</code></td><td><code>plan</code></td><td>Read-only threat modeling, secret scanning, XSS/injection review, and dependency auditing.</td></tr>
+              <tr><td><code>web-qa</code></td><td><code>code</code> + <code>playwright</code></td><td>Starts local web services safely on <code>127.0.0.1</code>, verifies UI flows, DOM/accessibility, JS console &amp; network health, inspects screenshots visually via Playwright MCP, and stops the server cleanly.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- MCP & SKILLS -->
+      <section id="mcp-skills">
+        <h2>MCP Servers, Playwright Vision &amp; Skills</h2>
+        <p>Add any stdio or HTTP MCP server and pin its tool digest before the agent can invoke it. Multimodal <code>ImageContent</code> payloads returned by MCP servers (such as Playwright's <code>browser_take_screenshot</code>) are automatically forwarded to vision-capable models — and gracefully fall back to text summaries on text-only models.</p>
+<pre><code># Connect Microsoft Playwright MCP for live browser QA with @web-qa
+umb mcp add playwright --stdio -- npx -y @playwright/mcp@latest --headless
+umb mcp trust playwright
+
+# Verify connection (hot-connects live inside running umbral-code and umbral-desktop)
+umb mcp list</code></pre>
+      </section>
+
+      <!-- SECURITY -->
+      <section id="security">
+        <h2>Security Architecture</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Explicit Permissions &amp; Destructive Floor</h4>
+            <p>Every tool call passes through <code>security.Decide()</code>. Destructive shell commands, <code>.git/*</code> control writes, and protected state directories (<code>~/.config/umbral</code>, <code>~/.ssh</code>, <code>~/.gnupg</code>) always require explicit approval — even in <code>auto-edit</code> or <code>full-auto</code>.</p>
+          </div>
+          <div class="card">
+            <h4>Kernel OS Sandbox &amp; Secret Redaction</h4>
+            <p>Linux Landlock + seccomp and macOS Seatbelt confine <code>full-auto</code> shells and hosted ACP agents. Secrets stay in the OS Keyring (<code>keyring:&lt;path&gt;</code>), outbound payloads are redacted, and remote egress is logged in SQLite.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- REFERENCES -->
+      <section id="references">
+        <h2>Full Documentation &amp; Specifications</h2>
+        <ul>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/index.md">Documentation Home (<code>docs/index.md</code>)</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/user/installation.md">Detailed Installation &amp; Packaging Matrix</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/user/tui-and-desktop.md">Umbral Code &amp; Umbral Desktop User Guide</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/user/agents-and-subagents.md">Multi-Agents, Subagents &amp; Lifecycle Hooks</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/reference/cli.md">Complete CLI &amp; Daemon Reference</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/docs/reference/configuration.md">Configuration Schema (<code>config.toml</code> &amp; <code>models.toml</code>)</a></li>
+          <li><a href="https://github.com/ecrespo/umbral/blob/main/specs/constitution.md">Umbral Constitution (9 Non-Negotiable Articles)</a></li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    Umbral · Apache-2.0 License · Built in Go by <a href="https://github.com/ecrespo">Ernesto Crespo</a> · <a href="https://github.com/ecrespo/umbral">Source on GitHub</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

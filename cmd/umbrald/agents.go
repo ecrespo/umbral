@@ -364,6 +364,10 @@ func (m routerModels) Local(ctx context.Context, class, model string) bool {
 	return m.router.Local(ctx, class, model)
 }
 
+func (m routerModels) SupportsVision(ctx context.Context, class, model string) bool {
+	return m.router.SupportsVision(ctx, class, model)
+}
+
 func (m routerModels) ResolveProviderRole(ctx context.Context, providerID, role string) string {
 	return m.router.ResolveProviderRole(ctx, providerID, role)
 }
