@@ -98,6 +98,8 @@ func testServerWithBlocks(t *testing.T, blocks sessports.Blocks) *Server {
 		t.Fatalf("Listen: %v", err)
 	}
 
+	installResultObserver(t, s)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error, 1)
 	go func() { served <- s.Serve(ctx) }()
@@ -114,7 +116,6 @@ func testServerWithBlocks(t *testing.T, blocks sessports.Blocks) *Server {
 			t.Error("Serve did not return after Close")
 		}
 	})
-	installResultObserver(t, s)
 	return s
 }
 

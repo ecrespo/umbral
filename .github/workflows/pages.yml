@@ -6,8 +6,8 @@ on:
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'
-  release:
-    types: [published]
+  # Note: do not trigger on `release: [published]` — GitHub's `github-pages` environment
+  # protection rule only allows deployments from `main`, so tag-based release events fail.
   workflow_dispatch:
 
 permissions:

@@ -335,10 +335,13 @@ type Server struct {
 	// the file one after the other and the daemon keeps the value the file ends with.
 	settingsMu sync.Mutex
 
-	// suspended is a handoff's hold on the accept loop, nil when there is none, and
-	// abandoned a server whose socket went to the next daemon (handoff.go). Guarded by mu.
+	// suspended is a handoff's hold on the accept loop, nil when there is none,
+	// abandoned a server whose socket went to the next daemon (handoff.go), and
+	// closing marks shutdown so Serve never calls wg.Add concurrently with Close's
+	// wg.Wait. Guarded by mu.
 	suspended *suspension
 	abandoned bool
+	closing   bool
 }
 
 // nextSeq hands out the next notification number. Every notification the daemon emits goes
@@ -405,13 +408,19 @@ func (s *Server) Token() string { return s.token }
 
 // Serve accepts connections until ctx is cancelled or Close is called.
 func (s *Server) Serve(ctx context.Context) error {
+	stop := make(chan struct{})
+	defer close(stop)
 	go func() {
-		<-ctx.Done()
-		// Closing the listener stops new connections; closing the live ones unblocks
-		// their read loops. Without the second step a client that simply stops talking
-		// keeps the daemon from shutting down.
-		_ = s.listener.Close()
-		s.closeConns()
+		select {
+		case <-ctx.Done():
+			// Closing the listener stops new connections; closing the live ones unblocks
+			// their read loops. Without the second step a client that simply stops talking
+			// keeps the daemon from shutting down.
+			s.markClosing()
+			_ = s.listener.Close()
+			s.closeConns()
+		case <-stop:
+		}
 	}()
 
 	for {
@@ -435,8 +444,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 
 		c := s.newConn(netConn)
-		s.track(c)
-		s.wg.Add(1)
+		if !s.trackAndAdd(c) {
+			_ = netConn.Close()
+			continue
+		}
 		go func() {
 			defer s.wg.Done()
 			defer s.untrack(c)
@@ -448,6 +459,7 @@ func (s *Server) Serve(ctx context.Context) error {
 // Close stops accepting, closes the dispatcher's bus subscription (which ends `Notify`),
 // closes every live connection and removes the socket file.
 func (s *Server) Close() error {
+	s.markClosing()
 	err := s.listener.Close()
 	// Also what frees the bus from a server whose `Notify` never ran.
 	s.events.Close()
@@ -470,10 +482,25 @@ func (s *Server) Close() error {
 	return err
 }
 
-func (s *Server) track(c *conn) {
+// markClosing records that shutdown has begun so trackAndAdd refuses new connections
+// before Close reaches wg.Wait.
+func (s *Server) markClosing() {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+}
+
+// trackAndAdd registers c and increments wg under s.mu so Serve can never call wg.Add(1)
+// concurrently with or after Close's wg.Wait.
+func (s *Server) trackAndAdd(c *conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing {
+		return false
+	}
 	s.conns[c] = struct{}{}
+	s.wg.Add(1)
+	return true
 }
 
 // isShutdown reports whether an Accept error means the server is stopping rather than

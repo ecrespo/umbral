@@ -38,6 +38,8 @@ func testServerWithConfig(t *testing.T, cfg Config) *Server {
 		t.Fatalf("Listen: %v", err)
 	}
 
+	installResultObserver(t, s)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error, 1)
 	go func() { served <- s.Serve(ctx) }()
@@ -54,7 +56,6 @@ func testServerWithConfig(t *testing.T, cfg Config) *Server {
 			t.Error("Serve did not return after Close")
 		}
 	})
-	installResultObserver(t, s)
 	return s
 }
 

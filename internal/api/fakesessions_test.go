@@ -145,6 +145,8 @@ func serveWithoutDispatch(t *testing.T, sessions sessports.Sessions) (*Server, c
 		t.Fatalf("Listen: %v", err)
 	}
 
+	installResultObserver(t, s)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error, 1)
 	go func() { served <- s.Serve(ctx) }()
@@ -161,7 +163,6 @@ func serveWithoutDispatch(t *testing.T, sessions sessports.Sessions) (*Server, c
 			t.Error("Serve did not return after Close")
 		}
 	})
-	installResultObserver(t, s)
 	return s, ctx
 }
 

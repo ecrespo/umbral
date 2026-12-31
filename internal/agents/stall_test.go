@@ -8,10 +8,11 @@ import (
 	"github.com/ecrespo/umbral/internal/agents/ports"
 )
 
-// stallWindows makes the stall windows short enough to test: 150 ms for a local model, 60 ms
-// for a remote one, checked every 10 ms.
+// stallWindows makes the stall windows short enough to test while keeping enough headroom
+// above Windows CI's 15.6 ms timer tick and parallel -race scheduling jitter: 400 ms for a
+// local model, 180 ms for a remote one, checked every 15 ms.
 func stallWindows(cfg *Config) {
-	cfg.StallLocal, cfg.StallRemote, cfg.StallTick = 150*time.Millisecond, 60*time.Millisecond, 10*time.Millisecond
+	cfg.StallLocal, cfg.StallRemote, cfg.StallTick = 400*time.Millisecond, 180*time.Millisecond, 15*time.Millisecond
 }
 
 // stalls are the thread.stalled events the rig's bus has seen.
@@ -60,7 +61,7 @@ func TestStalledTurnNotifiedNotKilled_REQ_AUT_008(t *testing.T) {
 	if len(stalls) != 1 {
 		t.Fatalf("thread.stalled %d times for one stall", len(stalls))
 	}
-	if s := stalls[0]; s.ThreadID != th.ID || s.TurnID != res.TurnID || s.IdleMS < 60 || s.LastEvent != "turn_started" {
+	if s := stalls[0]; s.ThreadID != th.ID || s.TurnID != res.TurnID || s.IdleMS < 180 || s.LastEvent != "turn_started" {
 		t.Errorf("thread.stalled = %+v", s)
 	}
 	if n := r.metrics.stalledCount(); n != 1 {
@@ -98,7 +99,7 @@ func TestActivityKeepsATurnFromStalling_REQ_AUT_008(t *testing.T) {
 	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "go"}); err != nil {
 		t.Fatal(err)
 	}
-	for range 20 { // 200 ms of output, past the 60 ms window
+	for range 30 { // 300 ms of output, past the 180 ms window
 		r.rt.NoteOutput(th.ID)
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -120,7 +121,7 @@ func TestALocalModelGetsTheLongerWindow_REQ_AUT_008(t *testing.T) {
 	if _, err := r.rt.Send(t.Context(), ports.SendParams{ThreadID: th.ID, Text: "go"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond) // past the remote window, inside the local one
+	time.Sleep(240 * time.Millisecond) // past the remote window, inside the local one
 	if len(r.stalls()) != 0 {
 		t.Fatalf("a local model's turn stalled on the remote window: %+v", r.stalls())
 	}
@@ -141,7 +142,7 @@ func TestAnApprovalIsNotAStall_REQ_AUT_008(t *testing.T) {
 	}
 	a := r.requested(t)
 	r.rt.NoteOutput(th.ID)             // the pane redraws while the user decides: still awaiting
-	time.Sleep(150 * time.Millisecond) // past the 60 ms window
+	time.Sleep(240 * time.Millisecond) // past the 180 ms window
 	if len(r.stalls()) != 0 {
 		t.Fatalf("a turn awaiting approval was marked stalled: %+v", r.stalls())
 	}
