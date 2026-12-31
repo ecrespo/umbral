@@ -218,6 +218,8 @@ func testServerWithTree(t *testing.T, tree wsports.Workspaces) *Server {
 		t.Fatalf("Listen: %v", err)
 	}
 
+	installResultObserver(t, s)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	served := make(chan error, 1)
 	go func() { served <- s.Serve(ctx) }()
@@ -234,7 +236,6 @@ func testServerWithTree(t *testing.T, tree wsports.Workspaces) *Server {
 			t.Error("Serve did not return after Close")
 		}
 	})
-	installResultObserver(t, s)
 	return s
 }
 
